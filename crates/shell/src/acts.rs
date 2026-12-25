@@ -201,9 +201,10 @@ impl App {
             Act::NoteOpen(id) => {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
-                if let Some(n) = note.filter(|n| !n.aumid.is_empty()) {
-                    self.app(&self.st.sender(&n));
-                    self.close(false);
+                match note {
+                    Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
+                    Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
+                    _ => {}
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
@@ -427,6 +428,15 @@ impl App {
                 wins::activate(first);
             }
         }
+    }
+    /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
+    fn show(&mut self, id: &str) {
+        let Some(w) = smooth_core::tasks::to_show(&self.windows_of(id), self.st.active) else {
+            return self.launch(id.to_string(), false);
+        };
+        self.close(false);
+        self.poke(id, Poke::Hop(STEP));
+        wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
