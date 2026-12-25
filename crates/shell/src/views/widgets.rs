@@ -2,6 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::Bitmap;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{span, Date, DAY};
 use smooth_core::i18n::{capital, plural, tr, weekday, weekday_short};
@@ -298,19 +299,49 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     }
     ui.out.body = Some((a, plans_height(st)));
 }
+/// Official embedded logo for known AI services; falls back to an installed app icon or initial letter.
+pub fn ai_logo(ui: &Ui, maker: &str, r: Rect) {
+    let bytes: Option<&'static [u8]> = if maker.eq_ignore_ascii_case("claude") {
+        Some(include_bytes!("../../assets/claude.png"))
+    } else if maker.eq_ignore_ascii_case("codex") || maker.eq_ignore_ascii_case("openai") {
+        Some(if ui.c.dark { include_bytes!("../../assets/openai-dark.png") } else { include_bytes!("../../assets/openai-light.png") })
+    } else if maker.eq_ignore_ascii_case("antigravity") {
+        Some(include_bytes!("../../assets/antigravity.png"))
+    } else {
+        None
+    };
+    if let Some(b) = bytes.and_then(embedded_logo) {
+        ui.p.image_fit(&b, r, 1.0);
+        return;
+    }
+    // The program of that service lends its icon, if it is here.
+    let app = ui.st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(maker)).or_else(|| ui.st.apps.iter().find(|a| a.name.starts_with(maker)));
+    match app {
+        Some(a) => ui.picture(&IconRef::App(a.id.clone()), r),
+        None => letter(ui.p, &ui.c, maker, r),
+    }
+}
+
+fn embedded_logo(bytes: &'static [u8]) -> Option<std::rc::Rc<Bitmap>> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static CACHE: RefCell<HashMap<usize, Option<std::rc::Rc<Bitmap>>>> = Default::default();
+    }
+    CACHE.with(|c| {
+        let mut map = c.borrow_mut();
+        map.entry(bytes.as_ptr() as usize).or_insert_with(|| smooth_platform::image::decode(bytes, 0).ok().map(|p| Bitmap::new(p.w, p.h, p.bgra))).clone()
+    })
+}
+
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     ui.card(r);
     let mut q = r.inset(15.0, 13.0);
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
-    // The program of that service lends its icon, if it is here.
-    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
     let icon = h.cut_left(22.0);
-    match app {
-        Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
-        None => letter(ui.p, &c, &p.maker, icon),
-    }
+    ai_logo(ui, &p.maker, icon);
     h.cut_left(9.0);
     if now - p.seen > 1800 {
         let old = format!("{} {}", tr("Last seen"), span(now - p.seen));

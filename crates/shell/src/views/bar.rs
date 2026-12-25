@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, Island};
+use smooth_core::config::{Ai, Count, Detail, Island, Ring};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, tr, weekday_short};
@@ -76,8 +76,8 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
-        // Without words on it, it says them when pointed at.
-        s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
+        // Without all details on the bar, it says them when pointed at.
+        s.tip = (i == Island::Ai && (st.cfg.ai.detail == Detail::Rings || !st.cfg.ai.names || !st.cfg.ai.numbers || st.cfg.ai.rings == Ring::Dual)).then(|| s.detail.clone());
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
@@ -91,7 +91,17 @@ fn detail(st: &State, i: Island) -> String {
         Island::Disk => s.disks.first().map_or(String::new(), |d| format!("{}: {} {}", d.letter, bytes(d.free), tr("free"))),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
+            let now = utc(st);
+            let all: Vec<_> = on_bar(st)
+                .map(|(p, w)| {
+                    if st.cfg.ai.detail == Detail::Accounts && st.cfg.ai.rings == Ring::Dual {
+                        if let Some((outer, Some(inner))) = p.dual(now) {
+                            return format!("{} {} / {}", p.name, percent(st.cfg.ai.shown(outer.used / 100.0)), percent(st.cfg.ai.shown(inner.used / 100.0)));
+                        }
+                    }
+                    format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))
+                })
+                .collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
@@ -344,23 +354,61 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.x += (f.h - 24.0) / 2.0;
                 return;
             }
+            let now = utc(st);
             for (p, w) in on_bar(st) {
                 let v = w.used / 100.0;
                 let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
-                f.gap(7.0);
-                if cfg.detail == Detail::Names {
-                    f.text(&p.name, 12.5, 400, c.dim);
-                    f.gap(5.0);
+                let mut part = false;
+                match cfg.rings {
+                    Ring::Single => {
+                        f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                        part = true;
+                    }
+                    Ring::Dual => {
+                        let pair = p.dual(now);
+                        f.add(24.0, |ui, r| match &pair {
+                            Some((outer, Some(inner))) => {
+                                let (vo, vi) = (outer.used / 100.0, inner.used / 100.0);
+                                ui.p.ring(r.cx(), r.cy(), 10.0, 2.4, cfg.shown(vo), load_color(&c, vo), load_track(&c, vo));
+                                let inner_col = if vi > 0.8 { load_color(&c, vi) } else { c.accent.mix(c.text, 0.35) };
+                                ui.p.ring(r.cx(), r.cy(), 5.8, 2.2, cfg.shown(vi), inner_col, load_track(&c, vi));
+                            }
+                            _ => ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)),
+                        });
+                        part = true;
+                    }
+                    Ring::Off => {}
                 }
-                f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                if cfg.logos {
+                    if part {
+                        f.gap(6.0);
+                    }
+                    f.add(16.0, |ui, r| super::widgets::ai_logo(ui, &p.maker, r.center(16.0, 16.0)));
+                    part = true;
+                }
+                if cfg.names {
+                    if part {
+                        f.gap(if cfg.logos { 5.0 } else { 7.0 });
+                    }
+                    f.text(&p.name, 12.5, 400, c.dim);
+                    part = true;
+                }
+                if cfg.numbers {
+                    if part {
+                        f.gap(if cfg.names || cfg.logos { 5.0 } else { 7.0 });
+                    }
+                    f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                }
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);
                 f.gap(7.0);
                 f.text(tr("AI limits"), 12.5, 400, c.dim);
+            } else if !cfg.numbers {
+                f.gap(12.0);
+                return;
             }
         }
         Island::Github => {

@@ -347,6 +347,11 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            if st.found.antigravity {
+                l.toggle("Antigravity", tr("Reads your limits from the Antigravity CLI"), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+            } else {
+                l.row("Antigravity", tr("Not on this PC. Install the Antigravity CLI to read its limits"), 0.0);
+            }
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
@@ -374,11 +379,17 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.section(tr("On the bar"));
-            l.pick(
-                tr("How much to show"),
-                tr("A click always shows everything"),
-                picks!(cfg.ai.detail, ai.detail; tr("Only rings") => Detail::Rings, tr("Numbers") => Detail::Numbers, tr("Names too") => Detail::Names),
-            );
+            l.pick(tr("How much to show"), tr("A click always shows everything"), picks!(cfg.ai.detail, ai.detail; tr("Only rings") => Detail::Rings, tr("Per account") => Detail::Accounts));
+            if cfg.ai.detail == Detail::Accounts {
+                l.pick(
+                    tr("Rings"),
+                    if cfg.ai.rings == Ring::Dual { tr("Outer: week, inner: session") } else { "" },
+                    picks!(cfg.ai.rings, ai.rings; tr("Off") => Ring::Off, tr("Single") => Ring::Single, tr("Dual") => Ring::Dual),
+                );
+                l.toggle(tr("Show logo"), "", cfg.ai.logos, |c| c.ai.logos ^= true);
+                l.toggle(tr("Show name"), "", cfg.ai.names, |c| c.ai.names ^= true);
+                l.toggle(tr("Show percentage"), "", cfg.ai.numbers, |c| c.ai.numbers ^= true);
+            }
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
             let on = cfg.bar.order.contains(&Island::Ai);

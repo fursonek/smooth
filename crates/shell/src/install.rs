@@ -250,9 +250,11 @@ fn git_bash() -> Option<PathBuf> {
 pub fn claude_line() {
     let mut json = String::new();
     let _ = std::io::stdin().read_to_string(&mut json);
-    let plan = smooth_core::usage::claude(&json, util::now());
+    let prev = std::fs::read_to_string(crate::jobs::claude_file()).ok();
+    let kept = smooth_core::usage::claude_keep(prev.as_deref(), &json);
+    let plan = smooth_core::usage::claude(&kept, util::now());
     if plan.is_some() {
-        let _ = write_atomic(&crate::jobs::claude_file(), json.as_bytes());
+        let _ = write_atomic(&crate::jobs::claude_file(), kept.as_bytes());
     }
     if let Ok(line) = std::fs::read_to_string(earlier_line()) {
         let bash = (std::env::var_os("MSYSTEM").is_some() || std::env::var_os("SHELL").is_some()).then(git_bash).flatten();
