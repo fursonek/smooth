@@ -1176,7 +1176,7 @@ impl App {
 }
 
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
-    spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
+    spots.find_map(|(p, a)| matches!(a, Act::Tray(_) | Act::SmoothTray).then_some(p))
 }
 
 fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
@@ -1198,6 +1198,7 @@ mod tests {
     fn win_b_skips_controls_and_hidden_icons() {
         let controls = [(Place::Chrome(0), &Act::Wifi(true))];
         assert_eq!(first_tray(controls.into_iter()), None);
+        assert_eq!(first_tray([(Place::Chrome(1), &Act::SmoothTray)].into_iter()), Some(Place::Chrome(1)));
         let icons = [(Place::Chrome(1), &Act::Tray(3)), (Place::Chrome(2), &Act::Tray(6))];
         assert_eq!(first_tray(controls.into_iter().chain(icons)), Some(Place::Chrome(1)));
     }

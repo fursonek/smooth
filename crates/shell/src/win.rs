@@ -11,6 +11,9 @@ use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NINF_KEY, NIN_SELECT, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +47,7 @@ pub enum Ev {
     Visible(bool),
     Power,
     Explorer,
+    TrayMenu(i32, i32),
     /// The session ends; keep what must be kept.
     Ending,
     /// Another instance was started with this request.
@@ -73,6 +77,59 @@ thread_local! {
 pub const WAKE: u32 = WM_APP + 1;
 /// Callback of the reserved strips.
 pub const STRIP: u32 = WM_APP + 2;
+const TRAY: u32 = WM_APP + 3;
+const ICON_ID: u32 = 1;
+const KEY_SELECT: u32 = NIN_SELECT | NINF_KEY;
+
+/// The hidden host survives display changes and owns the one Explorer icon.
+pub fn tray_icon(host: isize, show: bool) -> bool {
+    let mut data = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd(host), uID: ICON_ID, ..Default::default() };
+    unsafe {
+        if !show {
+            return Shell_NotifyIconW(NIM_DELETE, &data).as_bool();
+        }
+        let Ok(module) = GetModuleHandleW(None) else { return false };
+        // LoadIcon returns a shared handle for the application icon from build.rs.
+        let Ok(icon) = LoadIconW(Some(module.into()), PCWSTR(std::ptr::without_provenance(1))) else { return false };
+        data.hIcon = icon;
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        data.uCallbackMessage = TRAY;
+        let mut tip = [0; 128];
+        for (to, unit) in tip.iter_mut().zip(smooth_core::APP.encode_utf16()) {
+            *to = unit;
+        }
+        data.szTip = tip;
+        if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() && !Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() {
+            return false;
+        }
+        data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
+        true
+    }
+}
+
+fn tray_event(w: usize, l: isize) -> Option<Ev> {
+    let code = l as u32 & 0xffff;
+    // Version 4 supplies the icon id in lParam and signed screen coordinates in wParam.
+    if (l as u32 >> 16) == ICON_ID {
+        return match code {
+            NIN_SELECT | KEY_SELECT => Some(Ev::Call(Call::Show)),
+            WM_CONTEXTMENU => Some(Ev::TrayMenu(w as i16 as i32, (w >> 16) as i16 as i32)),
+            _ => None,
+        };
+    }
+    if l as u32 >> 16 != 0 || w != ICON_ID as usize {
+        return None;
+    }
+    match code {
+        WM_LBUTTONUP => Some(Ev::Call(Call::Show)),
+        WM_RBUTTONUP => {
+            let (x, y) = smooth_platform::util::cursor();
+            Some(Ev::TrayMenu(x, y))
+        }
+        _ => None,
+    }
+}
 
 pub fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
@@ -206,6 +263,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             // ABN_FULLSCREENAPP and friends: look at the windows again.
             STRIP => push(Ev::Shell(4, 0)),
+            TRAY => {
+                if let Some(e) = tray_event(w.0, l.0) {
+                    push(e);
+                }
+            }
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
             _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
@@ -357,5 +419,28 @@ pub fn call(c: Call) -> Option<u32> {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_click_is_handled_once_for_mouse_and_keyboard() {
+        let modern = |code| ((ICON_ID << 16) | code) as isize;
+        assert_eq!(tray_event(0, modern(NIN_SELECT)), Some(Ev::Call(Call::Show)));
+        assert_eq!(tray_event(0, modern(KEY_SELECT)), Some(Ev::Call(Call::Show)));
+        assert_eq!(tray_event(0, modern(WM_LBUTTONUP)), None);
+        assert_eq!(tray_event(0, modern(WM_RBUTTONUP)), None);
+        assert_eq!(tray_event(ICON_ID as usize, WM_LBUTTONUP as isize), Some(Ev::Call(Call::Show)));
+        assert_eq!(tray_event(2, WM_LBUTTONUP as isize), None);
+    }
+
+    #[test]
+    fn tray_menu_keeps_signed_coordinates_on_secondary_screens() {
+        let coords = ((-75i16 as u16 as usize) << 16) | (-1040i16 as u16 as usize);
+        assert_eq!(tray_event(coords, ((ICON_ID << 16) | WM_CONTEXTMENU) as isize), Some(Ev::TrayMenu(-1040, -75)));
+        assert_eq!(tray_event(coords, ((2 << 16) | WM_CONTEXTMENU) as isize), None);
     }
 }

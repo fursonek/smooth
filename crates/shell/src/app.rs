@@ -83,6 +83,7 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    TrayIcon(u8),
 }
 
 struct TrayMenu {
@@ -316,6 +317,7 @@ impl App {
         a.windows();
         a.build()?;
         a.take_over();
+        a.after(Tick::TrayIcon(0), 0);
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -567,6 +569,11 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover(),
+            Tick::TrayIcon(attempt) => {
+                if !win::tray_icon(self.host, true) && attempt < 3 {
+                    self.after(Tick::TrayIcon(attempt + 1), 1000 << attempt);
+                }
+            }
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -719,7 +726,15 @@ impl App {
                 self.dirty |= topic::CLOCK;
             }
             Ev::Power => self.power(),
+            Ev::TrayMenu(x, y) => {
+                let (x, y) = if (x, y) == (-1, -1) { util::cursor() } else { (x, y) };
+                if let Some(s) = self.screen(util::monitor_at(x, y)).or_else(|| self.screen(self.here())) {
+                    let (x, y) = s.point(x - s.m.x, y - s.m.y);
+                    self.open_menu(What::Menu(Menu::Smooth), s.m.id, x, y);
+                }
+            }
             Ev::Explorer => {
+                self.later(Tick::TrayIcon(0), 200);
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
                     taskbar::cover_again();
@@ -1755,7 +1770,9 @@ impl App {
 
     fn tray(&mut self, e: tray::Event) {
         match e {
-            tray::Event::Icons(v) => {
+            tray::Event::Icons(mut v) => {
+                // Quick settings draws its own themed shortcut, even without Explorer.
+                v.retain(|icon| icon.hwnd != self.host);
                 let mut icons = self.st.icons.borrow_mut();
                 icons.retain(|k, _| !k.starts_with("tray:"));
                 for (i, t) in v.iter().enumerate() {
@@ -2026,6 +2043,7 @@ impl App {
         self.save();
         audio::stop_listening();
         keys::stop();
+        win::tray_icon(self.host, false);
         tray::stop();
         self.screens.clear();
         if !self.run.trial {

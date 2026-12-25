@@ -323,6 +323,7 @@ impl App {
                 }
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
+            Act::SmoothTray => self.open(What::Settings(Page::General), Some(at.monitor), None),
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {

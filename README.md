@@ -57,7 +57,8 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
-mode, colour picker, night light, and the icons other programs keep in the notification area.
+mode, colour picker, night light, and the icons in the notification area. Smooth comes first under *In the background*.
+Click its icon to open settings, or right-click for bar settings and **Quit**. The same icon is available in the Windows notification area.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
@@ -74,7 +75,7 @@ and values for screen readers, and no movement when Windows is told to show no a
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
-| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
+| right click | menu; <kbd>Shift</kbd>+right click on another app's notification-area icon to pin it, unpin it or end its program |
 
 Each of these can be handed back to Windows in the settings.
 

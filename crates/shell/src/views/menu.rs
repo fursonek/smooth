@@ -108,6 +108,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
         ],
+        Menu::Smooth => vec![
+            Some(Item { glyph: QUESTION, label: smooth_core::APP.into(), act: Act::None, bad: false }),
+            i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+            i(g::APPS, tr("Bar"), Act::Open(What::Settings(Page::Bar))),
+            None,
+            i(g::CLOSE, tr("Quit"), Act::Quit),
+        ],
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
             let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone()))];
@@ -173,5 +180,21 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smooth_tray_offers_settings_and_a_clean_exit() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let st = State::new(Default::default(), look);
+        let menu = items(&st, 0, &Menu::Smooth);
+        assert!(menu.iter().flatten().any(|i| matches!(i.act, Act::Open(What::Settings(Page::General)))));
+        assert!(menu.iter().flatten().any(|i| matches!(i.act, Act::Open(What::Settings(Page::Bar)))));
+        assert!(matches!(menu.last(), Some(Some(Item { act: Act::Quit, .. }))));
+        assert!(!menu.iter().flatten().any(|i| matches!(i.act, Act::EndProcess(_))));
     }
 }
