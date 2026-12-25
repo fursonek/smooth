@@ -64,6 +64,7 @@ pub enum Tick {
     Switcher,
     Apps,
     Files,
+    Lookup,
     Towns,
     Rescan,
     Weather,
@@ -588,6 +589,7 @@ impl App {
                     self.after(Tick::Apps, ms);
                 }
             }
+            Tick::Lookup => self.lookup(),
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
@@ -983,6 +985,13 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
+            Msg::PublicIp(ip) => {
+                st.public_ip = crate::search::Lookup::finish(ip, Duration::from_secs(15));
+                if st.draft(Field::Search).trim().eq_ignore_ascii_case("ip") {
+                    self.refresh_search();
+                    self.dirty |= topic::SEARCH;
+                }
+            }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
@@ -1234,6 +1243,24 @@ impl App {
         self.apps_again = vec![10_000, 4000];
         self.later(Tick::Apps, ms);
     }
+    pub fn lookup(&mut self) {
+        self.cancel(Tick::Lookup);
+        if self.panel() != Some(&What::Start) {
+            return;
+        }
+        let q = self.st.draft(Field::Search).trim();
+        if q.eq_ignore_ascii_case("ip") {
+            if !self.st.public_ip.start() {
+                return;
+            }
+            jobs::public_ip(&self.link);
+        } else {
+            return;
+        }
+        self.refresh_search();
+        self.dirty |= topic::SEARCH;
+    }
+
     fn refresh_search(&mut self) {
         if self.panel() != Some(&What::Start) {
             return;

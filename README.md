@@ -46,6 +46,10 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it.
 
+| Type in Start | What happens |
+|---|---|
+| `ip` | Show your public IP address. Enter copies it. |
+
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
@@ -140,11 +144,12 @@ time at rest comes from reading the load for the islands every two seconds, and 
 
 There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
 day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
-else talks to the network only once you switch it on:
+else talks to the network only when you use a lookup or switch on the corresponding feature:
 
 | | |
 |---|---|
 | New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
+| Public IP | typing `ip` calls [ipify](https://www.ipify.org/), which sees your public address. The result is cached in memory for 15 seconds |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |

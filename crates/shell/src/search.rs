@@ -4,6 +4,62 @@ use crate::ui::g;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
+use std::time::{Duration, Instant};
+
+// An explicit command outranks even a multi-word match on an app or window.
+const COMMAND_SCORE: i32 = i32::MAX;
+
+/// One outstanding request per service. Cache the table, never the user's query.
+pub enum Lookup<T> {
+    Empty,
+    Pending,
+    Ready(T, Instant),
+    Failed,
+}
+
+impl<T> Lookup<T> {
+    pub fn finish(value: Option<T>, ttl: Duration) -> Self {
+        value.map_or(Self::Failed, |v| Self::Ready(v, Instant::now() + ttl))
+    }
+
+    // Expire on a new query. A background app-list refresh must not
+    // replace a displayed answer with a loading row and no scheduled job.
+    pub fn expire(&mut self) {
+        if matches!(self, Self::Ready(_, until) if Instant::now() >= *until) {
+            *self = Self::Empty;
+        }
+    }
+
+    pub fn start(&mut self) -> bool {
+        self.expire();
+        if matches!(self, Self::Pending) || self.value().is_some() {
+            return false;
+        }
+        *self = Self::Pending;
+        true
+    }
+
+    fn value(&self) -> Option<&T> {
+        match self {
+            Self::Ready(v, _) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn status(&self, name: &str, icon: char) -> Hit {
+        let (sub, act) = if matches!(self, Self::Failed) { (tr("Could not connect"), Act::RetryLookup) } else { (tr("Loading…"), Act::Lookup) };
+        hit(name, sub, IconRef::Glyph(icon), tr("Result"), act, COMMAND_SCORE)
+    }
+}
+
+fn command(st: &State, q: &str) -> Option<Hit> {
+    if q.eq_ignore_ascii_case("ip") {
+        let name = tr("Public IP address");
+        let Some(ip) = st.public_ip.value() else { return Some(st.public_ip.status(name, g::NETWORK)) };
+        return Some(hit(&ip.to_string(), name, IconRef::Glyph(g::NETWORK), tr("Result"), Act::Copy(ip.to_string()), COMMAND_SCORE));
+    }
+    None
+}
 
 /// Pages of Windows settings people look for, with words they might type.
 const PAGES: &[(&str, &str, char)] = &[
@@ -105,6 +161,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let s = calc::show(x);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
+    v.extend(command(st, q));
     let words: Vec<&str> = q.split_whitespace().collect();
     if words.len() > 1 && ["timer", "minutnik"].contains(&words[0].to_lowercase().as_str()) {
         if let Some(s) = quickadd::duration(&words[1..].join(" ")) {
@@ -187,6 +244,22 @@ mod tests {
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
     }
+    #[test]
+    fn lookups_copy_results_and_reuse_the_latest_query() {
+        let mut st = state();
+        assert!(matches!(results(&st, "ip")[0].act, Act::Lookup));
+        assert!(st.public_ip.start());
+        assert!(!st.public_ip.start());
+        st.public_ip = Lookup::Failed;
+        assert!(matches!(results(&st, "ip")[0].act, Act::RetryLookup));
+        st.public_ip = Lookup::finish(Some("2001:db8::1".parse().unwrap()), Duration::from_secs(30));
+        assert!(!st.public_ip.start());
+        assert!(matches!(&results(&st, "IP")[0].act, Act::Copy(s) if s == "2001:db8::1"));
+        assert!(!matches!(results(&st, "ip camera")[0].act, Act::Lookup | Act::Copy(_)));
+        st.public_ip = Lookup::finish(Some("192.0.2.1".parse().unwrap()), Duration::ZERO);
+        assert!(st.public_ip.start());
+    }
+
     #[test]
     fn the_obvious_answer_comes_first() {
         let st = state();

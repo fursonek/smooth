@@ -50,6 +50,7 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
+    PublicIp(Option<std::net::IpAddr>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
@@ -294,6 +295,14 @@ pub fn files(link: &Link, query: String) {
                 link.send(Msg::Files(query, hits));
             }
         }
+    });
+}
+
+pub fn public_ip(link: &Link) {
+    let link = link.clone();
+    thread("public-ip", move || {
+        let ip = os::web::fetch("https://api64.ipify.org/", 64, |_| {}).ok().and_then(|b| std::str::from_utf8(&b).ok()?.trim().parse().ok());
+        link.send(Msg::PublicIp(ip));
     });
 }
 

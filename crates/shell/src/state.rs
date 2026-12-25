@@ -142,6 +142,8 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 #[derive(Clone)]
 pub enum Act {
     None,
+    Lookup,
+    RetryLookup,
     Open(What),
     Toggle(What),
     Close,
@@ -408,6 +410,7 @@ pub struct State {
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
+    pub public_ip: crate::search::Lookup<std::net::IpAddr>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
@@ -491,6 +494,7 @@ impl State {
             drafts: Default::default(),
             field: None,
             results: vec![],
+            public_ip: crate::search::Lookup::Empty,
             clips: vec![],
             sort: Sort::All,
             selected: 0,
