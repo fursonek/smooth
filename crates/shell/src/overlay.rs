@@ -6,10 +6,11 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::lens::{exclude_from_capture, log as glass_log, Lens as GlassRender};
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Edge, Glass as GlassMode, Island, Skin};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -142,6 +143,8 @@ pub struct Overlay {
     panels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
+    /// The shader glass window behind the shell when the glass theme is on.
+    glass: Option<GlassRender>,
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
@@ -187,6 +190,15 @@ impl Overlay {
     }
     fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.size.factor();
+        let lens_wanted = Self::lens_wanted(st);
+        let glass = if lens_wanted { GlassRender::new(show, m.x, m.y, m.w, m.h, m.id) } else { None };
+        glass_log(&format!(
+            "overlay: skin={:?} glass={:?} transparency={} lens_wanted={} lens_started={} monitor={} {}x{} at {},{}",
+            st.cfg.look.skin, st.cfg.look.glass, st.look.transparency, lens_wanted, glass.is_some(), m.id, m.w, m.h, m.x, m.y
+        ));
+        if glass.is_some() {
+            exclude_from_capture(show, true);
+        }
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
@@ -210,7 +222,8 @@ impl Overlay {
             bars,
             panels,
             touch,
-            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
+            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), glass.is_some())?,
+            glass,
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -239,6 +252,8 @@ impl Overlay {
         };
         win::visible(show, true);
         win::visible(input, true);
+        win::raise(show);
+        win::raise(input);
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
@@ -257,8 +272,60 @@ impl Overlay {
         self.point(sx - self.m.x, sy - self.m.y)
     }
 
+    fn lens_wanted(st: &State) -> bool {
+        st.cfg.look.skin == Skin::Glass && st.cfg.look.glass == GlassMode::Live && st.look.transparency
+    }
+    pub fn has_lens(&self) -> bool {
+        self.glass.is_some()
+    }
+    /// One frame of the glass theme: the panes that are out, at this moment of their springs.
+    pub fn glass_tick(&mut self, st: &State, now: Instant) {
+        let Some(lens) = self.glass.as_mut() else { return };
+        if self.side == Side::Gone {
+            lens.hide();
+            return;
+        }
+        let mut shapes: Vec<(Rect, f32)> = Vec::with_capacity(16);
+        let mut add = |g: &smooth_compose::Glass| {
+            if g.visible() {
+                let sh = g.shape(now);
+                if sh.rect.w > 1.0 && sh.rect.h > 1.0 {
+                    shapes.push((sh.rect, sh.radius));
+                }
+            }
+        };
+        for (_, s) in &self.bar {
+            add(&s.glass);
+        }
+        for s in [&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten() {
+            add(&s.glass);
+        }
+        for (s, _) in &self.leaving {
+            add(&s.glass);
+        }
+        let base = st.pal.tint.0;
+        let a = if st.pal.dark { base.a * 0.26 } else { base.a * 0.5 };
+        lens.render(&shapes, [base.r, base.g, base.b, a.min(0.5)], self.scale);
+    }
+
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+        let wanted = Self::lens_wanted(st) && !solid;
+        let had = self.glass.is_some();
+        if wanted && self.glass.is_none() {
+            self.glass = GlassRender::new(self.show, self.m.x, self.m.y, self.m.w, self.m.h, self.m.id);
+            exclude_from_capture(self.show, self.glass.is_some());
+        } else if !wanted && self.glass.take().is_some() {
+            exclude_from_capture(self.show, false);
+        }
+        if had != self.glass.is_some() {
+            glass_log(&format!(
+                "overlay: lens {} (skin={:?} glass={:?} transparency={} solid={} wanted={})",
+                if self.glass.is_some() { "started" } else { "stopped" },
+                st.cfg.look.skin, st.cfg.look.glass, st.look.transparency, solid, wanted
+            ));
+        }
+        let lens = self.glass.is_some();
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
             Some(b) => {
@@ -271,7 +338,7 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), lens)?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
@@ -771,6 +838,9 @@ impl Overlay {
         win::visible(self.show, true);
         win::raise(self.show);
         win::raise(self.input);
+        if let Some(l) = &mut self.glass {
+            l.repaint();
+        }
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     pub fn keep_off(&mut self, st: &State, on: bool) {
@@ -909,6 +979,9 @@ impl Overlay {
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
             win::visible(self.show, false);
+            if let Some(l) = &mut self.glass {
+                l.hide();
+            }
         }
         soon(self.hide_at);
         next
@@ -917,6 +990,9 @@ impl Overlay {
         if self.side != Side::Gone {
             win::raise(self.show);
             win::raise(self.input);
+            if let Some(l) = &self.glass {
+                l.repaint();
+            }
         } else if !self.kept_off {
             win::raise(self.input);
         }
