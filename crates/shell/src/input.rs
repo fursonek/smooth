@@ -342,6 +342,10 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if self.tray_menu_window.is_some() && wins::foreground() != h && !self.run.hands_off {
+            // The user is back in Smooth after using the app's tray menu.
+            win::focus(h);
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {

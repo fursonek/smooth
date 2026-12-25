@@ -80,6 +80,8 @@ pub enum Tick {
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
+    /// The app hasn't taken focus for its tray menu.
+    TrayMenu,
 }
 
 /// After this many failures the taskbar comes back while we keep trying.
@@ -170,6 +172,8 @@ pub struct App {
     /// Whose keyboard it was before a panel took it.
     before: isize,
     active: bool,
+    /// The window that can hold focus while Quick settings stays open.
+    pub tray_menu_window: Option<isize>,
     passing: Option<Passing>,
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
@@ -272,6 +276,7 @@ impl App {
             before: 0,
             passing: None,
             active: false,
+            tray_menu_window: None,
             covered: vec![],
             reached: vec![],
             revealed: None,
@@ -645,6 +650,7 @@ impl App {
                 }
             }
             Tick::TrayClick => self.tray_click = None,
+            Tick::TrayMenu => self.tray_menu_window = None,
         }
     }
 
@@ -652,11 +658,18 @@ impl App {
 
     fn event(&mut self, e: Ev) {
         match e {
-            Ev::Active(h, on) => {
+            Ev::Active(h, on, other) => {
                 if !self.screens.iter().any(|s| s.input == h) {
                     return;
                 }
                 self.active = on;
+                self.cancel(Tick::TrayMenu);
+                if on {
+                    self.tray_menu_window = None;
+                } else if other != 0 && self.tray_menu_window.is_some_and(|h| wins::pid(util::hwnd(h)) == wins::pid(util::hwnd(other))) {
+                    // The tray app needs focus for its menu, but the panel is still in use.
+                    return;
+                }
                 // Clicking anywhere else closes what is open.
                 if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
                     self.close(false);
@@ -866,6 +879,21 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::Foreground) => {
+                // Smooth has already lost focus, so another app won't send it WM_ACTIVATE.
+                if let Some(owner) = self.tray_menu_window.filter(|_| !self.active) {
+                    let front = wins::foreground();
+                    if front != 0 && !self.screens.iter().any(|s| s.input == front) {
+                        if !wins::exists(owner) {
+                            // Choosing Exit can destroy the icon window and return focus elsewhere.
+                            // Let the user reach the next tray icon without taking focus back.
+                            self.tray_menu_window = Some(front);
+                        } else if wins::pid(util::hwnd(front)) != wins::pid(util::hwnd(owner)) {
+                            self.close(false);
+                        }
+                    }
+                }
+            }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
@@ -1427,6 +1455,8 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.tray_menu_window = None;
+        self.cancel(Tick::TrayMenu);
         self.close_menu();
         self.cancel(Tick::Unhover);
         // A screen that has just lost its bar cannot show anything.
@@ -1533,6 +1563,8 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.tray_menu_window = None;
+        self.cancel(Tick::TrayMenu);
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
