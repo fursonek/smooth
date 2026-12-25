@@ -857,7 +857,15 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                // While the line is being dragged it stays under the pointer.
+                let held = matches!(&self.grab, crate::input::Grab::Slide(Slide::Seek, ..));
+                let place = st.track.as_ref().filter(|_| held).map(|o| (o.title.clone(), o.position, o.at));
                 st.track = t;
+                if let (Some((title, position, at)), Some(t)) = (place, &mut st.track) {
+                    if t.title == title {
+                        (t.position, t.at) = (position, at);
+                    }
+                }
                 self.dirty |= topic::MEDIA;
             }
             Msg::Levels(v) => {

@@ -2,9 +2,9 @@
 use crate::apple;
 use crate::image::{self, Pixels};
 use crate::Post;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
@@ -154,6 +154,35 @@ impl Drop for Transport {
 }
 
 const TICKS: f64 = 1e7;
+/// For so long after a move, a player may still tell where the song was before.
+const SETTLES: Duration = Duration::from_millis(1500);
+
+/// Where a song was moved to, until its player has come round to it.
+struct Moved {
+    to: Track,
+    until: Instant,
+    /// The player has told the new place.
+    there: bool,
+}
+impl Moved {
+    /// The place it was moved to instead of an old one, if this is still that song. True once, when the
+    /// player has come round: its own count is the better one from then on.
+    fn correct(&mut self, t: &mut Track) -> bool {
+        if (&t.app, &t.title, &t.artist) != (&self.to.app, &self.to.title, &self.to.artist) {
+            self.until = Instant::now();
+            return false;
+        }
+        let here = self.to.now();
+        let near = (t.now() - here).abs() < 1.5;
+        if !near {
+            (t.position, t.at) = (here, Instant::now());
+        }
+        self.to = t.clone();
+        let first = near && !self.there;
+        self.there |= near;
+        first
+    }
+}
 
 fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
     let s = r.OpenReadAsync().ok()?.join().ok()?;
@@ -245,6 +274,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut picked: Option<String> = None;
         let mut song = (String::new(), String::new(), None);
         let mut last: Option<Track> = None;
+        let mut moved: Option<Moved> = None;
         let mut cmd = Cmd::Sessions;
         let mut transports = Vec::new();
         let mut players = Vec::new();
@@ -289,7 +319,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             }
             if let Some(w) = &watch {
                 let s = &w.session;
-                let _ = match cmd {
+                let done = match cmd {
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
@@ -298,6 +328,10 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
                     _ => Ok(()),
                 };
+                if let (Cmd::Seek(to), Ok(()), Some(t)) = (cmd, done, &last) {
+                    let now = Instant::now();
+                    moved = Some(Moved { to: Track { position: to, at: now, ..t.clone() }, until: now + SETTLES, there: false });
+                }
                 if cmd == Cmd::Song {
                     if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
                         let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
@@ -313,14 +347,26 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            let mut now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            moved = moved.filter(|m| Instant::now() < m.until);
+            if let (Some(m), Some(t)) = (&mut moved, &mut now) {
+                if m.correct(t) {
+                    last = None;
+                }
+            }
             if now != last {
                 last = now.clone();
                 post(now);
             }
-            cmd = match rx.recv() {
+            // Look once more when that time is over: it may not have moved after all.
+            let next = match &moved {
+                Some(m) => rx.recv_timeout(m.until.saturating_duration_since(Instant::now())),
+                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            cmd = match next {
                 Ok(c) => c,
-                Err(_) => break,
+                Err(RecvTimeoutError::Timeout) => Cmd::Changed,
+                Err(RecvTimeoutError::Disconnected) => break,
             };
             // Players announce every change several times over.
             while cmd == Cmd::Changed {
@@ -332,4 +378,38 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs a player with a song that plays: 40 seconds on and back, with all that is told on the way.
+    #[test]
+    #[ignore]
+    fn tells_no_old_place_after_a_move() {
+        let (tx, rx) = channel();
+        let to = start(Arc::new(move |t| drop(tx.send((Instant::now(), t)))), Arc::new(|_| ()));
+        let quiet = std::time::Duration::from_secs(3);
+        let mut now = None;
+        while let Ok((_, t)) = rx.recv_timeout(quiet) {
+            now = t;
+        }
+        let from = now.expect("nothing plays").now();
+        let mut bad = 0;
+        for goal in [from + 40.0, from] {
+            let since = Instant::now();
+            to.send(Cmd::Seek(goal)).unwrap();
+            while let Ok((at, t)) = rx.recv_timeout(quiet) {
+                let t = t.unwrap();
+                let off = t.position - goal - (at - since).as_secs_f64();
+                println!("{:>5} ms: at {:.1}, {off:+.1} from the goal, playing: {}", (at - since).as_millis(), t.position, t.playing);
+                bad += (off.abs() > 4.0) as usize;
+                if since.elapsed() > quiet * 2 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(bad, 0);
+    }
 }
