@@ -266,6 +266,7 @@ fn rows(l: &mut List, p: Page) {
                     l.dropdown(tr("Adapter"), sub, label, Menu::NetworkAdapters);
                 }
                 l.dropdown(tr("Speed units"), "", super::menu::network_units_label(cfg.bar.network_units), Menu::NetworkUnits);
+                l.pick(tr("Decimal places"), "", picks!(cfg.bar.network_precision, bar.network_precision; "0" => 0, "1" => 1, "2" => 2, "3" => 3));
             }
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);

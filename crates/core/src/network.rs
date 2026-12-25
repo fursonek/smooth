@@ -23,17 +23,12 @@ pub fn fixed_unit(units: NetworkUnits) -> (f64, &'static str) {
     }
 }
 
-pub fn speed(bytes_per_second: f64, units: NetworkUnits) -> String {
+pub fn speed(bytes_per_second: f64, units: NetworkUnits, precision: u8) -> String {
     let v = if bytes_per_second.is_finite() { bytes_per_second.max(0.0) } else { 0.0 };
     let (divisor, label) = fixed_unit(units);
     let value = v / divisor;
-    if value < 1.0 {
-        format!("{value:.2} {label}")
-    } else if value < 100.0 {
-        format!("{value:.1} {label}")
-    } else {
-        format!("{value:.0} {label}")
-    }
+    let digits = usize::from(precision.min(3));
+    format!("{value:.digits$} {label}")
 }
 
 #[cfg(test)]
@@ -48,8 +43,9 @@ mod tests {
     }
     #[test]
     fn units_are_correct() {
-        assert_eq!(speed(1_048_576.0, NetworkUnits::default()), "1024 KiB/s");
-        assert_eq!(speed(f64::NAN, NetworkUnits::Kib), "0.00 KiB/s");
+        assert_eq!(speed(1_048_576.0, NetworkUnits::default(), 0), "1024 KiB/s");
+        assert_eq!(speed(f64::NAN, NetworkUnits::Kib, 2), "0.00 KiB/s");
+        assert_eq!(speed(-5.0, NetworkUnits::Kib, 3), "0.000 KiB/s");
         for (u, divisor, label) in [
             (NetworkUnits::Kbit, 125.0, "kbit/s"),
             (NetworkUnits::Kibit, 128.0, "Kibit/s"),
@@ -60,10 +56,17 @@ mod tests {
             (NetworkUnits::Mb, 1_000_000.0, "MB/s"),
             (NetworkUnits::Mib, 1_048_576.0, "MiB/s"),
         ] {
-            assert_eq!(speed(divisor, u), format!("1.0 {label}"));
-            assert_eq!(speed(divisor / 2.0, u), format!("0.50 {label}"));
-            assert_eq!(speed(0.0, u), format!("0.00 {label}"));
+            for precision in 0..=3 {
+                let digits = usize::from(precision);
+                let v = 12.3456;
+                assert_eq!(speed(divisor * v, u, precision), format!("{v:.digits$} {label}"));
+                assert_eq!(speed(divisor, u, precision), format!("{:.digits$} {label}", 1.0));
+                assert_eq!(speed(0.0, u, precision), format!("{:.digits$} {label}", 0.0));
+            }
         }
-        assert_eq!(speed(1_048_576.0, NetworkUnits::Mbit), "8.4 Mbit/s");
+        assert_eq!(speed(1_048_576.0, NetworkUnits::Mbit, 1), "8.4 Mbit/s");
+        assert_eq!(speed(1_048_576.0, NetworkUnits::Mbit, 3), "8.389 Mbit/s");
+        assert_eq!(speed(1_000.0, NetworkUnits::Kbit, 0), "8 kbit/s");
+        assert_eq!(speed(1_000.0, NetworkUnits::Kbit, 255), "8.000 kbit/s");
     }
 }

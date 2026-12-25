@@ -488,3 +488,4 @@ Adapter = Karta sieciowa
 No adapters available = Brak dostepnych kart sieciowych
 Select = Wybierz
 Speed units = Jednostki predkosci
+Decimal places = Miejsca po przecinku

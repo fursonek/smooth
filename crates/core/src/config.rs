@@ -196,6 +196,7 @@ pub struct Bar {
     /// Windows interface GUID, not the potentially changing display name or index.
     pub network_adapter: String,
     pub network_units: NetworkUnits,
+    pub network_precision: u8,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -323,6 +324,7 @@ impl Default for Bar {
             network_mode: NetworkMode::Auto,
             network_adapter: String::new(),
             network_units: NetworkUnits::Kib,
+            network_precision: 1,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -421,6 +423,7 @@ impl Config {
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.network_precision = self.bar.network_precision.min(3);
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -459,6 +462,7 @@ mod tests {
         c.bar.network_mode = NetworkMode::Manual;
         c.bar.network_adapter = "adapter-guid".into();
         c.bar.network_units = NetworkUnits::Mbit;
+        c.bar.network_precision = 3;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
@@ -466,6 +470,9 @@ mod tests {
         let mut c = Config::parse("[bar]");
         assert_eq!(c.bar.network_source(), None);
         assert_eq!(c.bar.network_units, NetworkUnits::Kib);
+        assert_eq!(c.bar.network_precision, 1);
+        assert_eq!(Config::parse("[bar]\nnetwork_precision = 99").bar.network_precision, 3);
+        assert_eq!(Config::parse("[bar]\nnetwork_precision = -1").bar.network_precision, 1);
         assert_eq!(Config::parse("[bar]\nnetwork_units = \"bytes\"").bar.network_units, NetworkUnits::Kib);
         assert_eq!(Config::parse("[bar]\nnetwork_units = \"bits\"").bar.network_units, NetworkUnits::Kbit);
         c.bar.order.push(Island::Network);
