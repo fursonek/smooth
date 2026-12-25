@@ -4,7 +4,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, Island};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
@@ -87,7 +87,10 @@ fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
-        Island::Cpu => percent(s.cpu),
+        Island::Cpu => match s.cpu_temp {
+            Some(t) => format!("{} · {}°C", percent(s.cpu), t.round() as i32),
+            None => percent(s.cpu),
+        },
         Island::Disk => s.disks.first().map_or(String::new(), |d| format!("{}: {} {}", d.letter, bytes(d.free), tr("free"))),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
@@ -154,6 +157,26 @@ pub fn load_color(c: &Palette, v: f32) -> Color {
     } else {
         c.accent
     }
+}
+/// Cold-to-hot color for CPU temperature in Celsius.
+pub fn temp_color(t: f32) -> Color {
+    let cold = rgb(0x3b82f6);
+    let cool = rgb(0x22c55e);
+    let warm = rgb(0xf59e0b);
+    let hot = rgb(0xef4444);
+    if t <= 45.0 {
+        cold
+    } else if t <= 65.0 {
+        cold.mix(cool, (t - 45.0) / 20.0)
+    } else if t <= 80.0 {
+        cool.mix(warm, (t - 65.0) / 15.0)
+    } else {
+        warm.mix(hot, ((t - 80.0) / 15.0).clamp(0.0, 1.0))
+    }
+}
+/// Maps 30–95°C to 0–1 for the temperature bar.
+pub fn temp_level(t: f32) -> f32 {
+    ((t - 30.0) / 65.0).clamp(0.0, 1.0)
 }
 /// The empty part next to it. That is all there is to see of a limit with nothing left, so it has to say so.
 pub fn load_track(c: &Palette, v: f32) -> Color {
@@ -311,6 +334,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
+            if let Some(t) = st.stats.cpu_temp {
+                let col = temp_color(t);
+                let fill = temp_level(t);
+                f.gap(10.0);
+                f.sized(&format!("{}°", t.round() as i32), "88°", 13.0, 600, if t >= 75.0 { col } else { c.text });
+                f.gap(6.0);
+                f.add(28.0, |ui, r| {
+                    let b = rect(r.x, r.cy() - 2.5, r.w, 5.0);
+                    ui.p.fill(b, 2.5, c.track);
+                    ui.p.fill_gradient(rect(b.x, b.y, (b.w * fill).max(5.0), b.h), 2.5, &[(0.0, rgb(0x3b82f6)), (1.0, col)], true);
+                });
+            }
         }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();
