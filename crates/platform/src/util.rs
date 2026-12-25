@@ -142,7 +142,8 @@ pub struct SystemLook {
     pub transparency: bool,
     pub animations: bool,
     pub h24: bool,
-    pub polish: bool,
+    /// Interface language the system asks for: `"en"`, `"pl"` or `"ru"`.
+    pub language: &'static str,
 }
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -157,7 +158,17 @@ pub fn system_look() -> SystemLook {
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            language: {
+                let ui = windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff;
+                let locale = text(&lang);
+                if ui == 0x15 || locale.starts_with("pl") {
+                    "pl"
+                } else if ui == 0x19 || locale.starts_with("ru") {
+                    "ru"
+                } else {
+                    "en"
+                }
+            },
         }
     }
 }
