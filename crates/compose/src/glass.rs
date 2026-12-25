@@ -107,6 +107,11 @@ pub struct Glass {
     pressed: Cell<bool>,
     lifted: Cell<f32>,
     fade_until: Cell<Option<Instant>>,
+    /// How long the current `pop_out` runs; `fade_until` is when it ends.
+    fade_len: Cell<Duration>,
+    /// A `pop_in` still running: when it started, for how long, and the point it grows from.
+    /// The lens pane has to follow the same zoom and fade as the content.
+    pop_in: Cell<Option<(Instant, Duration, (f32, f32))>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
 }
@@ -183,6 +188,8 @@ impl Glass {
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
+            fade_len: Cell::new(Duration::ZERO),
+            pop_in: Cell::new(None),
             frost: RefCell::new(None),
         })
     }
@@ -303,7 +310,7 @@ impl Glass {
             return Ok(());
         }
         let now = Instant::now();
-        let shape = self.shape(now);
+        let shape = self.raw_shape(now);
         self.anchor.set((ax, ay));
         self.props.InsertScalar(h!("ax"), ax)?;
         self.props.InsertScalar(h!("ay"), ay)?;
@@ -323,12 +330,29 @@ impl Glass {
         }
         Ok(())
     }
-    /// Where it is on screen right now.
+    /// Where it is on screen right now, following a running `pop_in`/`pop_out` zoom the way
+    /// the content's root visual does: the pane the lens draws must not pop in ahead of it.
     pub fn shape(&self, now: Instant) -> Shape {
+        let s = self.raw_shape(now);
+        let (_, zoom, (cx, cy)) = pop_at(now, self.pop_in.get(), self.fade_until.get(), self.fade_len.get(), (s.rect.cx(), s.rect.cy()));
+        if zoom == 1.0 {
+            return s;
+        }
+        let r = &s.rect;
+        Shape {
+            rect: rect(cx + (r.x - cx) * zoom, cy + (r.y - cy) * zoom, r.w * zoom, r.h * zoom),
+            radius: s.radius * zoom,
+        }
+    }
+    fn raw_shape(&self, now: Instant) -> Shape {
         let v = self.values.borrow();
-        let [px, py, w, h, r] = [0, 1, 2, 3, 4].map(|i| v[i].value(now));
+        let [px, py, w, h, radius] = [0, 1, 2, 3, 4].map(|i| v[i].value(now));
         let (ax, ay) = self.anchor.get();
-        Shape { rect: rect(px - w * ax, py - h * ay, w, h), radius: r }
+        Shape { rect: rect(px - w * ax, py - h * ay, w, h), radius }
+    }
+    /// Opacity of the pane right now: `pop_in` fades up, `pop_out` fades down, else 1.
+    pub fn fade(&self, now: Instant) -> f32 {
+        pop_at(now, self.pop_in.get(), self.fade_until.get(), self.fade_len.get(), (0.0, 0.0)).0
     }
     pub fn target(&self) -> Shape {
         let v = self.values.borrow();
@@ -349,6 +373,8 @@ impl Glass {
     pub fn show(&self) -> Result<()> {
         self.visible.set(true);
         self.fade_until.set(None);
+        self.fade_len.set(Duration::ZERO);
+        self.pop_in.set(None);
         self.root.SetIsVisible(true)?;
         fade(&self.root, None, 1.0, Duration::ZERO, Duration::ZERO)?;
         scale(&self.root, None, 1.0, None, Duration::ZERO)
@@ -356,6 +382,8 @@ impl Glass {
     pub fn hide(&self) -> Result<()> {
         self.visible.set(false);
         self.fade_until.set(None);
+        self.fade_len.set(Duration::ZERO);
+        self.pop_in.set(None);
         self.root.SetIsVisible(false)
     }
     /// Give way a little under the finger.
@@ -390,6 +418,7 @@ impl Glass {
             return Ok(());
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
+        self.pop_in.set(Some((Instant::now(), time, from)));
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
         zoom(&self.root, Some(0.93), 1.0, time)
     }
@@ -398,6 +427,8 @@ impl Glass {
             return self.hide();
         }
         self.visible.set(false);
+        self.pop_in.set(None);
+        self.fade_len.set(time);
         self.fade_until.set(Some(Instant::now() + time));
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
         zoom(&self.root, None, 0.96, time)
@@ -512,4 +543,52 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+/// The same easing, as the lens pane needs it in Rust. Close enough that pane and content
+/// move together; exactness here is not worth a curve solver.
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Opacity, zoom and zoom centre of a pane's pop transition at `now`. `enter` is
+/// `(start, length, point)` of a running `pop_in`; `leave` is the end and length of a
+/// running `pop_out` (which zooms around `centre`). Matches what `pop_in`/`pop_out`
+/// animate on the compositor's root visual.
+fn pop_at(now: Instant, enter: Option<(Instant, Duration, (f32, f32))>, leave: Option<Instant>, leave_len: Duration, centre: (f32, f32)) -> (f32, f32, (f32, f32)) {
+    if let Some((start, len, from)) = enter {
+        if !len.is_zero() {
+            let t = now.saturating_duration_since(start).as_secs_f32() / len.as_secs_f32();
+            if t < 1.0 {
+                let e = ease_out(t.clamp(0.0, 1.0));
+                return (e, 0.93 + 0.07 * e, from);
+            }
+        }
+    }
+    if let (Some(end), len) = (leave, leave_len) {
+        if !len.is_zero() {
+            let left = end.saturating_duration_since(now).as_secs_f32() / len.as_secs_f32();
+            let e = ease_out((1.0 - left).clamp(0.0, 1.0));
+            return (1.0 - e, 1.0 - 0.04 * e, centre);
+        }
+    }
+    (1.0, 1.0, centre)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pop_in_fades_up_and_pop_out_fades_down() {
+        let t0 = Instant::now();
+        let len = Duration::from_millis(140);
+        let half = t0 + len / 2;
+        let (fade, zoom, at) = pop_at(half, Some((t0, len, (10.0, 20.0))), None, Duration::ZERO, (0.0, 0.0));
+        assert!(fade > 0.0 && fade < 1.0 && zoom > 0.93 && zoom < 1.0 && at == (10.0, 20.0));
+        let (fade, zoom, at) = pop_at(half, None, Some(t0 + len), len, (30.0, 40.0));
+        assert!(fade > 0.0 && fade < 1.0 && zoom > 0.96 && zoom < 1.0 && at == (30.0, 40.0));
+        assert_eq!(pop_at(t0, None, None, Duration::ZERO, (0.0, 0.0)), (1.0, 1.0, (0.0, 0.0)));
+        assert_eq!(pop_at(t0 + len, None, Some(t0 + len), len, (0.0, 0.0)), (0.0, 0.96, (0.0, 0.0)));
+    }
 }

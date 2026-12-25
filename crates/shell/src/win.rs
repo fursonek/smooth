@@ -38,6 +38,9 @@ pub enum Ev {
     Leave(isize),
     Press(isize, Button, i32, i32),
     Release(isize, Button, i32, i32),
+    /// A button went down anywhere, at screen pixels. A click on the desktop activates
+    /// nothing, so the `WM_ACTIVATE` path never fires for it; this one always does.
+    Outside(i32, i32),
     /// The mouse was taken away in the middle of a drag.
     Lost,
     Wheel(isize, i32, i32, i32),
@@ -80,6 +83,7 @@ thread_local! {
     static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
+    static HOOK: Cell<isize> = const { Cell::new(0) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
 }
@@ -125,6 +129,16 @@ pub fn text_cursor(on: bool) {
 
 fn call_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
+}
+
+unsafe extern "system" fn mouse_down(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if code == HC_ACTION as i32 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+            let p = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
+            push(Ev::Outside(p.x, p.y));
+        }
+        CallNextHookEx(None, code, w, l)
+    }
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -290,6 +304,11 @@ pub fn register() -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
+        // Watch button presses everywhere, without touching them: the click still reaches
+        // whatever is under the pointer, but an open panel learns it was clicked away from.
+        if let Ok(h) = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_down), None, 0) {
+            HOOK.set(h.0 as isize);
+        }
         for name in [CLASS, HOST] {
             let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
             if RegisterClassW(&wc) == 0 {

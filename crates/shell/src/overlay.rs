@@ -285,12 +285,18 @@ impl Overlay {
             lens.hide();
             return;
         }
-        let mut shapes: Vec<(Rect, f32)> = Vec::with_capacity(16);
+        let mut shapes: Vec<(Rect, f32, f32)> = Vec::with_capacity(16);
         let mut add = |g: &smooth_compose::Glass| {
-            if g.visible() {
+            // A pane on its way out (`pop_out`) is hidden for the compositor's own rules,
+            // but the lens must fade it with its content, not drop it in one frame.
+            if g.visible() || g.leaving() {
+                let fade = g.fade(now);
+                if fade <= 0.001 {
+                    return;
+                }
                 let sh = g.shape(now);
                 if sh.rect.w > 1.0 && sh.rect.h > 1.0 {
-                    shapes.push((sh.rect, sh.radius));
+                    shapes.push((sh.rect, sh.radius, fade));
                 }
             }
         };
