@@ -11,6 +11,7 @@
 //! 2. `PSDown` ×n — 13-tap downsample for the frost pyramid.
 //! 3. `PSGlass` — one shape's material, blended into the swap chain's back buffer.
 
+use smooth_shapes::Rect;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use windows::Win32::Foundation::RECT as D3DRECT;
@@ -18,7 +19,6 @@ use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
-use smooth_shapes::Rect;
 
 mod embedded {
     pub const VS_MAIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vs_main.dxbc"));
@@ -266,12 +266,7 @@ impl InkProbe {
             out.ok_or_else(|| "ink texture came back empty".to_string())
         };
         let target = texture(&desc)?;
-        let staging = texture(&D3D11_TEXTURE2D_DESC {
-            Usage: D3D11_USAGE_STAGING,
-            BindFlags: 0,
-            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-            ..desc
-        })?;
+        let staging = texture(&D3D11_TEXTURE2D_DESC { Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, ..desc })?;
         let mut view: Option<ID3D11RenderTargetView> = None;
         unsafe { dev.CreateRenderTargetView(&target, None, Some(&mut view)) }.map_err(|e| format!("ink target failed: {e:?}"))?;
         Ok(InkProbe { target, view: view.ok_or("ink target came back empty")?, staging })
@@ -318,10 +313,8 @@ impl GlassPs {
         };
         let (mut smp, mut smp_ani): (Option<ID3D11SamplerState>, Option<ID3D11SamplerState>) = (None, None);
         unsafe {
-            dev.CreateSamplerState(&sampler(D3D11_FILTER_MIN_MAG_MIP_LINEAR, 1), Some(&mut smp as *mut _))
-                .map_err(|e| format!("sampler failed: {e:?}"))?;
-            dev.CreateSamplerState(&sampler(D3D11_FILTER_ANISOTROPIC, 16), Some(&mut smp_ani as *mut _))
-                .map_err(|e| format!("anisotropic sampler failed: {e:?}"))?;
+            dev.CreateSamplerState(&sampler(D3D11_FILTER_MIN_MAG_MIP_LINEAR, 1), Some(&mut smp as *mut _)).map_err(|e| format!("sampler failed: {e:?}"))?;
+            dev.CreateSamplerState(&sampler(D3D11_FILTER_ANISOTROPIC, 16), Some(&mut smp_ani as *mut _)).map_err(|e| format!("anisotropic sampler failed: {e:?}"))?;
         }
         // Premultiplied source over destination, so panes compose on one buffer.
         let mut blend: Option<ID3D11BlendState> = None;
@@ -338,12 +331,7 @@ impl GlassPs {
         };
         unsafe { dev.CreateBlendState(&desc, Some(&mut blend as *mut _)) }.map_err(|e| format!("blend state failed: {e:?}"))?;
         // Scissor test on: one pane's draw stays inside its own rectangle and shadow.
-        let rdesc = D3D11_RASTERIZER_DESC {
-            FillMode: D3D11_FILL_SOLID,
-            CullMode: D3D11_CULL_NONE,
-            ScissorEnable: true.into(),
-            ..Default::default()
-        };
+        let rdesc = D3D11_RASTERIZER_DESC { FillMode: D3D11_FILL_SOLID, CullMode: D3D11_CULL_NONE, ScissorEnable: true.into(), ..Default::default() };
         let mut raster: Option<ID3D11RasterizerState> = None;
         unsafe { dev.CreateRasterizerState(&rdesc, Some(&mut raster as *mut _)) }.map_err(|e| format!("rasterizer state failed: {e:?}"))?;
         Ok(GlassPs {
@@ -527,7 +515,7 @@ impl GlassPs {
     /// Empty the target before the shapes of a frame are drawn.
     pub fn clear(&self, target: &ID3D11RenderTargetView) {
         unsafe {
-            let _ = self.ctx.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
+            self.ctx.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
             self.ctx.ClearRenderTargetView(target, &[0.0; 4]);
         }
     }

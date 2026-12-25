@@ -48,6 +48,8 @@ impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
     fn GetEffectId(&self) -> Result<GUID> {
         Ok(self.id)
     }
+    // The interop trait hands us raw output pointers; the caller owns them.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     fn GetNamedPropertyMapping(&self, name: &PCWSTR, index: *mut u32, mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING) -> Result<()> {
         if self.id == CLSID_D2D1DisplacementMap && unsafe { name.to_string() }.ok().as_deref() == Some("Scale") {
             unsafe {

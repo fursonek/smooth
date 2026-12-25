@@ -12,15 +12,15 @@ use crate::glass_ps::{GlassPs, InkTone, Look};
 use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::sync::OnceLock;
-use windows::core::{w, Interface, IUnknown, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HMODULE, HWND, HINSTANCE, LPARAM, LRESULT, RECT as WINRECT, WPARAM};
+use windows::core::{w, IUnknown, Interface, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, RECT as WINRECT, WPARAM};
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::Graphics::Gdi::{HBRUSH, MonitorFromWindow, MONITOR_DEFAULTTONEAREST, HMONITOR};
+use windows::Win32::Graphics::Gdi::{MonitorFromWindow, HBRUSH, HMONITOR, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
