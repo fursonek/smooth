@@ -176,6 +176,13 @@ pub fn icon(h: isize) -> Option<Pixels> {
 pub fn foreground() -> isize {
     unsafe { id(GetForegroundWindow()) }
 }
+/// The screen a window is on. The desktop and the taskbar count for none, they are on every one.
+pub fn screen_of(h: isize) -> Option<isize> {
+    let w = hwnd(h);
+    let own = !matches!(class(w).as_str(), "" | "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd");
+    let m = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONULL) };
+    (own && !m.is_invalid()).then_some(m.0 as isize)
+}
 /// The window itself, or the main one if it is a dialog of it.
 pub fn root_owner(h: isize) -> isize {
     unsafe { id(GetAncestor(hwnd(h), GA_ROOTOWNER)) }
