@@ -1214,10 +1214,11 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        let follow = self.screens.iter().any(|s| c.bar.hide_on(&s.m.name) == Hide::Covered);
+        wins::FOLLOW.store(follow, Relaxed);
+        let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
-            s.reserve(&self.st, on);
+            s.reserve(&self.st, on && c.bar.hide_on(&s.m.name) == Hide::Never);
         }
     }
 
@@ -1310,7 +1311,7 @@ impl App {
         self.reached.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
+            if self.st.cfg.bar.hide_on(&s.m.name) == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
@@ -1357,7 +1358,7 @@ impl App {
             let full = self.covered.contains(&id);
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let away = full || self.st.cfg.bar.hide_on(&s.m.name) == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
@@ -1951,7 +1952,7 @@ impl App {
             let g = &c.general;
             (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
         };
-        if g(&was) != g(&now) {
+        if g(&was) != g(&now) || was.bar.hide_by_screen != now.bar.hide_by_screen {
             self.take_over();
             self.look_around();
         }

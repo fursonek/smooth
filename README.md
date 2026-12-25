@@ -120,6 +120,20 @@ Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 it. Smooth is back within a second or two, with a running timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
+### Hiding the bar on some screens
+
+*Hide by itself* sets the default. To keep the bar visible on one screen while it hides on the others,
+quit Smooth, set `hide = "always"` in the existing `[bar]` section of `config.toml` and add this table at the end:
+
+```toml
+[bar.hide_by_screen]
+'\\.\DISPLAY2' = "never"
+```
+
+Use `"never"`, `"covered"` (when a window reaches the bar) or `"always"` for each screen you want to change.
+To find the names, run `Add-Type -AssemblyName System.Windows.Forms` and then `[System.Windows.Forms.Screen]::AllScreens.DeviceName`
+in PowerShell. Windows can change these names when you reconnect displays.
+
 ## What it costs
 
 Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
