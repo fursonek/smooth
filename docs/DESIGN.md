@@ -154,6 +154,8 @@ goes, and a screenshot that nobody took flies back into the pill.
 4. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
 
 The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
+A second copy of the program (`--strip`, gone at once) says where the strip is: Windows hands the rectangle over in shared memory, but only
+between two processes, and the first `Shell_TrayWnd` it finds is our own.
 
 ## Hiding
 

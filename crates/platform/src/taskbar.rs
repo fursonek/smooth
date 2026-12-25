@@ -3,11 +3,16 @@
 //! Before anything is hidden the original state is written to a file. As long as that file
 //! exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
 use crate::util::data_dir;
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
+use std::process::Command;
+use std::sync::mpsc::{channel, Sender};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, CREATE_NO_WINDOW};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -133,19 +138,48 @@ impl Strip {
         Strip { hwnd, message }
     }
     pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
-        let mut d = data(self.hwnd);
-        d.uEdge = if top { ABE_TOP } else { ABE_BOTTOM };
-        d.rc = RECT { left: m.x, right: m.x + m.w, top: m.y, bottom: m.y + m.h };
-        if top {
-            d.rc.bottom = m.y + height;
-        } else {
-            d.rc.top = m.y + m.h - height;
-        }
-        unsafe {
-            // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
-            SHAppBarMessage(ABM_SETPOS, &mut d);
-        }
+        let (from, to) = if top { (m.y, m.y + height) } else { (m.y + m.h - height, m.y + m.h) };
+        let edge = if top { ABE_TOP } else { ABE_BOTTOM };
+        let _ = asker().send([crate::util::id(self.hwnd) as i64, edge as i64, m.x as i64, from as i64, (m.x + m.w) as i64, to as i64]);
     }
+}
+
+/// How a second copy of the program is told to place a strip, see `place`.
+pub const PLACE: &str = "--strip";
+
+/// Windows gives the rectangle of a strip to the process that owns `Shell_TrayWnd`, in shared memory. But where our tray
+/// host is in front that is ourselves, and to its own process it gives a mere address, which means nothing to Explorer when
+/// the host passes it on. So another process has to ask. One after the other, or an old place could win over a new one.
+fn asker() -> &'static Sender<[i64; 6]> {
+    static ASKER: OnceLock<Sender<[i64; 6]>> = OnceLock::new();
+    ASKER.get_or_init(|| {
+        let (tx, rx) = channel::<[i64; 6]>();
+        crate::util::thread("strips", move || {
+            for strip in rx {
+                let Ok(exe) = std::env::current_exe() else { continue };
+                let Ok(mut child) = Command::new(exe).arg(PLACE).args(strip.map(|n| n.to_string())).creation_flags(CREATE_NO_WINDOW.0).spawn() else { continue };
+                // If Explorer hangs, so does whoever asks it, and the next request must not wait for that.
+                let since = Instant::now();
+                while matches!(child.try_wait(), Ok(None)) {
+                    if since.elapsed() > Duration::from_secs(3) {
+                        let _ = child.kill();
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        });
+        tx
+    })
+}
+/// The other process: window, edge, left, top, right, bottom. The window must have its `Strip` already.
+pub fn place(args: &[String]) {
+    let n: Vec<i64> = args.iter().filter_map(|a| a.parse().ok()).collect();
+    let [h, edge, left, top, right, bottom] = n[..] else { return };
+    let mut d = data(crate::util::hwnd(h as isize));
+    d.uEdge = edge as u32;
+    d.rc = RECT { left: left as i32, top: top as i32, right: right as i32, bottom: bottom as i32 };
+    // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
+    unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
 }
 impl Drop for Strip {
     fn drop(&mut self) {
