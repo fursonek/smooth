@@ -194,8 +194,8 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
 }
 
 /// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
-pub fn stats(link: &Link) -> Sender<Option<bool>> {
-    let (tx, rx) = channel::<Option<bool>>();
+pub fn stats(link: &Link) -> Sender<(Option<bool>, bool, bool)> {
+    let (tx, rx) = channel::<(Option<bool>, bool, bool)>();
     let link = link.clone();
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
@@ -203,7 +203,8 @@ pub fn stats(link: &Link) -> Sender<Option<bool>> {
             while let Ok(t) = rx.try_recv() {
                 top = t;
             }
-            let now = s.sample();
+            let (top, gpu, details) = top;
+            let now = s.sample_with_gpu(gpu, details);
             link.send(Msg::Stats(now, top.map(|m| s.top(6, m))));
         }
     });
