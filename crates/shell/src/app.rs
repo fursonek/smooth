@@ -21,7 +21,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, keys, media, net, notify, power, taskbar, theme, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -681,6 +681,8 @@ impl App {
                     self.look();
                     self.restyle();
                     self.wallpaper();
+                } else if self.st.cfg.look.theme_windows || self.st.cfg.look.sync_windows_theme {
+                    self.sync_window_theme();
                 }
                 self.after(Tick::Display, 400);
             }
@@ -1064,6 +1066,13 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.sync_window_theme();
+    }
+    fn sync_window_theme(&self) {
+        let look = &self.st.cfg.look;
+        let chrome = look.theme_windows.then(|| smooth_core::theme::WindowChrome::from_palette(&self.st.pal));
+        let apps_light = smooth_core::theme::target_apps_light(look.theme, look.sync_windows_theme);
+        theme::apply(chrome, apps_light);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1916,6 +1925,7 @@ impl App {
         keys::stop();
         tray::stop();
         self.screens.clear();
+        theme::give_back(Duration::from_secs(2));
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
         }

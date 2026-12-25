@@ -66,6 +66,11 @@ impl Color {
         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         format!("#{:02x}{:02x}{:02x}", q(self.r), q(self.g), q(self.b))
     }
+    /// Windows `COLORREF` (`0x00BBGGRR`), clamped and rounded from RGBA channels.
+    pub fn colorref(self) -> u32 {
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+        q(self.r) | (q(self.g) << 8) | (q(self.b) << 16)
+    }
     pub fn parse(s: &str) -> Option<Color> {
         let h = s.trim().trim_start_matches('#');
         (h.len() == 6).then(|| u32::from_str_radix(h, 16).ok()).flatten().map(rgb)
@@ -232,5 +237,10 @@ mod tests {
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
             }
         }
+    }
+    #[test]
+    fn colorref_is_bgr() {
+        assert_eq!(rgb(0x112233).colorref(), 0x0033_2211);
+        assert_eq!(Color { r: -0.5, g: 1.5, b: 0.0, a: 0.2 }.colorref(), 0x0000_ff00);
     }
 }
