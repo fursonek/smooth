@@ -32,6 +32,12 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
     order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
 }
 
+/// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
+/// one that was used last. `windows` are front to back.
+pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
+    windows.iter().find(|w| **w == active).or(windows.first()).copied()
+}
+
 /// Pins first and in their order, then the rest as it was. For when the pins become known after the open windows.
 pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
@@ -126,6 +132,14 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn a_message_shows_the_window_in_use() {
+        assert_eq!(to_show(&[], 7), None);
+        assert_eq!(to_show(&[1, 2], 7), Some(1));
+        // Already in front: that one stays, instead of the next one coming or it being put away.
+        assert_eq!(to_show(&[1], 1), Some(1));
+        assert_eq!(to_show(&[1, 2], 2), Some(2));
     }
     #[test]
     fn pins_first_then_open_ones() {
