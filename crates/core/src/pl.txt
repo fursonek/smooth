@@ -16,6 +16,7 @@ AI limits = Limity AI
 today = dzisiaj
 Start = Start
 More apps = Więcej aplikacji
+Show desktop = Pokaż pulpit
 Good morning = Dzień dobry
 Good afternoon = Dzień dobry
 Good evening = Dobry wieczór

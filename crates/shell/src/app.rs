@@ -885,6 +885,8 @@ impl App {
                 self.windows();
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
+            Msg::Desktop(false) => self.say(tr("Windows did not allow it"), ""),
+            Msg::Desktop(true) => {}
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 let start = st.cfg.bar.start_pins.clone().filter(|v| v.contains(&id));

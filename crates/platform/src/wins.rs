@@ -280,6 +280,16 @@ pub fn minimize(h: isize) {
         let _ = ShowWindowAsync(hwnd(h), SW_MINIMIZE);
     }
 }
+
+/// Ask Explorer to show the desktop, or restore the previous window layout.
+pub fn toggle_desktop() -> windows::core::Result<()> {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+
+    unsafe {
+        let shell: IShellDispatch4 = CoCreateInstance(&Shell, None, CLSCTX_ALL)?;
+        shell.ToggleDesktop()
+    }
+}
 pub fn close(h: isize) {
     unsafe {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));

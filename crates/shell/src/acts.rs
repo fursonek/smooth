@@ -121,6 +121,10 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::ToggleDesktop => {
+                self.close(false);
+                jobs::toggle_desktop(&self.link);
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.after(Tick::Windows, 200);

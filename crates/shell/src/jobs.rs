@@ -56,6 +56,7 @@ pub enum Msg {
     Fetched(f32),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
+    Desktop(bool),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
@@ -203,6 +204,13 @@ pub fn stats(link: &Link) -> Sender<Option<bool>> {
         }
     });
     tx
+}
+
+pub fn toggle_desktop(link: &Link) {
+    let link = link.clone();
+    thread("desktop", move || {
+        link.send(Msg::Desktop(os::wins::toggle_desktop().is_ok()));
+    });
 }
 
 pub fn apps(link: &Link) {

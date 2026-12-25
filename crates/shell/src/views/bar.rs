@@ -468,6 +468,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
+    f.add(SLOT, |ui, r| {
+        let a = r.center(36.0, 32.0);
+        ui.p.icon(g::SCREEN, a, 16.0, c.dim);
+        ui.spot(a, tr("Show desktop"), 11.0, Act::ToggleDesktop);
+    });
     f.gap(5.0);
 }
 
