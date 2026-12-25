@@ -131,6 +131,9 @@ fn moment(v: &Value) -> Option<i64> {
         return Some(secs(if n > 1e11 { n / 1000.0 } else { n }));
     }
     let s = v.as_str()?;
+    if let Ok(n) = s.parse::<f64>() {
+        return Some(secs(if n > 1e11 { n / 1000.0 } else { n }));
+    }
     let day = Date::parse(s.get(..10)?)?;
     let part = |r: std::ops::Range<usize>| s.get(r).and_then(|x| x.parse::<i64>().ok());
     let mut t = day.days() * DAY;
@@ -220,6 +223,43 @@ pub fn t3(json: &str) -> Option<Plan> {
     })
 }
 
+/// What Cursor answers about the current billing period, and the plan that goes with it.
+pub fn cursor(usage: &str, plan: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(usage).ok()?;
+    let start = v.get("billingCycleStart").and_then(moment).unwrap_or(0);
+    let end = v.get("billingCycleEnd").and_then(moment).unwrap_or(0);
+    let length = if start > 0 && end > start { end - start } else { 0 };
+    let win = |label: &str, used: f32| Window { label: label.into(), used: used.clamp(0.0, 100.0), resets_at: end, length };
+    let mut windows = vec![];
+    if let Some(p) = v.get("planUsage") {
+        if let Some(used) = num(p, &["totalPercentUsed"]) {
+            windows.push(win("", used as f32));
+        } else if let (Some(used), Some(limit)) = (num(p, &["includedSpend", "totalSpend"]), num(p, &["limit"]).filter(|l| *l > 0.0)) {
+            windows.push(win("", (used / limit * 100.0) as f32));
+        }
+        if let Some(used) = num(p, &["autoPercentUsed"]) {
+            windows.push(win("Cursor models", used as f32));
+        }
+        if let Some(used) = num(p, &["apiPercentUsed"]) {
+            windows.push(win("Other models", used as f32));
+        }
+    }
+    if let Some(s) = v.get("spendLimitUsage") {
+        if let (Some(used), Some(limit)) = (num(s, &["individualUsed", "pooledUsed"]), num(s, &["individualLimit", "pooledLimit"]).filter(|l| *l > 0.0)) {
+            windows.push(win("On-demand", (used / limit * 100.0) as f32));
+        }
+    }
+    (!windows.is_empty()).then(|| Plan { id: "cursor".into(), name: cursor_name(plan), maker: "Cursor".into(), windows, seen, spare: 0 })
+}
+fn cursor_name(plan: &str) -> String {
+    let named = serde_json::from_str::<Value>(plan).ok().and_then(|v| v.pointer("/planInfo/planName").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string));
+    match named.as_deref().or(Some(plan.trim()).filter(|s| !s.is_empty() && !s.starts_with('{'))) {
+        Some(n) if n.eq_ignore_ascii_case("cursor") => "Cursor".into(),
+        Some(n) => format!("Cursor {}", crate::i18n::capital(n)),
+        None => "Cursor".into(),
+    }
+}
+
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}]}`
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
@@ -282,6 +322,22 @@ mod tests {
         }
     }
     #[test]
+    fn reads_cursor() {
+        let usage = r#"{"billingCycleStart":"1700000000000","billingCycleEnd":"1702678400000","planUsage":{"includedSpend":2000,"limit":2000,"totalPercentUsed":56.7,"autoPercentUsed":54.8,"apiPercentUsed":100},"spendLimitUsage":{"individualUsed":250,"individualLimit":1000}}"#;
+        let p = cursor(usage, r#"{"planInfo":{"planName":"Pro"}}"#, 9).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("cursor", "Cursor Pro", "Cursor", 9));
+        assert_eq!(p.windows[0], win(56.7, 1_702_678_400, 2_678_400));
+        assert_eq!((p.windows[1].label.as_str(), p.windows[1].used, p.windows[2].label.as_str(), p.windows[3].used), ("Cursor models", 54.8, "Other models", 25.0));
+        let free =
+            cursor(r#"{"billingCycleStart":"1700000000000","billingCycleEnd":"1700604800000","planUsage":{"totalPercentUsed":12.5,"autoPercentUsed":12.5,"apiPercentUsed":0}}"#, "free", 1).unwrap();
+        assert_eq!((free.name.as_str(), free.windows[0].used, free.windows[0].length, free.windows.len()), ("Cursor Free", 12.5, 604_800, 3));
+        let spent = cursor(r#"{"planUsage":{"includedSpend":50,"limit":200}}"#, "", 0).unwrap();
+        assert_eq!((spent.name.as_str(), spent.windows[0].used), ("Cursor", 25.0));
+        for bad in ["", "{}", r#"{"planUsage":{}}"#, "nope"] {
+            assert_eq!(cursor(bad, "Pro", 0), None, "{bad}");
+        }
+    }
+    #[test]
     fn reads_what_people_write() {
         let p = own(r#"[{"name":"Budget","windows":[{"label":"Tokens","used":5,"of":20,"resets_at":"1970-01-02","minutes":60}]},{"name":"empty","windows":[]},7]"#, "f", 9);
         assert_eq!((p.len(), p[0].id.as_str(), p[0].windows[0].used, p[0].windows[0].resets_at, p[0].seen), (1, "f#Budget", 25.0, DAY, 9));
@@ -295,6 +351,7 @@ mod tests {
         assert_eq!(m("1970-01-01T02:00:00+02:00"), Some(0));
         assert_eq!(m("1970-01-01T00:00:05.250Z"), Some(5));
         assert_eq!(moment(&serde_json::json!(1_700_000_000_000i64)), Some(1_700_000_000));
+        assert_eq!(moment(&Value::String("1700000000000".into())), Some(1_700_000_000));
         assert_eq!((m("soon"), m("1970-01-01T"), m("ąęśćżźółnń")), (None, None, None));
     }
     #[test]

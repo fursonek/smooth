@@ -347,6 +347,11 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            if st.found.cursor {
+                l.toggle("Cursor", tr("Asks Cursor for the plan of the signed-in account"), cfg.ai.cursor, |c| c.ai.cursor ^= true);
+            } else {
+                l.row("Cursor", tr("Not on this PC"), 0.0);
+            }
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {

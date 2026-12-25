@@ -9,6 +9,7 @@ extern "system" {
     fn sqlite3_close(db: *mut c_void) -> c_int;
     fn sqlite3_prepare_v2(db: *mut c_void, sql: *const c_char, len: c_int, st: *mut *mut c_void, tail: *mut *const c_char) -> c_int;
     fn sqlite3_bind_int64(st: *mut c_void, i: c_int, v: i64) -> c_int;
+    fn sqlite3_bind_text(st: *mut c_void, i: c_int, v: *const c_char, n: c_int, free: isize) -> c_int;
     fn sqlite3_step(st: *mut c_void) -> c_int;
     fn sqlite3_column_count(st: *mut c_void) -> c_int;
     fn sqlite3_column_blob(st: *mut c_void, i: c_int) -> *const c_void;
@@ -49,6 +50,20 @@ impl Db {
             };
             sqlite3_finalize(st);
             (end == DONE).then_some(out)
+        }
+    }
+    pub fn value(&self, key: &str) -> Option<String> {
+        let key = CString::new(key).ok()?;
+        let mut st = null_mut();
+        unsafe {
+            if sqlite3_prepare_v2(self.0, c"SELECT value FROM ItemTable WHERE key = ?1".as_ptr(), -1, &mut st, null_mut()) != 0 {
+                return None;
+            }
+            sqlite3_bind_text(st, 1, key.as_ptr(), -1, -1);
+            let row = sqlite3_step(st) == ROW;
+            let out = row.then(|| text(st, 0)).filter(|s| !s.is_empty());
+            sqlite3_finalize(st);
+            out
         }
     }
 }

@@ -361,6 +361,8 @@ fn age(p: &std::path::Path) -> Option<i64> {
 pub struct Found {
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// Cursor is on this PC.
+    pub cursor: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -388,12 +390,15 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.codex {
             all.extend(codex());
         }
+        if cfg.cursor {
+            all.extend(cursor());
+        }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { t3: files.map(|_| t3.len()), cursor: os::cursor::here(), own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -411,7 +416,8 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "cursor" => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         link.send(Msg::Limits(all, found));
     });
@@ -427,6 +433,17 @@ fn fetched(url: &str) -> String {
     kept.retain(|k| k.0 != url);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
+}
+fn cursor() -> Option<Plan> {
+    static KEPT: Mutex<Option<(Instant, Plan)>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((_, p)) = kept.as_ref().filter(|(at, _)| at.elapsed().as_secs() < 290) {
+        return Some(p.clone());
+    }
+    let Some((usage, plan)) = os::cursor::reading() else { return kept.as_ref().map(|k| k.1.clone()) };
+    let Some(p) = usage::cursor(&usage, &plan, os::util::now()) else { return kept.as_ref().map(|k| k.1.clone()) };
+    *kept = Some((Instant::now(), p.clone()));
+    Some(p)
 }
 fn codex() -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
