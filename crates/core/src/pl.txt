@@ -56,7 +56,6 @@ Timer: 1h 30… = Minutnik: 1h 30…
 Delete = Usuń
 Clear everything = Wyczyść wszystko
 Later = Później
-Earlier = Wcześniej
 Today = Dzisiaj
 Whole month = Cały miesiąc
 Nothing planned = Nic nie zaplanowano
