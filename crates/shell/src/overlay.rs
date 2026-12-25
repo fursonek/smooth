@@ -47,7 +47,7 @@ pub struct Cargo {
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Home | What::IslandPanel | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => None,
     }
@@ -289,7 +289,17 @@ impl Overlay {
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
-        if self.alone {
+        // The dodge: a window under the island takes it down to a thin line at the edge, and the
+        // pointer at that line brings it back.
+        if st.cfg.bar.island && grown.is_none() && self.under_a_window(st) {
+            if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
+                // The thin line keeps the place it was left in: only its height gives way.
+                let x = (self.ctx.w * st.cfg.bar.island_x.clamp(0.0, 1.0) - views::island::SLIM.0 / 2.0).round().clamp(0.0, (self.ctx.w - views::island::SLIM.0).max(0.0));
+                p.1 = rect(x, 0.0, views::island::SLIM.0, views::island::SLIM.1);
+            }
+        }
+        // The bar leaving does not move the island: where it was put is where it stays.
+        if self.alone && !st.cfg.bar.island {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
             }
@@ -320,6 +330,11 @@ impl Overlay {
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
+                    // The island moves on its own spring: damping 0.82, a 45 ms period.
+                    let spring = match spring {
+                        Some(_) if is_island(*i, &s.what) => Some(smooth_motion::Spring::new(139.6, 0.82)),
+                        other => other,
+                    };
                     s.update(&cx, &what, *r, dirty, spring)?;
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;
@@ -332,10 +347,13 @@ impl Overlay {
                     if *i == Island::Apps {
                         s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                     }
+                    self.island_glass(st, *i, &s)?;
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    // The island grows out of its top edge, wherever the bar itself sits.
+                    let anchor = if st.cfg.bar.island && *i == Island::Pill { (0.5, 0.0) } else { edge };
+                    let s = Surface::new(&cx, &self.style, size, &what, *r, anchor)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
@@ -345,6 +363,7 @@ impl Overlay {
                         s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
                     }
                     self.carriers.push((*i, c));
+                    self.island_glass(st, *i, &s)?;
                     self.bar.push((*i, s));
                 }
             }
@@ -512,9 +531,10 @@ impl Overlay {
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
-        for r in resting {
-            let r = px(self.to_the_edge(st, r), k);
+        let resting: Vec<(Island, Rect)> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| (b.0, b.1.rect)).collect();
+        for (i, r) in resting {
+            // The floating island keeps to itself: the screen below it belongs to the windows.
+            let r = if st.cfg.bar.island && i == Island::Pill { px(r, k) } else { px(self.to_the_edge(st, r), k) };
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
@@ -525,6 +545,14 @@ impl Overlay {
             win::region(self.input, &v);
             self.region = v;
         }
+    }
+
+    /// Whether a window lies under the island here: it takes the screen's top edge for itself.
+    fn under_a_window(&self, st: &State) -> bool {
+        let k = self.scale;
+        let top = (self.m.y + ((views::island::PILL.1 + 16.0) * k).round() as i32).min(self.m.y + self.m.h);
+        let strip = (self.m.x, self.m.y, self.m.x + self.m.w, top);
+        st.wins.iter().any(|w| !w.minimized && w.monitor == self.m.id && smooth_platform::wins::maximized(w.hwnd) && smooth_platform::wins::reaches(w.hwnd, self.m.id, strip))
     }
 
     /// The part between the middle of an island and the edge of the screen. It belongs to the island
@@ -592,6 +620,22 @@ impl Overlay {
         let f = self.surface(s)?;
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
     }
+    /// The island: plain glass, hung from the screen's edge as a notch, its body lifted past the
+    /// edge so only the corners away from the edge round off.
+    fn island_glass(&self, st: &State, i: Island, s: &Surface) -> Result<()> {
+        if !st.cfg.bar.island || !is_island(i, &s.what) {
+            return Ok(());
+        }
+        if !s.glass.plain() {
+            s.glass.set_plain()?;
+            s.glass.style(&self.style, &st.pal)?;
+        }
+        let lift = views::radius(&s.what, s.rect.h).min(s.rect.h / 2.0);
+        // No shoulder pieces: each of them would be its own blur behind the tint, and at twelve pixels
+        // wide that reads as a band of another colour at the island's ends. One body, one colour.
+        s.glass.hang(0.0, lift)
+    }
+
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
@@ -842,6 +886,11 @@ impl Drop for Overlay {
         win::destroy(self.input);
         win::destroy(self.show);
     }
+}
+
+/// Whether this surface is the island itself, the pill or the panel it opens.
+fn is_island(i: Island, w: &What) -> bool {
+    i == Island::Pill && matches!(w, What::Island(_) | What::IslandPanel)
 }
 
 #[cfg(test)]

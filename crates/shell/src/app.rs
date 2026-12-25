@@ -1334,13 +1334,19 @@ impl App {
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
-            let side = Side::of(Scene {
+            let mut side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
+            // The island has a screen of its own at the top: whatever takes the bar away leaves the
+            // pill where it is, as the notch on a laptop stays through every window. Only an app
+            // that is full screen takes the screen from it.
+            if self.st.cfg.bar.island && !full && side != Side::Here {
+                side = Side::Pill;
+            }
             if s.side != side {
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
@@ -1886,6 +1892,11 @@ impl App {
         let mut ok = true;
         if u.config {
             ok &= st.cfg.save(&file("config.toml")).is_ok();
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file("island.log")) {
+                let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+                let _ = writeln!(f, "{t} config write island_x={:.4} ok={ok}", st.cfg.bar.island_x);
+            }
         }
         if u.todos {
             ok &= store::save(&file("todos.json"), &st.todos).is_ok();

@@ -224,6 +224,15 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Bar => {
             l.section(tr("Position"));
+            l.toggle(tr("Dynamic island"), tr("The pill on its own at the top of the screen; point at it to open"), cfg.bar.island, |c| c.bar.island ^= true);
+            if cfg.bar.island {
+                if let Some(q) = l.row(tr("Along the top"), tr("Drag it along the edge, or set it here"), 230.0) {
+                    let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                    l.ui.slider(r, cfg.bar.island_x, None, tr("Along the top"), Slide::IslandX);
+                }
+                l.button(tr("Island"), tr("Put it back in the middle"), tr("Back to the middle"), Act::Set(Rc::new(|c| c.bar.island_x = 0.5)));
+                l.note(&format!("Stored x: {:.4}  |  {}", cfg.bar.island_x, crate::views::island::BUILD));
+            }
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             l.pick(

@@ -50,6 +50,8 @@ const MONTHS_PL_NOM: [&str; 12] = ["Styczeń", "Luty", "Marzec", "Kwiecień", "M
 const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const DAYS_PL: [&str; 7] = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"];
 const SHORT_PL: [&str; 7] = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."];
+const MONTHS_SHORT: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS_SHORT_PL: [&str; 12] = ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"];
 
 pub fn weekday(w: usize) -> &'static str {
     if polish() {
@@ -71,6 +73,15 @@ pub fn month(m: u8) -> &'static str {
         MONTHS_PL_NOM[i]
     } else {
         MONTHS[i]
+    }
+}
+/// The month in three letters, as the closed island's clock writes it ("25 Dec").
+pub fn month_short(m: u8) -> &'static str {
+    let i = (m.max(1) as usize - 1) % 12;
+    if polish() {
+        MONTHS_SHORT_PL[i]
+    } else {
+        MONTHS_SHORT[i]
     }
 }
 /// Polish names of days are written small, but not at the beginning of a line.
