@@ -25,7 +25,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
-        let (least, room) = (bar::app_controls_width(ctx.w), ctx.w - MARGIN * 2.0 - others);
+        let (least, room) = (bar::app_controls_width(st, ctx.w), ctx.w - MARGIN * 2.0 - others);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -197,6 +197,22 @@ mod tests {
             assert_eq!(apps.w, 10.0 + bar::SLOT + search);
             assert!(row.iter().all(|(_, r)| r.x >= MARGIN && r.right() <= w - MARGIN));
         }
+    }
+
+    #[test]
+    fn hiding_search_gives_its_space_back_to_apps() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(850.0, 900.0);
+        st.cfg.bar.order = vec![Island::Status, Island::Pill, Island::Apps];
+        st.tasks = (0..20).map(|i| smooth_core::tasks::Task { id: i.to_string(), ..Default::default() }).collect();
+        let shown = islands(&st, &sh, &mut ctx, None);
+        let shown_slots = ctx.apps;
+        st.cfg.bar.show_search = false;
+        let hidden = islands(&st, &sh, &mut ctx, None);
+        assert!(ctx.apps > shown_slots);
+        assert_eq!(bar::app_controls_width(&st, ctx.w), 10.0 + bar::SLOT);
+        assert_eq!(hidden.len(), shown.len());
+        assert!(hidden.iter().all(|(_, r)| r.x >= MARGIN && r.right() <= ctx.w - MARGIN));
     }
 
     #[test]

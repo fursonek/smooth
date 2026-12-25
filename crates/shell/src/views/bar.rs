@@ -455,17 +455,19 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
-fn search_width(w: f32) -> f32 {
-    if w < 720.0 {
+fn search_width(st: &State, w: f32) -> f32 {
+    if !st.cfg.bar.show_search {
+        0.0
+    } else if w < 720.0 {
         SEARCH_ICON_WIDTH
     } else {
         (w * 0.12).clamp(100.0, 148.0).round()
     }
 }
 
-/// Minimum space for Start, Search and the end padding of the apps island.
-pub fn app_controls_width(w: f32) -> f32 {
-    10.0 + SLOT + search_width(w)
+/// Minimum space for Start, optional Search and the end padding of the apps island.
+pub fn app_controls_width(st: &State, w: f32) -> f32 {
+    10.0 + SLOT + search_width(st, w)
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
@@ -479,24 +481,27 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
-    f.add(search_width(ctx.w), |ui, r| {
-        let label = tr("Search");
-        let a = r.center(r.w - 4.0, 32.0);
-        ui.p.fill(a, 14.0, c.well);
-        if r.w == SEARCH_ICON_WIDTH {
-            ui.p.icon(g::SEARCH, a, 15.0, c.dim);
-        } else {
-            let mut q = a.inset(11.0, 0.0);
-            ui.p.icon(g::SEARCH, q.cut_left(18.0), 15.0, c.dim);
-            q.cut_left(7.0);
-            ui.text(label, q, 13.0, 400, c.dim);
-        }
-        let s = ui.spot(a, label, 14.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Bar));
-        if r.w == SEARCH_ICON_WIDTH {
-            s.tip = Some(label.into());
-        }
-    });
+    let search = search_width(st, ctx.w);
+    if search > 0.0 {
+        f.add(search, |ui, r| {
+            let label = tr("Search");
+            let a = r.center(r.w - 4.0, 32.0);
+            ui.p.fill(a, 14.0, c.well);
+            if r.w == SEARCH_ICON_WIDTH {
+                ui.p.icon(g::SEARCH, a, 15.0, c.dim);
+            } else {
+                let mut q = a.inset(11.0, 0.0);
+                ui.p.icon(g::SEARCH, q.cut_left(18.0), 15.0, c.dim);
+                q.cut_left(7.0);
+                ui.text(label, q, 13.0, 400, c.dim);
+            }
+            let s = ui.spot(a, label, 14.0, Act::Toggle(What::Start));
+            s.alt = Act::Open(What::Menu(Menu::Bar));
+            if r.w == SEARCH_ICON_WIDTH {
+                s.tip = Some(label.into());
+            }
+        });
+    }
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
