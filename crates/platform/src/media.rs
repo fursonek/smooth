@@ -1,4 +1,5 @@
 //! What is playing, from whichever app plays it.
+use crate::apple;
 use crate::image::{self, Pixels};
 use crate::Post;
 use std::sync::mpsc::{channel, Sender};
@@ -207,8 +208,10 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     let stamp = t.LastUpdatedTime()?.UniversalTime as f64 / TICKS - 11_644_473_600.0;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
+    let app = s.SourceAppUserModelId()?.to_string();
+    let movable = c.IsPlaybackPositionEnabled()? || apple::is(&app) && apple::there();
     Ok(Track {
-        app: s.SourceAppUserModelId()?.to_string(),
+        app,
         title: song.0.clone(),
         artist: song.1.clone(),
         cover: song.2.clone(),
@@ -218,7 +221,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
-        can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        can_seek: movable && end > 0.0,
         sources,
     })
 }
@@ -290,6 +293,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
+                    // When it does not move, the line has to go back to where the song is.
+                    Cmd::Seek(t) if apple::is(&name(s)) => apple::seek(t).inspect_err(|_| last = None),
                     Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
                     _ => Ok(()),
                 };
