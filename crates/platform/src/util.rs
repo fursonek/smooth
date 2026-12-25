@@ -143,6 +143,29 @@ pub struct SystemLook {
     pub animations: bool,
     pub h24: bool,
     pub polish: bool,
+    pub russian: bool,
+}
+impl SystemLook {
+    pub fn language(self) -> smooth_core::config::Lang {
+        use smooth_core::config::Lang;
+        if self.russian {
+            Lang::Ru
+        } else if self.polish {
+            Lang::Pl
+        } else {
+            Lang::En
+        }
+    }
+}
+fn user_language(ui_language: u16, locale: &str) -> smooth_core::config::Lang {
+    use smooth_core::config::Lang;
+    match ui_language & 0x3ff {
+        0x15 => Lang::Pl,
+        0x19 => Lang::Ru,
+        _ if locale.starts_with("pl") => Lang::Pl,
+        _ if locale.starts_with("ru") => Lang::Ru,
+        _ => Lang::En,
+    }
 }
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -151,13 +174,15 @@ pub fn system_look() -> SystemLook {
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default());
         let mut lang = [0u16; 85];
         windows::Win32::Globalization::GetUserDefaultLocaleName(&mut lang);
+        let language = user_language(windows::Win32::Globalization::GetUserDefaultUILanguage(), &text(&lang));
         let h24 = reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sShortTime").is_none_or(|f| f.contains('H'));
         SystemLook {
             dark: reg_u32(HKEY_CURRENT_USER, P, "SystemUsesLightTheme") != Some(1),
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            polish: language == smooth_core::config::Lang::Pl,
+            russian: language == smooth_core::config::Lang::Ru,
         }
     }
 }
@@ -358,6 +383,18 @@ pub fn give_back() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn follows_supported_windows_languages() {
+        use smooth_core::config::Lang;
+        for (ui, locale, want) in
+            [(0x0419, "en-US", Lang::Ru), (0x0415, "ru-RU", Lang::Pl), (0x0419, "pl-PL", Lang::Ru), (0x0409, "ru-RU", Lang::Ru), (0x0409, "pl-PL", Lang::Pl), (0x0409, "de-DE", Lang::En)]
+        {
+            let lang = super::user_language(ui, locale);
+            assert_eq!(lang, want);
+            let look = super::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: lang == Lang::Pl, russian: lang == Lang::Ru };
+            assert_eq!(look.language(), want);
+        }
+    }
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
