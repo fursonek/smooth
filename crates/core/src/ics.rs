@@ -27,7 +27,18 @@ struct Raw<'a> {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\").trim().to_string()
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s.chars();
+    while let Some(c) = rest.next() {
+        match if c == '\\' { rest.next() } else { None } {
+            Some('n' | 'N') => out.push(' '),
+            Some(sign @ (',' | ';' | '\\')) => out.push(sign),
+            // Nothing that needs one, so it stands for itself.
+            Some(other) => out.extend([c, other]),
+            None => out.push(c),
+        }
+    }
+    out.trim().to_string()
 }
 
 /// A line as name, parameters and value. A colon in quotes belongs to a parameter.
@@ -338,6 +349,18 @@ mod tests {
     fn list(body: &str, from: Date, days: i64) -> Vec<(String, String)> {
         let t = format!("BEGIN:VCALENDAR\r\n{}\r\nEND:VCALENDAR", body.replace('\n', "\r\n"));
         events(&t, from, from.add(days), &|u| u + 3600).into_iter().map(|e| (e.title, format!("{} {}", Date::of(e.start).key(), crate::date::clock(crate::date::minutes(e.start), true)))).collect()
+    }
+    #[test]
+    fn signs_with_a_backslash() {
+        for (written, meant) in [
+            (r"\\\\srv\\new\\notes", r"\\srv\new\notes"),
+            (r"Room 1\, left\; up\nBring tea\NThanks", "Room 1, left; up Bring tea Thanks"),
+            (r"a\\, b", r"a\, b"),
+            (r"C:\temp", r"C:\temp"),
+            ("end\\", "end\\"),
+        ] {
+            assert_eq!(unescape(written), meant, "{written}");
+        }
     }
     #[test]
     fn single_folded_and_utc() {
