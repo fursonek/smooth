@@ -134,6 +134,7 @@ pub fn clips(link: &Link) -> Sender<()> {
     let (tx, rx) = channel::<()>();
     let link = link.clone();
     thread("clipboard", move || {
+        let mut sequence = 0;
         while rx.recv().is_ok() {
             // Of several in a row only the last is still there.
             while rx.try_recv().is_ok() {}
@@ -144,7 +145,7 @@ pub fn clips(link: &Link) -> Sender<()> {
             // Asked first: the program may be gone once its picture has been read.
             let from = os::clipboard::owner_program().unwrap_or_default();
             let plain = |kind| Some(Copied { kind, picture: None, small: None });
-            let c = os::clipboard::read(0).and_then(|c| match c {
+            let c = os::clipboard::read_changed(0, &mut sequence).and_then(|c| match c {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
                 os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
                 os::clipboard::Clip::Image(p) => keep_picture(&p, None, &from),
