@@ -14,10 +14,14 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
 activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
-previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
+previews that can be dragged to where the window should go. A white ring pulses around an app that asks for attention
+or sends a notification until you bring it forward. With animations off, the ring stays still. The bar appears on every
 screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
+
+When Smooth replaces the Windows taskbar, click the bottom-right corner of any screen with a bar to show the desktop.
+Click again to bring your windows back. The corner stays out of the way of full-screen games and videos.
 
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and

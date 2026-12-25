@@ -91,9 +91,34 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
     rect(within(at.0 - w / 2.0, work.x, work.right() - w), within(at.1 - h / 2.0, work.y, work.bottom() - h), w, h)
 }
 
+/// Physical pixels relative to the monitor's input window.
+pub fn desktop_corner(width: i32, height: i32, scale: f32) -> Rect {
+    let w = (20.0 * scale).round().min(width as f32);
+    let h = (42.0 * scale).round().min(height as f32);
+    rect(width as f32 - w, height as f32 - h, w, h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_corner_includes_the_last_pixel_only_inside_the_screen() {
+        let r = desktop_corner(1920, 1080, 1.0);
+        assert!(r.contains(1919.0, 1079.0));
+        assert!(!r.contains(1920.0, 1079.0));
+        assert!(!r.contains(1899.0, 1079.0));
+        assert!(!r.contains(1919.0, 1037.0));
+    }
+
+    #[test]
+    fn desktop_corner_scales_on_a_second_monitor() {
+        let r = desktop_corner(2560, 1440, 1.5);
+        assert!(r.contains(2530.0, 1377.0));
+        assert!(!r.contains(2529.0, 1377.0));
+        assert!(!r.contains(2530.0, 1376.0));
+    }
+
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

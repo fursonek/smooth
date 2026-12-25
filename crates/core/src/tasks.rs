@@ -10,6 +10,29 @@ pub struct Task {
     pub pinned: bool,
 }
 
+/// A notification names the app, not a particular window. Use its frontmost
+/// window for the taskbar mark, unless the app already has focus.
+pub fn notification_window(tasks: &[Task], sender: &str, active: isize) -> Option<isize> {
+    if sender.is_empty() {
+        return None;
+    }
+    let task = tasks.iter().find(|t| t.id.eq_ignore_ascii_case(sender))?;
+    task.windows.first().copied().filter(|_| !task.windows.contains(&active))
+}
+
+/// Opening any window acknowledges the mark on the shared app button.
+pub fn acknowledge(tasks: &[Task], active: isize, attention: &mut std::collections::HashSet<isize>) {
+    if attention.is_empty() {
+        return;
+    }
+    attention.remove(&active);
+    if let Some(t) = tasks.iter().find(|t| t.windows.contains(&active)) {
+        for h in &t.windows {
+            attention.remove(h);
+        }
+    }
+}
+
 /// `order` is the user's arrangement and survives between calls; new apps go to its end.
 /// `windows` are `(window, app id)`, front to back.
 pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
@@ -121,6 +144,28 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_background_notification_marks_only_its_sender() {
+        let tasks = arrange(&mut vec![], &[], &[(1, "Mail".into()), (2, "Chat".into())], &[]);
+        assert_eq!(notification_window(&tasks, "chat", 1), Some(2));
+        assert_eq!(notification_window(&tasks, "Other", 1), None);
+    }
+
+    #[test]
+    fn any_focused_window_of_the_sender_suppresses_the_mark() {
+        let tasks = arrange(&mut vec![], &[], &[(1, "Chat".into()), (2, "Chat".into())], &[]);
+        assert_eq!(notification_window(&tasks, "Chat", 2), None);
+        let mut marks = std::collections::HashSet::from([1, 3]);
+        acknowledge(&tasks, 2, &mut marks);
+        assert_eq!(marks, std::collections::HashSet::from([3]));
+    }
+
+    #[test]
+    fn a_closed_pin_has_no_window_to_mark() {
+        let tasks = arrange(&mut vec![], &["Chat".into()], &[], &[]);
+        assert_eq!(notification_window(&tasks, "Chat", 0), None);
+    }
+
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }

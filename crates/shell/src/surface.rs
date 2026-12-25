@@ -201,6 +201,7 @@ impl Body {
 struct Live {
     sprite: Sprite,
     pic: Option<(ContainerVisual, Layer)>,
+    halo: Option<(Layer, bool)>,
     dot: Option<Frame>,
 }
 
@@ -436,7 +437,7 @@ impl Page {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
+            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, halo: None });
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -460,6 +461,31 @@ impl Page {
                         live.pic = Some((holder, l));
                     }
                     let (holder, l) = live.pic.as_ref().unwrap();
+                    // Keep the glow with the icon through magnification and reordering.
+                    if live.halo.as_ref().is_some_and(|(layer, reduced)| !s.alert || layer.stale() || *reduced != cx.motion.reduced) {
+                        if let Some((layer, _)) = live.halo.take() {
+                            holder.Children()?.Remove(&layer.visual)?;
+                        }
+                    }
+                    if s.alert && live.halo.is_none() {
+                        let layer = cx.gfx.layer()?;
+                        let area = s.r.inset(-6.0, -6.0);
+                        layer.paint(area.w, area.h, k * 2.0, |p| crate::ui::halo(p, p.area().inset(6.0, 6.0)))?;
+                        layer.stretch()?;
+                        layer.visual.SetSize(Vector2 { X: area.w * k, Y: area.h * k })?;
+                        layer.visual.SetOffset(Vector3 { X: -6.0 * k, Y: -6.0 * k, Z: 0.0 })?;
+                        if !cx.motion.reduced {
+                            let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
+                            a.InsertKeyFrame(0.0, 1.0)?;
+                            a.InsertKeyFrame(0.5, 0.22)?;
+                            a.InsertKeyFrame(1.0, 1.0)?;
+                            a.SetDuration(smooth_compose::glass::span(Duration::from_millis(2400)))?;
+                            a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+                            layer.visual.StartAnimation(h!("Opacity"), &a)?;
+                        }
+                        holder.Children()?.InsertAtBottom(&layer.visual)?;
+                        live.halo = Some((layer, cx.motion.reduced));
+                    }
                     if fresh || changed || l.stale() {
                         // Twice the pixels where the picture may grow.
                         let more = if s.magnify { 2.0 } else { 1.0 };

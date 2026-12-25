@@ -809,7 +809,7 @@ impl App {
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
-            self.st.attention.remove(&h);
+            smooth_core::tasks::acknowledge(&self.st.tasks, h, &mut self.st.attention);
             self.dirty |= topic::APPS;
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
@@ -1094,7 +1094,7 @@ impl App {
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
         for m in self.monitors() {
-            self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
+            self.screens.push(Overlay::new(&self.gfx, &self.st, &m, self.run.trial)?);
         }
         for s in &self.screens {
             crate::drop::accept(s.input);
@@ -1618,6 +1618,13 @@ impl App {
         // The agents of T3 Code are told about by `agents`, which knows the thread.
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
+        }
+        if !self.quiet() {
+            if let Some(h) = smooth_core::tasks::notification_window(&self.st.tasks, &self.st.sender(&n), self.st.active) {
+                if self.st.attention.insert(h) {
+                    self.dirty |= topic::APPS;
+                }
+            }
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {

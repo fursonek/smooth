@@ -130,6 +130,7 @@ pub struct Sprite {
     pub draw: Drawn,
     /// Grows when the pointer comes near.
     pub magnify: bool,
+    pub alert: bool,
 }
 #[derive(Clone)]
 pub enum Drawn {
@@ -384,6 +385,13 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.fill(r, r.h * 0.26, c.track);
     let l: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
+}
+
+pub fn halo(p: &Painter, icon: Rect) {
+    let r = icon.inset(-2.5, -2.5);
+    for (width, alpha) in [(7.0, 0.08), (4.5, 0.14), (2.5, 0.24), (1.3, 0.96)] {
+        p.stroke(r, r.w / 2.0, width, Color::WHITE.alpha(alpha));
+    }
 }
 
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
