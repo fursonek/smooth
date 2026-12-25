@@ -1,5 +1,6 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
+<p align="center"><a href="README.zh-CN.md">简体中文快速上手</a></p>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
@@ -61,7 +62,7 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
-Colours follow the wallpaper. There is a dark and a light theme, English and Polish, keyboard control everywhere, names
+Colours follow the wallpaper. There is a dark and a light theme, English, Polish and Simplified Chinese, keyboard control everywhere, names
 and values for screen readers, and no movement when Windows is told to show no animations.
 
 | Keys | |
