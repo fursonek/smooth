@@ -17,6 +17,11 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
+    /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
+    AppsOn { Everywhere, MainAndOwn, Own }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -39,6 +44,10 @@ choice!(
 choice!(
     /// Where an AI account is shown.
     Seat { Bar, Panel, Hidden }
+);
+choice!(
+    /// What the disk island tells: the space that is left, or how busy the drive is.
+    DiskShows { Free, Activity }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
@@ -163,11 +172,19 @@ pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
+    /// Only with a bar on every screen.
+    pub apps_on: AppsOn,
+    /// Open panels beside the bar without moving its islands.
+    pub floating_panels: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// App icon size in device-independent pixels.
+    pub icon_size: f32,
     pub magnify: bool,
+    pub middle_click_closes: bool,
     pub labels: bool,
+    pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -189,6 +206,11 @@ impl Bar {
             }
         }
     }
+}
+
+impl Bar {
+    pub const ICON_SIZE_MIN: f32 = 16.0;
+    pub const ICON_SIZE_MAX: f32 = 32.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -304,10 +326,15 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
+            apps_on: AppsOn::Everywhere,
+            floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
+            icon_size: 26.0,
             magnify: true,
+            middle_click_closes: false,
             labels: true,
+            disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -405,7 +432,8 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
+        self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
@@ -429,11 +457,23 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(!c.bar.middle_click_closes);
+        c.bar.middle_click_closes = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(saved.bar.middle_click_closes);
+        assert!(!saved.bar.magnify);
+    }
+
+    #[test]
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
+        assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
+        c.bar.floating_panels = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
@@ -481,5 +521,6 @@ mod tests {
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }
