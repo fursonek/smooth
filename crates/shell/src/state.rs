@@ -142,6 +142,7 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 #[derive(Clone)]
 pub enum Act {
     None,
+    SetLevel(smooth_core::search::Level, u8),
     Open(What),
     Toggle(What),
     Close,

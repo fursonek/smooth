@@ -78,6 +78,26 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
         .max()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Volume,
+    Brightness,
+}
+
+/// A bare command previews the current level. Only a valid percentage can change it.
+pub fn level(query: &str) -> Option<(Level, Option<u8>)> {
+    let mut words = query.split_whitespace();
+    let kind = match words.next()?.to_ascii_lowercase().as_str() {
+        "vol" => Level::Volume,
+        "br" | "brightness" => Level::Brightness,
+        _ => return None,
+    };
+    let Some(arg) = words.next() else { return Some((kind, None)) };
+    let n = arg.strip_suffix('%').unwrap_or(arg);
+    let value = n.parse::<u8>().ok()?;
+    (n.bytes().all(|b| b.is_ascii_digit()) && value <= 100 && words.next().is_none()).then_some((kind, Some(value)))
+}
+
 /// `yt lofi` and friends. Returns the label and the address.
 pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     let (key, rest) = query.trim().split_once(' ')?;
@@ -119,6 +139,16 @@ pub fn as_url(q: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn levels_are_absolute_percentages() {
+        assert_eq!(level("vol 0"), Some((Level::Volume, Some(0))));
+        assert_eq!(level("BR 100%"), Some((Level::Brightness, Some(100))));
+        assert_eq!(level("brightness 35"), level("br 35"));
+        assert_eq!(level("vol"), Some((Level::Volume, None)));
+        for q in ["br -1", "vol 101", "vol +2", "br 33.3", "vol 50 foo", "browser"] {
+            assert_eq!(level(q), None);
+        }
+    }
     fn best<'a>(q: &str, names: &[&'a str]) -> Option<&'a str> {
         names.iter().filter_map(|n| score(q, n).map(|s| (s, *n))).max_by_key(|x| x.0).map(|x| x.1)
     }

@@ -3,7 +3,28 @@ use crate::state::*;
 use crate::ui::g;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
+use smooth_core::search::Level;
 use smooth_core::{calc, quickadd, search};
+
+// An explicit command outranks even a multi-word match on an app or window.
+const COMMAND_SCORE: i32 = i32::MAX;
+
+fn command(st: &State, q: &str) -> Option<Hit> {
+    let (kind, target) = search::level(q)?;
+    let (name, icon, current, example) = match kind {
+        Level::Volume => (tr("Volume"), g::SPEAKER, (!st.sound.device.is_empty()).then_some(if st.sound.muted { 0.0 } else { st.sound.volume }), "vol 50"),
+        Level::Brightness => (tr("Brightness"), g::SUN, st.screens.iter().find(|s| s.monitor == st.monitor).map(|s| s.level), "br 70"),
+    };
+    let Some(level) = current else {
+        return Some(hit(name, tr("Not available"), IconRef::Glyph(icon), tr("Command"), Act::None, COMMAND_SCORE));
+    };
+    let now = crate::views::bar::percent(level);
+    let (title, sub, act) = match target {
+        Some(n) => (format!("{name} · {n}%"), format!("{now} → {n}%"), Act::SetLevel(kind, n)),
+        None => (format!("{name} · {now}"), format!("{example}  ·  0–100%"), Act::Open(What::Quick(Quick::Main))),
+    };
+    Some(hit(&title, &sub, IconRef::Glyph(icon), tr("Command"), act, COMMAND_SCORE))
+}
 
 /// Pages of Windows settings people look for, with words they might type.
 const PAGES: &[(&str, &str, char)] = &[
@@ -105,6 +126,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let s = calc::show(x);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
+    v.extend(command(st, q));
     let words: Vec<&str> = q.split_whitespace().collect();
     if words.len() > 1 && ["timer", "minutnik"].contains(&words[0].to_lowercase().as_str()) {
         if let Some(s) = quickadd::duration(&words[1..].join(" ")) {
@@ -187,6 +209,24 @@ mod tests {
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
     }
+    #[test]
+    fn levels_use_the_active_screen_and_wait_for_confirmation() {
+        let mut st = state();
+        st.apps[0].name = "Vol 50".into();
+        st.sound.device = "test".into();
+        st.sound.volume = 0.3;
+        st.monitor = 1;
+        st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.7 });
+        assert!(matches!(results(&st, "br 20")[0].act, Act::None));
+        st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.4 });
+        assert!(matches!(results(&st, "vol 50")[0].act, Act::SetLevel(Level::Volume, 50)));
+        assert!(matches!(results(&st, "brightness 20%")[0].act, Act::SetLevel(Level::Brightness, 20)));
+        assert!(matches!(results(&st, "br 20")[0].act, Act::SetLevel(Level::Brightness, 20)));
+        assert!(results(&st, "br")[0].title.contains("40%"));
+        assert!(!matches!(results(&st, "vol 101")[0].act, Act::SetLevel(..)));
+        assert_eq!((st.sound.volume, st.screens[1].level), (0.3, 0.4));
+    }
+
     #[test]
     fn the_obvious_answer_comes_first() {
         let st = state();
