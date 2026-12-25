@@ -41,6 +41,7 @@ pub mod topic {
     pub const PILL: u32 = 1 << 21;
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
+    pub const KEYBOARD_LAYOUT: u32 = 1 << 24;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -74,6 +75,7 @@ pub fn topics(w: &What) -> u32 {
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::KeyboardLayout) => KEYBOARD_LAYOUT,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,

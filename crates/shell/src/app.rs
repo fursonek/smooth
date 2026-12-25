@@ -39,6 +39,7 @@ pub enum Tick {
     Minute,
     Second,
     Stats,
+    KeyboardLayout,
     /// Something the pill shows has run out.
     Pill,
     Windows,
@@ -454,6 +455,13 @@ impl App {
         crate::uia::publish(self);
     }
 
+    fn keyboard_layout_visible(&self) -> bool {
+        self.visible
+            && !self.game
+            && self.st.cfg.bar.order.contains(&Island::KeyboardLayout)
+            && self.screens.iter().any(|s| s.side == Side::Here && s.surface(Slot::Bar(Island::KeyboardLayout)).is_some())
+    }
+
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
@@ -477,6 +485,15 @@ impl App {
             );
         } else if !stats {
             self.cancel(Tick::Stats);
+        }
+        // A foreground thread can change layouts without changing focus.
+        // Only poll while the optional island is actually on screen.
+        if self.keyboard_layout_visible() {
+            if !self.waiting(Tick::KeyboardLayout) {
+                self.after(Tick::KeyboardLayout, 0);
+            }
+        } else {
+            self.cancel(Tick::KeyboardLayout);
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -531,6 +548,17 @@ impl App {
                     _ => None,
                 };
                 let _ = self.to.stats.send(top);
+            }
+            Tick::KeyboardLayout => {
+                if self.keyboard_layout_visible() {
+                    let lang = keys::foreground_layout_language();
+                    if lang != self.st.keyboard_language {
+                        self.st.keyboard_language = lang;
+                        self.st.keyboard_label = keys::layout_language_label(lang);
+                        self.dirty |= topic::KEYBOARD_LAYOUT;
+                    }
+                    self.after(Tick::KeyboardLayout, 250);
+                }
             }
             Tick::Pill => {
                 let now = Instant::now();

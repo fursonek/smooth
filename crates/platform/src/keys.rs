@@ -4,6 +4,7 @@ use crate::Post;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -40,6 +41,38 @@ pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
+
+/// Language ID of the active foreground thread's input layout, not the Windows UI language.
+/// A zero thread ID means there is no foreground window; never substitute our own thread.
+pub fn foreground_layout_language() -> u16 {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return 0;
+        }
+        let thread = GetWindowThreadProcessId(hwnd, None);
+        if thread == 0 {
+            return 0;
+        }
+        (GetKeyboardLayout(thread).0 as usize & 0xffff) as u16
+    }
+}
+
+/// Show the actual input language using its ISO 639 identifier (EN, RU, etc.).
+pub fn layout_language_label(lang: u16) -> String {
+    if lang == 0 {
+        return "—".into();
+    }
+    let mut buf = [0u16; 16];
+    let n = unsafe { GetLocaleInfoW(u32::from(lang), LOCALE_SISO639LANGNAME, Some(&mut buf)) };
+    if n > 1 {
+        let label = crate::util::text(&buf).to_uppercase();
+        if (2..=3).contains(&label.len()) && label.bytes().all(|v| v.is_ascii_alphabetic()) {
+            return label;
+        }
+    }
+    format!("{lang:04X}")
+}
 
 /// Seconds since keys for a screenshot were pressed: Print Screen or Win+Shift+S.
 pub fn since_snip() -> Option<u64> {
@@ -324,6 +357,14 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_language_labels_use_input_locale() {
+        assert_eq!(layout_language_label(0x0409), "EN");
+        assert_eq!(layout_language_label(0x0809), "EN");
+        assert_eq!(layout_language_label(0x0419), "RU");
+        assert_eq!(layout_language_label(0), "—");
+    }
     const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, switching: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on)).collect()
