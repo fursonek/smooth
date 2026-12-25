@@ -42,8 +42,9 @@ fn time(tok: &str) -> Option<i64> {
     ((0..24).contains(&h) && (0..60).contains(&m)).then_some(h * 60 + m)
 }
 
-pub fn parse(text: &str, today: Date) -> Option<Entry> {
-    let mut day = today;
+/// `page` is the day that is meant when the text names none.
+pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
+    let mut day = None;
     let mut minutes = None;
     let mut words: Vec<&str> = Vec::new();
     let toks: Vec<&str> = text.split_whitespace().collect();
@@ -68,7 +69,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
                 continue;
             }
         }
-        if day == today {
+        if day.is_none() {
             let hit = match low.as_str() {
                 "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
                 "tomorrow" | "jutro" => Some(today.add(1)),
@@ -78,8 +79,8 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
                     today.add(if ahead == 0 { 7 } else { ahead })
                 }),
             };
-            if let Some(d) = hit {
-                day = d;
+            if hit.is_some() {
+                day = hit;
                 drop_joiner(&mut words);
                 continue;
             }
@@ -87,7 +88,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
         words.push(raw);
     }
     let title = words.join(" ").trim_matches([',', ' ']).to_string();
-    (!title.is_empty()).then_some(Entry { title, day, minutes })
+    (!title.is_empty()).then_some(Entry { title, day: day.unwrap_or(page), minutes })
 }
 
 fn drop_joiner(words: &mut Vec<&str>) {
@@ -151,7 +152,7 @@ mod tests {
     #[test]
     fn understands() {
         let t = Date::new(2026, 12, 24); // Thursday
-        let p = |s: &str| parse(s, t).map(|e| (e.title, e.day, e.minutes));
+        let p = |s: &str| parse(s, t, t).map(|e| (e.title, e.day, e.minutes));
         assert_eq!(p("Dentist 3pm"), Some(("Dentist".into(), t, Some(900))));
         assert_eq!(p("Dentist at 3 pm tomorrow"), Some(("Dentist".into(), t.add(1), Some(900))));
         assert_eq!(p("Dentysta jutro o 15:30"), Some(("Dentysta".into(), t.add(1), Some(930))));
@@ -160,6 +161,17 @@ mod tests {
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
+    }
+    #[test]
+    fn a_page_of_another_day() {
+        let (t, page) = (Date::new(2026, 12, 24), Date::new(2026, 12, 30));
+        let p = |s: &str| parse(s, t, page).map(|e| (e.title, e.day));
+        assert_eq!(p("Lunch 13:00"), Some(("Lunch".into(), page)), "no day is named");
+        assert_eq!(p("Lunch today 13:00"), Some(("Lunch".into(), t)));
+        assert_eq!(p("Obiad dzisiaj"), Some(("Obiad".into(), t)));
+        assert_eq!(p("Lunch tomorrow"), Some(("Lunch".into(), t.add(1))));
+        // Only the first day counts, also when it is today.
+        assert_eq!(p("Today read the Monday report"), Some(("read the Monday report".into(), t)));
     }
     #[test]
     fn durations() {
