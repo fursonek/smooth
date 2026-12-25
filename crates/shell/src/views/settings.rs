@@ -174,6 +174,8 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
+        Island::Igpu => tr("iGPU"),
+        Island::Gpu => tr("dGPU"),
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
@@ -242,6 +244,12 @@ fn rows(l: &mut List, p: Page) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
+            l.note(tr("iGPU readings work for Intel. dGPU readings work for NVIDIA."));
+            l.pick(
+                tr("Processor shows"),
+                tr("Chart, temperature, or both. A temperature appears only when a sensor can be read."),
+                picks!(cfg.bar.cpu_show, bar.cpu_show; tr("Chart") => CpuShow::Chart, tr("Temperature") => CpuShow::Temp, tr("Both") => CpuShow::Both),
+            );
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);

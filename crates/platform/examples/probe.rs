@@ -75,6 +75,12 @@ fn main() {
                 let _ = tx.send(power::Cmd::Refresh);
                 wait(2500);
             }
+            "sensors" => {
+                let mut r = sensors::Reader::default();
+                println!("{:?}", r.sample());
+                wait(300);
+                println!("{:?}", r.sample());
+            }
             "stats" => {
                 let mut s = stats::Sampler::default();
                 s.sample();

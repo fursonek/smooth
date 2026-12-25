@@ -5,6 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
+use smooth_core::config::CpuShow;
 use smooth_core::config::{Ai, Count, Detail, Island};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
@@ -87,7 +88,12 @@ fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
-        Island::Cpu => percent(s.cpu),
+        Island::Cpu => match s.cpu_temp {
+            Some(t) => format!("{} {}°", percent(s.cpu), t.round() as i32),
+            None => percent(s.cpu),
+        },
+        Island::Igpu => gpu_words(&s.igpu),
+        Island::Gpu => gpu_words(&s.gpu),
         Island::Disk => s.disks.first().map_or(String::new(), |d| format!("{}: {} {}", d.letter, bytes(d.free), tr("free"))),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
@@ -127,6 +133,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         }),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
+        Island::Igpu => w("iGPU"),
+        Island::Gpu => w("dGPU"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
@@ -173,6 +181,35 @@ pub fn limit(ai: &Ai, used: f32) -> String {
 }
 pub fn speed(v: f64) -> String {
     format!("{}/s", bytes(v as u64))
+}
+
+fn gpu_words(gpu: &Option<smooth_platform::sensors::Gpu>) -> String {
+    gpu.as_ref().map_or(String::new(), |g| {
+        let mut t = percent(g.util);
+        if let Some(temp) = g.temp {
+            t.push_str(&format!(" {}°", temp.round() as i32));
+        }
+        if g.mem_total > 0 {
+            t.push_str(&format!(", {}", percent(g.mem_used as f32 / g.mem_total as f32)));
+        }
+        t
+    })
+}
+
+fn gpu_island(f: &mut Flow, gpu: Option<&smooth_platform::sensors::Gpu>) {
+    let gpu = gpu.cloned().unwrap_or_default();
+    let vram = if gpu.mem_total > 0 { gpu.mem_used as f32 / gpu.mem_total as f32 } else { 0.0 };
+    gauge(f, gpu.util, g::GPU);
+    f.gap(8.0);
+    f.sized(&percent(gpu.util), "88%", 13.0, 600, f.c.text);
+    if let Some(t) = gpu.temp {
+        f.gap(6.0);
+        f.sized(&format!("{}°", t.round() as i32), "88°", 12.5, 400, f.c.dim);
+    }
+    f.gap(8.0);
+    f.sized(&percent(vram), "88%", 13.0, 600, f.c.text);
+    f.gap(4.0);
+    f.text("VRAM", 12.5, 400, f.c.dim);
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
@@ -300,18 +337,29 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Cpu => {
             let v = st.stats.cpu;
+            let show = st.cfg.bar.cpu_show;
             f.icon(g::CPU, 15.0, c.dim);
             f.gap(7.0);
             f.sized(&percent(v), "88%", 13.0, 600, c.text);
-            f.gap(8.0);
-            f.add(52.0, |ui, r| {
-                let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-                while h.len() < 30 {
-                    h.insert(0, 0.0);
+            if matches!(show, CpuShow::Temp | CpuShow::Both) {
+                if let Some(t) = st.stats.cpu_temp {
+                    f.gap(6.0);
+                    f.sized(&format!("{}°", t.round() as i32), "88°", 12.5, 400, c.dim);
                 }
-                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
-            });
+            }
+            if matches!(show, CpuShow::Chart | CpuShow::Both) {
+                f.gap(8.0);
+                f.add(52.0, |ui, r| {
+                    let mut h: Vec<f32> = st.cpu.iter().copied().collect();
+                    while h.len() < 30 {
+                        h.insert(0, 0.0);
+                    }
+                    ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
+                });
+            }
         }
+        Island::Igpu => gpu_island(f, st.stats.igpu.as_ref()),
+        Island::Gpu => gpu_island(f, st.stats.gpu.as_ref()),
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();
             let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
