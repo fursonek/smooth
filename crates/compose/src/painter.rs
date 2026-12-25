@@ -363,7 +363,17 @@ impl<'a> Painter<'a> {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
-            self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            let txt = glyph.encode_utf16(&mut buf);
+            if let Ok(layout) = self.gfx.shared.dwrite.CreateTextLayout(txt, &f, grow.w, grow.h) {
+                let (mut dx, mut dy) = (0.0, 0.0);
+                if let Ok(oh) = layout.GetOverhangMetrics() {
+                    dx = (oh.left - oh.right) * 0.5;
+                    dy = (oh.top - oh.bottom) * 0.5;
+                }
+                self.dc.DrawTextLayout(Vector2 { X: grow.x + dx, Y: grow.y + dy }, &layout, &b, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            } else {
+                self.dc.DrawText(txt, &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            }
         }
     }
     fn upload(&self, b: &Bitmap) -> Option<ID2D1Bitmap1> {
