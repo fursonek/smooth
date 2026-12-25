@@ -75,13 +75,32 @@ fn main() {
                 let _ = tx.send(power::Cmd::Refresh);
                 wait(2500);
             }
+            "network-stats" => {
+                use smooth_core::config::NetworkSource;
+                let mut s = stats::Sampler::default();
+                let auto = s.sample(Some(&NetworkSource::Auto));
+                println!("Auto: {:?}", auto.adapter);
+                for a in auto.adapters.iter().filter(|a| a.up) {
+                    let source = NetworkSource::Manual(a.id.clone());
+                    let first = s.sample(Some(&source));
+                    assert_eq!(first.adapter.as_ref().map(|a| &a.id), Some(&a.id));
+                    wait(250);
+                    let next = s.sample(Some(&source));
+                    assert_eq!(next.adapter.as_ref().map(|a| &a.id), Some(&a.id));
+                    println!("Manual {}: down {:.0} B/s, up {:.0} B/s", a.name, next.down, next.up);
+                }
+                let missing = s.sample(Some(&NetworkSource::Manual(String::new())));
+                assert!(missing.adapter.is_none());
+                assert_eq!((missing.down, missing.up), (0.0, 0.0));
+                assert!(s.sample(None).adapters.is_empty());
+            }
             "stats" => {
                 let mut s = stats::Sampler::default();
-                s.sample();
+                s.sample(Some(&smooth_core::config::NetworkSource::Auto));
                 s.top(5, false);
                 wait(500);
                 let t = Instant::now();
-                println!("{:?} in {:?}", s.sample(), t.elapsed());
+                println!("{:?} in {:?}", s.sample(Some(&smooth_core::config::NetworkSource::Auto)), t.elapsed());
                 let t = Instant::now();
                 println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
             }

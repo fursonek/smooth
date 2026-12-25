@@ -16,6 +16,14 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(NetworkMode { Auto, Manual });
+choice!(NetworkUnits { Bytes, Bits });
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NetworkSource {
+    Auto,
+    Manual(String),
+}
 choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
@@ -167,6 +175,10 @@ pub struct Bar {
     pub reserve_space: bool,
     pub magnify: bool,
     pub labels: bool,
+    pub network_mode: NetworkMode,
+    /// Windows interface GUID, not the potentially changing display name or index.
+    pub network_adapter: String,
+    pub network_units: NetworkUnits,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -291,11 +303,22 @@ impl Default for Bar {
             reserve_space: true,
             magnify: true,
             labels: true,
+            network_mode: NetworkMode::Auto,
+            network_adapter: String::new(),
+            network_units: NetworkUnits::Bytes,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
         }
+    }
+}
+impl Bar {
+    pub fn network_source(&self) -> Option<NetworkSource> {
+        self.order.contains(&Island::Network).then(|| match self.network_mode {
+            NetworkMode::Auto => NetworkSource::Auto,
+            NetworkMode::Manual => NetworkSource::Manual(self.network_adapter.clone()),
+        })
     }
 }
 impl Default for Home {
@@ -416,7 +439,23 @@ mod tests {
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
+        c.bar.network_mode = NetworkMode::Manual;
+        c.bar.network_adapter = "adapter-guid".into();
+        c.bar.network_units = NetworkUnits::Bits;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn network_selection_is_opt_in_and_keeps_manual_choice() {
+        let mut c = Config::parse("[bar]");
+        assert_eq!(c.bar.network_source(), None);
+        assert_eq!(c.bar.network_units, NetworkUnits::Bytes);
+        c.bar.order.push(Island::Network);
+        assert_eq!(c.bar.network_source(), Some(NetworkSource::Auto));
+        c.bar.network_adapter = "adapter-guid".into();
+        c.bar.network_mode = NetworkMode::Manual;
+        assert_eq!(c.bar.network_source(), Some(NetworkSource::Manual("adapter-guid".into())));
+        c.bar.network_mode = NetworkMode::Auto;
+        assert_eq!(c.bar.network_adapter, "adapter-guid");
     }
     #[test]
     fn one_bad_value_costs_one_value() {

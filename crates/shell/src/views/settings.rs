@@ -242,6 +242,22 @@ fn rows(l: &mut List, p: Page) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
+            if cfg.bar.order.contains(&Island::Network) {
+                l.section(tr("Network"));
+                l.pick(tr("Network adapter"), "", picks!(cfg.bar.network_mode, bar.network_mode; tr("Automatic") => NetworkMode::Auto, tr("Manual") => NetworkMode::Manual));
+                if cfg.bar.network_mode == NetworkMode::Manual {
+                    if cfg.bar.network_adapter.is_empty() || !st.stats.adapters.iter().any(|a| a.id == cfg.bar.network_adapter) {
+                        l.note(tr("Select an adapter; the saved adapter may be unavailable."));
+                    }
+                    for adapter in &st.stats.adapters {
+                        let id = adapter.id.clone();
+                        let selected = id == cfg.bar.network_adapter;
+                        let status = if adapter.up { "" } else { tr("Not connected") };
+                        l.button(&adapter.name, status, if selected { tr("Selected") } else { tr("Select") }, Act::Set(Rc::new(move |c| c.bar.network_adapter = id.clone())));
+                    }
+                }
+                l.pick(tr("Speed units"), "", picks!(cfg.bar.network_units, bar.network_units; tr("Bytes per second") => NetworkUnits::Bytes, tr("Bits per second") => NetworkUnits::Bits));
+            }
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);

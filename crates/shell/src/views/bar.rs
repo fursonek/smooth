@@ -89,7 +89,7 @@ fn detail(st: &State, i: Island) -> String {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
         Island::Disk => s.disks.first().map_or(String::new(), |d| format!("{}: {} {}", d.letter, bytes(d.free), tr("free"))),
-        Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
+        Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down, st.cfg.bar.network_units), tr("Upload"), speed(s.up, st.cfg.bar.network_units)),
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
@@ -171,8 +171,13 @@ pub fn limit(ai: &Ai, used: f32) -> String {
         Count::Used => p,
     }
 }
-pub fn speed(v: f64) -> String {
-    format!("{}/s", bytes(v as u64))
+pub fn speed(v: f64, units: smooth_core::config::NetworkUnits) -> String {
+    let s = smooth_core::network::speed(v, units);
+    if smooth_core::i18n::polish() {
+        s.replace('.', ",")
+    } else {
+        s
+    }
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
@@ -325,7 +330,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
                 f.text(&glyph.to_string(), 13.0, 600, c.accent);
                 f.gap(4.0);
-                f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
+                f.sized(&speed(v, st.cfg.bar.network_units), "999.9 Mbit/s", 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
             }
         }

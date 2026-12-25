@@ -1,4 +1,6 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
+use smooth_core::config::NetworkSource;
+use smooth_core::network::rate;
 use std::time::Instant;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -26,6 +28,16 @@ pub struct Stats {
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
+    pub adapters: Vec<Adapter>,
+    pub adapter: Option<Adapter>,
+    pub network_source: Option<NetworkSource>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Adapter {
+    pub id: String,
+    pub name: String,
+    pub index: u32,
+    pub up: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
@@ -37,7 +49,7 @@ pub struct Process {
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
-    net: Option<(u64, u64, Instant)>,
+    net: Option<(String, u64, u64, Instant)>,
     per_process: std::collections::HashMap<u32, u64>,
     process_total: u64,
 }
@@ -55,7 +67,7 @@ fn cpu_times() -> (u64, u64) {
 }
 
 impl Sampler {
-    pub fn sample(&mut self) -> Stats {
+    pub fn sample(&mut self, network: Option<&NetworkSource>) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -64,15 +76,26 @@ impl Sampler {
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
         }
-        let (rx, tx) = traffic();
+        let (adapters, sample) = network.map(traffic).unwrap_or_default();
         let now = Instant::now();
-        let (mut down, mut up) = (0.0, 0.0);
-        if let Some((r0, t0, at)) = self.net {
-            let s = (now - at).as_secs_f64().max(0.001);
-            (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
+        let adapter = sample.as_ref().map(|(a, _, _)| a.clone());
+        let next = sample.map(|(a, rx, tx)| (a.id, rx, tx, now));
+        let (down, up) = match (&self.net, &next) {
+            (Some((id, rx, tx, at)), Some((new_id, new_rx, new_tx, _))) => rate((id, *rx, *tx), (new_id, *new_rx, *new_tx), (now - *at).as_secs_f64()),
+            _ => (0.0, 0.0),
+        };
+        self.net = next;
+        Stats {
+            cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 },
+            mem_used: m.ullTotalPhys - m.ullAvailPhys,
+            mem_total: m.ullTotalPhys,
+            disks: disks(),
+            down,
+            up,
+            adapters,
+            adapter,
+            network_source: network.cloned(),
         }
-        self.net = Some((rx, tx, now));
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: disks(), down, up }
     }
 
     /// The hungriest programs, processes of one program added together.
@@ -124,18 +147,40 @@ impl Sampler {
     }
 }
 
-fn traffic() -> (u64, u64) {
+fn traffic(source: &NetworkSource) -> (Vec<Adapter>, Option<(Adapter, u64, u64)>) {
     unsafe {
-        // Only the interface that leads to the internet; virtual ones would count twice.
-        let mut i = 0u32;
-        if GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut i) != 0 {
-            return (0, 0);
+        let mut table = std::ptr::null_mut();
+        if GetIfTable2(&mut table).is_err() || table.is_null() {
+            return (vec![], None);
         }
-        let mut row = MIB_IF_ROW2 { InterfaceIndex: i, ..Default::default() };
-        if GetIfEntry2(&mut row).is_err() {
-            return (0, 0);
+        // Windows allocates NumEntries rows; release its buffer after copying the details.
+        let rows = std::slice::from_raw_parts(std::ptr::addr_of!((*table).Table).cast::<MIB_IF_ROW2>(), (*table).NumEntries as usize);
+        let mut best = 0;
+        let auto = matches!(source, NetworkSource::Auto) && GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut best) == 0;
+        let mut adapters = Vec::new();
+        let mut chosen = None;
+        // Filter-interface bit (MIB_IF_ROW2.InterfaceAndOperStatusFlags.FilterInterface).
+        // NDIS filters expose additional counters for the same traffic, not separate adapters.
+        const FILTER_INTERFACE: u8 = 1 << 1;
+        for row in rows.iter().filter(|row| row.Type != MIB_IF_TYPE_LOOPBACK && row.InterfaceAndOperStatusFlags._bitfield & FILTER_INTERFACE == 0) {
+            let id = format!("{:?}", row.InterfaceGuid);
+            let name = crate::util::text(&row.Alias);
+            if name.is_empty() {
+                continue;
+            }
+            let adapter = Adapter { id, name, index: row.InterfaceIndex, up: row.OperStatus == windows::Win32::NetworkManagement::Ndis::IfOperStatusUp };
+            let selected = match source {
+                NetworkSource::Auto => auto && adapter.index == best,
+                NetworkSource::Manual(id) => &adapter.id == id,
+            };
+            if selected && adapter.up {
+                chosen = Some((adapter.clone(), row.InOctets, row.OutOctets));
+            }
+            adapters.push(adapter);
         }
-        (row.InOctets, row.OutOctets)
+        FreeMibTable(table.cast());
+        adapters.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+        (adapters, chosen)
     }
 }
 

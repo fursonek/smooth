@@ -193,16 +193,18 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
 }
 
 /// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
-pub fn stats(link: &Link) -> Sender<Option<bool>> {
-    let (tx, rx) = channel::<Option<bool>>();
+pub type StatsRequest = (Option<bool>, Option<smooth_core::config::NetworkSource>);
+pub fn stats(link: &Link) -> Sender<StatsRequest> {
+    let (tx, rx) = channel::<StatsRequest>();
     let link = link.clone();
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
-        while let Ok(mut top) = rx.recv() {
+        while let Ok(mut request) = rx.recv() {
             while let Ok(t) = rx.try_recv() {
-                top = t;
+                request = t;
             }
-            let now = s.sample();
+            let (top, network) = request;
+            let now = s.sample(network.as_ref());
             link.send(Msg::Stats(now, top.map(|m| s.top(6, m))));
         }
     });

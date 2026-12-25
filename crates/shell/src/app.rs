@@ -126,7 +126,7 @@ pub struct Services {
     pub net: Sender<net::Cmd>,
     pub notes: Sender<notify::Cmd>,
     pub light: Sender<power::Cmd>,
-    pub stats: Sender<Option<bool>>,
+    pub stats: Sender<jobs::StatsRequest>,
     pub clips: Sender<()>,
     pub loader: Loader,
 }
@@ -462,7 +462,8 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let network_settings = self.st.cfg.bar.order.contains(&Island::Network) && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Settings(Page::Bar));
+        let stats = network_settings || widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -530,7 +531,7 @@ impl App {
                     Some(What::Widget(Island::Cpu)) => Some(false),
                     _ => None,
                 };
-                let _ = self.to.stats.send(top);
+                let _ = self.to.stats.send((top, self.st.cfg.bar.network_source()));
             }
             Tick::Pill => {
                 let now = Instant::now();
@@ -897,8 +898,18 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
-            Msg::Stats(s, top) => {
+            Msg::Stats(mut s, top) => {
+                // A response for the old selection may arrive after a settings change.
+                if s.network_source != st.cfg.bar.network_source() {
+                    s.adapter = None;
+                    s.down = 0.0;
+                    s.up = 0.0;
+                }
                 st.cpu.push_back(s.cpu);
+                if st.stats.adapter.as_ref().map(|a| &a.id) != s.adapter.as_ref().map(|a| &a.id) {
+                    st.traffic.clear();
+                }
+                let adapters_changed = st.stats.adapters != s.adapters;
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
                     st.cpu.pop_front();
@@ -911,6 +922,9 @@ impl App {
                     st.top = t;
                 }
                 self.dirty |= topic::STATS;
+                if adapters_changed && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Settings(Page::Bar)) {
+                    self.dirty |= topic::VIEW;
+                }
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
@@ -1951,6 +1965,15 @@ impl App {
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
             self.later(Tick::Github, 0);
+        }
+        if was.bar.network_source() != now.bar.network_source() {
+            self.st.traffic.clear();
+            self.st.stats.down = 0.0;
+            self.st.stats.up = 0.0;
+            self.st.stats.adapter = None;
+            if now.bar.network_source().is_some() {
+                self.later(Tick::Stats, 0);
+            }
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();
