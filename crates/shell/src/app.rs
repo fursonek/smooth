@@ -198,6 +198,8 @@ pub struct App {
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
     apps_at: Option<Instant>,
+    /// How long to wait before each further look at them, the next one last.
+    apps_again: Vec<u64>,
     /// About updates, from one run to the next.
     memory: Memory,
     /// The pins the order of the apps was made for.
@@ -286,6 +288,7 @@ impl App {
             taking: None,
             reveal: false,
             apps_at: None,
+            apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
@@ -563,6 +566,9 @@ impl App {
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
+                if let Some(ms) = self.apps_again.pop() {
+                    self.after(Tick::Apps, ms);
+                }
             }
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
@@ -909,8 +915,7 @@ impl App {
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
             Msg::AppsChanged => {
-                self.apps_at = None;
-                self.later(Tick::Apps, 1200);
+                self.apps_changed(1200);
             }
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
@@ -930,8 +935,7 @@ impl App {
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH | topic::ICONS;
                 // Its shortcut may go a moment later, so rescan once it has settled.
-                self.apps_at = None;
-                self.later(Tick::Apps, 2000);
+                self.apps_changed(2000);
                 self.say(&tr("{} is uninstalled").replace("{}", &name), "");
             }
             Msg::Pins(v) => {
@@ -1182,6 +1186,13 @@ impl App {
             self.apps_at = Some(Instant::now());
             jobs::apps(&self.link);
         }
+    }
+    /// Look at the apps again in `ms`, and twice more: Windows takes some seconds to put a new shortcut into its own
+    /// list, or to drop one, and does not say when it has.
+    fn apps_changed(&mut self, ms: u64) {
+        self.apps_at = None;
+        self.apps_again = vec![10_000, 4000];
+        self.later(Tick::Apps, ms);
     }
     fn refresh_search(&mut self) {
         if self.panel() != Some(&What::Start) {
