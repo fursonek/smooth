@@ -44,6 +44,7 @@ fn time(tok: &str) -> Option<i64> {
 
 pub fn parse(text: &str, today: Date) -> Option<Entry> {
     let mut day = today;
+    let mut dated = false;
     let mut minutes = None;
     let mut words: Vec<&str> = Vec::new();
     let toks: Vec<&str> = text.split_whitespace().collect();
@@ -68,7 +69,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
                 continue;
             }
         }
-        if day == today {
+        if !dated {
             let hit = match low.as_str() {
                 "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
                 "tomorrow" | "jutro" => Some(today.add(1)),
@@ -80,6 +81,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
             };
             if let Some(d) = hit {
                 day = d;
+                dated = true;
                 drop_joiner(&mut words);
                 continue;
             }
@@ -160,6 +162,14 @@ mod tests {
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
+    }
+    #[test]
+    fn today_is_a_day_too() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let p = |s: &str| parse(s, t).map(|e| (e.title, e.day, e.minutes));
+        assert_eq!(p("Today finish Monday report"), Some(("finish Monday report".into(), t, None)));
+        assert_eq!(p("Dzisiaj 15:30 raport na poniedziałek"), Some(("raport na poniedziałek".into(), t, Some(930))));
+        assert_eq!(p("Tomorrow finish Monday report"), Some(("finish Monday report".into(), t.add(1), None)));
     }
     #[test]
     fn durations() {
