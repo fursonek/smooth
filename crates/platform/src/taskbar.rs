@@ -24,13 +24,14 @@ fn note() -> PathBuf {
 /// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
 pub fn explorer_bars() -> Vec<HWND> {
     let mut out = vec![];
+    let real_explorer = format!(r"{}\explorer.exe", crate::util::system_root()).to_lowercase();
     unsafe {
         for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
             let mut after = None;
             while let Ok(h) = FindWindowExW(None, after, class, None) {
                 let mut pid = 0;
                 GetWindowThreadProcessId(h, Some(&mut pid));
-                if pid != GetCurrentProcessId() && crate::util::process_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\explorer.exe")) {
+                if pid != GetCurrentProcessId() && crate::util::process_path(pid).is_some_and(|p| p.to_lowercase() == real_explorer) {
                     out.push(h);
                 }
                 after = Some(h);

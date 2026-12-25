@@ -145,8 +145,16 @@ fn media(ui: &mut Ui, r: Rect) {
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
     if t.sources > 1 {
-        let b = top.cut_right(30.0);
-        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+        let app_label = st.app_name(&t.app);
+        let pill_w = (ui.p.measure(&app_label, 11.5, 600) + 32.0).clamp(56.0, 140.0);
+        let b = top.cut_right(pill_w);
+        let pr = rect(b.x, b.y + 1.0, pill_w, 24.0);
+        ui.p.fill(pr, 12.0, c.track);
+        let mut inner = pr.inset(9.0, 0.0);
+        ui.p.icon(g::DOWN, inner.cut_right(12.0), 9.0, c.dim);
+        ui.text(&app_label, inner, 11.5, 600, c.text);
+        ui.spot(pr, tr("Switch player"), 12.0, Act::Open(What::Menu(Menu::Media)));
+        top.cut_right(6.0);
     }
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);

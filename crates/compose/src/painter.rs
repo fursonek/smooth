@@ -13,8 +13,11 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_numerics::{Matrix3x2, Vector2};
 
-const ICONS: &str = "Segoe Fluent Icons";
-const ICONS_FALLBACK: &str = "Segoe MDL2 Assets";
+const ICONS_FLUENT: &str = "Segoe Fluent Icons";
+const ICONS_MDL2: &str = "Segoe MDL2 Assets";
+const TEXT_VAR: &str = "Segoe UI Variable Text";
+const DISPLAY_VAR: &str = "Segoe UI Variable Display";
+const TEXT_WIN10: &str = "Segoe UI";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Align {
@@ -40,7 +43,11 @@ type Key = (u32, u16, Align, bool, bool);
 pub struct Shared {
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
+    sys_family: (HSTRING, HSTRING),
     family: RefCell<(HSTRING, HSTRING)>,
+    icons: HSTRING,
+    has_memory: bool,
+    has_hide: bool,
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
@@ -57,29 +64,59 @@ impl Shared {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let tabular = dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            let sys_family = (
+                HSTRING::from(if Self::collection_has(&dwrite, TEXT_VAR) { TEXT_VAR } else { TEXT_WIN10 }),
+                HSTRING::from(if Self::collection_has(&dwrite, DISPLAY_VAR) { DISPLAY_VAR } else { TEXT_WIN10 }),
+            );
+            let icon_name = if Self::collection_has(&dwrite, ICONS_FLUENT) { ICONS_FLUENT } else { ICONS_MDL2 };
+            let has_memory = Self::font_has_char(&dwrite, icon_name, '\u{EEA0}');
+            let has_hide = Self::font_has_char(&dwrite, icon_name, '\u{ED1A}');
             Ok(Self {
                 dwrite,
                 tabular,
                 widths: Default::default(),
                 formats: Default::default(),
-                family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
+                family: RefCell::new(sys_family.clone()),
+                sys_family,
+                icons: HSTRING::from(icon_name),
+                has_memory,
+                has_hide,
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
+        }
+    }
+    fn collection_has(dwrite: &IDWriteFactory, name: &str) -> bool {
+        unsafe {
+            let mut c = None;
+            let (mut i, mut ok) = (0, BOOL(0));
+            dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
+        }
+    }
+    fn font_has_char(dwrite: &IDWriteFactory, family: &str, ch: char) -> bool {
+        unsafe {
+            let mut c = None;
+            let (mut i, mut ok) = (0, BOOL(0));
+            if dwrite.GetSystemFontCollection(&mut c, false).is_err() {
+                return false;
+            }
+            let Some(c) = c else { return false };
+            if c.FindFamilyName(&HSTRING::from(family), &mut i, &mut ok).is_err() || !ok.as_bool() {
+                return false;
+            }
+            let Ok(fam) = c.GetFontFamily(i) else { return false };
+            let Ok(font) = fam.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL) else { return false };
+            font.HasCharacter(ch as u32).is_ok_and(|b| b.as_bool())
         }
     }
     /// Empty name: the system's own typeface.
     pub fn set_family(&self, name: &str) {
         let sys = name.is_empty() || !self.has_family(name);
-        *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
+        *self.family.borrow_mut() = if sys { self.sys_family.clone() } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
     }
     pub fn has_family(&self, name: &str) -> bool {
-        unsafe {
-            let mut c = None;
-            let (mut i, mut ok) = (0, BOOL(0));
-            self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
-        }
+        Self::collection_has(&self.dwrite, name)
     }
     fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> Result<IDWriteTextFormat> {
         let key = ((size * 100.0) as u32, weight, align, wrap, icon);
@@ -89,7 +126,7 @@ impl Shared {
         unsafe {
             let fam = self.family.borrow();
             let name = if icon {
-                HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
+                self.icons.clone()
             } else if size >= 18.0 {
                 fam.1.clone()
             } else {
@@ -238,6 +275,12 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
         }
     }
+    pub fn fill_diagonal_gradient(&self, a: Rect, radius: f32, start: Color, end: Color) {
+        let q = radius.min(a.w / 2.0).min(a.h / 2.0);
+        if let Some(b) = self.gradient(&[(0.0, start), (1.0, end)], (a.x, a.y), (a.right(), a.bottom())) {
+            unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
+        }
+    }
     pub fn stroke(&self, a: Rect, radius: f32, width: f32, col: Color) {
         let a = a.inset(width / 2.0, width / 2.0);
         let q = (radius - width / 2.0).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
@@ -358,12 +401,62 @@ impl<'a> Painter<'a> {
         if !self.sees(a) {
             return;
         }
+        let sh = &self.gfx.shared;
+        // `Segoe MDL2 Assets` on Windows 10 lacks these two Windows 11 Fluent glyphs.
+        if glyph == '\u{ED1A}' && !sh.has_hide {
+            return self.draw_hide(a, size, col);
+        }
+        let glyph = if glyph == '\u{EEA0}' && !sh.has_memory { '\u{E964}' } else { glyph };
         let Some(b) = self.brush(col) else { return };
         unsafe {
-            let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
+            let Ok(f) = sh.format(size, 400, Align::Center, false, true) else { return };
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
             self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+        }
+    }
+    /// Vector eye-off fallback when `U+ED1A` is missing from the system icon font.
+    fn draw_hide(&self, a: Rect, size: f32, col: Color) {
+        let Some(b) = self.brush(col) else { return };
+        let (cx, cy, u) = (a.cx(), a.cy(), size / 16.0);
+        let sw = (size * 0.068).max(1.0);
+        let g = self.path(|s| unsafe {
+            // Right half of eye outline (broken where the diagonal slash crosses).
+            s.BeginFigure(v2(cx - 1.5 * u, cy - 3.9 * u), D2D1_FIGURE_BEGIN_HOLLOW);
+            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(cx + 1.8 * u, cy - 4.4 * u), point2: v2(cx + 4.9 * u, cy - 2.6 * u), point3: v2(cx + 6.9 * u, cy) });
+            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(cx + 6.1 * u, cy + 1.1 * u), point2: v2(cx + 5.2 * u, cy + 2.0 * u), point3: v2(cx + 4.3 * u, cy + 2.6 * u) });
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+            // Left half of eye outline.
+            s.BeginFigure(v2(cx + 1.5 * u, cy + 3.9 * u), D2D1_FIGURE_BEGIN_HOLLOW);
+            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(cx - 1.8 * u, cy + 4.4 * u), point2: v2(cx - 4.9 * u, cy + 2.6 * u), point3: v2(cx - 6.9 * u, cy) });
+            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(cx - 6.1 * u, cy - 1.1 * u), point2: v2(cx - 5.2 * u, cy - 2.0 * u), point3: v2(cx - 4.3 * u, cy - 2.6 * u) });
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+            // Inner pupil ring, split around the slash.
+            s.BeginFigure(v2(cx - 0.5 * u, cy - 2.1 * u), D2D1_FIGURE_BEGIN_HOLLOW);
+            s.AddArc(&D2D1_ARC_SEGMENT {
+                point: v2(cx + 2.1 * u, cy + 0.5 * u),
+                size: D2D_SIZE_F { width: 2.15 * u, height: 2.15 * u },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+            s.BeginFigure(v2(cx + 0.5 * u, cy + 2.1 * u), D2D1_FIGURE_BEGIN_HOLLOW);
+            s.AddArc(&D2D1_ARC_SEGMENT {
+                point: v2(cx - 2.1 * u, cy - 0.5 * u),
+                size: D2D_SIZE_F { width: 2.15 * u, height: 2.15 * u },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+            // Diagonal slash.
+            s.BeginFigure(v2(cx - 5.6 * u, cy - 5.6 * u), D2D1_FIGURE_BEGIN_HOLLOW);
+            s.AddLine(v2(cx + 5.6 * u, cy + 5.6 * u));
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+        });
+        if let Some(g) = g {
+            unsafe { self.dc.DrawGeometry(&g, &b, sw, &self.gfx.shared.round) }
         }
     }
     fn upload(&self, b: &Bitmap) -> Option<ID2D1Bitmap1> {

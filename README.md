@@ -1,152 +1,133 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
+<h1 align="center">Smooth — Windows 10 &amp; 11 (Hardened Edition)</h1>
+<p align="center">A lightweight native Rust shell replacement for Windows 10 and Windows 11: a floating bar of glass islands and one pill that expands into whatever you need.</p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
-Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
-written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
+This repository is a **Windows 10–compatible, security-hardened** edition of [Smooth](https://github.com/fursonek/smooth) 0.4.1 (GPL-3.0). It replaces the taskbar, Start menu, Alt+Tab switcher, and quick settings with a single native Rust executable rendered directly by the Windows compositor—no browser engine, no background service, no account, and no telemetry.
 
-> **State: 0.4, early.** It runs, and it is careful with your taskbar, but it has been used on very few computers so
-> far. `smooth --try` starts it next to the normal taskbar and changes nothing.
+> **Upstream credit:** Original Smooth architecture, design, artwork (`docs/images/`, `film/`), and core crates are by the upstream Smooth project ([fursonek/smooth](https://github.com/fursonek/smooth)), licensed under GPL-3.0 (with `motion`, `shapes`, and `compose` dual-licensed under MIT / Apache-2.0).
 
-## What it does
+> **Test safely first:** `smooth.exe --try` runs beside the normal Windows taskbar without hiding it or taking over any keys.
 
-**The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
-activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
-previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
-screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
-while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
-sides.
+## What this edition changes
 
-**It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
-light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
-three speeds.
+### Windows 10 compatibility
+- **Automatic font fallback (`crates/compose/src/painter.rs`):** falls back cleanly from `Segoe Fluent Icons` to `Segoe MDL2 Assets`, and from `Segoe UI Variable Text/Display` to `Segoe UI`.
+- **Missing glyph fallbacks (`crates/compose/src/painter.rs`):** checks glyph availability via `IDWriteFont::HasCharacter`, mapping `MEMORY` (`U+EEA0`) to `U+E964` and drawing `HIDE` (`U+ED1A`) as a crisp Direct2D vector eye-off icon.
+- **Backdrop glass fallback (`crates/platform/src/util.rs`, `crates/shell/src/win.rs`, `crates/shell/src/overlay.rs`, `crates/shell/src/app.rs`):** detects OS build via `RtlGetVersion`. On Windows 10 (`build < 22000`), skips `DWMWA_USE_HOSTBACKDROPBRUSH` and falls back from `Glass::Live` to blurred wallpaper (`Glass::Wallpaper`, solid while loading) so panels never render opaque black.
+- **Older Windows 10 Direct2D fallback (`crates/compose/src/play.rs`):** falls back gracefully if `CreateRadialGradientBrush` is unavailable.
+- **UI & localization (`crates/shell/src/views/settings.rs`, `crates/shell/src/install.rs`, `crates/core/src/i18n.rs`):** explains the backdrop fallback on Windows 10, generalizes shortcut/package descriptions to Windows 10 & 11, and ships 8 complete languages with native names.
 
-**The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
-notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
+### Smooth, calm motion & premium palettes
+- **Non-jumpy transitions:** defaults to `MotionStyle::Calm` (zero overshoot), refines `Springy` springs and pop/press scales, and replaces the jarring page zoom inside *Settings* and *Quick settings* with a pure, gentle cross-fade.
+- **14 glass palettes & gradients:** `Automatic`, **First Light**, **Ultra Silk**, **Rayot**, **Soft Space**, **North Glow**, **Flashover**, **Pearl**, **Cold Front**, **Hot Oil**, **Underglow**, **Deep Black**, **Black OLED**, and **Custom** (two editable `#rrggbb` hex stops with clickable circular swatches, an interactive 2D HSV colour spectrum picker, rainbow hue slider, preset chips, and live diagonal preview).
+- **Optional air-gapped build (`--features offline`):** completely excludes `WINHTTP.dll`, update checks, and all outbound HTTP code at compile time.
 
-- player with seeking, timer and focus mode;
-- stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
-- to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
+### Usability & localization
+- **Alt+Tab close button:** restored a large, easy-to-click `×` button (`28×28` rounded glass target) in the top-right header of every window tile so windows can be closed directly while holding `Alt` (keeping the switcher open and removing the tile immediately).
+- **Taskbar hover media controls:** hovering any app with an active media session (e.g. Spotify or a browser video — even when it is a background player) displays a frosted `⏮` / `⏯` / `⏭` bar right underneath its window thumbnails.
+- **Multi-session media switcher:** when multiple apps offer media playback (e.g. Spotify and a browser video), the home panel displays a compact app-name pill opening a dropdown showing every active session with its track title, playing indicator, and active checkmark.
+- **Full-row hover alignment fix:** fixed the 16 px inset hover highlight offset on toggle rows in *Settings* and *Welcome* so highlights align flush with each card.
+- **8 native languages + dropdown selector:** replaced the segmented language toggle with a clean dropdown listing native names — `Automatic`, `English`, `Français`, `Español`, `Deutsch`, `Português`, `Türkçe`, `Italiano`, and `Polski` — with automatic Windows UI language detection, localized dates/plurals/decimals, and verified translations across every string.
 
-**What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
-Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
+### Security & privacy hardening
+- **Hardened GitHub updater (no `gh` CLI):** update checks remain compatible with upstream `fursonek/smooth` releases (toggleable in *Settings → About*, SHA-256 and size verified) over hardened HTTPS only, with the external `gh` CLI subprocess removed. Compiling with `--features offline` disables updates and excludes WinHTTP completely.
+- **2FA / OTP codes stay in memory only:** never persisted in `stash.json`, and copied with clipboard monitor/history/cloud-sync exclusion flags.
+- **Allowlisted opening & subprocess hardening:** blocks UNC paths (`\\server\...`), `file:`, `ms-msdt:`, `search-ms:`, `javascript:`, and control characters; resolves `explorer.exe`, `taskmgr.exe`, `cmd.exe`, and `powershell.exe` through `%SystemRoot%`; rejects shell metacharacters in `uninstall()`; restricts `git_bash()` to local absolute paths.
+- **Data minimization & secret hygiene:** `claude.json` stores only `rate_limits`; Wi-Fi XML escapes `'` and strips control characters; Wi-Fi password buffers are wiped with `zero_string()`; removed calendars prune cached `.ics` files; stash cleanup and image reads reject `..` traversal and UNC paths; failed atomic writes delete `.tmp` files.
+- **Hardened HTTPS client (`crates/platform/src/web.rs`):** TLS 1.2/1.3 enforced, cookies and automatic redirects disabled (fail-closed), manual redirect loop (max 5) refusing HTTP downgrade, rejects URL userinfo credentials, blocks SSRF for local/private/link-local/CGNAT (`100.64.0.0/10`) IPv4 & IPv6 targets, strict `WinHttpCrackUrl` bounds validation, neutral `User-Agent`, and size-limit errors.
+- **Win32 safety guards:** honors `CanUploadToCloudClipboard == 0`, caps clipboard blobs/bitmaps with checked arithmetic, frees `GlobalAlloc` buffers on error, validates `l.0 != 0` and `cbData <= 65536`, rejects UNC `IconUri`, matches `%SystemRoot%\explorer.exe` strictly, validates GitHub profile links, and restricts `Color::parse` to strict ASCII hex digits.
 
-**A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
-closer look and draw on it. If you do nothing, it goes away by itself, and is in the list if you need it later.
+See [SECURITY.md](SECURITY.md) for full details and reporting instructions.
+
+## Features
+
+**The bar** hosts draggable islands: apps, date and weather, memory, CPU, disks, network, AI plan limits, GitHub activity, screen time, and wallpaper. Windows show live draggable previews, demanding apps turn amber, and the bar works across monitors at the top or bottom edge with smart auto-hide.
+
+**The pill** shows what matters right now: media playback with live waveform, timers, upcoming events, notifications, volume changes, microphone/camera indicators, and ephemeral one-time login codes. Click it to open the home panel (player, stash, to-do list, notifications, calendar).
+
+**Clipboard (`Win+V`)** displays text, links, colours, files, and image thumbnails with search, pinning, and drag-out. Screenshots fly briefly into the pill for immediate dragging or annotation.
 
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
 
-**Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
-of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
-its file is, or uninstalls it.
+**Start and search (`Win`)** covers apps, Steam games, settings, local files, quick calculations, shortcuts (`timer 10`, `yt lo-fi`, `gh rust`), and web search.
 
-**Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
+**Alt+Tab** displays live window thumbnails with type-to-filter, number jumps, and `Delete` to close.
 
-**AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
-quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
-this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
-(every account you use in it), Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
-
-**Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
-permission, and a click opens that thread. Off until you switch it on under *Notifications*.
-
-**Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
-mode, colour picker, night light, and the icons other programs keep in the notification area.
+**Quick settings (`Win+A`)** provide Wi-Fi, Bluetooth, audio outputs, per-app volume, brightness (including DDC/CI external monitors), power modes, colour picker, night light shortcut, and system tray icons (`Win+B`).
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
-Colours follow the wallpaper. There is a dark and a light theme, English and Polish, keyboard control everywhere, names
-and values for screen readers, and no movement when Windows is told to show no animations.
-
-| Keys | |
-|---|---|
-| <kbd>Win</kbd> | Start and search |
-| <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
-| <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
-| <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
-| <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
-| <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
-| middle click on an app | new window |
-| drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
-| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon ends its program |
-
-Each of these can be handed back to Windows in the settings.
-
-To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*.
+| Shortcut | Action |
+| --- | --- |
+| `Win` | Start and search |
+| `Win+1`…`9` | Launch or switch pinned bar app (`Shift` for a new window) |
+| `Win+A` | Quick settings |
+| `Win+B` | Focus notification-area icons (`Shift+F10` / Menu key for context menu) |
+| `Win+V` | Clipboard history (`Ctrl+Enter` copy only, `Ctrl+P` pin, `Ctrl+Tab` filter) |
+| `Alt+Tab` | Live window switcher |
+| Middle-click app | New window |
+| Drag preview | Move window across positions or monitors (`Esc` cancels) |
 
 ## Your taskbar always comes back
 
-Replacing a part of the system is only acceptable if it can never leave you without one.
+- Taskbar state is saved **before** hiding it.
+- A tiny watchdog process monitors the main process and restores the taskbar if Smooth exits, crashes, or is force-killed.
+- No system files are modified, no code is injected into other processes, and no administrator rights are required.
+- Emergency recovery: `smooth.exe --restore`.
 
-- What the taskbar was like is written down **before** it is hidden.
-- A second, tiny process waits for the first. When Smooth quits, crashes or is killed, even together with its process tree, that one
-  puts the taskbar back. After a crash it also starts Smooth again, unless it had been running for less than a minute.
-- No system file is touched, nothing is injected into other programs, no administrator rights are needed.
-- If all else fails: `smooth --restore`.
+## Usage
 
-## Getting it
-
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
-
-```
-smooth.exe --try        beside the Windows taskbar, no keys taken
-smooth.exe              the real thing
-smooth.exe --install    copies it to your programs, with a shortcut
+```powershell
+smooth.exe --try        # Run beside the Windows taskbar, no keys taken
+smooth.exe              # Full mode
+smooth.exe --install    # Install under %LOCALAPPDATA%\Programs\Smooth with shortcut
+smooth.exe --quit       # Quit cleanly
+smooth.exe --uninstall  # Remove installation, startup entry, and optionally data
+smooth.exe --restore    # Force-restore the Windows taskbar
 ```
 
-The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
-Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
+Local data and configuration live in `%LOCALAPPDATA%\Smooth\` (`config.toml`).
 
-`--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it. Settings, to-dos and the rest live in
-`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand.
+## Building from source
 
-Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
+Requires [Rust](https://rustup.rs) (1.90+) and Visual Studio C++ Build Tools on Windows:
 
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with a running timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+```powershell
+cargo fmt --all --check
+$env:RUSTFLAGS = "-Dwarnings"
+cargo clippy --workspace --all-targets --locked
+cargo test --workspace --locked
+cargo build --release --locked -p smooth-shell
+# Or build 100% air-gapped (excludes WinHTTP completely):
+cargo build --release --locked -p smooth-shell --features offline
+```
 
-## What it costs
+The release executable is written to `target\release\smooth.exe`.
 
-Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
+For quick iterative development:
 
-| | |
-|---|---|
-| Program file | 3.1 MB, nothing beside it |
-| From starting it to seeing the bar | 120–150 ms |
-| Private memory, one 1080p screen | 25 MB; 36 MB after Start has shown its apps |
-| Private memory, three screens | 37 MB |
-| Processor while nothing is touched | 0.4–0.9 % of one core (of sixteen), with the memory, processor and disk islands on |
-| The guard process | under 1 MB |
-
-The interface sleeps between events, and the compositor moves things at the refresh rate of each screen without it. Processor
-time at rest comes from reading the load for the islands every two seconds, and from the sound wave while music plays.
+```powershell
+cargo build -p smooth-shell --profile fast
+target\fast\smooth.exe --try
+```
 
 ## Privacy
 
-There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
-day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
-else talks to the network only once you switch it on:
+There is no account and no telemetry. By default (matching upstream), Smooth checks GitHub releases over hardened HTTPS a few times a day (toggleable under *Settings → About*). No external `gh` CLI subprocess is ever invoked. All other network connections occur only when you explicitly configure an optional feature, and compiling with `--features offline` removes `WINHTTP.dll` completely:
 
-| | |
-|---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
-| Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
-| GitHub activity | your public contributions page, once you enter a user name |
-| Calendars | the `.ics` addresses you add |
-| AI plan limits | the `https://` addresses you add, if any |
-
-Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
-a folder on your computer and nothing else. It can be switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the
-status line of Claude Code, which you can connect in the settings; Smooth never signs in anywhere for them. The pictures of
-people in notifications come from the list of notifications Windows keeps.
+| Feature | Destination |
+| --- | --- |
+| New versions | [GitHub Releases](https://github.com/fursonek/smooth/releases) (toggleable under *Settings → About*; disabled in `--features offline`) |
+| Weather | [Open-Meteo](https://open-meteo.com) (only after you choose a town) |
+| GitHub activity | Public contributions page (only after you enter a username) |
+| Calendars | The `.ics` `https://` URLs you add |
+| AI plan limits | Local tool files (T3 Code, Codex, Claude Code statusline) or `https://` URLs you add |
 
 ## Limits from anywhere
 
-*Settings → AI limits → Something else* takes the path of a JSON file or an `https://` address. Whatever can write this
-can put a limit on the bar:
+*Settings → AI limits → Something else* accepts a local JSON file path (non-UNC) or an `https://` URL:
 
 ```json
 {
@@ -155,36 +136,31 @@ can put a limit on the bar:
 }
 ```
 
-`used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
-may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
-
 ## Known limits
 
-- Virtual desktops and Win+Tab stay with Windows.
-- Night light and casting have no public interface, so those tiles open the page Windows has for them.
-- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
-  Alt+Tab behave as usual there.
-- Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
-  battery, laptop brightness, joining a Wi-Fi network.
-- Not tried at all: touch screens, input method editors, games in exclusive full screen, ARM64.
+- Virtual desktops and `Win+Tab` remain with Windows.
+- Night light and casting tiles open their Windows Settings pages.
+- Elevated (administrator) foreground windows block standard-privilege keyboard hooks.
+- On Windows 10, `Glass::Live` automatically uses the blurred wallpaper backdrop (`HostBackdropBrush` is Windows 11–only for Win32).
+- Locally compiled binaries are unsigned; release workflows publish `SHA256SUMS.txt`.
+- Untested hardware/modes: touch screens, IMEs, exclusive fullscreen games, ARM64.
 
-## The code
+## Repository layout
 
-| | |
-|---|---|
-| [`crates/motion`](crates/motion) | springs that can be interrupted at any moment |
-| [`crates/shapes`](crates/shapes) | colours, palettes from a wallpaper, rectangles |
-| [`crates/compose`](crates/compose) | glass, shadows, text and springs on the Windows compositor |
-| [`crates/core`](crates/core) | everything decided without asking Windows; fully unit-tested |
-| [`crates/platform`](crates/platform) | windows, sound, media, notifications, network, taskbar |
-| [`crates/shell`](crates/shell) | the program |
-
-[docs/DESIGN.md](docs/DESIGN.md) explains how it works and why. [CONTRIBUTING.md](CONTRIBUTING.md) says how to change it.
-The film and the banner above are code too: see [`film`](film).
+| Path | Purpose |
+| --- | --- |
+| [`crates/motion`](crates/motion) | Interruptible springs (MIT / Apache-2.0) |
+| [`crates/shapes`](crates/shapes) | Colours, wallpaper palettes, geometry (MIT / Apache-2.0) |
+| [`crates/compose`](crates/compose) | Direct2D/DirectComposition rendering & font fallbacks (MIT / Apache-2.0) |
+| [`crates/core`](crates/core) | Platform-independent logic & tests (GPL-3.0) |
+| [`crates/platform`](crates/platform) | Win32/WinRT integration & hardened HTTPS/clipboard/process helpers (GPL-3.0) |
+| [`crates/shell`](crates/shell) | Application shell & views (GPL-3.0) |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | Architecture and design rules |
+| [`SECURITY.md`](SECURITY.md) | Security policy & hardening summary |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Build, checks, and contribution rules |
 
 ## Licence
 
-The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
-MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
+Licensed under the [GNU GPL v3.0](LICENSE). The `motion`, `shapes`, and `compose` crates are additionally available under MIT or Apache-2.0. Weather data by [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
 
 Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.

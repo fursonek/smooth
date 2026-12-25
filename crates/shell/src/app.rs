@@ -15,7 +15,6 @@ use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, Motio
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
-use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
 use smooth_core::usage::{self, Turn};
@@ -1067,17 +1066,17 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_polish(match cfg.general.language {
-            Lang::Auto => sys.polish,
-            Lang::En => false,
-            Lang::Pl => true,
+        smooth_core::i18n::set_code(match cfg.general.language {
+            Lang::Auto => sys.lang,
+            l => l.code(),
         });
         let dark = match cfg.look.theme {
             Theme::Dark => true,
             Theme::Light => false,
             Theme::Auto => sys.dark,
         };
-        let accent = Color::parse(&cfg.look.accent).unwrap_or(self.st.accent);
+        let grad = cfg.look.palette.colors(&cfg.look.custom_a, &cfg.look.custom_b);
+        let accent = Color::parse(&cfg.look.accent).or_else(|| grad.map(|g| g.2)).unwrap_or(self.st.accent);
         self.motion = Motion {
             style: if cfg.look.style == MotionStyle::Calm { Style::Calm } else { Style::Springy },
             speed: match cfg.look.speed {
@@ -1087,26 +1086,30 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = Palette::new_with_gradient(dark, accent, cfg.look.tint, grad.map(|g| (g.0, g.1)));
     }
-    /// Without transparency in Windows there is nothing to blur.
+    /// Without transparency in Windows there is nothing to blur; on Windows 10 live blur falls back to the wallpaper.
     fn solid(&self) -> bool {
         !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
     }
-    fn wallpaper_glass(&self) -> bool {
-        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
+    fn glass_mode(&self) -> Glass {
+        if self.st.cfg.look.glass == Glass::Live && !util::supports_host_backdrop() {
+            Glass::Wallpaper
+        } else {
+            self.st.cfg.look.glass
+        }
     }
     pub fn restyle(&mut self) {
         let solid = self.solid();
-        let use_wall = self.wallpaper_glass();
+        let mode = self.glass_mode();
         for s in &mut self.screens {
-            let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
+            let wall = self.walls.get(&s.m.id).filter(|_| mode == Glass::Wallpaper);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
-        let v = if self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
+        let v = if self.glass_mode() == Glass::Wallpaper { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
         let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
         jobs::wallpaper(&self.link, main, v);
     }
@@ -1554,7 +1557,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::CustomA, &c.look.custom_a), (Field::CustomB, &c.look.custom_b), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -1589,7 +1592,9 @@ impl App {
     }
     pub fn forget_password(&mut self) {
         self.st.wifi_ask = None;
-        self.st.drafts.remove(&Field::WifiPassword);
+        if let Some(mut b) = self.st.drafts.remove(&Field::WifiPassword) {
+            util::zero_string(&mut b.text);
+        }
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
@@ -1657,7 +1662,7 @@ impl App {
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
-                self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
+                // Keep one-time codes in memory only; never persist them in plaintext in stash.json.
                 self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
                 self.dirty |= topic::PILL;
                 return;
@@ -1816,7 +1821,9 @@ impl App {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
-        self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        if !cfg!(feature = "offline") {
+            self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        }
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
@@ -1937,6 +1944,8 @@ impl App {
         }
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
+            let urls = now.feeds.calendars.clone();
+            jobs::prune_calendars(&urls);
             self.later(Tick::Calendars, 0);
         }
         if was.alerts.agents != now.alerts.agents {

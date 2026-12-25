@@ -93,13 +93,15 @@ pub fn dip(v: &Visual, down: f32, on: Option<Spring>) -> Result<()> {
     scale(v, None, 1.0, on, Duration::ZERO)
 }
 
-/// Round light, fading towards its rim.
-fn light(c: &Compositor, col: Color) -> Result<CompositionRadialGradientBrush> {
-    let b = c.CreateRadialGradientBrush()?;
-    for (at, k) in [(0.0, 1.0), (0.35, 0.62), (0.7, 0.18), (1.0, 0.0)] {
-        b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col.alpha(col.a * k)))?)?;
+/// Round light, fading towards its rim. Falls back to a flat tint on older Windows 10 builds.
+fn light(c: &Compositor, col: Color) -> Result<CompositionBrush> {
+    if let Ok(b) = c.CreateRadialGradientBrush() {
+        for (at, k) in [(0.0, 1.0), (0.35, 0.62), (0.7, 0.18), (1.0, 0.0)] {
+            b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col.alpha(col.a * k)))?)?;
+        }
+        return b.cast();
     }
-    Ok(b)
+    c.CreateColorBrushWithColor(ui_color(col.alpha(col.a * 0.25)))?.cast()
 }
 
 /// Something in the air above everything else, with its shadow. `w` and `h` as they are on the screen.

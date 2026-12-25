@@ -573,7 +573,7 @@ impl Page {
             Place::Body(_) => self.body.as_ref().map(|b| &b.hover),
         };
         if let Some(f) = frame {
-            let (by, on) = if at.is_some() { (2.0 * k, cx.motion.feedback()) } else { (0.0, cx.motion.bounce()) };
+            let (by, on) = if at.is_some() { (1.0 * k, cx.motion.feedback()) } else { (0.0, cx.motion.bounce()) };
             f.squeeze(by, on)?;
         }
         let time = cx.motion.bloom();
@@ -791,9 +791,10 @@ impl Surface {
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
         let key = views::key(cx.st, what);
+        let prev = self.what.clone();
         let mut change = views::change(&self.key, &key);
-        let other = self.what != *what;
-        if change == views::Change::InPlace && other && !views::flows(&self.what, what) {
+        let other = prev != *what;
+        if change == views::Change::InPlace && other && !views::flows(&prev, what) {
             change = views::Change::Page;
         }
         self.what = what.clone();
@@ -805,6 +806,7 @@ impl Surface {
             self.page.paint(cx, &self.glass, what, r, true)?;
         } else if change == views::Change::Page {
             self.key = key;
+            let same_shell = matches!((&prev, what), (What::Settings(_), What::Settings(_)) | (What::Quick(_), What::Quick(_)));
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
             let mut next = Page::new(cx, &self.glass)?;
             // The selection frame crosses over from the old page.
@@ -819,13 +821,17 @@ impl Surface {
             }
             next.paint(cx, &self.glass, what, r, false)?;
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
+            let (out, into) = if same_shell { (out.min(Duration::from_millis(65)), into.min(Duration::from_millis(105))) } else { (out, into) };
             if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
+                let delay = if same_shell { Duration::from_millis(18) } else { out.mul_f32(0.45) };
                 for v in [&next.root, &next.above] {
-                    fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
-                    // It opens up together with the glass.
-                    v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
-                    zoom(v, Some(0.95), 1.0, into * 3)?;
+                    fade(v, Some(0.0), 1.0, into, delay)?;
+                    // Switching pages inside Settings/Quick stays calm with a pure cross-fade (no window zoom jump).
+                    if !same_shell {
+                        v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
+                        zoom(v, Some(0.985), 1.0, into.mul_f32(1.4))?;
+                    }
                 }
             }
             let was = std::mem::replace(&mut self.page, next);

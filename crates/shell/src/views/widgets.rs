@@ -13,6 +13,44 @@ const PAD: f32 = 18.0;
 const TOP: usize = 6;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
+/// Space reserved under the thumbnails for inline media controls.
+const MEDIA_BAR: f32 = 46.0;
+
+/// Match a taskbar app id to an active media session (current or background).
+fn media_stem(id: &str) -> String {
+    let tail = id.rsplit('!').next().unwrap_or(id);
+    smooth_platform::util::file_stem(tail).trim().to_ascii_lowercase()
+}
+
+fn app_matches_source(st: &State, app_id: &str, src_id: &str) -> bool {
+    if app_id.eq_ignore_ascii_case(src_id) {
+        return true;
+    }
+    let an = st.app_name(app_id);
+    let sn = st.app_name(src_id);
+    if !an.is_empty() && an.eq_ignore_ascii_case(&sn) {
+        return true;
+    }
+    let s_stem = media_stem(src_id);
+    if s_stem.len() >= 3 {
+        if media_stem(app_id) == s_stem {
+            return true;
+        }
+        if st.wins.iter().any(|w| st.owner.get(&w.hwnd).is_some_and(|o| o == app_id) && !w.exe.is_empty() && media_stem(&w.exe) == s_stem) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `(source_id, is_current, playing, can_prev, can_next)` when the app plays media.
+fn media_for(st: &State, id: &str) -> Option<(String, bool, bool, bool, bool)> {
+    let t = st.track.as_ref()?;
+    if app_matches_source(st, id, &t.app) {
+        return Some((t.app.clone(), true, t.playing, t.can_prev, t.can_next));
+    }
+    t.players.iter().find(|p| app_matches_source(st, id, &p.id)).map(|p| (p.id.clone(), false, p.playing, true, true))
+}
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
@@ -21,7 +59,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Windows(id) => {
             let n = windows(st, id).len().max(1);
             let cols = n.min(4) as f32;
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0).min(max))
+            let bar = if media_for(st, id).is_some() { MEDIA_BAR } else { 0.0 };
+            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + bar).min(max))
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -177,7 +216,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 fn share(v: f32) -> String {
     let p = v * 100.0;
     let s = if p < 9.95 { format!("{p:.1}%") } else { format!("{p:.0}%") };
-    if smooth_core::i18n::polish() {
+    if smooth_core::i18n::decimal_comma() {
         s.replace('.', ",")
     } else {
         s
@@ -391,7 +430,9 @@ fn github(ui: &mut Ui, mut a: Rect) {
         }
     }
     let area = rect(a.x, a.y, a.w, 7.0 * cell);
-    ui.spot(area, tr("Open profile"), 6.0, Act::Url(format!("https://github.com/{user}"))).glow = None;
+    if !user.is_empty() && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        ui.spot(area, tr("Open profile"), 6.0, Act::Url(format!("https://github.com/{user}"))).glow = None;
+    }
 }
 fn streak(st: &State, today: Date) -> u64 {
     let n = |d: Date| st.github.iter().find(|x| x.0 == d).map_or(0, |x| x.2);
@@ -458,10 +499,11 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-/// All windows of one app, as live pictures.
+/// All windows of one app, as live pictures, with inline media controls when it plays media.
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
     let list = windows(st, id);
+    let rows = list.len().max(1).div_ceil(4);
     for (n, w) in list.iter().enumerate() {
         let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * 176.0, PREVIEW.0, PREVIEW.1);
         let on = w.hwnd == st.active;
@@ -470,6 +512,41 @@ fn app_windows(ui: &mut Ui, id: &str) {
         }
         ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
         preview(ui, w, r, true);
+    }
+    if let Some((src_id, current, playing, can_prev, can_next)) = media_for(st, id) {
+        use smooth_platform::media::{Cmd, Transport};
+        let area = ui.p.area();
+        let top = 13.0 + rows as f32 * 176.0 + 1.0;
+        let bar = rect(area.cx() - 80.0, top, 160.0, 38.0);
+        ui.p.fill(bar, 19.0, c.card);
+        ui.p.stroke(bar, 19.0, 1.0, c.line);
+        let m = bar.center(132.0, 34.0);
+        let [p, k, n] = [0.0, 49.0, 98.0].map(|x| rect(m.x + x, m.y, 34.0, 34.0));
+        let cmd = |op| {
+            if current {
+                match op {
+                    Transport::Prev => Cmd::Prev,
+                    Transport::Toggle => Cmd::Toggle,
+                    Transport::Next => Cmd::Next,
+                }
+            } else {
+                Cmd::For(src_id.clone(), op)
+            }
+        };
+        if can_prev {
+            ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(cmd(Transport::Prev)));
+        } else {
+            ui.p.icon(g::PREV, p, 14.0, c.faint);
+        }
+        ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
+        let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { smooth_core::color::Color::WHITE };
+        ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, k, 13.5, ink);
+        ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd(Transport::Toggle)));
+        if can_next {
+            ui.icon_button(n, g::NEXT, tr("Next"), Act::Media(cmd(Transport::Next)));
+        } else {
+            ui.p.icon(g::NEXT, n, 14.0, c.faint);
+        }
     }
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.

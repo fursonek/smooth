@@ -4,6 +4,7 @@ use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
+#[cfg(not(feature = "offline"))]
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::Version;
@@ -124,6 +125,32 @@ impl List<'_, '_, '_> {
             self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
         }
     }
+    fn dropdown(&mut self, title: &str, sub: &str, current: &str, menu: Menu) {
+        let w = (self.ui.p.measure(current, 13.0, 600) + 46.0).clamp(132.0, 220.0);
+        let Some(q) = self.row(title, sub, w) else { return };
+        let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
+        let c = self.ui.c;
+        self.ui.p.fill(r, 11.0, c.well);
+        self.ui.p.stroke(r, 11.0, 1.0, c.line);
+        let mut inner = r.inset(12.0, 0.0);
+        self.ui.p.icon(g::DOWN, inner.cut_right(14.0), 10.0, c.dim);
+        self.ui.text(current, inner, 13.0, 600, c.text);
+        self.ui.spot(r, title, 11.0, Act::Open(What::Menu(menu))).detail = current.into();
+    }
+    fn color_field(&mut self, title: &str, sub: &str, f: Field, hex: &str, first: bool) {
+        let w = (self.a.w - 32.0) * 0.36;
+        let Some(q) = self.row(title, sub, w + 38.0) else { return };
+        let field_r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
+        let sw_r = rect(field_r.x - 36.0, q.cy() - 13.0, 26.0, 26.0);
+        let col = smooth_core::color::Color::parse(hex).unwrap_or(smooth_core::color::rgb(0x6366f1));
+        self.ui.p.circle(sw_r.cx(), sw_r.cy(), 11.5, col);
+        self.ui.p.ring(sw_r.cx(), sw_r.cy(), 12.2, 1.5, 1.0, self.ui.c.line, self.ui.c.line);
+        self.ui.spot(sw_r, tr("Choose colour"), 13.0, Act::Open(What::Menu(Menu::ColorPicker(first)))).detail = hex.into();
+        self.ui.field(field_r, f, hex, None, 13.0);
+        if let Some(s) = self.ui.out.spots.last_mut() {
+            s.detail = title.into();
+        }
+    }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
         let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
@@ -189,7 +216,11 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             l.section(tr("Basics"));
-            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
+            let lang_label = match cfg.general.language {
+                Lang::Auto => tr("Automatic"),
+                other => other.name(),
+            };
+            l.dropdown(tr("Language"), "", lang_label, Menu::Language);
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
@@ -207,14 +238,23 @@ fn rows(l: &mut List, p: Page) {
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
+            if cfg.look.glass == Glass::Live && !smooth_platform::util::supports_host_backdrop() {
+                l.note(tr("Live blur needs Windows 11, so the blurred wallpaper is used here."));
+            }
             if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            palette(l);
+            if cfg.look.palette == Gradient::Custom {
+                let (ca, cb) = (cfg.look.custom_a.clone(), cfg.look.custom_b.clone());
+                l.color_field(tr("Start colour"), tr("Hex colour for the start of the gradient"), Field::CustomA, &ca, true);
+                l.color_field(tr("End colour"), tr("Hex colour for the end of the gradient"), Field::CustomB, &cb, false);
+            }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
-            l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
+            l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Calm") => MotionStyle::Calm, tr("Springy") => MotionStyle::Springy));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
@@ -387,56 +427,72 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
         Page::Feeds => {
-            l.section(tr("Weather"));
-            match &cfg.weather.town {
-                Some(t) => l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None))),
-                None => {
-                    l.field(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), Field::Town, tr("Search for a town"));
-                    for t in st.towns.iter().take(6) {
-                        l.button(&t.name, &t.region, tr("Choose"), Act::Town(t.clone()));
+            if cfg!(feature = "offline") {
+                l.section(tr("Offline build"));
+                l.note(tr("Network access is disabled in this offline build. Weather, remote calendars and GitHub activity stay off."));
+            } else {
+                l.section(tr("Weather"));
+                match &cfg.weather.town {
+                    Some(t) => l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None))),
+                    None => {
+                        l.field(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), Field::Town, tr("Search for a town"));
+                        for t in st.towns.iter().take(6) {
+                            l.button(&t.name, &t.region, tr("Choose"), Act::Town(t.clone()));
+                        }
                     }
                 }
+                l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
+                l.section(tr("Calendars"));
+                for (i, u) in cfg.feeds.calendars.iter().enumerate() {
+                    l.button(
+                        &short_url(u),
+                        tr("Refreshes every half hour"),
+                        tr("Remove"),
+                        Act::Set(Rc::new(move |c| {
+                            if i < c.feeds.calendars.len() {
+                                c.feeds.calendars.remove(i);
+                            }
+                        })),
+                    );
+                }
+                l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+                l.section(tr("Accounts"));
+                l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
             }
-            l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
-            l.section(tr("Calendars"));
-            for (i, u) in cfg.feeds.calendars.iter().enumerate() {
-                l.button(
-                    &short_url(u),
-                    tr("Refreshes every half hour"),
-                    tr("Remove"),
-                    Act::Set(Rc::new(move |c| {
-                        if i < c.feeds.calendars.len() {
-                            c.feeds.calendars.remove(i);
-                        }
-                    })),
-                );
-            }
-            l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
-            l.section(tr("Accounts"));
-            l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            if cfg!(feature = "offline") {
+                l.note(tr("This local build is compiled completely offline: no network requests are ever made."));
+            } else {
+                l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            }
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
             l.section(smooth_core::APP);
-            let u = &st.update;
             let title = format!("{} {}", tr("Version"), Version::own());
-            let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock(minutes(t))));
-            match (&u.stage, u.newer()) {
-                (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
-                (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
-                (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
-                (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
-                (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
+            #[cfg(feature = "offline")]
+            {
+                l.row(&title, tr("Automatic updates are disabled in this Windows 10 build"), 0.0);
             }
-            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            #[cfg(not(feature = "offline"))]
+            {
+                let u = &st.update;
+                let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock(minutes(t))));
+                match (&u.stage, u.newer()) {
+                    (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
+                    (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+                    (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
+                    (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
+                    (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
+                    (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
+                }
+                l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            }
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
@@ -445,6 +501,54 @@ fn rows(l: &mut List, p: Page) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+
+fn palette(l: &mut List) {
+    l.section(tr("Palette"));
+    const COLS: usize = 7;
+    const GAP: f32 = 7.0;
+    const CARD_H: f32 = 58.0;
+    let rows = Gradient::ALL.len().div_ceil(COLS);
+    let total_h = rows as f32 * CARD_H + (rows.saturating_sub(1)) as f32 * GAP + 6.0;
+    let area = l.a.cut_top(total_h);
+    if l.dry {
+        return;
+    }
+    let st = l.ui.st;
+    let c = l.ui.c;
+    let cur = st.cfg.look.palette;
+    let w = (area.w - (COLS - 1) as f32 * GAP) / COLS as f32;
+    for (idx, g) in Gradient::ALL.iter().copied().enumerate() {
+        let (col_i, row_i) = (idx % COLS, idx / COLS);
+        let r = rect(area.x + col_i as f32 * (w + GAP), area.y + row_i as f32 * (CARD_H + GAP), w, CARD_H);
+        let on = g == cur;
+        l.ui.p.fill(r, 12.0, if on { c.raised } else { c.card });
+        let sw = rect(r.x + 6.0, r.y + 6.0, r.w - 12.0, 28.0);
+        let (a, b) = match g.colors(&st.cfg.look.custom_a, &st.cfg.look.custom_b) {
+            Some((a, b, _)) => (a, b),
+            None => (st.accent, st.accent.mix(if c.dark { smooth_core::color::rgb(0x161822) } else { smooth_core::color::Color::WHITE }, 0.55)),
+        };
+        l.ui.p.fill_diagonal_gradient(sw, 7.0, a, b);
+        if on {
+            l.ui.p.stroke(r, 12.0, 1.8, c.text);
+        }
+        let label = match g {
+            Gradient::Auto => tr("Automatic"),
+            Gradient::Custom => tr("Custom"),
+            _ => g.name(),
+        };
+        l.ui.center(label, rect(r.x + 4.0, sw.bottom() + 2.0, r.w - 8.0, 20.0), 11.0, if on { 600 } else { 400 }, c.text);
+        l.ui.spot(
+            r,
+            label,
+            12.0,
+            Act::Set(Rc::new(move |cfg| {
+                cfg.look.palette = g;
+                cfg.look.accent.clear();
+            })),
+        )
+        .role = Role::Radio(on);
+    }
+}
 
 fn accent(l: &mut List) {
     let st = l.ui.st;

@@ -153,7 +153,9 @@ impl Wlan {
         };
         let name = match password {
             Some(p) => {
-                save(profile(ssid, p), true);
+                let mut xml = profile(ssid, p);
+                save(xml.clone(), true);
+                crate::util::zero_string(&mut xml);
                 ssid
             }
             None if w.known => &w.profile,
@@ -182,7 +184,19 @@ impl Drop for Wlan {
     }
 }
 fn profile(ssid: &str, password: &str) -> String {
-    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let esc = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_control())
+            .flat_map(|c| match c {
+                '&' => "&amp;".chars().collect::<Vec<_>>(),
+                '<' => "&lt;".chars().collect::<Vec<_>>(),
+                '>' => "&gt;".chars().collect::<Vec<_>>(),
+                '"' => "&quot;".chars().collect::<Vec<_>>(),
+                '\'' => "&apos;".chars().collect::<Vec<_>>(),
+                _ => vec![c],
+            })
+            .collect::<String>()
+    };
     let security = if password.is_empty() {
         "<authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption>".to_string()
     } else {
@@ -267,10 +281,13 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             match cmd {
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
-                Cmd::Connect(ssid, pw) => {
+                Cmd::Connect(ssid, mut pw) => {
                     net.failed = None;
                     if Wlan::open().is_some_and(|w| w.connect(&ssid, pw.as_deref())) {
                         later(&own, 1500, Cmd::Check(ssid, 10));
+                    }
+                    if let Some(p) = &mut pw {
+                        crate::util::zero_string(p);
                     }
                     later(&own, 2500, Cmd::Scan);
                 }
@@ -333,8 +350,8 @@ fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
 mod tests {
     #[test]
     fn names_cannot_break_the_profile() {
-        let p = super::profile("a<b>&\"c", "p&<w");
-        assert!(p.contains("<name>a&lt;b&gt;&amp;&quot;c</name>") && p.contains("<keyMaterial>p&amp;&lt;w</keyMaterial>"));
+        let p = super::profile("a<b>&\"'c\n", "p&<w'\0");
+        assert!(p.contains("<name>a&lt;b&gt;&amp;&quot;&apos;c</name>") && p.contains("<keyMaterial>p&amp;&lt;w&apos;</keyMaterial>"));
         let open = super::profile("open", "");
         assert!(!open.contains("sharedKey") && open.contains(">manual<") && p.contains(">auto<"));
     }

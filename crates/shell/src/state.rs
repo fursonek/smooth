@@ -68,6 +68,12 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(u32),
+    /// Language picker dropdown menu.
+    Language,
+    /// Active media session picker dropdown menu.
+    Media,
+    /// Interactive custom gradient colour picker (`true` = start, `false` = end).
+    ColorPicker(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +116,8 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    CustomA,
+    CustomB,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -212,9 +220,16 @@ pub enum Act {
     Autostart(bool),
     ClaudeSetup,
     /// Ask for a new version now.
+    #[cfg_attr(feature = "offline", allow(dead_code))]
     LookForUpdate,
     Update,
     ColorPicker,
+    /// Drag/click inside the custom gradient colour picker's SV square (`true` = start).
+    PickSv(bool),
+    /// Drag/click inside the custom gradient colour picker's Hue bar (`true` = start).
+    PickHue(bool),
+    /// Set custom gradient colour directly (`first`, `#rrggbb`).
+    SetCustomColor(bool, String),
     Quit,
     RestartExplorer,
 }
@@ -414,6 +429,8 @@ pub struct State {
     pub monitor: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Preserved hues (0..360) for custom gradient start/end pickers.
+    pub picker_hue: [f32; 2],
 }
 
 impl State {
@@ -491,6 +508,7 @@ impl State {
             monitor: 0,
             claude_ready: false,
             autostart: false,
+            picker_hue: [239.0, 330.0],
         }
     }
     pub fn today(&self) -> Date {
@@ -618,7 +636,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: "en" });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {

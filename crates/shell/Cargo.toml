@@ -1,6 +1,6 @@
 [package]
 name = "smooth-shell"
-description = "A shell for Windows 11: a floating bar of glass islands and a pill that turns into whatever you need"
+description = "A shell for Windows 10 & 11: a floating bar of glass islands and a pill that turns into whatever you need"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,9 @@ license.workspace = true
 [[bin]]
 name = "smooth"
 path = "src/main.rs"
+
+[features]
+offline = ["smooth-platform/offline"]
 
 [dependencies]
 smooth-core.workspace = true

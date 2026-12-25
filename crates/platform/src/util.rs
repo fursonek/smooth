@@ -142,24 +142,66 @@ pub struct SystemLook {
     pub transparency: bool,
     pub animations: bool,
     pub h24: bool,
-    pub polish: bool,
+    pub lang: &'static str,
 }
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
         let mut anim = BOOL(1);
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default());
-        let mut lang = [0u16; 85];
-        windows::Win32::Globalization::GetUserDefaultLocaleName(&mut lang);
+        let mut lang_buf = [0u16; 85];
+        windows::Win32::Globalization::GetUserDefaultLocaleName(&mut lang_buf);
+        let ui_lang = windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff;
+        let locale_str = text(&lang_buf).to_ascii_lowercase();
+        let lang = match ui_lang {
+            0x0C => "fr",
+            0x0A => "es",
+            0x07 => "de",
+            0x16 => "pt",
+            0x1F => "tr",
+            0x10 => "it",
+            0x15 => "pl",
+            _ if locale_str.starts_with("fr") => "fr",
+            _ if locale_str.starts_with("es") => "es",
+            _ if locale_str.starts_with("de") => "de",
+            _ if locale_str.starts_with("pt") => "pt",
+            _ if locale_str.starts_with("tr") => "tr",
+            _ if locale_str.starts_with("it") => "it",
+            _ if locale_str.starts_with("pl") => "pl",
+            _ => "en",
+        };
         let h24 = reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sShortTime").is_none_or(|f| f.contains('H'));
         SystemLook {
             dark: reg_u32(HKEY_CURRENT_USER, P, "SystemUsesLightTheme") != Some(1),
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            lang,
         }
     }
+}
+
+/// Windows 11 (build 22000+) supports `DWMWA_USE_HOSTBACKDROPBRUSH` on Win32 composition windows.
+/// On Windows 10, `CreateHostBackdropBrush()` renders solid black behind `DesktopWindowTarget`.
+pub fn supports_host_backdrop() -> bool {
+    static YES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *YES.get_or_init(|| {
+        #[repr(C)]
+        struct OsVersionInfoW {
+            size: u32,
+            major: u32,
+            minor: u32,
+            build: u32,
+            platform: u32,
+            csd: [u16; 128],
+        }
+        #[link(name = "ntdll")]
+        extern "system" {
+            fn RtlGetVersion(info: *mut OsVersionInfoW) -> i32;
+        }
+        let mut info = OsVersionInfoW { size: size_of::<OsVersionInfoW>() as u32, major: 0, minor: 0, build: 0, platform: 0, csd: [0; 128] };
+        unsafe { RtlGetVersion(&mut info) == 0 && info.build >= 22000 }
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -219,24 +261,84 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
     unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST).0 as isize }
 }
 
-/// Open anything the shell can open: a path, a link, `ms-settings:` pages.
+/// Overwrite a string's buffer in place before dropping it.
+pub fn zero_string(s: &mut String) {
+    unsafe {
+        let bytes = s.as_bytes_mut();
+        for b in bytes.iter_mut() {
+            std::ptr::write_volatile(b, 0);
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+    s.clear();
+}
+
+/// System root directory (e.g. `C:\Windows`).
+pub fn system_root() -> String {
+    std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())
+}
+
+/// Allow only local paths, web URLs, and the explicit shell URIs Smooth uses.
+/// Blocks UNC paths (`\\server\...`, NTLM leak risk) and risky handlers (`file:`, `ms-msdt:`, `search-ms:`, `javascript:`, etc.).
+pub fn is_safe_open(target: &str) -> bool {
+    let t = target.trim();
+    if t.is_empty() || t.len() > 4096 || t.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    if t.starts_with(r"\\") || t.starts_with("//") {
+        return false;
+    }
+    if t.eq_ignore_ascii_case("taskmgr.exe") {
+        return true;
+    }
+    let b = t.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/') {
+        return true;
+    }
+    let low = t.to_ascii_lowercase();
+    const SCHEMES: &[&str] = &["https://", "http://", "ms-settings:", "ms-settings-connectabledevices:", "ms-screenclip:", "windowsdefender:", "steam://", "t3code://"];
+    SCHEMES.iter().any(|s| low.starts_with(s))
+}
+
+/// True for local drive paths (`C:\...`), never UNC or URI schemes.
+pub fn is_local_path(path: &str) -> bool {
+    let p = path.trim();
+    if p.is_empty() || p.len() > 4096 || p.chars().any(|c| c.is_control()) || p.starts_with(r"\\") || p.starts_with("//") {
+        return false;
+    }
+    let b = p.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/')
+}
+
+/// Open anything the shell can safely open: a local path, web link, or allowed `ms-settings:` page.
 pub fn open(target: &str) -> bool {
-    run(target, "", false)
+    if !is_safe_open(target) {
+        return false;
+    }
+    let target = if target.eq_ignore_ascii_case("taskmgr.exe") { format!(r"{}\System32\taskmgr.exe", system_root()) } else { target.to_string() };
+    run(&target, "", false)
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
-    let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let dir = std::path::Path::new(target).parent().filter(|p| is_local_path(&p.to_string_lossy()) && p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     unsafe {
         let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
         r.0 as isize > 32
     }
 }
-/// Open a file with the program that changes such files.
+/// Open a local file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
+    if !is_local_path(path) {
+        return false;
+    }
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
-/// Show a file selected in its folder.
+/// Show a local file selected in its folder.
 pub fn reveal(path: &str) {
-    run("explorer.exe", &format!("/select,\"{path}\""), false);
+    if !is_local_path(path) || path.contains('"') {
+        return;
+    }
+    let explorer = format!(r"{}\explorer.exe", system_root());
+    run(&explorer, &format!("/select,\"{path}\""), false);
 }
 
 /// Ask Windows for the right to bring a window forward. It is granted to whoever sent the last input.
@@ -361,5 +463,25 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn open_validation_blocks_risky_targets() {
+        assert!(super::is_safe_open(r"C:\Windows\notepad.exe"));
+        assert!(super::is_safe_open("https://example.com"));
+        assert!(super::is_safe_open("ms-settings:network"));
+        assert!(super::is_safe_open("ms-screenclip:"));
+        assert!(super::is_safe_open("taskmgr.exe"));
+        for bad in ["", r"\\evil\share\a.exe", "//evil/share", "file:///C:/a.exe", "javascript:alert(1)", "ms-msdt:/id", "search-ms:query=x", "https://a.com\r\nbad"] {
+            assert!(!super::is_safe_open(bad), "{bad}");
+        }
+        assert!(super::is_local_path(r"C:\foo\bar.png"));
+        assert!(!super::is_local_path(r"\\server\share\bar.png"));
+        assert!(!super::is_local_path("https://example.com/a.png"));
+    }
+    #[test]
+    fn zero_clears_string() {
+        let mut s = "secret-password".to_string();
+        super::zero_string(&mut s);
+        assert!(s.is_empty());
     }
 }

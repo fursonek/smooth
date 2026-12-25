@@ -5,7 +5,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 
 const PAD: f32 = 16.0;
-const HEAD: f32 = 32.0;
+const HEAD: f32 = 38.0;
 
 /// Columns and tile size for `n` windows on this screen.
 fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
@@ -58,14 +58,20 @@ pub fn draw(ui: &mut Ui) {
         let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
         s.role = Role::Radio(on);
         s.glow = None;
-        let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
+        let mut t = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 30.0);
         ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
+        let close = t.cut_right(30.0).center(28.0, 28.0);
+        ui.p.fill(close, 8.0, c.card);
+        ui.p.stroke(close, 8.0, 1.0, c.line);
+        ui.p.icon(g::CLOSE, close, 13.5, c.text.alpha(0.9));
+        ui.spot(close, tr("Close"), 8.0, Act::CloseWindow(*hwnd));
+        t.cut_right(2.0);
         if i < 9 {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
-        let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
+        let shot = rect(r.x + 7.0, r.y + 36.0, r.w - 14.0, r.h - 43.0);
         ui.p.fill(shot, 11.0, c.card);
         if win.minimized {
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));

@@ -56,6 +56,8 @@ pub fn watch(h: isize) {
 
 /// More than this is not something to keep a note of.
 const LONGEST: usize = 200_000;
+const MAX_BLOB: usize = 64 << 20;
+const MAX_PIXELS: u64 = 64_000_000;
 /// The name under which programs leave a picture as a PNG file.
 const PNG: PCWSTR = w!("PNG");
 
@@ -72,11 +74,15 @@ fn bytes(format: u32) -> Option<Vec<u8>> {
 }
 unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
     unsafe {
+        let len = GlobalSize(g);
+        if len == 0 || len > MAX_BLOB {
+            return None;
+        }
         let p = GlobalLock(g) as *const u8;
         if p.is_null() {
             return None;
         }
-        let v = std::slice::from_raw_parts(p, GlobalSize(g)).to_vec();
+        let v = std::slice::from_raw_parts(p, len).to_vec();
         let _ = GlobalUnlock(g);
         Some(v)
     }
@@ -109,9 +115,11 @@ fn read_open() -> Option<Clip> {
                 return None;
             }
         }
-        let history = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
-        if has(history) && bytes(history).is_some_and(|b| b.first() == Some(&0)) {
-            return None;
+        for name in [w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+            let f = RegisterClipboardFormatW(name);
+            if has(f) && bytes(f).is_some_and(|b| b.first() == Some(&0)) {
+                return None;
+            }
         }
         if has(CF_HDROP.0 as u32) {
             let d = HDROP(GetClipboardData(CF_HDROP.0 as u32).ok()?.0);
@@ -165,10 +173,14 @@ fn dib(b: &[u8]) -> Option<Pixels> {
         } else {
             h.biClrUsed.min(256)
         };
-        let masks = if h.biCompression == BI_BITFIELDS.0 && h.biSize == 40 { 12 } else { 0 };
-        let start = h.biSize as usize + masks + colors as usize * 4;
-        let stride = (w as usize * h.biBitCount as usize).div_ceil(32) * 4;
-        if b.len() < start + stride * rows as usize {
+        if (w as u64).checked_mul(rows as u64).is_none_or(|px| px > MAX_PIXELS) {
+            return None;
+        }
+        let masks = if h.biCompression == BI_BITFIELDS.0 && h.biSize == 40 { 12usize } else { 0 };
+        let start = (h.biSize as usize).checked_add(masks)?.checked_add((colors as usize).checked_mul(4)?)?;
+        let stride = (w as usize).checked_mul(h.biBitCount as usize)?.div_ceil(32).checked_mul(4)?;
+        let need = start.checked_add(stride.checked_mul(rows as usize)?)?;
+        if b.len() < need {
             return None;
         }
         let dc = GetDC(None);
@@ -199,17 +211,37 @@ fn put(format: u32, data: &[u8]) -> bool {
         let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, data.len()) else { return false };
         let p = GlobalLock(g) as *mut u8;
         if p.is_null() {
+            let _ = GlobalFree(Some(g));
             return false;
         }
         std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
         let _ = GlobalUnlock(g);
-        SetClipboardData(format, Some(HANDLE(g.0))).is_ok()
+        if SetClipboardData(format, Some(HANDLE(g.0))).is_ok() {
+            true
+        } else {
+            let _ = GlobalFree(Some(g));
+            false
+        }
     }
 }
 pub fn write(owner: isize, c: &Clip) -> bool {
+    write_inner(owner, c, false)
+}
+/// Write a secret (such as a one-time login code) marked to be excluded from history, cloud sync, and monitors.
+pub fn write_secret(owner: isize, text: &str) -> bool {
+    write_inner(owner, &Clip::Text(text.into()), true)
+}
+fn write_inner(owner: isize, c: &Clip, secret: bool) -> bool {
     unsafe {
         let Some(_open) = Open::new(owner) else { return false };
         let _ = EmptyClipboard();
+        if secret {
+            let zero = 0u32.to_le_bytes();
+            let _ = put(RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")), &zero);
+            let _ = put(RegisterClipboardFormatW(w!("Clipboard Viewer Ignore")), &zero);
+            let _ = put(RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")), &zero);
+            let _ = put(RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")), &zero);
+        }
         match c {
             Clip::Text(t) => put(CF_UNICODETEXT.0 as u32, &t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<_>>()),
             Clip::Files(f) => {
