@@ -65,6 +65,8 @@ pub enum Tick {
     Apps,
     Files,
     Towns,
+    NightLight,
+    NightLightRead,
     Rescan,
     Weather,
     Calendars,
@@ -155,6 +157,7 @@ pub struct App {
     pub shown: Shown,
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
+    pub night_light: smooth_core::night_light::Switch,
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
@@ -268,6 +271,7 @@ impl App {
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
+            night_light: Default::default(),
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -598,6 +602,30 @@ impl App {
                 let q = self.st.draft(Field::Town).trim().to_string();
                 if q.chars().count() >= 2 {
                     jobs::towns(&self.link, &q);
+                }
+            }
+            Tick::NightLightRead => {
+                self.st.night_light = os::night_light::active();
+                self.dirty |= topic::VIEW;
+            }
+            Tick::NightLight => {
+                self.st.night_light = os::night_light::active();
+                self.dirty |= topic::VIEW;
+                let Some(on) = self.st.night_light else {
+                    self.night_light = Default::default();
+                    self.say(tr("Night light"), tr("Not available"));
+                    return;
+                };
+                if let Some(target) = self.night_light.next_write(on) {
+                    if os::night_light::set_active(target).is_some() {
+                        // Refresh the tile after the transition, then read again
+                        // before sending any queued clicks to CloudStore.
+                        self.after(Tick::NightLightRead, 350);
+                        self.after(Tick::NightLight, 2_000);
+                    } else {
+                        self.night_light = Default::default();
+                        self.say(tr("Night light"), tr("Not available"));
+                    }
                 }
             }
             Tick::Rescan => {
@@ -1528,6 +1556,7 @@ impl App {
             }
             What::Quick(q) => {
                 self.st.mode = power::mode();
+                self.st.night_light = os::night_light::active();
                 self.st.plans = power::plans();
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {

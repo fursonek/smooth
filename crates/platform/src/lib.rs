@@ -11,6 +11,7 @@ pub mod image;
 pub mod keys;
 pub mod media;
 pub mod net;
+pub mod night_light;
 pub mod notify;
 pub mod power;
 pub mod privacy;
