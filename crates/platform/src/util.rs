@@ -143,6 +143,8 @@ pub struct SystemLook {
     pub animations: bool,
     pub h24: bool,
     pub polish: bool,
+    /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
+    pub accent: Option<u32>,
 }
 pub fn system_language() -> smooth_core::config::Lang {
     use smooth_core::config::Lang;
@@ -171,6 +173,8 @@ pub fn system_look() -> SystemLook {
             animations: anim.as_bool(),
             h24,
             polish: system_language() == smooth_core::config::Lang::Pl,
+            // Kept as 0xaabbggrr.
+            accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
     }
 }
