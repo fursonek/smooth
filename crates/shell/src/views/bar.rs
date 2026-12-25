@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, tr, weekday_short};
@@ -264,19 +264,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Status => {
             f.gap(6.0);
-            let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
+            let spaced = |f: &mut Flow, (left, right): (f32, f32), label: &str, detail: String, tip: Option<&str>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
-                f.gap(9.0);
+                f.gap(left);
                 draw(f);
-                f.gap(9.0);
+                f.gap(right);
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
                     s.alt = Act::Open(What::Menu(Menu::Bar));
                     s.detail = detail;
+                    s.tip = tip.map(str::to_string);
                 }
             };
+            let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| spaced(f, (9.0, 9.0), label, detail, None, act, draw);
             if let Some(w) = &st.weather {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
@@ -284,8 +286,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            let arrow = !super::quick::tray(st).is_empty();
+            if arrow {
+                // Its icons float, so it is the arrow that shows they are open and where they go back to.
+                let open = st.tray_open == Some(ctx.monitor);
+                let name = tr("In the background");
+                spaced(f, (7.0, 4.0), name, String::new(), (!open).then_some(name), Act::Toggle(What::Quick(Quick::Background)), &mut |f| {
+                    f.icon(if (st.cfg.bar.edge == Edge::Bottom) != open { g::UP } else { g::DOWN }, 11.0, if open { c.text } else { c.dim });
+                });
+            }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
-            chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+            // The arrow is one more in the row of these icons, so it stands as close as they do.
+            spaced(f, (if arrow { 4.0 } else { 9.0 }, 9.0), tr("Quick settings"), now, None, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
                     f.icon(g::MIC, 13.0, c.warn);
                     f.gap(7.0);

@@ -153,6 +153,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
         "tray-quick" | "tray-pins" | "tray-bar" => {
+            st.tray.clear();
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -184,6 +185,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Quick(Quick::Tray),
             }
         }
+        "background" => What::Quick(Quick::Background),
         "wifi" | "wifi-refreshing" => {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
@@ -664,6 +666,14 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);
+        }
+    }
+    for a in [&ids[2], &ids[3], &ids[0], &ids[4], &ids[7]] {
+        if let Some(p) = crate::icons::load(a, None) {
+            st.icons.borrow_mut().insert(format!("tray:{}", st.tray.len()), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
+            let mut t = os::tray::Icon::default();
+            (t.tip, t.image) = (st.app_name(a), Some(Arc::new(p)));
+            st.tray.push(t);
         }
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];

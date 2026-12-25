@@ -412,6 +412,10 @@ impl App {
     fn settle(&mut self) -> Option<Instant> {
         if self.dirty != 0 {
             self.aside();
+            let open = self.shown.panel.as_ref().filter(|p| p.what == What::Quick(Quick::Background)).map(|p| p.monitor);
+            if std::mem::replace(&mut self.st.tray_open, open) != open {
+                self.dirty |= topic::BACKGROUND;
+            }
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
         }
@@ -1299,8 +1303,22 @@ impl App {
             tray::stop();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
+            self.tray_changed(true);
         }
         self.reserve();
+    }
+    /// `came_or_went`: the first icon is there, or the last one is gone.
+    fn tray_changed(&mut self, came_or_went: bool) {
+        if came_or_went {
+            self.dirty |= topic::BACKGROUND;
+            if self.panel() == Some(&What::Quick(Quick::Background)) && crate::views::quick::tray(&self.st).is_empty() {
+                self.close(!self.soft);
+            }
+        }
+        // Some icons change all the time. A panel that opens later is painted then anyway.
+        if matches!(self.panel(), Some(What::Quick(_))) || !self.st.cfg.bar.tray_pins.is_empty() {
+            self.dirty |= topic::TRAY;
+        }
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
@@ -1645,6 +1663,8 @@ impl App {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
+            // It shows what is known already, so nobody is asked.
+            What::Quick(Quick::Background) => {}
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
@@ -1737,7 +1757,10 @@ impl App {
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
-        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(_)))))
+        self.shown
+            .panel
+            .as_ref()
+            .is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(a), What::Quick(b)) if (*a == Quick::Background) == (*b == Quick::Background))))
     }
 
     // Things that happen to the user.
@@ -1867,8 +1890,10 @@ impl App {
                     icons.insert(format!("tray:{i}"), b);
                 }
                 drop(icons);
+                let any = |st: &State| !crate::views::quick::tray(st).is_empty();
+                let had = any(&self.st);
                 self.st.tray = v;
-                self.dirty |= topic::TRAY;
+                self.tray_changed(any(&self.st) != had);
             }
             tray::Event::Balloon { hwnd, title, body } => {
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
