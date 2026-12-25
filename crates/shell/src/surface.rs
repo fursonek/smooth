@@ -128,7 +128,7 @@ impl Body {
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.ring(), Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {
@@ -355,7 +355,7 @@ impl Page {
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.ring(), Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {
