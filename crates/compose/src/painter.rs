@@ -361,6 +361,15 @@ impl<'a> Painter<'a> {
         let Some(b) = self.brush(col) else { return };
         unsafe {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
+            let glyph = if self.gfx.shared.has_family(ICONS) {
+                glyph
+            } else {
+                match glyph {
+                    '\u{eea0}' => '\u{e7f1}',
+                    '\u{ed1a}' => '\u{e7b3}',
+                    c => c,
+                }
+            };
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
             let txt = glyph.encode_utf16(&mut buf);
