@@ -5,6 +5,7 @@ use crate::util::{hwnd, id, text};
 use crate::Post;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -105,6 +106,33 @@ fn parse(b: &[u8]) -> Option<Request> {
     })
 }
 
+/// The icon clicked last and its place on screen.
+struct Clicked {
+    hwnd: isize,
+    uid: u32,
+    guid: u128,
+    place: RECT,
+}
+static CLICKED: Mutex<Option<Clicked>> = Mutex::new(None);
+
+/// A program asks where its icon is (`Shell_NotifyIconGetRect`), often to put a menu there. The answer is one
+/// corner per question. Explorer would name a place on its hidden taskbar.
+/// Only the icon clicked last is known. Questions about others still go to Explorer.
+fn whereabouts(b: &[u8], clicked: &Clicked) -> Option<isize> {
+    let u = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
+    if u(0)? != 0x3475_3423 {
+        return None;
+    }
+    let guid = u128::from_le_bytes(b.get(24..40)?.try_into().unwrap());
+    let same = if guid != 0 { guid == clicked.guid } else { (u(16)? as i32 as isize, u(20)?) == (clicked.hwnd, clicked.uid) };
+    let (x, y) = match u(4)? {
+        1 => (clicked.place.left, clicked.place.top),
+        2 => (clicked.place.right, clicked.place.bottom),
+        _ => return None,
+    };
+    same.then_some(((y as i16 as i32) << 16 | x as u16 as i32) as isize)
+}
+
 const ADD: u32 = 0;
 const MODIFY: u32 = 1;
 const DELETE: u32 = 2;
@@ -199,6 +227,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         match m {
             WM_COPYDATA => {
                 let c = &*(l.0 as *const COPYDATASTRUCT);
+                if c.dwData == 3 && !c.lpData.is_null() {
+                    let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
+                    if let Some(at) = CLICKED.lock().unwrap().as_ref().and_then(|i| whereabouts(bytes, i)) {
+                        return LRESULT(at);
+                    }
+                }
                 let through = forward(m, w, l);
                 if c.dwData != 1 || c.lpData.is_null() {
                     return through;
@@ -312,12 +346,13 @@ pub enum Click {
     Middle,
 }
 
-/// Tell the icon's owner it was clicked at a point on screen.
-pub fn click(i: &Icon, c: Click, x: i32, y: i32) {
+/// Tell the icon's owner it was clicked at a point on screen. `place`: where the icon itself is.
+pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
     unsafe {
         if i.callback == 0 || !IsWindow(Some(hwnd(i.hwnd))).as_bool() {
             return;
         }
+        *CLICKED.lock().unwrap() = Some(Clicked { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place });
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd(i.hwnd), Some(&mut pid));
         let _ = AllowSetForegroundWindow(pid);
@@ -411,6 +446,25 @@ mod tests {
         go(&mut l, named(DELETE, 67296, 0));
         go(&mut l, named(ADD, 72951, 0));
         assert_eq!(l[0].pin_key, key);
+    }
+    #[test]
+    fn a_program_learns_where_its_icon_was_clicked() {
+        let ask = |what: u32, window: u32, uid: u32, guid: u128| {
+            let mut b: Vec<u8> = [0x3475_3423, what, 40, 0, window, uid].iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
+            b.extend(guid.to_le_bytes());
+            b
+        };
+        // On a screen to the left of the main one.
+        let mut i = Clicked { hwnd: -256, uid: 7, guid: 0, place: RECT { left: -300, top: 1030, right: -268, bottom: 1062 } };
+        let corner = |v: Option<isize>| v.map(|v| (v as i16, (v >> 16) as i16));
+        assert_eq!(corner(whereabouts(&ask(1, 0xFFFF_FF00, 7, 0), &i)), Some((-300, 1030)));
+        assert_eq!(corner(whereabouts(&ask(2, 0xFFFF_FF00, 7, 0), &i)), Some((-268, 1062)));
+        assert_eq!(whereabouts(&ask(1, 0xFFFF_FF00, 8, 0), &i), None, "another icon");
+        assert_eq!(whereabouts(&ask(1, 0, 0, 5), &i), None);
+        i.guid = 5;
+        assert_eq!(corner(whereabouts(&ask(1, 0, 0, 5), &i)), Some((-300, 1030)));
+        assert_eq!(whereabouts(&ask(1, 0, 0, 5)[..30], &i), None);
+        assert_eq!(whereabouts(&[], &i), None);
     }
     #[test]
     fn rubbish_is_refused() {
