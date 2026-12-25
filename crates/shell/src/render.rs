@@ -153,6 +153,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "menu-layout" => What::Menu(Menu::Layout),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
@@ -434,7 +435,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Layout, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -442,6 +443,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
+    st.layout = Some(os::layout::Layout { hkl: 0x04090409, code: "EN".into(), name: "English (United States)".into() });
+    st.layouts = vec![
+        os::layout::Layout { hkl: 0x04190419, code: "RU".into(), name: "Russian (Russia)".into() },
+        os::layout::Layout { hkl: 0x04090409, code: "EN".into(), name: "English (United States)".into() },
+    ];
     let picture = match wall {
         Some(f) => os::image::load(f, if accent.is_some() { 4096 } else { 480 }).ok(),
         None => None,

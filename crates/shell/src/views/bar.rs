@@ -133,6 +133,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Layout => None,
         Island::Status | Island::Apps => None,
     }
 }
@@ -289,6 +290,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     f.gap(10.0);
     match i {
+        Island::Layout => {
+            let (code, name) = st.layout.as_ref().map_or(("--", ""), |l| (l.code.as_str(), l.name.as_str()));
+            let from = f.x;
+            f.gap(9.0);
+            f.icon(g::KEYBOARD, 15.0, c.dim);
+            f.gap(6.0);
+            f.sized(code, "WWW", 12.5, 600, c.text);
+            f.gap(9.0);
+            if let Some(ui) = &mut f.ui {
+                let s = ui.spot(rect(from, 4.0, f.x - from, f.h - 8.0), tr("Keyboard layout"), 16.0, Act::Open(What::Menu(Menu::Layout)));
+                s.alt = Act::Open(What::Menu(Menu::Bar));
+                s.detail = name.into();
+                s.tip = (!name.is_empty()).then(|| format!("{}: {name}", tr("Keyboard layout")));
+            }
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };

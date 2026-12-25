@@ -100,6 +100,22 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::Layout => {
+            let current = st.layout.as_ref().map(|l| l.hkl);
+            let mut v = vec![Some(Item { glyph: QUESTION, label: tr("Keyboard layout").into(), act: Act::None, bad: false })];
+            if !st.layouts.is_empty() {
+                v.push(None);
+                v.extend(st.layouts.iter().map(|l| {
+                    Some(Item {
+                        glyph: if Some(l.hkl) == current { g::CHECK } else { g::KEYBOARD },
+                        label: format!("{} · {}", l.code, l.name),
+                        act: Act::Layout(l.hkl),
+                        bad: false,
+                    })
+                }));
+            }
+            v
+        }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
@@ -166,5 +182,32 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_platform::layout::Layout;
+    use smooth_platform::util::SystemLook;
+
+    #[test]
+    fn layout_menu_lists_the_layouts_and_ticks_the_current() {
+        let mut st = State::new(Default::default(), SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false });
+        st.layout = Some(Layout { hkl: 0x04090409, code: "EN".into(), name: "English (United States)".into() });
+        st.layouts = vec![
+            Layout { hkl: 0x04190419, code: "RU".into(), name: "Russian (Russia)".into() },
+            Layout { hkl: 0x04090409, code: "EN".into(), name: "English (United States)".into() },
+        ];
+        let v = items(&st, &Menu::Layout);
+        assert_eq!(v.len(), 4);
+        assert_eq!(v[0].as_ref().unwrap().glyph, QUESTION);
+        assert!(v[1].is_none());
+        let ru = v[2].as_ref().unwrap();
+        assert_eq!((ru.glyph, ru.label.as_str()), (g::KEYBOARD, "RU · Russian (Russia)"));
+        assert!(matches!(ru.act, Act::Layout(0x04190419)));
+        let en = v[3].as_ref().unwrap();
+        assert_eq!(en.glyph, g::CHECK);
+        assert!(matches!(en.act, Act::Layout(0x04090409)));
     }
 }

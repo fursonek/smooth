@@ -64,6 +64,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    Layout,
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -209,6 +210,8 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    /// Switch the window in front to this keyboard layout.
+    Layout(usize),
     Autostart(bool),
     ClaudeSetup,
     /// Ask for a new version now.
@@ -364,6 +367,12 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    /// The keyboard layout of the window in front.
+    pub layout: Option<os::layout::Layout>,
+    /// Every layout installed for the user, to choose from.
+    pub layouts: Vec<os::layout::Layout>,
+    /// The window whose layout the bar follows while one of ours has the keyboard.
+    pub layout_window: isize,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -450,6 +459,9 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            layout: None,
+            layouts: vec![],
+            layout_window: 0,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
