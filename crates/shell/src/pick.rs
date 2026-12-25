@@ -7,6 +7,7 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
@@ -73,6 +74,37 @@ unsafe extern "system" fn keys(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
+// Other applications set their own cursor on mouse movement. Cover the virtual desktop
+// with a window that receives WM_SETCURSOR but has no surface to affect GetPixel.
+fn crosshair() -> Result<HWND> {
+    unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(h, msg, w, l) }
+    }
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let name = w!("Smooth.ColourPicker");
+        let cursor = LoadCursorW(Some(hi.into()), w!("PICKERCROSS")).or_else(|_| LoadCursorW(None, IDC_CROSS))?;
+        let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: cursor, ..Default::default() };
+        RegisterClassW(&wc);
+        let window = CreateWindowExW(
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            name,
+            None,
+            WS_POPUP | WS_VISIBLE,
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            None,
+            None,
+            Some(hi.into()),
+            None,
+        )?;
+        SetCursor(Some(cursor));
+        Ok(window)
+    }
+}
+
 /// Follow the pointer until a click, Esc or the right button.
 pub fn colour(link: &Link) {
     if STATE.compare_exchange(IDLE, LOOKING, SeqCst, SeqCst).is_err() {
@@ -83,8 +115,14 @@ pub fn colour(link: &Link) {
     smooth_platform::util::thread("colour hook", || unsafe {
         let hooks = [SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), None, 0), SetWindowsHookExW(WH_KEYBOARD_LL, Some(keys), None, 0)];
         if hooks.iter().all(|h| h.is_ok()) {
+            let window = crosshair();
             let mut m = MSG::default();
-            while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+                DispatchMessageW(&m);
+            }
+            if let Ok(window) = window {
+                let _ = DestroyWindow(window);
+            }
         } else {
             STATE.store(DROPPED, SeqCst);
         }
