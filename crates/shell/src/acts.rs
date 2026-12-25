@@ -7,6 +7,7 @@ use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::module;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
@@ -349,6 +350,34 @@ impl App {
                     self.close(true);
                     self.say(tr("Copied"), &t);
                 }
+            }
+            Act::Module(id, action) => {
+                // A module may have been switched off since its result was shown.
+                if !self.st.cfg.modules.enabled.contains(&id) {
+                    return;
+                }
+                match action {
+                    module::Action::Open { target } => self.act(Act::Url(target), at),
+                    module::Action::Copy { text } => self.act(Act::Copy(text), at),
+                    module::Action::Run { program, args, admin } => {
+                        let args = module::command_line(&args);
+                        self.expect();
+                        self.close(false);
+                        util::thread("module", move || {
+                            util::run(&program, &args, admin);
+                        });
+                    }
+                }
+            }
+            Act::ModulesReload => {
+                self.st.modules = crate::modules::Store::load();
+                self.refresh_search();
+                self.dirty = topic::ALL;
+            }
+            Act::ModulesFolder => {
+                let dir = crate::modules::dir();
+                let _ = std::fs::create_dir_all(&dir);
+                self.act(Act::Url(dir.to_string_lossy().into_owned()), at);
             }
             Act::Town(t) => {
                 self.st.drafts.insert(Field::Town, TextBox::default());

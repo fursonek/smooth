@@ -39,8 +39,8 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
 
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
-of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
-its file is, or uninstalls it.
+of their own (`timer 10`, `yt lo-fi`, `gh rust`), the web, or [commands of your own](#your-own-modules). A right click
+on an app pins it, runs it as administrator, shows where its file is, or uninstalls it.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
@@ -157,6 +157,14 @@ can put a limit on the bar:
 
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
 may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
+
+## Your own modules
+
+*Settings → Modules* adds commands of your own to Start and search without touching the program. A module is a TOML
+file in `%LOCALAPPDATA%\Smooth\modules`: give it a keyword and what choosing the result does — open a link, page, file or
+folder, run a program with your arguments (as administrator too), or copy text. Modules are data, never code: they are
+off until you switch them on, and nothing in them runs while nothing happens. [docs/MODULES.md](docs/MODULES.md) has the
+format, actions and API; [`examples/modules/getting-started.toml`](examples/modules/getting-started.toml) is ready to copy.
 
 ## Known limits
 

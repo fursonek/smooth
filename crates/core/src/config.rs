@@ -119,6 +119,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub modules: ModuleCfg,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -245,6 +246,13 @@ pub struct Ai {
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
+}
+
+/// Modules of your own. A module file is off until its id is listed here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModuleCfg {
+    pub enabled: Vec<String>,
 }
 
 impl Default for General {
@@ -374,6 +382,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            modules: section(&t, "modules"),
         };
         c.repair();
         c
@@ -392,6 +401,8 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        let mut on = std::collections::HashSet::new();
+        self.modules.enabled = std::mem::take(&mut self.modules.enabled).into_iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty() && on.insert(s.clone())).collect();
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -445,5 +456,11 @@ mod tests {
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+    }
+    #[test]
+    fn enabled_modules_are_tidied() {
+        let c = Config::parse("[modules]\nenabled = [\"B\", \"a\", \"b\", \" \"]\n");
+        assert_eq!(c.modules.enabled, vec!["b", "a"]);
+        assert!(Config::parse("").modules.enabled.is_empty());
     }
 }

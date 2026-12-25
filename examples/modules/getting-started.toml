@@ -1,0 +1,44 @@
+# An example Smooth module. Copy this file to %LOCALAPPDATA%\Smooth\modules,
+# press Reload in Settings -> Modules, then switch "Getting started" on.
+#
+# Type a keyword in Start, then a space and your arguments:
+#   qw rust lang       searches Qwant
+#   inbox              opens GitHub notifications
+#   explore C:\Games   opens a folder in File Explorer
+#   sig Ada            copies a short sign-off
+#
+# A module is data, never code. Actions run only when you choose their result.
+format = 1
+id = "getting-started"
+name = "Getting started"
+description = "Example commands: a web search, a quick link, opening a path and copying text."
+version = "1"
+author = "Smooth"
+
+[[commands]]
+title = "Qwant"
+subtitle = "Search the web with Qwant"
+keywords = ["qwant", "qw"]
+icon = "search"
+action = { type = "open", target = "https://www.qwant.com/?q={args_encoded}" }
+
+[[commands]]
+title = "GitHub notifications"
+subtitle = "Open your GitHub notifications"
+keywords = ["inbox", "notifications"]
+icon = "globe"
+action = { type = "open", target = "https://github.com/notifications" }
+
+[[commands]]
+title = "Open in File Explorer"
+subtitle = "Open the path you type after the keyword"
+keywords = ["explore"]
+icon = "folder"
+action = { type = "run", program = "explorer.exe", args = ["{args}"] }
+
+[[commands]]
+title = "Sign-off"
+subtitle = "Copy a short sign-off, with your name after the keyword"
+keywords = ["sig"]
+icon = "copy"
+action = { type = "copy", text = "Best regards,\n{args}" }

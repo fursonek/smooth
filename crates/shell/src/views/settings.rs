@@ -24,6 +24,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
+        Page::Modules => (g::CODE, tr("Modules")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
@@ -275,6 +276,52 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
+        Page::Modules => {
+            l.section(tr("Modules"));
+            l.note(tr("Modules add commands to Start and search. Each module is a TOML file in the modules folder with its own commands. Nothing in a module runs until you choose its result."));
+            l.button(tr("Modules folder"), tr("Put module files in this folder"), tr("Open folder"), Act::ModulesFolder);
+            l.button(tr("Reload modules"), tr("Read the folder again after adding or changing a file"), tr("Reload"), Act::ModulesReload);
+            l.button(tr("How to write a module"), tr("The format, actions and examples, in the repository"), tr("Open guide"), Act::Url(MODULE_GUIDE.into()));
+            if st.modules.entries.is_empty() {
+                l.note(tr("No modules yet. An example file, getting-started.toml, is in the examples folder of the repository."));
+            }
+            for e in &st.modules.entries {
+                let Some(m) = &e.module else {
+                    l.card(&e.file, tr("Not loaded"), 0.0);
+                    if let Some(err) = &e.error {
+                        l.note(err);
+                    }
+                    continue;
+                };
+                let id = m.id().to_string();
+                let on = cfg.modules.enabled.iter().any(|x| x == &id);
+                let mut bits = vec![e.file.clone()];
+                if !m.version().is_empty() {
+                    bits.push(format!("v{}", m.version()));
+                }
+                bits.push(plural(m.command_count() as u64, "command", "commands", ["polecenie", "polecenia", "poleceń"]));
+                if !m.author().is_empty() {
+                    bits.push(m.author().to_string());
+                }
+                let sub = bits.join(" · ");
+                let toggle = Rc::new(move |c: &mut Config| {
+                    if let Some(at) = c.modules.enabled.iter().position(|x| x == &id) {
+                        c.modules.enabled.remove(at);
+                    } else {
+                        c.modules.enabled.push(id.clone());
+                    }
+                });
+                l.switch(m.name(), &sub, on, Act::Set(toggle));
+                if !m.description().is_empty() {
+                    l.note(m.description());
+                }
+                let mut list: Vec<String> = m.commands().take(8).map(|(title, _, keywords)| format!("{}: {}", title, keywords.join(", "))).collect();
+                if m.command_count() > 8 {
+                    list.push("…".into());
+                }
+                l.note(&list.join(" · "));
+            }
+        }
         Page::Alerts => {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
@@ -445,6 +492,9 @@ fn rows(l: &mut List, p: Page) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+
+/// Where the format of a module is written down.
+const MODULE_GUIDE: &str = "https://github.com/fursonek/smooth/blob/main/docs/MODULES.md";
 
 fn accent(l: &mut List) {
     let st = l.ui.st;
