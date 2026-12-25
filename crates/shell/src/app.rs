@@ -160,6 +160,7 @@ pub struct App {
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
+    pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
@@ -258,6 +259,7 @@ impl App {
             last: (0, 0),
             turned: 0,
             grab: crate::input::Grab::None,
+            focus_tray: false,
             focus: None,
             soft: false,
             before: 0,
