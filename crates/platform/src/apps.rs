@@ -12,7 +12,9 @@ use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME};
 use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox};
 use windows::Win32::System::Com::*;
-use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_NAME};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME,
+};
 use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
@@ -351,16 +353,22 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
     unsafe {
         let i: IShellItem2 = SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST).ok()?;
         let target = prop(&i, &PKEY_Link_TargetParsingPath);
-        let mut id = prop(&i, &PKEY_AppUserModel_ID);
-        if id.is_empty() {
-            id = target.clone();
-        }
+        let app_id = prop(&i, &PKEY_AppUserModel_ID);
         let file = i.GetDisplayName(SIGDN_FILESYSPATH).map(take).unwrap_or_default();
-        if id.is_empty() {
-            id = file.clone();
-        }
         let plain = prop(&i, &PKEY_Link_Arguments).is_empty();
+        let id = pin_id(&app_id, &target, &file, !plain);
         (!id.is_empty()).then_some(Shortcut { id, program: if plain { target } else { String::new() }, file })
+    }
+}
+fn pin_id(app_id: &str, target: &str, file: &str, has_arguments: bool) -> String {
+    if has_arguments && !file.is_empty() {
+        file.into()
+    } else if !app_id.is_empty() {
+        app_id.into()
+    } else if !target.is_empty() {
+        target.into()
+    } else {
+        file.into()
     }
 }
 
@@ -439,7 +447,7 @@ impl Source {
         unsafe {
             match *self {
                 Source::Dir(h) => FindNextChangeNotification(h).is_ok(),
-                Source::Reg(key, event) => RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_NAME, Some(event), true).is_ok(),
+                Source::Reg(key, event) => RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(event), true).is_ok(),
             }
         }
     }
@@ -499,7 +507,8 @@ pub fn watch(post: Post<()>) {
             sources.extend(Source::dir(&dir, false));
         }
         const PACKAGES: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
-        for (root, path) in [(HKEY_CURRENT_USER, PACKAGES)].into_iter().chain(LISTS) {
+        const TASKBAND: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband";
+        for (root, path) in [(HKEY_CURRENT_USER, PACKAGES), (HKEY_CURRENT_USER, TASKBAND)].into_iter().chain(LISTS) {
             sources.extend(Source::reg(root, path));
         }
         wait_loop(sources, None, post);
@@ -515,6 +524,14 @@ mod tests {
         let cmd = format!("{}\\system32\\cmd.exe", std::env::var("SystemRoot").unwrap());
         let v = own_targets(vec![(a("Build prompt", &cmd), true), (a("Mail", r"C:\B\brave.exe"), true), (a("Brave", r"C:\B\brave.exe"), false), (a("Discord", r"C:\D\Update.exe"), true)]);
         assert_eq!(v.iter().map(|a| a.target.is_empty()).collect::<Vec<_>>(), [true, true, false, false]);
+    }
+    #[test]
+    fn custom_pins_keep_the_shortcut_file_identity() {
+        assert_eq!(pin_id("", r"C:\Tools\app.exe", r"C:\Pins\Custom.lnk", true), r"C:\Pins\Custom.lnk");
+        assert_eq!(pin_id("App", r"C:\Tools\app.exe", r"C:\Pins\Custom.lnk", true), r"C:\Pins\Custom.lnk");
+        assert_eq!(pin_id("", r"C:\Tools\app.exe", r"C:\Pins\App.lnk", false), r"C:\Tools\app.exe");
+        assert_eq!(pin_id("Custom.AUMID", r"C:\Tools\app.exe", r"C:\Pins\Custom.lnk", true), r"C:\Pins\Custom.lnk");
+        assert_eq!(pin_id("", "", r"C:\Pins\Custom.lnk", false), r"C:\Pins\Custom.lnk");
     }
     #[test]
     fn dir_watcher_hears_added_and_removed_shortcuts() {

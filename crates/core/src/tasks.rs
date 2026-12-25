@@ -161,6 +161,14 @@ mod tests {
         assert_eq!(mend(&pins, &shortcuts, &[]), pins, "before the apps are known");
     }
     #[test]
+    fn custom_shortcuts_stay_separate_from_the_app_they_launch() {
+        let link = r"C:\Pins\Custom.lnk";
+        let shortcuts = [Shortcut { id: link.into(), program: String::new(), file: link.into() }];
+        let pins = [link.to_string()];
+        let apps = [("App", r"C:\Tools\app.exe")];
+        assert_eq!(mend(&pins, &shortcuts, &apps), pins);
+    }
+    #[test]
     fn profiles_of_a_browser_stay_apart() {
         let apps = [("Browser", r"C:\B\browser.exe")];
         let own = |n: u8| Shortcut { id: format!("Browser.UserData.Profile{n}"), program: String::new(), file: format!(r"C:\Pins\{n}\Browser.lnk") };

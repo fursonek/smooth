@@ -17,7 +17,7 @@ activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons g
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
 screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
-sides.
+sides. Apps pinned on the Windows taskbar appear here too, including custom shortcuts.
 
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
