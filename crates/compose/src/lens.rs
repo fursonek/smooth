@@ -126,9 +126,10 @@ impl Lens {
     }
 
     /// Draw one frame: `shapes` are panes in device pixels of the monitor, with a
-    /// corner radius. `tint` is the glass wash, `scale` device pixels per CSS pixel
-    /// (the shader works in CSS units for its optics).
-    pub fn render(&mut self, shapes: &[(Rect, f32)], tint: [f32; 4], scale: f32) {
+    /// corner radius and an opacity (a panel on its way in or out). `tint` is the glass
+    /// wash, `scale` device pixels per CSS pixel (the shader works in CSS units for its
+    /// optics).
+    pub fn render(&mut self, shapes: &[(Rect, f32, f32)], tint: [f32; 4], scale: f32) {
         if shapes.is_empty() {
             self.hide();
             return;
@@ -170,8 +171,8 @@ impl Lens {
         }
         // A dirty key: any shape moved, any tint or scale changed.
         let mut key: Vec<u64> = Vec::with_capacity(shapes.len() * 4 + 4);
-        for (r, q) in shapes {
-            key.extend([r.x.to_bits() as u64, r.y.to_bits() as u64, r.w.to_bits() as u64, r.h.to_bits() as u64, q.to_bits() as u64]);
+        for (r, q, fade) in shapes {
+            key.extend([r.x.to_bits() as u64, r.y.to_bits() as u64, r.w.to_bits() as u64, r.h.to_bits() as u64, q.to_bits() as u64, fade.to_bits() as u64]);
         }
         for v in tint.iter().chain([scale].iter()) {
             key.push(v.to_bits() as u64);
@@ -200,9 +201,10 @@ impl Lens {
             return;
         };
         self.ps.clear(&backbuffer);
-        for (r, radius) in shapes {
+        for (r, radius, fade) in shapes {
             let css_min = r.w.min(r.h) / scale;
-            let look = if css_min < 90.0 { Look::bar(tint) } else { Look::liquid(tint) };
+            let mut look = if css_min < 90.0 { Look::bar(tint) } else { Look::liquid(tint) };
+            look.fade = fade.clamp(0.0, 1.0);
             let _ = self.ps.draw_shape(&backbuffer, self.buffer, (r.x, r.y, r.w, r.h), *radius, scale, &look);
         }
         self.ps.unbind();

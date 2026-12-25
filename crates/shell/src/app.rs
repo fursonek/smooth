@@ -598,7 +598,7 @@ impl App {
                     any |= s.has_lens();
                 }
                 if any {
-                    self.after(Tick::Glass, 16);
+                    self.after(Tick::Glass, 8);
                 }
             }
             Tick::Look => {
@@ -797,7 +797,28 @@ impl App {
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
+            Ev::Outside(x, y) => self.outside(x, y),
             e => self.input(e),
+        }
+    }
+
+    /// A button went down at screen point (`x`, `y`). On our own glass the press itself
+    /// answers; anywhere else (another program, the desktop) what is open closes, the way
+    /// losing the keyboard used to do it — except the desktop never takes the keyboard.
+    fn outside(&mut self, x: i32, y: i32) {
+        if self.shown.panel.is_none() && self.shown.menu.is_none() {
+            return;
+        }
+        if let Some(n) = self.screens.iter().position(|s| x >= s.m.x && x < s.m.x + s.m.w && y >= s.m.y && y < s.m.y + s.m.h) {
+            let (lx, ly) = self.screens[n].point(x - self.screens[n].m.x, y - self.screens[n].m.y);
+            if self.screens[n].hit(&self.st, lx, ly).is_some() {
+                return;
+            }
+        }
+        if !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
+            self.close(false);
+        } else {
+            self.close_menu();
         }
     }
 
@@ -1198,7 +1219,7 @@ impl App {
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
         if self.screens.iter().any(|s| s.has_lens()) && !self.waiting(Tick::Glass) {
-            self.after(Tick::Glass, 16);
+            self.after(Tick::Glass, 8);
         }
         self.dirty = topic::ALL;
     }

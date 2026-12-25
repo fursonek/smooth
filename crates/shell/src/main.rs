@@ -86,6 +86,9 @@ fn main() {
 }
 
 fn run(trial: bool) {
+    // The glass panes are redrawn from a 8 ms timer while they move; without this the
+    // system timer's 15.6 ms grain stretches that to a visible ~31 ms step.
+    let _ = unsafe { windows::Win32::Media::timeBeginPeriod(1) };
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
