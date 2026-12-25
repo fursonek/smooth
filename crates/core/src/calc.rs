@@ -5,13 +5,24 @@ pub fn eval(src: &str) -> Option<f64> {
     if !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {
         return None;
     }
+    let whole: String = s.split_whitespace().collect();
     // A bare number is not a calculation.
-    if s.parse::<f64>().is_ok() {
+    if whole.parse::<f64>().is_ok() || !spaced(&s) {
         return None;
     }
-    let mut p = P { c: s.chars().filter(|c| !c.is_whitespace()).collect(), i: 0, depth: 0 };
+    let mut p = P { c: whole.chars().collect(), i: 0, depth: 0 };
     let v = p.sum()?;
     (p.i == p.c.len() && v.is_finite()).then_some(v)
+}
+
+/// Between two digits a space can only part thousands: `10 000`, but not `2 3`.
+fn spaced(s: &str) -> bool {
+    let other = |c: char| !c.is_ascii_digit() && c != '.';
+    let words: Vec<&str> = s.split_whitespace().collect();
+    words.windows(2).all(|w| {
+        let (a, b) = (w[0].rsplit(other).next().unwrap_or(""), w[1].split(other).next().unwrap_or(""));
+        a.is_empty() || b.is_empty() || a.len() <= 3 && !a.contains('.') && b.split('.').next().is_some_and(|b| b.len() == 3)
+    })
 }
 
 pub fn show(v: f64) -> String {
@@ -158,5 +169,11 @@ mod tests {
         ok("2^3^2", "512");
         ok("1-0.9-0.1", "0");
         ok("-sin(pi)", "0");
+        ok("10 000 * 2", "20000");
+        ok("1 000 000.5+1", "1000001.5");
+        ok(" 2 * ( 3 + 4 ) ", "14");
+        for bad in ["7 11", "2026 12", "10 000", "2 3*4", "4*2 3", "1.5 000+1", "1000 000+1"] {
+            assert_eq!(eval(bad), None, "{bad}");
+        }
     }
 }
