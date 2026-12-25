@@ -265,7 +265,7 @@ fn rows(l: &mut List, p: Page) {
                     let sub = if chosen.is_some_and(|a| a.up) || cfg.bar.network_adapter.is_empty() { "" } else { tr("Not connected") };
                     l.dropdown(tr("Adapter"), sub, label, Menu::NetworkAdapters);
                 }
-                l.dropdown(tr("Speed units"), "", &super::menu::network_units_label(cfg.bar.network_units), Menu::NetworkUnits);
+                l.dropdown(tr("Speed units"), "", super::menu::network_units_label(cfg.bar.network_units), Menu::NetworkUnits);
             }
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);

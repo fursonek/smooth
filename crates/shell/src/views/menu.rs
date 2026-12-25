@@ -30,12 +30,8 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
-pub fn network_units_label(units: NetworkUnits) -> String {
-    if let Some((_, label)) = fixed_unit(units) {
-        label.into()
-    } else {
-        format!("{} · {}", tr("Automatic"), if units == NetworkUnits::Bytes { "B/s (IEC)" } else { "bit/s (SI)" })
-    }
+pub fn network_units_label(units: NetworkUnits) -> &'static str {
+    fixed_unit(units).1
 }
 
 fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
@@ -129,7 +125,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
         Menu::NetworkUnits => NetworkUnits::ALL
             .iter()
             .copied()
-            .map(|u| i(if st.cfg.bar.network_units == u { g::CHECK } else { '\0' }, &network_units_label(u), Act::Set(Rc::new(move |c| c.bar.network_units = u))))
+            .map(|u| i(if st.cfg.bar.network_units == u { g::CHECK } else { '\0' }, network_units_label(u), Act::Set(Rc::new(move |c| c.bar.network_units = u))))
             .collect(),
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
@@ -249,7 +245,9 @@ mod tests {
     fn units_menu_selects_every_rate() {
         let st = state();
         let menu = items(&st, &Menu::NetworkUnits);
-        assert_eq!(menu.len(), NetworkUnits::ALL.len());
+        assert_eq!(menu.len(), 8);
+        assert_eq!(menu[3].as_ref().unwrap().label, "KiB/s");
+        assert_eq!(menu[3].as_ref().unwrap().glyph, g::CHECK);
         assert_eq!(menu.iter().flatten().filter(|i| i.glyph == g::CHECK).count(), 1);
         for (u, item) in NetworkUnits::ALL.iter().zip(menu.into_iter().flatten()) {
             let Act::Set(change) = item.act else { panic!("expected a selection") };

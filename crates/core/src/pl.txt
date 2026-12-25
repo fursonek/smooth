@@ -488,5 +488,3 @@ Adapter = Karta sieciowa
 No adapters available = Brak dostepnych kart sieciowych
 Select = Wybierz
 Speed units = Jednostki predkosci
-Bytes per second = Bajty na sekunde
-Bits per second = Bity na sekunde

@@ -17,7 +17,24 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(NetworkMode { Auto, Manual });
-choice!(NetworkUnits { Bytes, Bits, Kbit, Kibit, Kb, Kib, Mbit, Mibit, Mb, Mib });
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NetworkUnits {
+    #[serde(alias = "bits")]
+    Kbit,
+    Kibit,
+    Kb,
+    #[default]
+    #[serde(alias = "bytes")]
+    Kib,
+    Mbit,
+    Mibit,
+    Mb,
+    Mib,
+}
+impl NetworkUnits {
+    pub const ALL: &'static [Self] = &[Self::Kbit, Self::Kibit, Self::Kb, Self::Kib, Self::Mbit, Self::Mibit, Self::Mb, Self::Mib];
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NetworkSource {
@@ -305,7 +322,7 @@ impl Default for Bar {
             labels: true,
             network_mode: NetworkMode::Auto,
             network_adapter: String::new(),
-            network_units: NetworkUnits::Bytes,
+            network_units: NetworkUnits::Kib,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -441,14 +458,16 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         c.bar.network_mode = NetworkMode::Manual;
         c.bar.network_adapter = "adapter-guid".into();
-        c.bar.network_units = NetworkUnits::Bits;
+        c.bar.network_units = NetworkUnits::Mbit;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
     fn network_selection_is_opt_in_and_keeps_manual_choice() {
         let mut c = Config::parse("[bar]");
         assert_eq!(c.bar.network_source(), None);
-        assert_eq!(c.bar.network_units, NetworkUnits::Bytes);
+        assert_eq!(c.bar.network_units, NetworkUnits::Kib);
+        assert_eq!(Config::parse("[bar]\nnetwork_units = \"bytes\"").bar.network_units, NetworkUnits::Kib);
+        assert_eq!(Config::parse("[bar]\nnetwork_units = \"bits\"").bar.network_units, NetworkUnits::Kbit);
         c.bar.order.push(Island::Network);
         assert_eq!(c.bar.network_source(), Some(NetworkSource::Auto));
         c.bar.network_adapter = "adapter-guid".into();
