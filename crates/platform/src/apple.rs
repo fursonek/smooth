@@ -38,6 +38,8 @@ fn line() -> Result<IUIAutomationRangeValuePattern> {
     let h = window().ok_or(E_FAIL)?;
     unsafe {
         let ui: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+        // Or its window would come to the front, and the panel with the line would close.
+        ui.SetAutoSetFocus(false)?;
         ui.SetConnectionTimeout(PATIENCE)?;
         ui.SetTransactionTimeout(PATIENCE)?;
         let named = ui.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from("LCDScrubber"))?;
