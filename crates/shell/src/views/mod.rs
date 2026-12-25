@@ -98,11 +98,32 @@ pub fn topics(w: &What) -> u32 {
     }
 }
 
+/// Navigation axis for directional transitions between sibling pages or tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    None,
+    Vertical,
+    Horizontal,
+}
+
+/// Direction the incoming content moves toward during a transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shift {
+    None,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
 /// What a surface is, in two parts: the panel around the list, and the list in it. The month
 /// in Home is in neither: opening it only makes the panel taller, painted in place.
 pub struct Key {
     shell: String,
     content: String,
+    group: &'static str,
+    axis: Axis,
+    index: i32,
 }
 
 /// How much of a surface a change replaces.
@@ -126,9 +147,25 @@ pub fn change(old: &Key, new: &Key) -> Change {
     }
 }
 
+/// Direction between two keys belonging to the same navigation group.
+pub fn shift(old: &Key, new: &Key) -> Shift {
+    if old.group.is_empty() || old.group != new.group || old.axis != new.axis || old.index == new.index {
+        return Shift::None;
+    }
+    let forward = new.index > old.index;
+    match (old.axis, forward) {
+        (Axis::Vertical, true) => Shift::Up,
+        (Axis::Vertical, false) => Shift::Down,
+        (Axis::Horizontal, true) => Shift::Left,
+        (Axis::Horizontal, false) => Shift::Right,
+        (Axis::None, _) => Shift::None,
+    }
+}
+
 pub fn key(st: &State, w: &What) -> Key {
     use smooth_core::config::Island as I;
-    let (shell, content) = match w {
+    use smooth_core::stash::Sort;
+    let (shell, content, group, axis, index) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
@@ -137,17 +174,35 @@ pub fn key(st: &State, w: &What) -> Key {
                 p => format!("{p:?}"),
             },
             String::new(),
+            "",
+            Axis::None,
+            0,
         ),
-        What::Island(i) => (format!("{i:?}"), String::new()),
-        What::Home => ("home".into(), format!("{:?}", st.tab)),
-        What::Clips => ("clips".into(), format!("{:?}", st.sort)),
+        What::Island(i) => (format!("{i:?}"), String::new(), "", Axis::None, 0),
+        What::Home => {
+            let idx = match st.tab {
+                Tab::Stash => 0,
+                Tab::Todo => 1,
+                Tab::Notes => 2,
+            };
+            ("home".into(), format!("{:?}", st.tab), "home", Axis::Horizontal, idx)
+        }
+        What::Clips => {
+            let idx = Sort::ALL.iter().position(|s| *s == st.sort).unwrap_or(0) as i32;
+            ("clips".into(), format!("{:?}", st.sort), "clips", Axis::Horizontal, idx)
+        }
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
-        What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
-        What::Settings(p) => ("settings".into(), format!("{p:?}")),
-        w => (format!("{w:?}"), String::new()),
+        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new(), "", Axis::None, 0),
+        What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new(), "", Axis::None, 0),
+        What::Quick(q) => (format!("quick{q:?}"), String::new(), "quick", Axis::Horizontal, i32::from(*q != Quick::Main)),
+        What::Welcome(n) => (format!("welcome{n}"), String::new(), "welcome", Axis::Horizontal, i32::from(*n)),
+        What::Settings(p) => {
+            let idx = Page::ALL.iter().position(|x| *x == *p).unwrap_or(0) as i32;
+            ("settings".into(), format!("{p:?}"), "settings", Axis::Vertical, idx)
+        }
+        w => (format!("{w:?}"), String::new(), "", Axis::None, 0),
     };
-    Key { shell, content }
+    Key { shell, content, group, axis, index }
 }
 
 /// Size in units of the interface, before scaling.
@@ -252,5 +307,16 @@ mod tests {
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
+        // Directional transitions match navigation order and never cross groups.
+        assert_eq!(shift(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Shift::Up);
+        assert_eq!(shift(&key(&st, &What::Settings(Page::About)), &key(&st, &What::Settings(Page::General))), Shift::Down);
+        assert_eq!(shift(&key(&st, &What::Settings(Page::Bar)), &key(&st, &What::Settings(Page::Bar))), Shift::None);
+        assert_eq!(shift(&home, &todo), Shift::Left);
+        assert_eq!(shift(&todo, &home), Shift::Right);
+        assert_eq!(shift(&clips, &key(&st, &What::Clips)), Shift::Left);
+        assert_eq!(shift(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Shift::Left);
+        assert_eq!(shift(&key(&st, &What::Quick(Quick::Wifi)), &key(&st, &What::Quick(Quick::Main))), Shift::Right);
+        assert_eq!(shift(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Shift::Left);
+        assert_eq!(shift(&todo, &clips), Shift::None);
     }
 }

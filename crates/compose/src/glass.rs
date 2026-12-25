@@ -370,7 +370,7 @@ impl Glass {
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
-        zoom(&self.root, Some(0.93), 1.0, time)
+        zoom(&self.root, Some(0.965), 1.0, time)
     }
     pub fn pop_out(&self, time: Duration) -> Result<()> {
         if time.is_zero() || !self.visible() {
@@ -379,7 +379,7 @@ impl Glass {
         self.visible.set(false);
         self.fade_until.set(Some(Instant::now() + time));
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
-        zoom(&self.root, None, 0.96, time)
+        zoom(&self.root, None, 0.98, time)
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
@@ -488,7 +488,7 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
     SIDES.iter().try_for_each(|n| go(v, n, from, to, on, after))
 }
 
-/// Quick start, long soft landing.
+/// Crisp start, smooth settle without a sluggish tail.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
-    c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+    c.CreateCubicBezierEasingFunction(Vector2 { X: 0.22, Y: 1.0 }, Vector2 { X: 0.36, Y: 1.0 })
 }
