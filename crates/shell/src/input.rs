@@ -763,6 +763,7 @@ impl App {
                 if searching {
                     let hit = self.st.results.get(self.st.selected).cloned();
                     if let Some(h) = hit {
+                        self.chose(&h);
                         let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_))).map(|m| m.2.clone());
                         self.act(admin.unwrap_or(h.act), self.keyboard());
                     }

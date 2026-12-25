@@ -241,6 +241,7 @@ impl App {
             Act::Submit(f) => self.submit(f),
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
+                    self.chose(&h);
                     self.act(h.act, at);
                 }
             }
@@ -481,6 +482,15 @@ impl App {
             return true;
         }
         clipboard::write(self.link_host(), &clipboard::Clip::Text(t.into()))
+    }
+    /// Remember what was picked for what was typed.
+    pub fn chose(&mut self, h: &crate::state::Hit) {
+        if let Some(what) = crate::search::habit(h) {
+            let typed = self.st.draft(Field::Search).to_string();
+            self.st.habits.learn(&typed, what, util::now());
+            self.unsaved.habits = true;
+            self.after(Tick::Save, 500);
+        }
     }
     fn todos_changed(&mut self) {
         self.unsaved.todos = true;
