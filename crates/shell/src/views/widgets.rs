@@ -176,12 +176,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 /// Small loads with a digit after the point, or everything would be 0%.
 fn share(v: f32) -> String {
     let p = v * 100.0;
-    let s = if p < 9.95 { format!("{p:.1}%") } else { format!("{p:.0}%") };
-    if smooth_core::i18n::polish() {
-        s.replace('.', ",")
-    } else {
-        s
-    }
+    smooth_core::i18n::decimal(if p < 9.95 { format!("{p:.1}%") } else { format!("{p:.0}%") })
 }
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
@@ -354,7 +349,12 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     if p.spare > 0 {
         ui.text(
-            &plural(p.spare as u64, "reset left to use", "resets left to use", ["reset do wykorzystania", "resety do wykorzystania", "resetów do wykorzystania"]),
+            &plural(
+                p.spare as u64,
+                ["reset left to use", "resets left to use"],
+                ["reset do wykorzystania", "resety do wykorzystania", "resetów do wykorzystania"],
+                ["renovación disponible", "renovaciones disponibles"],
+            ),
             q.cut_top(LINE),
             12.0,
             400,
