@@ -66,7 +66,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
-            let scroll = if name == "settings-network" { 630.0 } else { 0.0 };
+            let scroll = if name == "settings-network" { 645.0 } else { 0.0 };
             let (w, h, px) = paint(&gfx, &st, &list, scale, scroll)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
