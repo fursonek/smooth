@@ -162,6 +162,8 @@ pub enum Act {
     Window(isize),
     CloseWindow(isize),
     Media(os::media::Cmd),
+    /// Bring the program that plays to the front.
+    Player(String),
     Timer(i64),
     Focus,
     TimerPause,
@@ -382,6 +384,10 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// The screen whose pill is pointed at.
+    pub over_pill: Option<isize>,
+    /// Paused from the pill: the music stays there until the pointer leaves, or it could not be resumed.
+    pub hold_music: bool,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -468,6 +474,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            over_pill: None,
+            hold_music: false,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -543,6 +551,12 @@ impl State {
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
+    /// The app that plays, if it is one we can open. Some players go by the name of their file.
+    pub fn player(&self) -> Option<&os::apps::App> {
+        let id = &self.track.as_ref()?.app;
+        let name = id.strip_suffix(".exe").unwrap_or(id);
+        self.app(id).or_else(|| self.apps.iter().find(|a| a.name.eq_ignore_ascii_case(name)))
+    }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
             return a.name.clone();
@@ -592,7 +606,7 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if self.track.as_ref().is_some_and(|t| t.playing || self.hold_music) {
             Pill::Media
         } else if let Some(i) = self.next_event() {
             Pill::Next(i)
@@ -669,6 +683,30 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn music_paused_from_the_pill_stays_there() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        st.events = vec![Event { title: "Dentist".into(), place: String::new(), start: st.now + 600, end: st.now + 1200, all_day: false }];
+        st.track = Some(os::media::Track {
+            app: String::new(),
+            title: "Song".into(),
+            artist: String::new(),
+            cover: None,
+            playing: false,
+            position: 0.0,
+            duration: 0.0,
+            at: Instant::now(),
+            can_next: true,
+            can_prev: false,
+            can_seek: false,
+            sources: 1,
+        });
+        assert_eq!(st.pill(), Pill::Next(0));
+        st.hold_music = true;
+        assert_eq!(st.pill(), Pill::Media);
+        st.track = None;
+        assert_eq!(st.pill(), Pill::Next(0));
     }
     #[test]
     fn a_holiday_lasts_all_day() {
