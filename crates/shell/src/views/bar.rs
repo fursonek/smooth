@@ -61,7 +61,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
-fn pill_height(st: &State) -> f32 {
+pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
         _ => PILL_H,

@@ -74,6 +74,9 @@ and values for screen readers, and no movement when Windows is told to show no a
 
 Each of these can be handed back to Windows in the settings.
 
+Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
+If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
+
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*.
 
 ## Your taskbar always comes back
