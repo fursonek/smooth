@@ -56,6 +56,58 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     (W, y.min(ctx.h - 24.0))
 }
 
+pub fn calendar_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let mut y = PAD * 2.0 + 50.0;
+    if st.cfg.home.calendar {
+        y += 8.0 + 28.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0;
+    }
+    (W, y.min(ctx.h - 24.0))
+}
+
+pub fn draw_calendar(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut head = a.cut_top(50.0);
+    if st.cfg.home.calendar {
+        let toggle = head.cut_right(26.0);
+        let btn = rect(toggle.x + 2.0, toggle.y, 24.0, 24.0);
+        let s = ui.icon_button(btn, if st.month { g::UP } else { g::DOWN }, tr("Whole month"), Act::Month);
+        s.role = Role::Toggle(st.month);
+        head.cut_right(6.0);
+    }
+    let time = st.clock(minutes(st.now));
+    let w = ui.p.measure(&time, 28.0, 600) + 6.0;
+    ui.right(&time, head.cut_right(w), 28.0, 600, c.text);
+    head.cut_right(10.0);
+    head.cut_left(8.0);
+    let today = st.today();
+    let sub = if st.day.y == today.y && st.day.m == today.m { format!("{}", today.y) } else { format!("{} {}", month(st.day.m), st.day.y) };
+    ui.text(&capital(&long_date(today)), rect(head.x, head.y + 4.0, head.w, 24.0), 16.5, 600, c.text);
+    ui.text(&sub, rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+    if st.cfg.home.calendar {
+        a.cut_top(8.0);
+        calendar(ui, a, false);
+    }
+}
+
+pub fn media_size(st: &State) -> (f32, f32) {
+    if st.track.is_some() {
+        (W, PAD * 2.0 + 116.0)
+    } else {
+        (W, 130.0)
+    }
+}
+
+pub fn draw_media(ui: &mut Ui) {
+    let st = ui.st;
+    let a = ui.p.area().inset(PAD, PAD);
+    if st.track.is_none() {
+        ui.empty(a, g::PLAY, tr("Nothing is playing"), "");
+        return;
+    }
+    media(ui, a);
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let h = &st.cfg.home;
@@ -124,7 +176,7 @@ pub fn draw(ui: &mut Ui) {
         }
     }
     if h.calendar {
-        calendar(ui, a);
+        calendar(ui, a, true);
     }
 }
 
@@ -144,6 +196,8 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
+    let open_btn = top.cut_right(30.0);
+    ui.icon_button(rect(open_btn.x, open_btn.y, 28.0, 28.0), g::WINDOW, tr("Open"), Act::MediaOpen);
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
@@ -326,23 +380,25 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
-fn calendar(ui: &mut Ui, mut a: Rect) {
+fn calendar(ui: &mut Ui, mut a: Rect, heading: bool) {
     let (st, c) = (ui.st, ui.c);
     let monday = st.cfg.general.week_starts_monday;
     let today = st.today();
-    let mut head = a.cut_top(34.0);
+    let mut head = a.cut_top(if heading { 34.0 } else { 28.0 });
     let step = |n: i64| Act::Day(if st.month { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = format!("{} {}", month(st.day.m), st.day.y);
-    let w = ui.p.measure(&title, 14.0, 600) + 34.0;
-    let mut t = head.cut_left(w);
-    ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
-    ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
-    ui.text(&title, t, 14.0, 600, c.text);
+    if heading {
+        let title = format!("{} {}", month(st.day.m), st.day.y);
+        let w = ui.p.measure(&title, 14.0, 600) + 34.0;
+        let mut t = head.cut_left(w);
+        ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
+        ui.p.icon(if st.month { g::UP } else { g::DOWN }, t.cut_right(20.0), 10.0, c.dim);
+        ui.text(&title, t, 14.0, 600, c.text);
+    }
 
     let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
     let names = a.cut_top(22.0).columns(7, 4.0);
