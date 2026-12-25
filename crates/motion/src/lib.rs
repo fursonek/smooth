@@ -186,9 +186,13 @@ impl Motion {
     pub fn emerge(&self, near: f32) -> Option<Spring> {
         self.spring(23.0 + 4.0 * near, 0.78 - 0.24 * near)
     }
-    /// Going back over it.
+    /// Going back over it, slowly enough to be followed.
     pub fn sink(&self) -> Option<Spring> {
-        self.spring(24.0, 1.0)
+        self.spring(13.0, 1.0)
+    }
+    /// How long that can be seen.
+    pub fn depart(&self) -> Duration {
+        self.time(320.0)
     }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {
@@ -279,6 +283,17 @@ mod tests {
         assert!(m.wave(0.0).is_zero() && m.wave(-5.0).is_zero());
         assert!(m.wave(100.0) < m.wave(300.0) && m.wave(1e6) <= Duration::from_millis(121));
         assert!(m.emerge(1.0).unwrap().overshoot() > m.emerge(0.0).unwrap().overshoot());
+    }
+
+    #[test]
+    fn leaving_can_be_seen() {
+        for speed in [Speed::Relaxed, Speed::Normal, Speed::Snappy] {
+            let m = Motion { speed, ..Default::default() };
+            // Most of the way is behind it when it is gone, and not before a good part of the time has passed.
+            let gone = |k: f32| m.sink().unwrap().sample(0.0, 0.0, 1.0, m.depart().as_secs_f32() * k).0;
+            assert!(gone(1.0) > 0.9 && gone(0.2) < 0.3, "{speed:?}");
+        }
+        assert!(Motion { reduced: true, ..Default::default() }.depart().is_zero());
     }
 
     #[test]
