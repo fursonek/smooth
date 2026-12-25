@@ -384,6 +384,38 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
 mod tests {
     use super::*;
 
+    fn song(title: &str, position: f64) -> Track {
+        Track {
+            app: "Player".into(),
+            title: title.into(),
+            artist: String::new(),
+            cover: None,
+            playing: true,
+            position,
+            duration: 200.0,
+            at: Instant::now(),
+            can_next: true,
+            can_prev: true,
+            can_seek: true,
+            sources: 1,
+        }
+    }
+
+    #[test]
+    fn a_moved_song_does_not_jump_back() {
+        let mut m = Moved { to: song("One", 100.0), until: Instant::now() + SETTLES, there: false };
+        let mut old = song("One", 20.0);
+        assert!(!m.correct(&mut old));
+        assert!((old.now() - 100.0).abs() < 0.5);
+        // The player has come round, and is believed again.
+        let mut new = song("One", 99.5);
+        assert!(m.correct(&mut new) && (new.now() - 99.5).abs() < 0.4);
+        assert!(!m.correct(&mut song("One", 99.5)));
+        // Another song has its own place.
+        let mut next = song("Two", 0.0);
+        assert!(!m.correct(&mut next) && next.now() < 0.5 && m.until <= Instant::now());
+    }
+
     /// Needs a player with a song that plays: 40 seconds on and back, with all that is told on the way.
     #[test]
     #[ignore]
