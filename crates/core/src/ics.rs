@@ -299,10 +299,13 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
             }
             "WEEKLY" if by.is_empty() => emit(d0.add(7 * k)),
             "WEEKLY" => {
-                let mon = d0.week_start(true).add(7 * k);
-                let mut days: Vec<usize> = by.iter().map(|b| b.1).collect();
+                // On Monday, unless the rule says otherwise. With an interval that decides which days share a week.
+                let begin = get("WKST").and_then(|v| names.iter().position(|n| *n == v)).unwrap_or(0);
+                let into = |weekday: usize| ((weekday + 7 - begin) % 7) as i64;
+                let week = d0.add(7 * k - into(d0.weekday()));
+                let mut days: Vec<i64> = by.iter().map(|b| into(b.1)).collect();
                 days.sort();
-                days.into_iter().all(|w| emit(mon.add(w as i64)))
+                days.into_iter().all(|d| emit(week.add(d)))
             }
             "MONTHLY" => {
                 let first = Date { d: 1, ..d0 }.add_months(k as i32);
@@ -400,6 +403,18 @@ mod tests {
         assert_eq!(days("FREQ=YEARLY;BYMONTH=12,11;BYMONTHDAY=24", "20251124T090000", 60), ["2026-11-24", "2026-12-24"]);
         assert_eq!(days("FREQ=MONTHLY;BYMONTHDAY=1,-1", "20251101T090000", 61), ["2026-11-01", "2026-11-30", "2026-12-01", "2026-12-31"]);
         assert_eq!(days("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30", "20260101T090000", 400), [""; 0]);
+    }
+    #[test]
+    fn weeks_begin_where_the_rule_says() {
+        let days = |rule: &str, start: &str, from: Date, n| {
+            let r = list(&format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:{start}\nRRULE:{rule}\nEND:VEVENT"), from, n);
+            r.into_iter().map(|e| e.1.split(' ').next().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        // Both examples are from RFC 5545, 3.8.5.3.
+        let aug = |start: &str| days(&format!("FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST={start}"), "19970805T090000", Date::new(1997, 8, 1), 31);
+        assert_eq!(aug("MO"), ["1997-08-05", "1997-08-10", "1997-08-19", "1997-08-24"]);
+        assert_eq!(aug("SU"), ["1997-08-05", "1997-08-17", "1997-08-19", "1997-08-31"]);
+        assert_eq!(days("FREQ=WEEKLY;WKST=SU;INTERVAL=2;BYDAY=SU,WE", "20261206T090000", Date::new(2026, 12, 1), 31), ["2026-12-06", "2026-12-09", "2026-12-20", "2026-12-23"]);
     }
     #[test]
     fn weekly_with_exceptions_and_moves() {
