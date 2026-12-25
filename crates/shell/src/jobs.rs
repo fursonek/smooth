@@ -436,16 +436,29 @@ fn agy_exe() -> Option<PathBuf> {
 /// Quota from the Antigravity CLI, asked for at most every five minutes.
 fn antigravity(exe: &std::path::Path) -> Option<Plan> {
     use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
     use windows::Win32::System::Threading::CREATE_NO_WINDOW;
     static KEPT: Mutex<Option<(Instant, Option<Plan>)>> = Mutex::new(None);
-    if let Some((at, plan)) = KEPT.lock().unwrap().as_ref() {
+    // Held while it runs, so that nobody starts a second one in the meantime.
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((at, plan)) = kept.as_ref() {
         if at.elapsed().as_secs() < 290 {
             return plan.clone();
         }
     }
-    let out = std::process::Command::new(exe).args(["usage", "--json"]).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
-    let plan = out.status.success().then(|| usage::antigravity(&String::from_utf8_lossy(&out.stdout), os::util::now())).flatten();
-    *KEPT.lock().unwrap() = Some((Instant::now(), plan.clone()));
+    let ask = || {
+        let mut p = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+        // It may never answer, and the other limits must not wait for that.
+        let end = crate::update::wait(&mut p, Duration::from_secs(20));
+        if end.is_none() {
+            let _ = p.kill();
+        }
+        let out = p.wait_with_output().ok()?;
+        end.filter(|ok| *ok).and_then(|_| usage::antigravity(&String::from_utf8_lossy(&out.stdout), os::util::now()))
+    };
+    let plan = ask();
+    // No answer is remembered too, or it would be asked again every minute.
+    *kept = Some((Instant::now(), plan.clone()));
     plan
 }
 fn codex() -> Option<Plan> {

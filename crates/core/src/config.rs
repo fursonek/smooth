@@ -348,7 +348,7 @@ impl Default for Ai {
         Self {
             t3: true,
             codex: true,
-            antigravity: true,
+            antigravity: false,
             sources: vec![],
             number: Number::Fullest,
             count: Count::Left,
@@ -499,5 +499,6 @@ mod tests {
         assert_eq!((names.detail, names.rings, names.logos, names.names, names.numbers), (Detail::Accounts, Ring::Single, false, true, true));
         let empty = Config::parse("[ai]\ndetail = \"accounts\"\nrings = \"off\"\nlogos = false\nnames = false\nnumbers = false\n").ai;
         assert_eq!(empty.rings, Ring::Single);
+        assert!(!Config::default().ai.antigravity);
     }
 }
