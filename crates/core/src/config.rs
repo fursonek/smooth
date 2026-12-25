@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 macro_rules! choice {
-    ($(#[$m:meta])* $n:ident { $($v:ident),+ }) => {
+    ($(#[$m:meta])* $n:ident { $($(#[$attr:meta])* $v:ident),+ }) => {
         $(#[$m])*
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(rename_all = "kebab-case")]
-        pub enum $n { #[default] $($v),+ }
+        pub enum $n { #[default] $($(#[$attr])* $v),+ }
         impl $n { pub const ALL: &'static [$n] = &[$($n::$v),+]; }
     };
 }
@@ -55,9 +55,26 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+choice!(Lang {
+    Auto,
+    En,
+    Pl,
+    #[serde(alias = "zh-CN", alias = "zh")]
+    ZhCn
+});
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+
+impl Lang {
+    pub fn tag(self) -> Option<&'static str> {
+        match self {
+            Lang::Auto => None,
+            Lang::En => Some("en"),
+            Lang::Pl => Some("pl"),
+            Lang::ZhCn => Some("zh-CN"),
+        }
+    }
+}
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -469,6 +486,10 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut c = Config::default();
+        c.general.language = Lang::ZhCn;
+        for code in ["zh-cn", "zh-CN", "zh"] {
+            assert_eq!(Config::parse(&format!("[general]\nlanguage = '{code}'")).general.language, Lang::ZhCn);
+        }
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
