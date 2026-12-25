@@ -10,13 +10,24 @@ pub enum Language {
     Ja,
 }
 
+#[cfg(not(test))]
 static LANGUAGE: AtomicU8 = AtomicU8::new(0);
+// One test's language must not get in the way of another's.
+#[cfg(test)]
+thread_local!(static LANGUAGE: AtomicU8 = const { AtomicU8::new(0) });
 
 pub fn set_language(lang: Language) {
+    #[cfg(not(test))]
     LANGUAGE.store(lang as u8, Ordering::Relaxed);
+    #[cfg(test)]
+    LANGUAGE.with(|l| l.store(lang as u8, Ordering::Relaxed));
 }
 pub fn language() -> Language {
-    match LANGUAGE.load(Ordering::Relaxed) {
+    #[cfg(not(test))]
+    let n = LANGUAGE.load(Ordering::Relaxed);
+    #[cfg(test)]
+    let n = LANGUAGE.with(|l| l.load(Ordering::Relaxed));
+    match n {
         1 => Language::Pl,
         2 => Language::Ja,
         _ => Language::En,
@@ -49,22 +60,30 @@ pub fn known(en: &str) -> bool {
     table().contains_key(en) && table_ja().contains_key(en)
 }
 
+/// A text and what comes after it: `resets in` + `3h`. A language that says it the other way round has a `{}` in its text.
+pub fn before(text: &str, what: &str) -> String {
+    if text.contains("{}") {
+        text.replace("{}", what)
+    } else {
+        format!("{text} {what}")
+    }
+}
+/// The same for a text that comes last: `3h` + `left`.
+pub fn after(what: &str, text: &str) -> String {
+    if text.contains("{}") {
+        text.replace("{}", what)
+    } else {
+        format!("{what} {text}")
+    }
+}
+
 /// `n` of something, with Polish plural forms: `plural(5, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"])`.
+/// Japanese has one form, in its file under the English singular.
 pub fn plural(n: u64, one: &str, many: &str, pl: [&str; 3]) -> String {
-    let word = if japanese() {
-        // Japanese has no plural forms; the counted phrases are few and fixed.
-        match one {
-            "window" => "ウィンドウ",
-            "agent waits for you" => "エージェントが待っています",
-            "agent at work" => "エージェントが作業中です",
-            "item" => "件",
-            "character" => "文字",
-            "day" => "日",
-            "account with limits" => "上限のあるアカウント",
-            "reset left to use" => "回リセットできます",
-            _ => one,
-        }
-    } else if polish() {
+    if let Some(t) = table_ja().get(one).filter(|_| japanese()) {
+        return before(t, &n.to_string());
+    }
+    let word = if polish() {
         match (n, n % 10, n % 100) {
             (1, ..) => pl[0],
             (_, 2..=4, t) if !(12..=14).contains(&t) => pl[1],
@@ -110,6 +129,23 @@ pub fn month(m: u8) -> &'static str {
         Language::En => MONTHS[i],
     }
 }
+/// `December 2026`, `2026年12月`.
+pub fn month_year(d: crate::date::Date) -> String {
+    if japanese() {
+        format!("{}年{}", d.y, month(d.m))
+    } else {
+        format!("{} {}", month(d.m), d.y)
+    }
+}
+/// `Thu 24`, `24日(木)`.
+pub fn short_date(d: crate::date::Date) -> String {
+    let day = weekday_short(d.weekday());
+    if japanese() {
+        format!("{}日({day})", d.d)
+    } else {
+        format!("{day} {}", d.d)
+    }
+}
 /// Polish names of days are written small, but not at the beginning of a line.
 pub fn capital(s: &str) -> String {
     let mut c = s.chars();
@@ -142,5 +178,24 @@ mod tests {
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "12月24日 木曜日");
         set_language(Language::En);
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24");
+    }
+    #[test]
+    fn japanese_has_its_own_order() {
+        let d = crate::date::Date::new(2026, 12, 24);
+        assert_eq!((before(tr("resets in"), "3h"), after("3h", tr("left"))), ("resets in 3h".into(), "3h left".into()));
+        assert_eq!((short_date(d), month_year(d)), ("Thu 24".into(), "December 2026".into()));
+        set_language(Language::Ja);
+        assert_eq!((before(tr("resets in"), "3時間"), after("3時間", tr("left"))), ("3時間後にリセット".into(), "残り3時間".into()));
+        assert_eq!((short_date(d), month_year(d)), ("24日(木)".into(), "2026年12月".into()));
+        assert_eq!(plural(2, "window", "windows", ["okno", "okna", "okien"]), "2 個のウィンドウ");
+    }
+    #[test]
+    fn japanese_is_complete() {
+        assert_eq!(table_ja().len(), include_str!("ja.txt").lines().count(), "a line without ` = `, or a text that is there twice");
+        for (en, t) in table_ja() {
+            assert!(!t.is_empty() && en.matches("{}").count() <= t.matches("{}").count(), "{en}");
+        }
+        let missing: Vec<_> = table().keys().filter(|k| !table_ja().contains_key(*k)).collect();
+        assert!(missing.is_empty(), "{missing:?}");
     }
 }

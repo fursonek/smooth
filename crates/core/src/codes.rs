@@ -26,6 +26,12 @@ const HINTS: &[&str] = &[
     "codice",
     "bestätigung",
     "bestatigung",
+    "認証",
+    "確認コード",
+    "確認番号",
+    "ワンタイム",
+    "パスコード",
+    "ログイン",
 ];
 
 fn plausible(tok: &str) -> bool {
@@ -54,7 +60,7 @@ pub fn find(text: &str) -> Option<String> {
                 i += 1;
             }
             let money = s > 0 && matches!(bytes[s - 1], '$' | '€' | '£' | '#' | '.' | ',' | ':' | '/' | '+' | '@')
-                || i < bytes.len() && matches!(bytes[i], ':' | '/' | '%' | '@')
+                || i < bytes.len() && matches!(bytes[i], ':' | '/' | '%' | '@' | '円')
                 || i + 1 < bytes.len() && matches!(bytes[i], '.' | ',') && bytes[i + 1].is_ascii_digit();
             let bad = money && !(s > 0 && bytes[s - 1] == ':' && (s < 2 || !bytes[s - 2].is_ascii_digit()));
             toks.push((s, bytes[s..i].iter().collect(), bad));
@@ -90,5 +96,13 @@ mod tests {
         for t in ["Meeting at 14:30 in room 204512", "Your code review is ready, 2026", "Kod rabatowy na zakupy za 199,99 zł", "Login from 192.168.1.10", "Order #123456 login to view"] {
             assert_eq!(find(t), None, "{t}");
         }
+    }
+    #[test]
+    fn japanese_messages() {
+        for s in ["認証コードは482913です。", "【銀行】ワンタイムパスワード：482913", "確認コード 482 913 を入力してください"] {
+            assert_eq!(find(s).as_deref(), Some("482913"), "{s}");
+        }
+        assert_eq!(find("ログインボーナス 5000円分"), None);
+        assert_eq!(find("会議は482913号室です"), None);
     }
 }

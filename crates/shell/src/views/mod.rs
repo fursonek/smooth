@@ -44,6 +44,10 @@ pub mod topic {
     pub const ALL: u32 = u32::MAX;
 }
 
+/// `5 min`, `5分`.
+pub fn short_min(n: i64) -> String {
+    format!("{n}{}", if smooth_core::i18n::japanese() { "分" } else { " min" })
+}
 /// What a surface is called, for those who cannot see it.
 pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
