@@ -14,6 +14,7 @@ use std::rc::Rc;
 pub const W: f32 = 880.0;
 pub const H: f32 = 620.0;
 const NAV: f32 = 216.0;
+const ROW_RADIUS: f32 = 14.0;
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
@@ -93,14 +94,18 @@ impl List<'_, '_, '_> {
             self.ui.text(s, r.inset(4.0, 0.0), 12.5, 600, self.ui.c.dim);
         }
     }
-    /// The frame of one setting, with a control of width `ctl`; returns the place for it.
+    /// Controls such as fields and segmented buttons use just the padded content.
     fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        self.row_bounds(title, sub, ctl).map(|(_, content)| content)
+    }
+    /// Keep the painted card and its content separate for full-row interaction.
+    fn row_bounds(&mut self, title: &str, sub: &str, ctl: f32) -> Option<(Rect, Rect)> {
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
         }
         let c = self.ui.c;
-        self.ui.p.fill(r, 14.0, c.card);
+        self.ui.p.fill(r, ROW_RADIUS, c.card);
         let q = r.inset(16.0, 0.0);
         let w = q.w - ctl - 14.0;
         if sub.is_empty() {
@@ -109,14 +114,14 @@ impl List<'_, '_, '_> {
             self.ui.text(title, rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text);
             self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.faint);
         }
-        Some(q)
+        Some((r, q))
     }
     fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
         self.switch(title, sub, on, Act::Set(Rc::new(f)));
     }
     fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
-        if let Some(q) = self.row(title, sub, 44.0) {
-            self.ui.toggle(q, on, title, act);
+        if let Some((card, content)) = self.row_bounds(title, sub, 44.0) {
+            self.ui.toggle_in(card, ROW_RADIUS, content, on, title, act);
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
@@ -184,7 +189,7 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             l.section(tr("Basics"));
-            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
+            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl, "简体中文" => Lang::Zh));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
@@ -341,6 +346,8 @@ fn rows(l: &mut List, p: Page) {
             } else {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
+            l.toggle("Antigravity", tr("Refresh with agy usage every 5 minutes"), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+            l.toggle("Magpie", tr("Local Codex accounts"), cfg.ai.magpie, |c| c.ai.magpie ^= true);
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };

@@ -130,6 +130,7 @@ pub struct Overlay {
     panels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
+    bar_style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
@@ -194,6 +195,7 @@ impl Overlay {
             panels,
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
+            bar_style: GlassStyle::for_bar(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -247,9 +249,13 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
+        self.bar_style = GlassStyle::for_bar(&self.gfx, backdrop.clone(), self.scale, Self::shadow(st))?;
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for (_, s) in &mut self.bar {
+            s.redo(&cx, &self.bar_style)?;
+        }
+        for s in [&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten() {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
@@ -330,7 +336,7 @@ impl Overlay {
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    let s = Surface::new(&cx, &self.bar_style, size, &what, *r, edge)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {

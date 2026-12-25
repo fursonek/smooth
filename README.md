@@ -1,3 +1,29 @@
+## Smooth 简体中文定制版
+
+本分支基于 [fursonek/smooth 的 be7aef9](https://github.com/fursonek/smooth/tree/be7aef921b107c618b62210fbd76c1c06670ed2e)。保留英文与波兰文，新增简体中文、Antigravity 额度和 Magpie 多账号 Codex 额度。悬浮栏的圆环显示服务图标，设置行高亮与卡片对齐，退出键盘焦点后清除白框，悬浮栏采用更柔和的阴影。
+
+### 在 Windows 11 x64 上构建
+
+安装 Rust 和 Visual Studio C++ 构建工具。在仓库根目录用 PowerShell 运行以下命令。
+
+```powershell
+.\build-zh.ps1
+.\target\release\smooth.exe --try
+```
+
+试用模式保留系统任务栏。退出后直接运行 `smooth.exe` 可使用完整模式，`smooth.exe --quit` 可退出。设置中选择 **常规 → 语言 → 简体中文**。本地设置和剪贴板历史位于 `%LOCALAPPDATA%\Smooth`。安装上游官方更新会替换定制程序。
+
+### AI 额度
+
+在 **设置 → AI 额度** 启用需要的数据源，选择在悬浮栏、详情面板显示或隐藏。数字默认表示剩余比例。点击组件查看分项和本地重置时间。
+
+- **Antigravity** 使用已登录的 `agy.exe usage --json` 查询当前账号，按 Gemini 和 Claude/GPT 分组。正常约每五分钟查询一次，失败会自动重试。构建前请确认 `Get-Command agy.exe` 指向可信的本机 CLI，或将 `SMOOTH_AGY_EXE` 指定为它的绝对路径。路径编入本地程序，移动 CLI 后需重新构建。
+- **Magpie** 读取本机 `~/.config/magpie/quotas.json` 中的 Codex 订阅快照，按账号分开显示。没有可用快照时，可启用 Codex 自带的本机会话读取功能。
+- 构建脚本尝试从已安装的 Codex 和 Antigravity 读取本机图标。应用图标不随仓库分发，缺少图标时显示首字母。未配置本机资源也可使用 `cargo build --locked --release` 编译。
+- 测试命令为 `cargo test --workspace --locked --profile fast`。
+
+### 上游项目说明
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>

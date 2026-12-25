@@ -52,6 +52,7 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
+    Antigravity(u64, Option<Vec<Plan>>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -287,7 +288,13 @@ pub fn weather(link: &Link, t: &Town) {
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
-    let lang = if smooth_core::i18n::polish() { "pl" } else { "en" };
+    let lang = if smooth_core::i18n::chinese() {
+        "zh"
+    } else if smooth_core::i18n::polish() {
+        "pl"
+    } else {
+        "en"
+    };
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
@@ -367,9 +374,11 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     thread("limits", move || {
         let f = claude_file();
         let mut all: Vec<Plan> = std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)).into_iter().collect();
-        if cfg.codex {
+        let snapshots = if cfg.magpie { magpie() } else { vec![] };
+        if cfg.codex && !snapshots.iter().any(|p| p.maker == "Codex") {
             all.extend(codex());
         }
+        all.extend(snapshots);
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
@@ -410,6 +419,44 @@ fn fetched(url: &str) -> String {
     kept.push((url.into(), Instant::now(), text.clone()));
     text
 }
+/// Only run the CLI selected at build time, never a binary in the current directory.
+pub fn agy_read() -> Option<Vec<Plan>> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let exe = std::path::Path::new(option_env!("SMOOTH_AGY_EXE")?);
+    if !exe.is_absolute() {
+        return None;
+    }
+    let mut child = Command::new(exe).args(["usage", "--json"]).creation_flags(0x08000000).stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().ok()?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if start.elapsed().as_secs() < 25 => std::thread::sleep(Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let data = child.wait_with_output().ok()?;
+    let plans = usage::antigravity(std::str::from_utf8(&data.stdout).ok()?, os::util::now());
+    (!plans.is_empty()).then_some(plans)
+}
+
+pub fn query_antigravity(link: &Link, generation: u64) {
+    let link = link.clone();
+    thread("antigravity", move || link.send(Msg::Antigravity(generation, agy_read())));
+}
+
+pub fn magpie() -> Vec<Plan> {
+    let Some(home) = std::env::var_os("USERPROFILE") else { return vec![] };
+    let path = PathBuf::from(home).join(".config/magpie/quotas.json");
+    std::fs::read_to_string(path).map(|s| usage::magpie(&s, os::util::now())).unwrap_or_default()
+}
+
 fn codex() -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
     let root = PathBuf::from(std::env::var_os("USERPROFILE")?).join(r".codex\sessions");

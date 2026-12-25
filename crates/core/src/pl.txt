@@ -1,3 +1,9 @@
+Local Codex accounts = Lokalne konta Codex
+Refresh with agy usage every 5 minutes = Odświeżaj przez agy usage co 5 minut
+Resets = Odnowienie
+Checking limits… = Sprawdzanie limitów…
+Query failed. Retrying soon. = Błąd. Ponowię za chwilę.
+Last reading. Retrying soon. = Stary odczyt. Ponowię wkrótce.
 Windows did not allow it = Windows na to nie pozwolił
 Copied = Skopiowano
 That did not work = Nie udało się

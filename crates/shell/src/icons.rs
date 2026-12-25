@@ -12,8 +12,31 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+// Packaged applications can return a generic file icon instead of the service logo.
+// The same key is used in the bar and the expanded panel.
+const CODEX_DARK: &str = "provider:codex-dark";
+const CODEX_LIGHT: &str = "provider:codex-light";
+const AGY: &str = "provider:antigravity";
+
+pub fn provider(maker: &str, dark: bool) -> Option<&'static str> {
+    match maker {
+        "Antigravity" => Some(AGY),
+        "Codex" => Some(if dark { CODEX_DARK } else { CODEX_LIGHT }),
+        _ => None,
+    }
+}
+
 /// Slow; runs on a worker thread.
 pub fn load(key: &str) -> Option<Pixels> {
+    let logo: Option<&[u8]> = match key {
+        CODEX_DARK => Some(include_bytes!(concat!(env!("OUT_DIR"), "/codex-dark.png"))),
+        CODEX_LIGHT => Some(include_bytes!(concat!(env!("OUT_DIR"), "/codex-light.png"))),
+        AGY => Some(include_bytes!(concat!(env!("OUT_DIR"), "/antigravity.png"))),
+        _ => None,
+    };
+    if let Some(data) = logo {
+        return if data.is_empty() { None } else { image::decode(data, 64).ok() };
+    }
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);
     }

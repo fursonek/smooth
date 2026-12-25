@@ -137,6 +137,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     }
 }
 
+pub(super) fn agy_missing(st: &State) -> bool {
+    st.cfg.ai.antigravity && !st.accounts.iter().any(|p| p.id.starts_with("agy-"))
+}
+
 /// The AI accounts on the bar, each with the limit that stands for it.
 fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
@@ -332,7 +336,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Ai => {
             let mut any = false;
             let cfg = &st.cfg.ai;
-            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
+            let pending = agy_missing(st);
+            let branded = pending || on_bar(st).any(|(p, _)| crate::icons::provider(&p.maker, c.dark).is_some());
+            if cfg.detail == Detail::Rings && !branded && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
@@ -344,13 +350,32 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.x += (f.h - 24.0) / 2.0;
                 return;
             }
+            if pending {
+                f.add(22.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 9.7, 2.6, 0.0, c.dim, c.track);
+                    ui.provider("Antigravity", r.center(13.0, 13.0));
+                });
+                if cfg.detail != Detail::Rings {
+                    f.gap(5.0);
+                    f.sized(if st.agy.failures > 0 { "—" } else { "…" }, "88%", 13.0, 600, c.dim);
+                }
+                any = true;
+            }
             for (p, w) in on_bar(st) {
                 let v = w.used / 100.0;
                 let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
-                f.gap(7.0);
+                f.add(22.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 9.7, 2.6, shown, load_color(&c, v), load_track(&c, v));
+                    if crate::icons::provider(&p.maker, c.dark).is_some() {
+                        ui.provider(&p.maker, r.center(13.0, 13.0));
+                    }
+                });
+                if cfg.detail == Detail::Rings {
+                    continue;
+                }
+                f.gap(5.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);

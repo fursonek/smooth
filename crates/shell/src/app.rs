@@ -68,6 +68,7 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    Antigravity,
     Agents,
     /// Is there a new version?
     Update,
@@ -302,7 +303,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Antigravity, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -594,6 +595,11 @@ impl App {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
                     self.after(Tick::Github, 60 * 60_000);
+                }
+            }
+            Tick::Antigravity => {
+                if self.st.cfg.ai.antigravity {
+                    jobs::query_antigravity(&self.link, self.st.agy.generation);
                 }
             }
             Tick::Limits => {
@@ -951,7 +957,16 @@ impl App {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
+            Msg::Antigravity(generation, result) => {
+                if st.cfg.ai.antigravity && st.agy.generation == generation {
+                    let seconds = st.agy.finish(result, &mut st.accounts, util::now());
+                    self.after(Tick::Antigravity, seconds * 1000);
+                    self.dirty |= topic::LIMITS;
+                    self.limits();
+                }
+            }
             Msg::Limits(accounts, found) => {
+                let accounts = st.agy.combined(accounts);
                 if st.accounts != accounts || st.found != found {
                     (st.accounts, st.found) = (accounts, found);
                     self.dirty |= topic::LIMITS;
@@ -1011,10 +1026,11 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_polish(match cfg.general.language {
-            Lang::Auto => sys.polish,
-            Lang::En => false,
-            Lang::Pl => true,
+        smooth_core::i18n::set_language(match cfg.general.language {
+            Lang::Auto if sys.polish => Lang::Pl,
+            Lang::Auto if smooth_platform::util::chinese_ui() => Lang::Zh,
+            Lang::Auto => Lang::En,
+            lang => lang,
         });
         let dark = match cfg.look.theme {
             Theme::Dark => true,
@@ -1395,7 +1411,7 @@ impl App {
         self.passing = None;
         self.shown.tip = None;
         self.st.monitor = monitor;
-        self.focus = None;
+        self.show_focus(None);
         self.set_field(None);
         if fresh || was {
             self.prepare(&what);
@@ -1488,7 +1504,7 @@ impl App {
             self.set(|c| c.general.welcomed = true);
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
-        self.focus = None;
+        self.show_focus(None);
         self.soft = false;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
@@ -1504,14 +1520,14 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
-            self.focus = None;
+            self.show_focus(None);
             self.dirty |= topic::VIEW;
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
-        self.focus = None;
+        self.show_focus(None);
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
@@ -1799,6 +1815,15 @@ impl App {
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
+        }
+        if was.ai.antigravity != now.ai.antigravity {
+            self.st.agy.reset();
+            self.st.accounts.retain(|p| !p.id.starts_with("agy-"));
+            self.cancel(Tick::Antigravity);
+            if now.ai.antigravity {
+                self.after(Tick::Antigravity, 0);
+            }
+            self.dirty |= topic::LIMITS;
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);

@@ -264,11 +264,14 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.spot(r, label, q, act)
     }
     pub fn toggle(&mut self, r: Rect, on: bool, label: &str, act: Act) {
-        let t = rect(r.right() - 42.0, r.cy() - 12.0, 42.0, 24.0);
+        self.toggle_in(r, 12.0, r, on, label, act);
+    }
+    pub fn toggle_in(&mut self, bounds: Rect, radius: f32, content: Rect, on: bool, label: &str, act: Act) {
+        let t = rect(content.right() - 42.0, content.cy() - 12.0, 42.0, 24.0);
         self.p.fill(t, 12.0, if on { self.c.accent } else { self.c.track });
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
         self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
-        let s = self.spot(r, label, 12.0, act);
+        let s = self.spot(bounds, label, radius, act);
         s.role = Role::Toggle(on);
     }
     /// A thick slider with an icon inside.
@@ -341,6 +344,22 @@ impl<'a, 'p> Ui<'a, 'p> {
             self.out.caret = Some(rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4));
         }
     }
+    pub fn provider(&self, maker: &str, r: Rect) {
+        if let Some(key) = crate::icons::provider(maker, self.c.dark) {
+            if let Some(b) = self.st.icon(key) {
+                self.p.image_fit(&b, r, 1.0);
+            } else {
+                letter(self.p, &self.c, maker, r);
+            }
+        } else {
+            let app = self.st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(maker)).or_else(|| self.st.apps.iter().find(|a| a.name.starts_with(maker)));
+            match app {
+                Some(a) => self.picture(&IconRef::App(a.id.clone()), r),
+                None => letter(self.p, &self.c, maker, r),
+            }
+        }
+    }
+
     /// Draw an app or file picture, or its first letter until it arrives.
     pub fn picture(&self, i: &IconRef, r: Rect) {
         // Out of sight there is no need to load anything either.

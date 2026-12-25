@@ -140,6 +140,10 @@ pub struct SystemLook {
     pub h24: bool,
     pub polish: bool,
 }
+pub fn chinese_ui() -> bool {
+    matches!(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() }, 0x0804 | 0x1004)
+}
+
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {

@@ -27,7 +27,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
+            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() && agy_notice(st).is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -255,6 +255,8 @@ pub fn window_name(w: &Window) -> String {
     match w.length / DAY {
         _ if !w.label.is_empty() => &w.label,
         _ if w.length == 0 => tr("Limit"),
+        _ if smooth_core::i18n::chinese() && w.length == 18000 => "5 小时",
+        _ if smooth_core::i18n::chinese() && w.length == 604800 => "每周",
         0 | 1 => tr("Session"),
         2..=10 => tr("Week"),
         _ => tr("Month"),
@@ -277,8 +279,21 @@ fn plan_height(p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
     26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
 }
+fn agy_notice(st: &State) -> Option<&'static str> {
+    if !st.cfg.ai.antigravity {
+        return None;
+    }
+    match (st.agy.failures, agy_missing(st)) {
+        (0, true) => Some(tr("Checking limits…")),
+        (0, false) => None,
+        (_, true) => Some(tr("Query failed. Retrying soon.")),
+        (_, false) => Some(tr("Last reading. Retrying soon.")),
+    }
+}
+const NOTICE: f32 = 58.0;
 fn plans_height(st: &State) -> f32 {
-    plans(st).map(|p| plan_height(p, utc(st))).sum()
+    let notice = if agy_notice(st).is_some() { NOTICE } else { 0.0 };
+    notice + plans(st).map(|p| plan_height(p, utc(st))).sum::<f32>()
 }
 
 fn limits(ui: &mut Ui, mut a: Rect) {
@@ -290,7 +305,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
-    if plans(st).next().is_none() {
+    if plans(st).next().is_none() && agy_notice(st).is_none() {
         let foot = a.cut_bottom(36.0);
         ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
@@ -304,13 +319,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let mut q = r.inset(15.0, 13.0);
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
-    // The program of that service lends its icon, if it is here.
-    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
-    let icon = h.cut_left(22.0);
-    match app {
-        Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
-        None => letter(ui.p, &c, &p.maker, icon),
-    }
+    ui.provider(&p.maker, h.cut_left(22.0));
     h.cut_left(9.0);
     if now - p.seen > 1800 {
         let old = format!("{} {}", tr("Last seen"), span(now - p.seen));
@@ -332,6 +341,12 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
+            1.. if p.id.starts_with("magpie-") || p.id.starts_with("agy-") => {
+                let local = smooth_platform::util::to_local(w.resets_at);
+                let d = Date::of(local);
+                let time = smooth_core::date::clock(smooth_core::date::minutes(local), true);
+                format!("{} {}/{} {time}", tr("Resets"), d.m, d.d)
+            }
             1.. => format!("{} {}", tr("resets in"), span(left)),
             _ => tr("just reset").into(),
         };
@@ -493,6 +508,16 @@ pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
     if *w == What::Widget(Island::Ai) {
+        if let Some(message) = agy_notice(st) {
+            let r = a.cut_top(NOTICE);
+            let r = rect(r.x, r.y, r.w, r.h - 10.0);
+            ui.card(r);
+            let mut h = r.inset(15.0, 13.0);
+            ui.provider("Antigravity", h.cut_left(22.0));
+            h.cut_left(9.0);
+            ui.text("Antigravity", h.cut_left(94.0), 14.0, 600, ui.c.text);
+            ui.right(message, h, 12.0, 400, if st.agy.failures > 0 { ui.c.warn } else { ui.c.dim });
+        }
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
             let r = a.cut_top(plan_height(p, utc(st)));
