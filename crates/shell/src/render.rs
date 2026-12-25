@@ -134,14 +134,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
-        "settings-network" => {
+        "settings-network" | "menu-network-adapters" | "menu-network-units" => {
             st.cfg.bar.order.push(Island::Network);
             st.cfg.bar.network_mode = smooth_core::config::NetworkMode::Manual;
             st.cfg.bar.network_adapter = "wifi".into();
             st.stats.adapters =
                 vec![os::stats::Adapter { id: "wifi".into(), name: "Wi-Fi".into(), index: 1, up: true }, os::stats::Adapter { id: "ethernet".into(), name: "Ethernet".into(), index: 2, up: false }];
             st.stats.adapter = st.stats.adapters.first().cloned();
-            What::Settings(Page::Bar)
+            match name {
+                "menu-network-adapters" => What::Menu(Menu::NetworkAdapters),
+                "menu-network-units" => What::Menu(Menu::NetworkUnits),
+                _ => What::Settings(Page::Bar),
+            }
         }
         "about" => {
             st.update = new_version(true);

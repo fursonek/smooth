@@ -135,6 +135,20 @@ impl List<'_, '_, '_> {
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
+    /// One compact control, not a row of separate settings for every choice.
+    fn dropdown(&mut self, title: &str, sub: &str, label: &str, menu: Menu) {
+        let w = (self.ui.p.measure(label, 13.0, 600) + 52.0).clamp(128.0, ((self.a.w - 2.0 * ROW_PAD) * 0.62).max(128.0));
+        if let Some(q) = self.row(title, sub, w) {
+            let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
+            let c = self.ui.c;
+            self.ui.p.fill(r, 12.0, c.track);
+            let mut inside = r.inset(12.0, 0.0);
+            self.ui.p.icon(g::DOWN, inside.cut_right(16.0), 12.0, c.dim);
+            inside.cut_right(8.0);
+            self.ui.text(label, inside, 13.0, 600, c.text);
+            self.ui.spot(r, label, 12.0, Act::Open(What::Menu(menu))).detail = title.into();
+        }
+    }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
         if let Some(q) = self.row(title, sub, w) {
@@ -246,17 +260,12 @@ fn rows(l: &mut List, p: Page) {
                 l.section(tr("Network"));
                 l.pick(tr("Network adapter"), "", picks!(cfg.bar.network_mode, bar.network_mode; tr("Automatic") => NetworkMode::Auto, tr("Manual") => NetworkMode::Manual));
                 if cfg.bar.network_mode == NetworkMode::Manual {
-                    if cfg.bar.network_adapter.is_empty() || !st.stats.adapters.iter().any(|a| a.id == cfg.bar.network_adapter) {
-                        l.note(tr("Select an adapter; the saved adapter may be unavailable."));
-                    }
-                    for adapter in &st.stats.adapters {
-                        let id = adapter.id.clone();
-                        let selected = id == cfg.bar.network_adapter;
-                        let status = if adapter.up { "" } else { tr("Not connected") };
-                        l.button(&adapter.name, status, if selected { tr("Selected") } else { tr("Select") }, Act::Set(Rc::new(move |c| c.bar.network_adapter = id.clone())));
-                    }
+                    let chosen = st.stats.adapters.iter().find(|a| a.id == cfg.bar.network_adapter);
+                    let label = chosen.map_or(tr("Select"), |a| a.name.as_str());
+                    let sub = if chosen.is_some_and(|a| a.up) || cfg.bar.network_adapter.is_empty() { "" } else { tr("Not connected") };
+                    l.dropdown(tr("Adapter"), sub, label, Menu::NetworkAdapters);
                 }
-                l.pick(tr("Speed units"), "", picks!(cfg.bar.network_units, bar.network_units; tr("Bytes per second") => NetworkUnits::Bytes, tr("Bits per second") => NetworkUnits::Bits));
+                l.dropdown(tr("Speed units"), "", &super::menu::network_units_label(cfg.bar.network_units), Menu::NetworkUnits);
             }
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);

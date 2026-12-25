@@ -64,10 +64,18 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    NetworkAdapters,
+    NetworkUnits,
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(u32),
+}
+
+impl Menu {
+    pub fn selector(&self) -> bool {
+        matches!(self, Self::NetworkAdapters | Self::NetworkUnits)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

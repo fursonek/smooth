@@ -17,7 +17,7 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(NetworkMode { Auto, Manual });
-choice!(NetworkUnits { Bytes, Bits });
+choice!(NetworkUnits { Bytes, Bits, Kbit, Kibit, Kb, Kib, Mbit, Mibit, Mb, Mib });
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NetworkSource {
@@ -456,6 +456,10 @@ mod tests {
         assert_eq!(c.bar.network_source(), Some(NetworkSource::Manual("adapter-guid".into())));
         c.bar.network_mode = NetworkMode::Auto;
         assert_eq!(c.bar.network_adapter, "adapter-guid");
+        for units in NetworkUnits::ALL {
+            c.bar.network_units = *units;
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.network_units, *units);
+        }
     }
     #[test]
     fn one_bad_value_costs_one_value() {

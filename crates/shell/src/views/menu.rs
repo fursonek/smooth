@@ -3,10 +3,13 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::NetworkUnits;
 use smooth_core::i18n::tr;
+use smooth_core::network::fixed_unit;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use std::rc::Rc;
 
 struct Item {
     glyph: char,
@@ -27,6 +30,14 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
+pub fn network_units_label(units: NetworkUnits) -> String {
+    if let Some((_, label)) = fixed_unit(units) {
+        label.into()
+    } else {
+        format!("{} · {}", tr("Automatic"), if units == NetworkUnits::Bytes { "B/s (IEC)" } else { "bit/s (SI)" })
+    }
+}
+
 fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
@@ -100,6 +111,26 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::NetworkAdapters => {
+            if st.stats.adapters.is_empty() {
+                return vec![i(QUESTION, tr("No adapters available"), Act::None)];
+            }
+            st.stats
+                .adapters
+                .iter()
+                .map(|a| {
+                    let id = a.id.clone();
+                    let selected = st.cfg.bar.network_adapter == a.id;
+                    let label = if a.up { a.name.clone() } else { format!("{} · {}", a.name, tr("Not connected")) };
+                    i(if selected { g::CHECK } else { '\0' }, &label, Act::Set(Rc::new(move |c| c.bar.network_adapter = id.clone())))
+                })
+                .collect()
+        }
+        Menu::NetworkUnits => NetworkUnits::ALL
+            .iter()
+            .copied()
+            .map(|u| i(if st.cfg.bar.network_units == u { g::CHECK } else { '\0' }, &network_units_label(u), Act::Set(Rc::new(move |c| c.bar.network_units = u))))
+            .collect(),
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
@@ -139,16 +170,34 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
-pub fn size(st: &State, sh: &Shared, m: &Menu) -> (f32, f32) {
+pub fn size(st: &State, sh: &Shared, m: &Menu, max_height: f32) -> (f32, f32) {
     let v = items(st, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
+    let h = height(&v) + 14.0;
+    (w.ceil() + 68.0, if m.selector() { h.min(max_height.max(60.0)) } else { h })
+}
+
+fn height(v: &[Option<Item>]) -> f32 {
+    v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>()
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
+    let a = ui.p.area().inset(7.0, 7.0);
+    if m.selector() {
+        // The existing scroll surface also covers machines with many virtual adapters.
+        ui.out.body = Some((a, height(&items(ui.st, m))));
+    } else {
+        rows(ui, m, a);
+    }
+}
+
+pub fn body(ui: &mut Ui, m: &Menu) {
+    rows(ui, m, ui.p.area());
+}
+
+fn rows(ui: &mut Ui, m: &Menu, mut a: smooth_core::Rect) {
     let c = ui.c;
-    let mut a = ui.p.area().inset(7.0, 7.0);
     for i in items(ui.st, m) {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
@@ -160,11 +209,73 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
+        let spot = ui.spot(r, &i.label, 11.0, i.act);
+        if m.selector() {
+            spot.role = Role::Radio(i.glyph == g::CHECK);
+        }
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
-        ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
+        let icon = q.cut_left(16.0);
+        if i.glyph != '\0' {
+            ui.p.icon(
+                i.glyph,
+                icon,
+                14.0,
+                if m.selector() {
+                    c.accent
+                } else if i.bad {
+                    c.bad
+                } else {
+                    c.dim
+                },
+            );
+        }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_core::config::{Config, NetworkMode};
+    use smooth_platform::stats::Adapter;
+
+    fn state() -> State {
+        State::new(Config::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false })
+    }
+
+    #[test]
+    fn units_menu_selects_every_rate() {
+        let st = state();
+        let menu = items(&st, &Menu::NetworkUnits);
+        assert_eq!(menu.len(), NetworkUnits::ALL.len());
+        assert_eq!(menu.iter().flatten().filter(|i| i.glyph == g::CHECK).count(), 1);
+        for (u, item) in NetworkUnits::ALL.iter().zip(menu.into_iter().flatten()) {
+            let Act::Set(change) = item.act else { panic!("expected a selection") };
+            let mut cfg = st.cfg.clone();
+            change(&mut cfg);
+            assert_eq!(cfg.bar.network_units, *u);
+            assert!(!item.label.contains("/min"));
+        }
+    }
+
+    #[test]
+    fn adapters_menu_is_a_single_selection_and_keeps_disconnected_choices() {
+        let mut st = state();
+        assert!(matches!(items(&st, &Menu::NetworkAdapters)[0].as_ref().unwrap().act, Act::None));
+        st.cfg.bar.network_mode = NetworkMode::Manual;
+        st.cfg.bar.network_adapter = "a".into();
+        st.stats.adapters = (0..35).map(|i| Adapter { id: if i == 0 { "a".into() } else { format!("id{i}") }, name: format!("Adapter {i}"), index: i, up: i % 2 == 0 }).collect();
+        let menu = items(&st, &Menu::NetworkAdapters);
+        assert_eq!(menu.len(), 35);
+        assert_eq!(menu.iter().flatten().filter(|i| i.glyph == g::CHECK).count(), 1);
+        let last = menu.last().unwrap().as_ref().unwrap();
+        let Act::Set(change) = &last.act else { panic!("expected an adapter selection") };
+        let mut cfg = st.cfg.clone();
+        change(&mut cfg);
+        assert_eq!(cfg.bar.network_adapter, "id34");
+        assert_eq!(cfg.bar.network_mode, NetworkMode::Manual);
+        assert!(height(&menu) > 720.0);
     }
 }
