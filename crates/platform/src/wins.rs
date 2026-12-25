@@ -162,8 +162,11 @@ pub fn exists(h: isize) -> bool {
 pub fn activate(h: isize) {
     unsafe {
         let w = hwnd(h);
-        if IsIconic(w).as_bool() {
-            let _ = ShowWindowAsync(w, SW_RESTORE);
+        // Windows refuses this for programs that run as administrator, but lets us switch to them,
+        // which brings them back as well.
+        if IsIconic(w).as_bool() && !ShowWindowAsync(w, SW_RESTORE).as_bool() {
+            crate::util::earn_foreground();
+            SwitchToThisWindow(w, true);
         }
     }
     front(h);
@@ -277,7 +280,10 @@ fn id_of(m: HMONITOR) -> isize {
 }
 pub fn minimize(h: isize) {
     unsafe {
-        let _ = ShowWindowAsync(hwnd(h), SW_MINIMIZE);
+        // A program that runs as administrator does not take this from us, but it does take the command of its own menu.
+        if !ShowWindowAsync(hwnd(h), SW_MINIMIZE).as_bool() {
+            let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
+        }
     }
 }
 pub fn close(h: isize) {
