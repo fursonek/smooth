@@ -7,8 +7,8 @@
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.4, early.** It runs, and it is careful with your taskbar, but it has been used on very few computers so
-> far. `smooth --try` starts it next to the normal taskbar and changes nothing.
+> **State: 0.5, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
 ## What it does
 
@@ -74,7 +74,7 @@ and values for screen readers, and no movement when Windows is told to show no a
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
-| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon ends its program |
+| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 
 Each of these can be handed back to Windows in the settings.
 
@@ -83,6 +83,10 @@ If the bar is at the top, panels open below it. Turn the switch off to let the i
 
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen.
+
+To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
+You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
+Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
 
 ## Your taskbar always comes back
 

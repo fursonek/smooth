@@ -442,10 +442,12 @@ impl App {
                         }
                         let act = match (&spot.alt, slot) {
                             (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
-                            (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => match self.st.tray.get(*i).map(smooth_platform::tray::owner_pid) {
-                                Some(p) if !smooth_platform::wins::is_shell(p) => Act::Open(What::Menu(Menu::Tray(p))),
-                                _ => spot.alt,
-                            },
+                            (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
+                                let Some(icon) = self.st.tray.get(*i) else { return };
+                                let pid = smooth_platform::tray::owner_pid(icon);
+                                let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
+                                Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
+                            }
                             _ => spot.alt,
                         };
                         self.act(act, at);

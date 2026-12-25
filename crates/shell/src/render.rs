@@ -166,6 +166,38 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "tray-quick" | "tray-pins" | "tray-bar" => {
+            for (id, label) in [
+                ("Microsoft.Windows.Explorer", "Explorer"),
+                (r"C:\Windows\System32\notepad.exe", "Notepad"),
+                (r"C:\Windows\System32\Taskmgr.exe", "Task Manager"),
+                ("MSEdge", "Microsoft Edge"),
+                (r"C:\Windows\System32\SnippingTool.exe", "Snipping Tool"),
+                (r"C:\Windows\System32\mstsc.exe", "Remote Desktop"),
+            ] {
+                let Some(p) = crate::icons::load(id) else { continue };
+                let i = st.tray.len();
+                st.icons.borrow_mut().insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
+                let mut icon = os::tray::Icon::default();
+                icon.tip = label.into();
+                icon.pin_key = id.into();
+                icon.image = Some(Arc::new(p));
+                st.tray.push(icon);
+                if matches!(i, 0 | 2 | 3) {
+                    st.cfg.bar.toggle_tray_pin(id);
+                }
+            }
+            match name {
+                "tray-bar" => {
+                    st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Ai));
+                    st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
+                    st.code = None;
+                    return Some(vec![]);
+                }
+                "tray-quick" => What::Quick(Quick::Main),
+                _ => What::Quick(Quick::Tray),
+            }
+        }
         "wifi" => What::Quick(Quick::Wifi),
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "mixer" | "mixer-empty" => {

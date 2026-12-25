@@ -129,11 +129,12 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    Tray,
 }
 
 impl Island {
     pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
+        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -219,6 +220,22 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    /// Persistent notification icon identities, in the order they were pinned.
+    pub tray_pins: Vec<String>,
+}
+
+impl Bar {
+    pub fn toggle_tray_pin(&mut self, key: &str) {
+        if self.tray_pins.iter().any(|k| k == key) {
+            self.tray_pins.retain(|k| k != key);
+        } else {
+            self.tray_pins.push(key.to_owned());
+            if !self.order.contains(&Island::Tray) {
+                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+                self.order.insert(at, Island::Tray);
+            }
+        }
+    }
 }
 
 impl Bar {
@@ -356,6 +373,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            tray_pins: vec![],
         }
     }
 }
@@ -504,6 +522,24 @@ mod tests {
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
+        let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
+        assert!(c.bar.tray_pins.is_empty() && !c.bar.order.contains(&Island::Tray));
+        c.bar.toggle_tray_pin("app:chat:1");
+        c.bar.toggle_tray_pin("guid:2222");
+        assert_eq!(c.bar.tray_pins, ["app:chat:1", "guid:2222"]);
+        assert!(c.bar.order.windows(2).any(|pair| pair == [Island::Tray, Island::Status]));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.toggle_tray_pin("app:chat:1");
+        assert_eq!(c.bar.tray_pins, ["guid:2222"]);
+        c.bar.order.rotate_left(1);
+        c.bar.toggle_tray_pin("guid:2222");
+        c.bar.toggle_tray_pin("app:chat:1");
+        assert_eq!(c.bar.order.last(), Some(&Island::Tray));
+        assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
     }
     #[test]
     fn network_selection_is_opt_in_and_keeps_manual_choice() {

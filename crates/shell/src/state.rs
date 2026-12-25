@@ -50,6 +50,7 @@ pub enum What {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
     Main,
+    Tray,
     Wifi,
     Bluetooth,
     Sound,
@@ -69,7 +70,7 @@ pub enum Menu {
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
-    Tray(u32),
+    Tray(Option<u32>, String),
 }
 
 impl Menu {
