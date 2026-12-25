@@ -38,6 +38,7 @@ pub enum Tick {
     Minute,
     Second,
     Stats,
+    Layout,
     /// Something the pill shows has run out.
     Pill,
     Windows,
@@ -98,6 +99,12 @@ pub struct Unsaved {
     pub screen: bool,
 }
 
+/// How often the layout of the window in front is looked at while the bar is there.
+const LAYOUT_POLL: u64 = 250;
+/// How often a switch Windows passed over is asked for again, and how many times.
+const LAYOUT_RETRY: u64 = 60;
+const LAYOUT_TRIES: u8 = 5;
+
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
 /// with us. Windows lets the new window have it only sometimes: not after the next key, and that is
 /// already the release of Enter; and not if a program hands the work to a copy that is running, as browsers do.
@@ -107,6 +114,14 @@ struct Passing {
     before: isize,
     /// The windows that were open then.
     known: Vec<isize>,
+}
+
+/// A keyboard layout asked of a window, until Windows confirms it took it.
+#[derive(Clone, Copy)]
+struct LayoutSwitch {
+    target: isize,
+    hkl: usize,
+    left: u8,
 }
 
 pub struct Services {
@@ -168,6 +183,7 @@ pub struct App {
     before: isize,
     active: bool,
     passing: Option<Passing>,
+    layout_switch: Option<LayoutSwitch>,
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
@@ -220,6 +236,14 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        if st.cfg.bar.order.contains(&Island::Layout) {
+            st.layouts = os::layout::all();
+            let front = wins::foreground();
+            if front != 0 && front != host {
+                st.layout_window = front;
+            }
+            st.layout = if st.layout_window != 0 { os::layout::of_window(st.layout_window) } else { os::layout::current() };
+        }
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
@@ -266,6 +290,7 @@ impl App {
             soft: false,
             before: 0,
             passing: None,
+            layout_switch: None,
             active: false,
             covered: vec![],
             reached: vec![],
@@ -432,6 +457,70 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// Ask the window the bar follows to take layout `hkl` and come back to the front.
+    pub fn switch_layout(&mut self, hkl: usize) {
+        let target = self.st.layout_window;
+        if target == 0 || !wins::exists(target) {
+            return;
+        }
+        // Make it the window with the keyboard first: Windows may drop the request otherwise.
+        wins::activate(target);
+        self.ask_layout(target, hkl);
+        self.layout_switch = Some(LayoutSwitch { target, hkl, left: LAYOUT_TRIES });
+        self.after(Tick::Layout, LAYOUT_RETRY - 15);
+    }
+    fn ask_layout(&mut self, target: isize, hkl: usize) {
+        if !os::layout::switch(target, hkl) {
+            return;
+        }
+        if let Some(l) = self.st.layouts.iter().find(|l| l.hkl == hkl).cloned() {
+            self.st.layout = Some(l);
+            self.dirty |= topic::LAYOUT;
+        }
+    }
+    /// Check that the switch took; ask again if Windows passed over it. `Some` while still trying.
+    fn check_layout_switch(&mut self) -> Option<u64> {
+        let mut s = self.layout_switch?;
+        if !wins::exists(s.target) {
+            self.layout_switch = None;
+            return None;
+        }
+        if os::layout::of_window(s.target).is_some_and(|l| l.hkl == s.hkl) {
+            self.layout_switch = None;
+            return None;
+        }
+        let front = wins::foreground();
+        let ours = front == 0 || front == self.host || self.screens.iter().any(|s| s.show == front || s.input == front);
+        if s.left > 0 && (front == s.target || ours) {
+            s.left -= 1;
+            if front != s.target {
+                wins::activate(s.target);
+            }
+            self.ask_layout(s.target, s.hkl);
+            self.layout_switch = Some(s);
+            return Some(LAYOUT_RETRY);
+        }
+        // Somewhere else has the keyboard now, or Windows has had enough chances.
+        self.layout_switch = None;
+        None
+    }
+    /// Keep the layout of the window the bar belongs to, even while one of ours has the keyboard.
+    fn read_layout(&mut self) {
+        let front = wins::foreground();
+        let ours = front == 0 || front == self.host || self.screens.iter().any(|s| s.show == front || s.input == front);
+        if !ours {
+            self.st.layout_window = front;
+        }
+        let target = self.st.layout_window;
+        if target == 0 || !wins::exists(target) {
+            return;
+        }
+        let Some(now) = os::layout::of_window(target) else { return };
+        if self.st.layout.as_ref() != Some(&now) {
+            self.st.layout = Some(now);
+            self.dirty |= topic::LAYOUT;
+        }
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
@@ -455,6 +544,12 @@ impl App {
             );
         } else if !stats {
             self.cancel(Tick::Stats);
+        }
+        let layout = (bar && self.st.cfg.bar.order.contains(&Island::Layout)) || self.layout_switch.is_some();
+        if layout && !self.waiting(Tick::Layout) {
+            self.after(Tick::Layout, 0);
+        } else if !layout {
+            self.cancel(Tick::Layout);
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -509,6 +604,17 @@ impl App {
                     _ => None,
                 };
                 let _ = self.to.stats.send(top);
+            }
+            Tick::Layout => {
+                if let Some(ms) = self.check_layout_switch() {
+                    self.after(Tick::Layout, ms);
+                } else {
+                    self.read_layout();
+                    let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+                    if bar && self.st.cfg.bar.order.contains(&Island::Layout) {
+                        self.after(Tick::Layout, LAYOUT_POLL);
+                    }
+                }
             }
             Tick::Pill => {
                 let now = Instant::now();
@@ -1508,6 +1614,11 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        if matches!(&what, What::Menu(Menu::Layout)) {
+            self.read_layout();
+            self.st.layouts = os::layout::all();
+            self.dirty |= topic::VIEW;
+        }
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
