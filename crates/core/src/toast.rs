@@ -71,6 +71,14 @@ pub fn link(xml: &str) -> Option<String> {
     }
     attr(tag, "launch").filter(|l| is_link(l))
 }
+/// The same for a sender that says it only in the group of its notifications: the desktop app of Claude keeps
+/// those of one session together, and has an address for every session.
+pub fn session(aumid: &str, group: &str) -> Option<String> {
+    let id = group.strip_prefix("session-").filter(|_| aumid.starts_with("Claude_"))?;
+    let rest = id.strip_prefix("local_")?;
+    let fine = (1..=64).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    fine.then(|| format!("claude://code/continue?session={id}"))
+}
 /// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
 fn is_link(s: &str) -> bool {
     let Some((scheme, _)) = s.split_once(':') else { return false };
@@ -192,6 +200,16 @@ mod tests {
         ] {
             assert_eq!(link(x), None, "{x}");
         }
+    }
+    #[test]
+    fn leads_to_the_session() {
+        let app = "Claude_pzs8sxrjxfjjc!Claude";
+        assert_eq!(session(app, "session-local_f2b0-1a").as_deref(), Some("claude://code/continue?session=local_f2b0-1a"));
+        for g in ["", "session-", "session-local_", "session-other", "local_f2b0", "session-local_a&b=c", "session-local_a b", "session-local_ą"] {
+            assert_eq!(session(app, g), None, "{g}");
+        }
+        assert_eq!(session(app, &format!("session-local_{}", "a".repeat(65))), None);
+        assert_eq!(session("Other_app!App", "session-local_f2b0"), None);
     }
     #[test]
     fn leaves_the_rest_alone() {
