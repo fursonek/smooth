@@ -8,7 +8,7 @@
 //! transparency off), `Lens::new` returns `None` and the shell keeps its
 //! compositor material.
 
-use crate::glass_ps::{GlassPs, Look};
+use crate::glass_ps::{GlassPs, InkTone, Look};
 use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::sync::OnceLock;
@@ -54,8 +54,20 @@ pub struct Lens {
     /// One diagnostic line per run of the same failure or wait, not one per frame.
     noted: bool,
     last_key: Option<Vec<u64>>,
-    tint: [f32; 4],
     scale: f32,
+    /// Ink vote in flight: the surface ids and pane rects it belongs to, and how many votes.
+    ink_ids: Vec<u64>,
+    ink_shapes: Vec<(Rect, f32)>,
+    ink_count: Option<usize>,
+}
+
+/// One pane in a lens frame: where it is, its corner radius, its opacity and its wash.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pane {
+    pub rect: Rect,
+    pub radius: f32,
+    pub fade: f32,
+    pub tint: [f32; 4],
 }
 
 impl Lens {
@@ -104,8 +116,10 @@ impl Lens {
             dirty: Cell::new(true),
             noted: false,
             last_key: None,
-            tint: [0.0; 4],
             scale: 1.0,
+            ink_ids: Vec::new(),
+            ink_shapes: Vec::new(),
+            ink_count: None,
         })
     }
 
@@ -125,14 +139,14 @@ impl Lens {
         self.dirty.set(true);
     }
 
-    /// Draw one frame: `shapes` are panes in device pixels of the monitor, with a
-    /// corner radius and an opacity (a panel on its way in or out). `tint` is the glass
-    /// wash, `scale` device pixels per CSS pixel (the shader works in CSS units for its
-    /// optics).
-    pub fn render(&mut self, shapes: &[(Rect, f32, f32)], tint: [f32; 4], scale: f32) {
-        if shapes.is_empty() {
+    /// Draw one frame: `panes` are panes in device pixels of the monitor, each with a
+    /// corner radius, opacity and glass wash. `scale` is device pixels per CSS pixel
+    /// (the shader works in CSS units for its optics). Returns whether a frame was
+    /// presented.
+    pub fn render(&mut self, panes: &[Pane], scale: f32) -> bool {
+        if panes.is_empty() {
             self.hide();
-            return;
+            return false;
         }
         if self.capture.is_none() {
             self.capture = match Capture::start(&self.device, self.monitor) {
@@ -143,7 +157,7 @@ impl Lens {
                         self.noted = true;
                     }
                     self.hide();
-                    return;
+                    return false;
                 }
             };
         }
@@ -155,9 +169,9 @@ impl Lens {
                 self.noted = true;
                 self.capture = None;
                 self.last_key = None;
-                return;
+                return false;
             }
-            None => return,
+            None => return false,
         };
         // A freshly created mirror is all zeroes. Painting it before the first real
         // desktop frame shows a black pane, and on a static desktop it can stay black
@@ -167,30 +181,31 @@ impl Lens {
                 log("lens: waiting for the first desktop frame before showing glass");
                 self.noted = true;
             }
-            return;
+            return false;
         }
         // A dirty key: any shape moved, any tint or scale changed.
-        let mut key: Vec<u64> = Vec::with_capacity(shapes.len() * 4 + 4);
-        for (r, q, fade) in shapes {
-            key.extend([r.x.to_bits() as u64, r.y.to_bits() as u64, r.w.to_bits() as u64, r.h.to_bits() as u64, q.to_bits() as u64, fade.to_bits() as u64]);
+        let mut key: Vec<u64> = Vec::with_capacity(panes.len() * 10 + 1);
+        for pane in panes {
+            let r = &pane.rect;
+            key.extend([r.x.to_bits() as u64, r.y.to_bits() as u64, r.w.to_bits() as u64, r.h.to_bits() as u64, pane.radius.to_bits() as u64, pane.fade.to_bits() as u64]);
+            for v in pane.tint {
+                key.push(v.to_bits() as u64);
+            }
         }
-        for v in tint.iter().chain([scale].iter()) {
-            key.push(v.to_bits() as u64);
-        }
+        key.push(scale.to_bits() as u64);
         let changed = self.last_key.as_deref() != Some(&key[..]) || !self.visible.get() || self.dirty.get();
-        self.tint = tint;
         self.scale = scale;
         if !fresh && !changed {
-            return;
+            return false;
         }
-        let Some(capture) = self.capture.as_ref() else { return };
+        let Some(capture) = self.capture.as_ref() else { return false };
         if let Err(e) = self.ps.prepare(&capture.mirror, (capture.frame_w, capture.frame_h)) {
             if !self.noted {
                 log(&format!("lens: prepare failed: {e}"));
                 self.noted = true;
             }
             self.dirty.set(true);
-            return;
+            return false;
         }
         let Ok(backbuffer) = self.presenter.backbuffer() else {
             if !self.noted {
@@ -198,14 +213,14 @@ impl Lens {
                 self.noted = true;
             }
             self.dirty.set(true);
-            return;
+            return false;
         };
         self.ps.clear(&backbuffer);
-        for (r, radius, fade) in shapes {
-            let css_min = r.w.min(r.h) / scale;
-            let mut look = if css_min < 90.0 { Look::bar(tint) } else { Look::liquid(tint) };
-            look.fade = fade.clamp(0.0, 1.0);
-            let _ = self.ps.draw_shape(&backbuffer, self.buffer, (r.x, r.y, r.w, r.h), *radius, scale, &look);
+        for pane in panes {
+            let css_min = pane.rect.w.min(pane.rect.h) / scale;
+            let mut look = if css_min < 90.0 { Look::bar(pane.tint) } else { Look::liquid(pane.tint) };
+            look.fade = pane.fade.clamp(0.0, 1.0);
+            let _ = self.ps.draw_shape(&backbuffer, self.buffer, (pane.rect.x, pane.rect.y, pane.rect.w, pane.rect.h), pane.radius, scale, &look);
         }
         self.ps.unbind();
         drop(backbuffer);
@@ -217,14 +232,57 @@ impl Lens {
             // Keep the frame dirty so a lost presentation is tried again.
             self.last_key = None;
             self.dirty.set(true);
+            false
         } else {
             self.noted = false;
             if !self.visible.replace(true) {
-                log(&format!("lens: first glass frame presented ({} shapes, buffer {}x{})", shapes.len(), self.buffer.0, self.buffer.1));
+                log(&format!("lens: first glass frame presented ({} shapes, buffer {}x{})", panes.len(), self.buffer.0, self.buffer.1));
                 cloak(self.hwnd, false);
             }
             self.last_key = Some(key);
             self.dirty.set(false);
+            true
+        }
+    }
+
+    /// If an ink vote is waiting to be read.
+    pub fn ink_pending(&self) -> bool {
+        self.ink_count.is_some()
+    }
+
+    /// Start classifying the ink for each pane. `ids` identify the surfaces so a
+    /// result is only applied to the panes it was drawn for.
+    pub fn queue_ink_probe(&mut self, ids: &[u64], shapes: &[(Rect, f32)], held: &[Option<InkTone>], scale: f32) -> Result<(), String> {
+        if shapes.is_empty() || shapes.len() != ids.len() {
+            return Ok(());
+        }
+        self.ps.probe_inks(shapes, scale, held)?;
+        self.ink_ids.clear();
+        self.ink_ids.extend_from_slice(ids);
+        self.ink_shapes.clear();
+        self.ink_shapes.extend_from_slice(shapes);
+        self.ink_count = Some(shapes.len());
+        Ok(())
+    }
+
+    /// Read the vote started by `queue_ink_probe`. `None` means the GPU has not
+    /// finished, or the panes changed since the vote was queued.
+    pub fn poll_ink_probe(&mut self, ids: &[u64], shapes: &[(Rect, f32)]) -> Result<Option<Vec<InkTone>>, String> {
+        let Some(count) = self.ink_count else { return Ok(None) };
+        if self.ink_ids.as_slice() != ids || self.ink_shapes.as_slice() != shapes {
+            self.ink_count = None;
+            self.ink_ids.clear();
+            self.ink_shapes.clear();
+            return Ok(None);
+        }
+        match self.ps.read_inks(count)? {
+            Some(tones) => {
+                self.ink_count = None;
+                self.ink_ids.clear();
+                self.ink_shapes.clear();
+                Ok(Some(tones))
+            }
+            None => Ok(None),
         }
     }
 }

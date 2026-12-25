@@ -341,7 +341,7 @@ impl App {
             a.open(What::Welcome(0), None, None);
         }
         if a.screens.iter().any(|s| s.has_lens()) {
-            a.after(Tick::Glass, 16);
+            a.after(Tick::Glass, 8);
         }
         Ok(a)
     }
@@ -593,9 +593,13 @@ impl App {
             Tick::Glass => {
                 let now = Instant::now();
                 let mut any = false;
+                let mut changed = false;
                 for s in &mut self.screens {
-                    s.glass_tick(&self.st, now);
+                    changed |= s.glass_tick(&self.st, now);
                     any |= s.has_lens();
+                }
+                if changed {
+                    self.dirty |= topic::ALL;
                 }
                 if any {
                     self.after(Tick::Glass, 8);

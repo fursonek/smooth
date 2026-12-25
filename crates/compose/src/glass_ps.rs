@@ -17,14 +17,34 @@ use windows::Win32::Foundation::RECT as D3DRECT;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
+use smooth_shapes::Rect;
 
 mod embedded {
     pub const VS_MAIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vs_main.dxbc"));
     pub const PS_DOWN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps_down.dxbc"));
     pub const PS_GLASS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps_glass.dxbc"));
+    pub const PS_INK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps_ink.dxbc"));
 }
 
 const MAX_LENSES: usize = 8;
+/// Most panes one ink vote can classify at once.
+const MAX_INK_SHAPES: usize = 16;
+
+/// Which foreground the glass over a backdrop needs: white ink on dark glass,
+/// black ink on light glass. The same two categories as Nex's optical ink vote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InkTone {
+    White = 1,
+    Black = 2,
+}
+
+impl InkTone {
+    /// The light palette (dark text) is for black ink.
+    pub fn light(self) -> bool {
+        matches!(self, InkTone::Black)
+    }
+}
 
 /// The look, in the shader's own units (CSS px, and fractions of the shape).
 #[derive(Clone, Copy, Debug)]
@@ -202,23 +222,65 @@ unsafe fn srv_mip(dev: &ID3D11Device, tex: &ID3D11Texture2D, mip: u32, count: u3
     view.ok_or_else(|| "region srv came back empty".to_string())
 }
 
+/// A 1×N R8 target for the categorical ink vote of every pane in a frame,
+/// and a matching staging texture to read those bytes back.
+struct InkProbe {
+    target: ID3D11Texture2D,
+    view: ID3D11RenderTargetView,
+    staging: ID3D11Texture2D,
+}
+
 pub struct GlassPs {
     dev: ID3D11Device,
     ctx: ID3D11DeviceContext,
     vs: ID3D11VertexShader,
     ps_down: ID3D11PixelShader,
     ps_glass: ID3D11PixelShader,
+    ps_ink: ID3D11PixelShader,
     cb: ID3D11Buffer,
     smp: ID3D11SamplerState,
     smp_ani: ID3D11SamplerState,
     blend: ID3D11BlendState,
     raster: ID3D11RasterizerState,
     region: RefCell<Option<Region>>,
+    ink: InkProbe,
+}
+
+impl InkProbe {
+    fn new(dev: &ID3D11Device) -> Result<InkProbe, String> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: MAX_INK_SHAPES as u32,
+            Height: 1,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let texture = |d: &D3D11_TEXTURE2D_DESC| -> Result<ID3D11Texture2D, String> {
+            let mut out: Option<ID3D11Texture2D> = None;
+            unsafe { dev.CreateTexture2D(d, None, Some(&mut out)) }.map_err(|e| format!("ink texture failed: {e:?}"))?;
+            out.ok_or_else(|| "ink texture came back empty".to_string())
+        };
+        let target = texture(&desc)?;
+        let staging = texture(&D3D11_TEXTURE2D_DESC {
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            ..desc
+        })?;
+        let mut view: Option<ID3D11RenderTargetView> = None;
+        unsafe { dev.CreateRenderTargetView(&target, None, Some(&mut view)) }.map_err(|e| format!("ink target failed: {e:?}"))?;
+        Ok(InkProbe { target, view: view.ok_or("ink target came back empty")?, staging })
+    }
 }
 
 impl GlassPs {
     pub fn new(dev: &ID3D11Device, ctx: &ID3D11DeviceContext) -> Result<GlassPs, String> {
-        for (name, bytes) in [("PSGlass", embedded::PS_GLASS), ("PSDown", embedded::PS_DOWN), ("VSMain", embedded::VS_MAIN)] {
+        for (name, bytes) in [("PSGlass", embedded::PS_GLASS), ("PSDown", embedded::PS_DOWN), ("PSSurfaceInk", embedded::PS_INK), ("VSMain", embedded::VS_MAIN)] {
             if bytes.is_empty() {
                 return Err(format!("{name} was not compiled at build time; the shader path is off"));
             }
@@ -226,6 +288,8 @@ impl GlassPs {
         let vs = unsafe { shader_vs(dev, embedded::VS_MAIN)? };
         let ps_down = unsafe { shader_ps(dev, embedded::PS_DOWN, "PSDown")? };
         let ps_glass = unsafe { shader_ps(dev, embedded::PS_GLASS, "PSGlass")? };
+        let ps_ink = unsafe { shader_ps(dev, embedded::PS_INK, "PSSurfaceInk")? };
+        let ink = InkProbe::new(dev)?;
         let mut cb: Option<ID3D11Buffer> = None;
         unsafe {
             dev.CreateBuffer(
@@ -288,12 +352,14 @@ impl GlassPs {
             vs,
             ps_down,
             ps_glass,
+            ps_ink,
             cb: cb.ok_or("constant buffer came back empty")?,
             smp: smp.ok_or("sampler came back empty")?,
             smp_ani: smp_ani.ok_or("anisotropic sampler came back empty")?,
             blend: blend.ok_or("blend state came back empty")?,
             raster: raster.ok_or("rasterizer state came back empty")?,
             region: RefCell::new(None),
+            ink,
         })
     }
 
@@ -331,6 +397,83 @@ impl GlassPs {
             }
         }
         Ok(())
+    }
+
+    /// Classify the ink for each pane in the prepared backdrop. `shapes` are pane
+    /// rectangles and radii in device pixels; `held` is the previous vote per pane,
+    /// used as the shader's hysteresis input. Writes one byte per pane.
+    pub fn probe_inks(&self, shapes: &[(Rect, f32)], scale: f32, held: &[Option<InkTone>]) -> Result<(), String> {
+        if shapes.is_empty() {
+            return Ok(());
+        }
+        if shapes.len() > MAX_INK_SHAPES {
+            return Err(format!("too many ink shapes: {}", shapes.len()));
+        }
+        let region = self.region.borrow();
+        let region = region.as_ref().ok_or("no prepared backdrop")?;
+        unsafe {
+            self.ctx.ClearRenderTargetView(&self.ink.view, &[0.0; 4]);
+            self.ctx.RSSetScissorRects(Some(&[D3DRECT { left: 0, top: 0, right: MAX_INK_SHAPES as i32, bottom: 1 }]));
+        }
+        for (i, (r, radius)) in shapes.iter().enumerate() {
+            let held = held.get(i).copied().flatten();
+            let cb = Cb {
+                win: [region.w as f32, region.h as f32, region.w as f32, region.h as f32],
+                // PSSurfaceInk samples the pane from `reg.xy` + the shape's size.
+                reg: [r.x, r.y, region.w as f32, region.h as f32],
+                shape: [(r.w / (2.0 * scale)).max(1e-3), (r.h / (2.0 * scale)).max(1e-3), radius / scale, scale],
+                // z: held ink, 0 unknown, 1 white ink (dark glass), 2 black ink (light glass).
+                opt: [0.0, 1.0, held.map_or(0.0, |t| t as u8 as f32), 0.0],
+                // z: adaptive ink on; w: liquid shell voting path.
+                classic: [0.0, 0.0, 1.0, 1.0],
+                ..Cb::default()
+            };
+            unsafe { self.probe_pass(i as u32, &region.full, &cb) };
+        }
+        self.unbind();
+        unsafe {
+            self.ctx.CopyResource(&self.ink.staging, &self.ink.target);
+            // The probe can be the only command queued on a still desktop.
+            self.ctx.Flush();
+        }
+        Ok(())
+    }
+
+    /// Read the bytes written by `probe_inks`. `Ok(None)` means the GPU is still busy;
+    /// try again on the next tick.
+    pub fn read_inks(&self, count: usize) -> Result<Option<Vec<InkTone>>, String> {
+        if count == 0 {
+            return Ok(Some(Vec::new()));
+        }
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        match unsafe { self.ctx.Map(&self.ink.staging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32, Some(&mut mapped)) } {
+            Ok(()) => {}
+            Err(e) if e.code() == DXGI_ERROR_WAS_STILL_DRAWING => return Ok(None),
+            Err(e) => return Err(format!("ink readback failed: {e:?}")),
+        }
+        let n = count.min(MAX_INK_SHAPES);
+        let bytes = unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, n) };
+        let tones = bytes.iter().map(|b| if *b >= 128 { InkTone::Black } else { InkTone::White }).collect();
+        unsafe { self.ctx.Unmap(&self.ink.staging, 0) };
+        Ok(Some(tones))
+    }
+
+    unsafe fn probe_pass(&self, x: u32, srv: &ID3D11ShaderResourceView, cb: &Cb) {
+        let ctx = &self.ctx;
+        unsafe {
+            ctx.PSSetShaderResources(0, Some(&[None]));
+            ctx.UpdateSubresource(&self.cb, 0, None, cb as *const Cb as *const c_void, 0, 0);
+            ctx.OMSetRenderTargets(Some(&[Some(self.ink.view.clone())]), None);
+            ctx.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: x as f32, TopLeftY: 0.0, Width: 1.0, Height: 1.0, MinDepth: 0.0, MaxDepth: 1.0 }]));
+            ctx.RSSetState(Some(&self.raster));
+            ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ctx.VSSetShader(&self.vs, None);
+            ctx.PSSetShader(&self.ps_ink, None);
+            ctx.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            ctx.PSSetShaderResources(0, Some(&[Some(srv.clone())]));
+            ctx.PSSetSamplers(0, Some(&[Some(self.smp.clone()), Some(self.smp_ani.clone())]));
+            ctx.Draw(3, 0);
+        }
     }
 
     /// Draw one piece of glass: `rect` is x, y, w, h in device pixels of the buffer,
