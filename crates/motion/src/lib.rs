@@ -162,33 +162,37 @@ impl Motion {
     }
     /// The pill growing into a panel, an island opening.
     pub fn panel(&self) -> Option<Spring> {
-        self.spring(15.0, 0.78)
+        self.spring(20.0, 0.84)
     }
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
-        self.spring(19.0, 1.0)
+        self.spring(26.0, 1.0)
     }
     /// Selection rings, dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {
-        self.spring(22.0, 0.82)
+        self.spring(28.0, 0.86)
+    }
+    /// Directional transitions between sibling pages and tabs. Always critically damped so text stays sharp.
+    pub fn slide(&self) -> Option<Spring> {
+        self.spring(30.0, 1.0)
     }
     pub fn content_in(&self) -> Duration {
-        self.time(150.0)
+        self.time(130.0)
     }
     pub fn content_out(&self) -> Duration {
-        self.time(80.0)
+        self.time(60.0)
     }
     pub fn popover(&self) -> Duration {
-        self.time(140.0)
+        self.time(120.0)
     }
     /// Coming over the edge of the screen. `near` is 1 at the pointer and falls to 0 far from it:
     /// what is close swings the most, so the bar looks fullest where the pointer is.
     pub fn emerge(&self, near: f32) -> Option<Spring> {
-        self.spring(23.0 + 4.0 * near, 0.78 - 0.24 * near)
+        self.spring(27.0 + 5.0 * near, 0.80 - 0.22 * near)
     }
     /// Going back over it.
     pub fn sink(&self) -> Option<Spring> {
-        self.spring(24.0, 1.0)
+        self.spring(29.0, 1.0)
     }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {
@@ -196,35 +200,35 @@ impl Motion {
     }
     /// Something small that was let go, or has just appeared.
     pub fn bounce(&self) -> Option<Spring> {
-        self.spring(25.0, 0.42)
+        self.spring(27.0, 0.45)
     }
     /// What hangs on the pointer swings back.
     pub fn swing(&self) -> Option<Spring> {
-        self.spring(13.0, 0.5)
+        self.spring(15.0, 0.52)
     }
     /// One hop of an icon, from the ground to the ground.
     pub fn hop(&self) -> Duration {
         if self.style == Style::Calm {
             Duration::ZERO
         } else {
-            self.time(520.0)
+            self.time(500.0)
         }
     }
     /// Light spreading from a click.
     pub fn bloom(&self) -> Duration {
-        self.time(420.0)
+        self.time(360.0)
     }
     /// A picture on its way across the screen; not at all for those who like it calm.
     pub fn flight(&self) -> Duration {
         if self.style == Style::Calm {
             Duration::ZERO
         } else {
-            self.time(560.0)
+            self.time(520.0)
         }
     }
     /// Hover and press feedback drawn by the app itself.
     pub fn feedback(&self) -> Option<Spring> {
-        self.spring(32.0, 1.0)
+        self.spring(38.0, 1.0)
     }
 }
 
@@ -286,6 +290,17 @@ mod tests {
         let m = Motion { style: Style::Calm, ..Default::default() };
         assert_eq!(m.panel().unwrap().overshoot(), 0.0);
         assert_eq!(m.emerge(1.0).unwrap().overshoot(), 0.0);
+        assert_eq!(m.slide().unwrap().overshoot(), 0.0);
         assert!(m.hop().is_zero());
+    }
+
+    #[test]
+    fn slide_is_fast_and_critically_damped() {
+        let m = Motion::default();
+        let s = m.slide().unwrap();
+        assert_eq!(s.overshoot(), 0.0);
+        assert!(s.settle(0.05) < 0.2);
+        assert!(m.content_out() < m.content_in());
+        assert!(Motion { reduced: true, ..Default::default() }.slide().is_none());
     }
 }
