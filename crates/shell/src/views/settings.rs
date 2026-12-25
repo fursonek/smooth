@@ -117,6 +117,11 @@ impl List<'_, '_, '_> {
     fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
         if let Some(q) = self.row(title, sub, 44.0) {
             self.ui.toggle(q, on, title, act);
+            if let Some(s) = self.ui.out.spots.last_mut() {
+                // Match the full row card (not the inner 16px-padded content box) and its 14px radius.
+                s.r = q.inset(-16.0, 0.0);
+                s.glow = Some(14.0);
+            }
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
@@ -231,6 +236,27 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            if cfg.bar.hide == Hide::Never && cfg.bar.reserve_space {
+                l.section(tr("Dock backdrop"));
+                l.toggle(tr("Show behind maximised apps"), tr("Fades in only while a window is maximised"), cfg.bar.shelf, |c| c.bar.shelf ^= true);
+                if cfg.bar.shelf {
+                    l.pick(
+                        tr("Backdrop style"),
+                        "",
+                        picks!(cfg.bar.shelf_style, bar.shelf_style; tr("Wallpaper") => ShelfStyle::Wallpaper, tr("Subtle") => ShelfStyle::Subtle, tr("Solid") => ShelfStyle::Solid),
+                    );
+                    if cfg.bar.shelf_style == ShelfStyle::Wallpaper {
+                        if let Some(q) = l.row(tr("Blur intensity"), &format!("{}", cfg.bar.shelf_blur), 230.0) {
+                            let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                            l.ui.slider(r, cfg.bar.shelf_blur as f32 / 24.0, None, tr("Blur intensity"), Slide::ShelfBlur);
+                        }
+                    }
+                    if let Some(q) = l.row(tr("Backdrop tint"), "", 230.0) {
+                        let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                        l.ui.slider(r, cfg.bar.shelf_tint / 0.85, None, tr("Backdrop tint"), Slide::ShelfTint);
+                    }
+                }
+            }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed()) {
@@ -240,6 +266,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
+            l.pick(tr("Start opens from"), "", picks!(cfg.bar.start_from, bar.start_from; tr("Main pill") => StartFrom::Pill, tr("Apps pill") => StartFrom::Apps));
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
@@ -315,7 +342,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + 1…9", tr("Open or switch to an app on the bar")),
                 ("Win + Shift + 1…9", tr("New window of that app")),
                 ("Win + A", tr("Quick settings")),
-                ("Win + B", tr("Apps in the background")),
+                ("Win + B", tr("System Tray")),
                 ("Win + V", tr("What you copied")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),
@@ -347,6 +374,7 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            l.toggle("Antigravity", if st.found.antigravity { tr("Reads your quota from the agy CLI") } else { tr("Not on this PC") }, cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {

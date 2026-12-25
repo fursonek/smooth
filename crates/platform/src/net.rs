@@ -195,21 +195,28 @@ fn profile(ssid: &str, password: &str) -> String {
 }
 
 fn paired() -> Vec<Bluetooth> {
-    const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
-    let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
-        let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
+    let ask = |selector: Result<HSTRING>, le: bool| -> Result<Vec<Bluetooth>> {
+        let all = DeviceInformation::FindAllAsyncAqsFilter(&selector?)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
-                let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
+                // `System.Devices.Aep.IsConnected` can stay cached as true after disconnect or sleep;
+                // only treat a device as connected when the live WinRT device object reports it.
+                let live = d.Id().ok().and_then(|id| {
+                    if le {
+                        BluetoothLEDevice::FromIdAsync(&id).ok()?.join().ok()?.ConnectionStatus().ok()
+                    } else {
+                        BluetoothDevice::FromIdAsync(&id).ok()?.join().ok()?.ConnectionStatus().ok()
+                    }
+                });
+                let on = matches!(live, Some(BluetoothConnectionStatus::Connected));
                 Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
             })
             .collect())
     };
-    let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
-    for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
+    let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true), false).unwrap_or_default();
+    for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true), true).unwrap_or_default() {
         match out.iter_mut().find(|o| o.name == d.name) {
             Some(o) => o.connected |= d.connected,
             None => out.push(d),
@@ -307,8 +314,9 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                         Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
                     }
                 }
-                net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
             }
+            // Refresh Bluetooth devices on every update so Quick Settings never shows stale connections.
+            net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());
                 post(net.clone());

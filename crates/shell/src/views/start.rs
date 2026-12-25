@@ -9,6 +9,8 @@ const PAD: f32 = 18.0;
 const COLS: usize = 6;
 const TILE: f32 = 92.0;
 pub const ROWS: usize = 7;
+pub const MIN_HEIGHT: f32 = 380.0;
+pub const MAX_HEIGHT: f32 = 920.0;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
@@ -143,7 +145,10 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
     let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
     let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
-    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+    let default_h = (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0);
+    let max_h = MAX_HEIGHT.min(ctx.h - 24.0).max(MIN_HEIGHT);
+    let h = st.cfg.search.start_height.map_or(default_h, |v| v.clamp(MIN_HEIGHT, max_h));
+    (640.0, h)
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -166,7 +171,7 @@ pub fn draw(ui: &mut Ui) {
     let me = foot.cut_left(260.0);
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
     ui.p.fill(pic, 15.0, c.accent);
-    let name = if st.user.is_empty() { &st.cfg.general.name } else { &st.user };
+    let name = if st.cfg.general.name.trim().is_empty() { &st.user } else { st.cfg.general.name.trim() };
     let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
     ui.center(&initial, pic, 13.5, 600, c.on_accent);
     ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);

@@ -210,11 +210,7 @@ mod tests {
         assert_eq!(expand_env(r"%APPDATA%\Microsoft\%NOPE%\x.lnk", |k| (k == "APPDATA").then(|| r"C:\U".into())), r"C:\U\Microsoft\%NOPE%\x.lnk");
         assert_eq!(url_target("[InternetShortcut]\r\nURL=steam://rungameid/123\r\n").as_deref(), Some("steam://rungameid/123"));
         assert_eq!(url_target("[Other]\nURL=https://x"), None);
-        let apps = [
-            ("Code.Id", "Visual Studio Code", r"C:\Code\Code.exe"),
-            ("Discord", "Discord", r"C:\D\Update.exe"),
-            ("Cmd", "Command Prompt", r"C:\Windows\System32\cmd.exe"),
-        ];
+        let apps = [("Code.Id", "Visual Studio Code", r"C:\Code\Code.exe"), ("Discord", "Discord", r"C:\D\Update.exe"), ("Cmd", "Command Prompt", r"C:\Windows\System32\cmd.exe")];
         assert_eq!(match_start_pin("code.id", "Code", "", false, &apps), Some(0));
         assert_eq!(match_start_pin("", "Discord", r"C:\D\Update.exe", true, &apps), Some(1));
         assert_eq!(match_start_pin("", "Dev Prompt", r"C:\Windows\System32\cmd.exe", true, &apps), None);

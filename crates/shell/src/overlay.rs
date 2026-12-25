@@ -45,9 +45,13 @@ pub struct Cargo {
 }
 
 /// Which island a panel grows out of, if it does.
-pub fn grows_from(w: &What) -> Option<Island> {
+pub fn grows_from(w: &What, bar: &smooth_core::config::Bar) -> Option<Island> {
     match w {
-        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Start => Some(match bar.start_from {
+            smooth_core::config::StartFrom::Pill => Island::Pill,
+            smooth_core::config::StartFrom::Apps => Island::Apps,
+        }),
+        What::Home | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => None,
     }
@@ -118,6 +122,7 @@ pub enum Slot {
     Folder,
     Sheet,
     Pop,
+    Desktop,
     Bar(Island),
 }
 
@@ -130,6 +135,13 @@ pub struct Overlay {
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
     /// The islands, and what opens above them.
+    shelf: ContainerVisual,
+    shelf_backdrop: SpriteVisual,
+    shelf_tint: SpriteVisual,
+    shelf_line: SpriteVisual,
+    shelf_on: bool,
+    desk_line: SpriteVisual,
+    desk_hover: bool,
     bars: ContainerVisual,
     panels: ContainerVisual,
     touch: Touch,
@@ -148,6 +160,7 @@ pub struct Overlay {
     menu: Option<Surface>,
     submenu: Option<Surface>,
     tip: Option<Surface>,
+    desk: Option<Surface>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
@@ -183,10 +196,23 @@ impl Overlay {
         let root = c.CreateContainerVisual()?;
         target.SetRoot(&root)?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        let shelf = c.CreateContainerVisual()?;
+        shelf.SetOpacity(0.0)?;
+        shelf.SetClip(&c.CreateInsetClip()?)?;
+        let shelf_backdrop = c.CreateSpriteVisual()?;
+        let shelf_tint = c.CreateSpriteVisual()?;
+        let shelf_line = c.CreateSpriteVisual()?;
+        shelf.Children()?.InsertAtTop(&shelf_backdrop)?;
+        shelf.Children()?.InsertAtTop(&shelf_tint)?;
+        shelf.Children()?.InsertAtTop(&shelf_line)?;
+        let desk_line = c.CreateSpriteVisual()?;
+        desk_line.SetIsVisible(false)?;
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
+        root.Children()?.InsertAtTop(&shelf)?;
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
+        root.Children()?.InsertAtTop(&desk_line)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
@@ -196,6 +222,13 @@ impl Overlay {
             input,
             gfx: gfx.clone(),
             _target: target,
+            shelf,
+            shelf_backdrop,
+            shelf_tint,
+            shelf_line,
+            shelf_on: false,
+            desk_line,
+            desk_hover: false,
             bars,
             panels,
             touch,
@@ -213,6 +246,7 @@ impl Overlay {
             menu: None,
             submenu: None,
             tip: None,
+            desk: None,
             cargo: None,
             target: None,
             leaving: vec![],
@@ -242,22 +276,35 @@ impl Overlay {
     }
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
-    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+    /// `shelf_wall` lets the dock shelf use a pre-blurred wallpaper backdrop even when pills use Live
+    /// blur, avoiding overlapping `HostBackdropBrush` layers and DWM seam glitches.
+    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>, shelf_wall: Option<&Rc<Bitmap>>) -> Result<()> {
+        let shelf_brush: Option<CompositionBrush> = if solid {
+            None
+        } else if let Some(b) = shelf_wall.or(wall) {
+            let l = self.gfx.layer()?;
+            l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
+            l.stretch()?;
+            let brush: CompositionBrush = l.brush().cast()?;
+            self.wall = Some(l);
+            Some(brush)
+        } else {
+            None
+        };
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
-            Some(b) => {
-                let l = self.gfx.layer()?;
-                l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
-                l.stretch()?;
-                let brush = l.brush().cast()?;
-                self.wall = Some(l);
-                Backdrop::Wallpaper(brush)
-            }
+            Some(_) => Backdrop::Wallpaper(shelf_brush.clone().unwrap()),
             None => Backdrop::Live,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        self.style_shelf(st, shelf_brush.as_ref())?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.folder, &mut self.menu, &mut self.submenu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain([&mut self.pop, &mut self.sheet, &mut self.folder, &mut self.menu, &mut self.submenu, &mut self.tip, &mut self.desk, &mut self.cargo].into_iter().flatten())
+        {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
@@ -281,6 +328,98 @@ impl Overlay {
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
         }
     }
+    pub fn has_strip(&self) -> bool {
+        self.strip.is_some()
+    }
+    fn style_shelf(&self, st: &State, shelf_brush: Option<&CompositionBrush>) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let h = (layout::STRIP * self.scale).round();
+        let w = self.m.w as f32;
+        let top = st.cfg.bar.edge == Edge::Top;
+        let y = if top { 0.0 } else { self.m.h as f32 - h };
+        self.shelf.SetOffset(windows_numerics::Vector3 { X: 0.0, Y: y, Z: 0.0 })?;
+        self.shelf.SetSize(windows_numerics::Vector2 { X: w, Y: h })?;
+        let t = st.cfg.bar.shelf_tint;
+        match st.cfg.bar.shelf_style {
+            smooth_core::config::ShelfStyle::Wallpaper => {
+                if let Some(b) = shelf_brush {
+                    self.shelf_backdrop.SetIsVisible(true)?;
+                    self.shelf_backdrop.SetOffset(windows_numerics::Vector3 { X: 0.0, Y: -y, Z: 0.0 })?;
+                    self.shelf_backdrop.SetSize(windows_numerics::Vector2 { X: w, Y: self.m.h as f32 })?;
+                    self.shelf_backdrop.SetBrush(b)?;
+                } else {
+                    self.shelf_backdrop.SetIsVisible(false)?;
+                }
+            }
+            smooth_core::config::ShelfStyle::Subtle => {
+                self.shelf_backdrop.SetIsVisible(false)?;
+            }
+            smooth_core::config::ShelfStyle::Solid => {
+                let col = if st.pal.dark { smooth_core::color::Color { r: 0.04, g: 0.05, b: 0.07, a: t.max(0.55) } } else { smooth_core::color::Color { r: 0.92, g: 0.94, b: 0.97, a: t.max(0.55) } };
+                self.shelf_backdrop.SetIsVisible(true)?;
+                self.shelf_backdrop.SetOffset(windows_numerics::Vector3::default())?;
+                self.shelf_backdrop.SetSize(windows_numerics::Vector2 { X: w, Y: h })?;
+                self.shelf_backdrop.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(col))?)?;
+            }
+        }
+        // Frosted-glass sheen: subtle bright top veil softening into a deeper base, distinctly
+        // lighter and milkier than the darker floating pills on top.
+        let grad = c.CreateLinearGradientBrush()?;
+        grad.SetStartPoint(windows_numerics::Vector2 { X: 0.0, Y: 0.0 })?;
+        grad.SetEndPoint(windows_numerics::Vector2 { X: 0.0, Y: 1.0 })?;
+        let frost = (t * 0.42).clamp(0.0, 0.45);
+        let shade = (t * 0.72).clamp(0.0, 0.75);
+        let (a, mid, b) = if st.pal.dark {
+            (
+                smooth_core::color::Color { r: 0.92, g: 0.95, b: 1.0, a: frost * 0.55 },
+                smooth_core::color::Color { r: 0.14, g: 0.16, b: 0.22, a: shade * 0.60 },
+                smooth_core::color::Color { r: 0.07, g: 0.08, b: 0.12, a: shade * 0.85 },
+            )
+        } else {
+            (
+                smooth_core::color::Color { r: 1.0, g: 1.0, b: 1.0, a: (frost + 0.26).min(0.72) },
+                smooth_core::color::Color { r: 0.96, g: 0.97, b: 0.99, a: (shade + 0.12).min(0.65) },
+                smooth_core::color::Color { r: 0.88, g: 0.91, b: 0.96, a: (shade + 0.18).min(0.72) },
+            )
+        };
+        let (c0, c2) = if top { (b, a) } else { (a, b) };
+        grad.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, smooth_compose::glass::ui_color(c0))?)?;
+        grad.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.28, smooth_compose::glass::ui_color(mid))?)?;
+        grad.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, smooth_compose::glass::ui_color(c2))?)?;
+        self.shelf_tint.SetSize(windows_numerics::Vector2 { X: w, Y: h })?;
+        self.shelf_tint.SetBrush(&grad)?;
+
+        // Crisp specular hairline along the inner edge facing the maximized window.
+        let line_col = if st.pal.dark { smooth_core::color::Color::WHITE.alpha(0.18) } else { smooth_core::color::Color::WHITE.alpha(0.55) };
+        self.shelf_line.SetOffset(windows_numerics::Vector3 { X: 0.0, Y: if top { h - 1.0 } else { 0.0 }, Z: 0.0 })?;
+        self.shelf_line.SetSize(windows_numerics::Vector2 { X: w, Y: 1.0 })?;
+        self.shelf_line.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(line_col))?)?;
+
+        // Subtle Windows-style Show desktop vertical hairline (visible only on hover).
+        let lh = (24.0 * self.scale).round();
+        let lw = (1.5 * self.scale).round().max(1.0);
+        let lx = w - (6.0 * self.scale).round() - lw;
+        let ly = y + (h - lh) / 2.0;
+        let desk_col = if st.pal.dark { smooth_core::color::Color::WHITE.alpha(0.55) } else { smooth_core::color::Color::BLACK.alpha(0.45) };
+        self.desk_line.SetOffset(windows_numerics::Vector3 { X: lx, Y: ly, Z: 0.0 })?;
+        self.desk_line.SetSize(windows_numerics::Vector2 { X: lw, Y: lh })?;
+        self.desk_line.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(desk_col))?)?;
+        Ok(())
+    }
+    pub fn set_desk_hover(&mut self, on: bool, _motion: Motion) -> Result<()> {
+        if self.desk_hover == on {
+            return Ok(());
+        }
+        self.desk_hover = on;
+        self.desk_line.SetIsVisible(on)
+    }
+    pub fn set_shelf(&mut self, on: bool, motion: Motion) -> Result<()> {
+        if self.shelf_on == on {
+            return Ok(());
+        }
+        self.shelf_on = on;
+        smooth_compose::glass::fade(&self.shelf, None, if on { 1.0 } else { 0.0 }, motion.popover(), Duration::ZERO)
+    }
     pub fn forget_strip(&mut self) {
         self.strip = None;
     }
@@ -290,7 +429,7 @@ impl Overlay {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, folder, menu, submenu, tip) = (mine(&shown.panel), mine(&shown.folder), mine(&shown.menu), mine(&shown.submenu), mine(&shown.tip));
-        let grown = panel.as_ref().and_then(|p| Some((grows_from(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
+        let grown = panel.as_ref().and_then(|p| Some((grows_from(&p.what, &st.cfg.bar)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
         if self.alone {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
@@ -311,7 +450,7 @@ impl Overlay {
 
         let mut old = std::mem::take(&mut self.bar);
         for (i, r) in &places {
-            let what = panel.as_ref().map(|p| &p.what).filter(|w| grows_from(w) == Some(*i)).cloned().unwrap_or(What::Island(*i));
+            let what = panel.as_ref().map(|p| &p.what).filter(|w| grows_from(w, &st.cfg.bar) == Some(*i)).cloned().unwrap_or(What::Island(*i));
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
@@ -364,7 +503,7 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
-        let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grows_from(&p.what).is_none() && in_the_middle(&p.what) == sheet);
+        let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grows_from(&p.what, &st.cfg.bar).is_none() && in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
@@ -428,6 +567,26 @@ impl Overlay {
                 }
                 (None, None) => {}
             }
+        }
+        let (dw, dh) = views::size(st, &sh, cx.ctx, &What::Desktop);
+        let dy = if bottom { self.ctx.h - dh } else { 0.0 };
+        let dr = rect(self.ctx.w - dw, dy, dw, dh);
+        let want_desk = self.side == Side::Here;
+        match (self.desk.as_mut(), want_desk) {
+            (Some(s), true) => s.update(&cx, &What::Desktop, dr, dirty, None)?,
+            (None, true) => {
+                let s = Surface::new(&cx, &self.style, size, &What::Desktop, dr, edge)?;
+                s.glass.bare()?;
+                self.bars.Children()?.InsertAtTop(&s.glass.root)?;
+                s.glass.show()?;
+                self.desk = Some(s);
+            }
+            (Some(_), false) => {
+                let s = self.desk.take().unwrap();
+                let _ = self.set_desk_hover(false, motion);
+                let _ = self.bars.Children().and_then(|c| c.Remove(&s.glass.root));
+            }
+            (None, false) => {}
         }
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
@@ -543,7 +702,7 @@ impl Overlay {
             let r = px(self.to_the_edge(st, r), k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.folder, &self.menu, &self.submenu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.folder, &self.menu, &self.submenu, &self.desk].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
@@ -569,6 +728,7 @@ impl Overlay {
             Slot::Folder => self.folder.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
+            Slot::Desktop => self.desk.as_ref(),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -581,13 +741,14 @@ impl Overlay {
             Slot::Folder => self.folder.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
+            Slot::Desktop => self.desk.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::SubMenu, Slot::Menu, Slot::Folder, Slot::Sheet, Slot::Pop];
+        let mut slots = vec![Slot::SubMenu, Slot::Menu, Slot::Folder, Slot::Sheet, Slot::Pop, Slot::Desktop];
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -785,7 +946,12 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.folder, &mut self.menu, &mut self.submenu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain([&mut self.pop, &mut self.sheet, &mut self.folder, &mut self.menu, &mut self.submenu, &mut self.tip, &mut self.desk, &mut self.cargo].into_iter().flatten())
+        {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {

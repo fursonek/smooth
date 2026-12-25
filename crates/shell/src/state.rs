@@ -50,6 +50,7 @@ pub enum What {
     /// Dialog to rename an existing Start menu folder.
     RenameFolder(String),
     Tip(String),
+    Desktop,
     Settings(Page),
     Welcome(u8),
 }
@@ -77,6 +78,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    Status,
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -137,6 +139,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    ShelfBlur,
+    ShelfTint,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,6 +240,7 @@ pub enum Act {
     Update,
     ColorPicker,
     Quit,
+    ShowDesktop,
     RestartExplorer,
 }
 

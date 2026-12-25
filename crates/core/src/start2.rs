@@ -358,18 +358,11 @@ mod tests {
             items,
             vec![
                 StartItem::app("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into()),
-                StartItem::Folder {
-                    id: "{11111111-2222-3333-4444-555555555555}".into(),
-                    name: "Games".into(),
-                    items: vec!["steam://rungameid/3513350".into(), "Some.Game!App".into()],
-                },
+                StartItem::Folder { id: "{11111111-2222-3333-4444-555555555555}".into(), name: "Games".into(), items: vec!["steam://rungameid/3513350".into(), "Some.Game!App".into()] },
                 StartItem::app(r"C:\App\app.exe".into()),
             ]
         );
-        assert_eq!(
-            flatten(&items),
-            vec!["Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "steam://rungameid/3513350", "Some.Game!App", r"C:\App\app.exe"]
-        );
+        assert_eq!(flatten(&items), vec!["Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "steam://rungameid/3513350", "Some.Game!App", r"C:\App\app.exe"]);
         assert_eq!(folders(&items), vec![("{11111111-2222-3333-4444-555555555555}".into(), "Games".into())]);
         assert_eq!(folder_of(&items, "Some.Game!App"), Some("{11111111-2222-3333-4444-555555555555}"));
         let mut edited = items.clone();

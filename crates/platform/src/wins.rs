@@ -352,6 +352,13 @@ pub fn fullscreen(h: isize) -> Option<isize> {
         (r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom).then_some(m.0 as isize)
     }
 }
+/// Is window `h` currently maximised and not minimised?
+pub fn maximized(h: isize) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        !IsIconic(w).as_bool() && IsZoomed(w).as_bool()
+    }
+}
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
 pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> bool {
     unsafe {

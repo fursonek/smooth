@@ -41,6 +41,8 @@ choice!(
     Seat { Bar, Panel, Hidden }
 );
 choice!(Glass { Live, Wallpaper, Solid });
+choice!(ShelfStyle { Wallpaper, Subtle, Solid });
+choice!(StartFrom { Pill, Apps });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -165,12 +167,21 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// Show a full-width backdrop behind the bar when a window is maximised.
+    pub shelf: bool,
+    pub shelf_style: ShelfStyle,
+    /// Blur intensity for the dock shelf wallpaper blur (0–24).
+    pub shelf_blur: u32,
+    /// Tint strength for the dock shelf (0.0–0.85).
+    pub shelf_tint: f32,
     pub magnify: bool,
     pub labels: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
+    /// Which island the Start menu expands out of.
+    pub start_from: StartFrom,
     pub start_pins: Option<Vec<String>>,
     /// Customized Start layout preserving folders; overrides `start_pins` and Windows `start2.bin`.
     pub start_layout: Option<Vec<crate::start2::StartItem>>,
@@ -205,6 +216,8 @@ pub struct SearchCfg {
     pub all_apps: bool,
     /// Milliseconds to hold a pinned Start or folder tile before dragging to reorder it.
     pub hold_ms: u32,
+    /// Custom Start menu height in DIPs (clamped to min/max bounds).
+    pub start_height: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -241,6 +254,8 @@ pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
     pub codex: bool,
+    /// Read Antigravity quota from the `agy` CLI (and T3 Code if present).
+    pub antigravity: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -293,11 +308,16 @@ impl Default for Bar {
             all_screens: true,
             hide: Hide::Never,
             reserve_space: true,
+            shelf: true,
+            shelf_style: ShelfStyle::Wallpaper,
+            shelf_blur: 9,
+            shelf_tint: 0.32,
             magnify: true,
             labels: true,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
+            start_from: StartFrom::Pill,
             start_pins: None,
             start_layout: None,
         }
@@ -315,7 +335,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, hold_ms: 1000 }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, hold_ms: 1000, start_height: None }
     }
 }
 impl Default for Alerts {
@@ -336,7 +356,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, codex: true, antigravity: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -392,11 +412,14 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.bar.shelf_blur = self.bar.shelf_blur.clamp(0, 24);
+        self.bar.shelf_tint = if self.bar.shelf_tint.is_finite() { self.bar.shelf_tint.clamp(0.0, 0.85) } else { 0.32 };
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.search.hold_ms = self.search.hold_ms.clamp(200, 3000);
+        self.search.start_height = self.search.start_height.filter(|h| h.is_finite()).map(|h| h.clamp(380.0, 920.0));
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {

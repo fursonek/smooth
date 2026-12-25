@@ -80,12 +80,7 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
 }
 /// A popover of size `s` centred over `from`, kept inside the screen.
 pub fn around(ctx: Ctx, from: Rect, s: (f32, f32)) -> Rect {
-    rect(
-        (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)),
-        (from.cy() - s.1 / 2.0).clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)),
-        s.0,
-        s.1,
-    )
+    rect((from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), (from.cy() - s.1 / 2.0).clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A submenu of size `s` beside `menu`, aligned to the top of `row` in the upper half of the
 /// screen or to the bottom of `row` in the lower half.
@@ -98,11 +93,7 @@ pub fn beside(ctx: Ctx, menu: Rect, row: Rect, s: (f32, f32)) -> Rect {
     } else {
         (ctx.w - s.0 - MARGIN).max(MARGIN)
     };
-    let y = if row.cy() >= ctx.h / 2.0 {
-        row.bottom() - s.1
-    } else {
-        row.y
-    };
+    let y = if row.cy() >= ctx.h / 2.0 { row.bottom() - s.1 } else { row.y };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {

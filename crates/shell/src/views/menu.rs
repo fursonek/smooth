@@ -87,10 +87,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
         Menu::StartPin(id) => {
             let layout = crate::views::start::pinned_items(st);
             let cur_folder = smooth_core::start2::folder_of(&layout, id);
-            let mut v = vec![
-                i(g::PIN, tr("Pin to Start"), Act::StartPin(id.clone(), true)),
-                i(g::ADD, tr("New folder…"), Act::Open(What::NewFolder(id.clone()))),
-            ];
+            let mut v = vec![i(g::PIN, tr("Pin to Start"), Act::StartPin(id.clone(), true)), i(g::ADD, tr("New folder…"), Act::Open(What::NewFolder(id.clone())))];
             let folders = smooth_core::start2::folders(&layout);
             if !folders.is_empty() {
                 v.push(None);
@@ -110,10 +107,9 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             // Default click deletes the folder and keeps its apps pinned; `>` offers unpinning them too.
             sub(g::DELETE, tr("Delete folder"), Act::DeleteFolder(id.clone(), true), tr("more"), Act::Open(What::Menu(Menu::DeleteFolder(id.clone())))),
         ],
-        Menu::DeleteFolder(id) => vec![
-            bad(g::DELETE, tr("Delete and unpin all apps"), Act::DeleteFolder(id.clone(), false)),
-            i(g::APPS, tr("Ungroup apps (keep pinned)"), Act::DeleteFolder(id.clone(), true)),
-        ],
+        Menu::DeleteFolder(id) => {
+            vec![bad(g::DELETE, tr("Delete and unpin all apps"), Act::DeleteFolder(id.clone(), false)), i(g::APPS, tr("Ungroup apps (keep pinned)"), Act::DeleteFolder(id.clone(), true))]
+        }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, more: None };
@@ -122,6 +118,14 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
+        Menu::Status => vec![
+            i(g::VOLUME[3], tr("Sound"), Act::Open(What::Quick(Quick::Sound))),
+            i(g::WIFI[4], "Wi-Fi", Act::Open(What::Quick(Quick::Wifi))),
+            i(g::BLUETOOTH, "Bluetooth", Act::Open(What::Quick(Quick::Bluetooth))),
+            None,
+            i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+            i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+        ],
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
@@ -179,9 +183,10 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
 
 pub fn size(st: &State, sh: &Shared, m: &Menu) -> (f32, f32) {
     let v = items(st, m);
-    let w = v.iter().flatten().map(|i| {
-        sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 } + if i.more.is_some() { 38.0 } else { 0.0 }
-    });
+    let w = v
+        .iter()
+        .flatten()
+        .map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 } + if i.more.is_some() { 38.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
 }

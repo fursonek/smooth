@@ -204,6 +204,7 @@ pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: 
     geo.SetSize(Vector2 { X: r.w, Y: r.h })?;
     let q = radius.min(r.w / 2.0).min(r.h / 2.0);
     geo.SetCornerRadius(Vector2 { X: q, Y: q })?;
+    spot.SetBorderMode(CompositionBorderMode::Soft)?;
     spot.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
     let (x, y) = (at.0 - r.x, at.1 - r.y);
     // As far as the furthest corner.

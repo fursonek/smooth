@@ -174,6 +174,33 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     })
 }
 
+/// What `agy usage --json` writes to stdout.
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let groups = v.pointer("/command/data/groups")?.as_array()?;
+    let multi = groups.len() > 1;
+    let mut windows = vec![];
+    for g in groups {
+        let group = g.get("name").and_then(Value::as_str).unwrap_or_default();
+        let Some(buckets) = g.get("buckets").and_then(Value::as_array) else { continue };
+        for b in buckets {
+            let Some(left) = num(b, &["remaining_fraction"]) else { continue };
+            let used = ((1.0 - left) * 100.0).clamp(0.0, 100.0) as f32;
+            let resets_at = b.get("reset_time").and_then(moment).unwrap_or(0);
+            let long = match b.get("window").and_then(Value::as_str).unwrap_or_default() {
+                "5h" => 5 * 3600,
+                "daily" => DAY,
+                "weekly" => 7 * DAY,
+                "monthly" => 30 * DAY,
+                _ => 0,
+            };
+            let label = if multi { group.into() } else { String::new() };
+            windows.push(Window { label, used, resets_at, length: long });
+        }
+    }
+    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
+}
+
 /// One of the files in which T3 Code keeps what it knows about a provider.
 pub fn t3(json: &str) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -266,6 +293,20 @@ mod tests {
     fn reads_the_last_codex_line() {
         let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits";
         assert_eq!(codex(f, 100).unwrap().windows, [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]);
+    }
+    #[test]
+    fn reads_antigravity() {
+        let j = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.75,"reset_time":"1970-01-03T00:00:00Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.1,"reset_time":"1970-01-01T05:00:00Z"}]}]}}}"#;
+        let p = antigravity(j, 42).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("antigravity", "Antigravity", "Antigravity", 42));
+        assert_eq!(p.windows, [win(25.0, 2 * DAY, 7 * DAY), win(90.0, 5 * 3600, 5 * 3600)]);
+        assert_eq!(antigravity(r#"{"command":{"data":{"groups":[]}}}"#, 0), None);
+        assert_eq!(antigravity("nope", 0), None);
+        let multi = r#"{"command":{"data":{"groups":[{"name":"A","buckets":[{"window":"5h","remaining_fraction":0.5,"reset_time":"1970-01-01T05:00:00Z"}]},{"name":"B","buckets":[{"window":"weekly","remaining_fraction":0.2,"reset_time":"1970-01-08T00:00:00Z"}]}]}}}"#;
+        let mp = antigravity(multi, 10).unwrap();
+        assert_eq!(mp.windows[0].label, "A");
+        assert_eq!(mp.windows[1].label, "B");
+        assert_eq!((mp.windows[0].used, mp.windows[1].used), (50.0, 80.0));
     }
     const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
         {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},

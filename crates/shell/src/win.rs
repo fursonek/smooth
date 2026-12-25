@@ -63,7 +63,7 @@ pub enum Call {
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
-    static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static CURSOR: Cell<u8> = const { Cell::new(0) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
@@ -98,15 +98,27 @@ pub fn next() -> Option<Ev> {
     }
     e
 }
-/// The pointer over text: a text cursor.
-pub fn text_cursor(on: bool) {
-    if TEXT_CURSOR.replace(on) != on {
+fn set_cursor(kind: u8) {
+    if CURSOR.replace(kind) != kind {
         unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
+            let id = match kind {
+                1 => IDC_IBEAM,
+                2 => IDC_SIZENS,
+                _ => IDC_ARROW,
+            };
+            if let Ok(c) = LoadCursorW(None, id) {
                 SetCursor(Some(c));
             }
         }
     }
+}
+/// The pointer over text: a text cursor.
+pub fn text_cursor(on: bool) {
+    set_cursor(if on { 1 } else { 0 });
+}
+/// The pointer over the Start menu's vertical resize edge.
+pub fn resize_cursor(on: bool) {
+    set_cursor(if on { 2 } else { 0 });
 }
 
 fn call_message() -> u32 {
@@ -144,7 +156,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, p.x, p.y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
+                let id = match CURSOR.get() {
+                    1 => IDC_IBEAM,
+                    2 => IDC_SIZENS,
+                    _ => IDC_ARROW,
+                };
+                if let Ok(c) = LoadCursorW(None, id) {
                     SetCursor(Some(c));
                 }
                 return LRESULT(1);

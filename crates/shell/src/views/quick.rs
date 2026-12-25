@@ -178,7 +178,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     a.cut_top(4.0);
     let icons = tray(st);
     if !icons.is_empty() {
-        ui.text(tr("In the background"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        ui.text(tr("System Tray"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         for row in icons.chunks(TRAY_COLS) {
             for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
                 let t = &st.tray[*i];

@@ -43,7 +43,7 @@ impl App {
             Act::Open(What::RenameFolder(id)) => self.open_rename_folder(id, at.monitor, at.from),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
-                if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(p) != Some(i))) {
+                if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(p, &self.st.cfg.bar) != Some(i))) {
                     self.close(false);
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
@@ -67,9 +67,9 @@ impl App {
             Act::App(id) => self.app(&id),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => {
-            self.close_folder();
-            self.launch(id, false)
-        }
+                self.close_folder();
+                self.launch(id, false)
+            }
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
@@ -315,6 +315,10 @@ impl App {
                 }
             }
 
+            Act::ShowDesktop => {
+                self.close(false);
+                smooth_platform::keys::show_desktop();
+            }
             Act::Session(s) => {
                 self.close(false);
                 self.save();
@@ -388,7 +392,10 @@ impl App {
                 }
                 self.tray_icon(i, if again { tray::Click::Double } else { tray::Click::Left });
             }
-            Act::TrayMenu(i) => self.tray_icon(i, tray::Click::Right),
+            Act::TrayMenu(i) => {
+                self.tray_menu_at = Some(Instant::now());
+                self.tray_icon(i, tray::Click::Right);
+            }
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
@@ -558,19 +565,17 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
-            Field::FolderName => {
-                match self.shown.folder.as_ref().map(|p| p.what.clone()) {
-                    Some(What::NewFolder(app_id)) => {
-                        let at = self.keyboard();
-                        self.act(Act::NewFolder(app_id), at);
-                    }
-                    Some(What::RenameFolder(folder_id)) => {
-                        let at = self.keyboard();
-                        self.act(Act::RenameFolder(folder_id), at);
-                    }
-                    _ => {}
+            Field::FolderName => match self.shown.folder.as_ref().map(|p| p.what.clone()) {
+                Some(What::NewFolder(app_id)) => {
+                    let at = self.keyboard();
+                    self.act(Act::NewFolder(app_id), at);
                 }
-            }
+                Some(What::RenameFolder(folder_id)) => {
+                    let at = self.keyboard();
+                    self.act(Act::RenameFolder(folder_id), at);
+                }
+                _ => {}
+            },
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 let Some(e) = quickadd::parse(&text, today) else { return };

@@ -359,6 +359,7 @@ impl App {
         self.expect();
         self.close(false);
         self.drop_shot();
+        util::earn_foreground();
         util::thread("edit", move || {
             apps::draw_on(&path);
         });

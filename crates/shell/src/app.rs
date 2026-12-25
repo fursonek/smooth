@@ -153,6 +153,8 @@ pub struct App {
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
+    /// When a system tray right-click menu was just opened, so its focus steal does not close Quick Settings.
+    pub tray_menu_at: Option<Instant>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -255,6 +257,7 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
+            tray_menu_at: None,
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -641,10 +644,11 @@ impl App {
                     return;
                 }
                 self.active = on;
-                // Clicking anywhere else closes what is open.
-                if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
+                // Clicking anywhere else closes what is open (except when a tray icon's own context menu steals focus).
+                let tray_focus = self.tray_menu_at.take().is_some_and(|t| t.elapsed() < Duration::from_secs(2)) && matches!(self.panel(), Some(What::Quick(_)));
+                if !on && !self.soft && !tray_focus && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
                     self.close(false);
-                } else if !on {
+                } else if !on && !tray_focus {
                     self.close_menu();
                 }
             }
@@ -1039,15 +1043,16 @@ impl App {
     pub fn restyle(&mut self) {
         let solid = self.solid();
         for s in &mut self.screens {
-            let wall = self.walls.get(&s.m.id).filter(|_| self.st.cfg.look.glass == Glass::Wallpaper);
-            let _ = s.restyle(&self.st, self.motion, solid, wall);
+            let shelf_wall = self.walls.get(&s.m.id);
+            let wall = shelf_wall.filter(|_| self.st.cfg.look.glass == Glass::Wallpaper);
+            let _ = s.restyle(&self.st, self.motion, solid, wall, shelf_wall);
         }
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
-        let v = if self.st.cfg.look.glass == Glass::Wallpaper { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
+        let v = if self.st.cfg.look.glass != Glass::Solid { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
         let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
-        jobs::wallpaper(&self.link, main, v);
+        jobs::wallpaper(&self.link, main, v, self.st.cfg.bar.shelf_blur);
     }
 
     fn monitors(&self) -> Vec<util::Monitor> {
@@ -1147,8 +1152,8 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        wins::FOLLOW.store(c.bar.hide == Hide::Covered || on, Relaxed);
         for s in &mut self.screens {
             s.reserve(&self.st, on);
         }
@@ -1282,6 +1287,11 @@ impl App {
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
                 self.dirty |= topic::CLOCK;
             }
+            let shelf = self.st.cfg.bar.shelf
+                && self.screens[n].has_strip()
+                && side == Side::Here
+                && self.st.wins.iter().any(|w| w.hwnd == self.st.active && !w.minimized && w.monitor == id && wins::maximized(w.hwnd));
+            let _ = self.screens[n].set_shelf(shelf, self.motion);
             if pointed {
                 self.after(Tick::Look, 400);
             }
@@ -1868,6 +1878,13 @@ impl App {
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins || was.bar.start_layout != now.bar.start_layout {
             crate::search::pins_changed(&mut self.st);
+        }
+        if was.bar.shelf_blur != now.bar.shelf_blur {
+            self.wallpaper();
+        }
+        if was.bar.shelf != now.bar.shelf || was.bar.shelf_style != now.bar.shelf_style || was.bar.shelf_tint != now.bar.shelf_tint {
+            self.after(Tick::Restyle, 25);
+            self.aside();
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify {
             self.after(Tick::Restyle, 0);

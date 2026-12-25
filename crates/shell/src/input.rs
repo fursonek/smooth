@@ -36,9 +36,21 @@ pub enum Grab {
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     /// Dragging a panel's scrollbar thumb.
-    Scroll { slot: Slot, offset: f32 },
+    Scroll {
+        slot: Slot,
+        offset: f32,
+    },
+    /// Dragging the top/bottom border of the Start menu to resize its height.
+    StartResize {
+        start_y: f32,
+        start_h: f32,
+    },
     /// Dragging a Start menu or folder tile to reorder it.
-    StartDrag { slot: Slot, folder: Option<String>, idx: usize },
+    StartDrag {
+        slot: Slot,
+        folder: Option<String>,
+        idx: usize,
+    },
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
@@ -59,6 +71,26 @@ const NOTCH: f32 = 92.0;
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win)
+    }
+    /// If `(x, y)` is on the Start menu's free horizontal border, returns its current height.
+    fn start_resize_edge(&self, n: usize, x: f32, y: f32) -> Option<f32> {
+        if self.shown.folder.is_some() || self.shown.menu.is_some() || self.shown.submenu.is_some() {
+            return None;
+        }
+        if !self.shown.panel.as_ref().is_some_and(|p| p.what == What::Start) {
+            return None;
+        }
+        if !self.st.draft(Field::Search).trim().is_empty() {
+            return None;
+        }
+        let island = crate::overlay::grows_from(&What::Start, &self.st.cfg.bar)?;
+        let s = self.screens[n].surface(Slot::Bar(island))?;
+        let r = s.rect;
+        if x < r.x + 12.0 || x > r.right() - 12.0 {
+            return None;
+        }
+        let edge_y = if self.st.cfg.bar.edge == smooth_core::config::Edge::Bottom { r.y } else { r.bottom() };
+        ((y - edge_y).abs() <= 7.0).then_some(r.h)
     }
 
     pub fn input(&mut self, e: Ev) {
@@ -172,6 +204,18 @@ impl App {
                     s.page.scroll_drag(cx, &w, y - s.rect.y, offset)
                 });
             }
+            Grab::StartResize { start_y, start_h } => {
+                let delta = if self.st.cfg.bar.edge == smooth_core::config::Edge::Bottom { *start_y - y } else { y - *start_y };
+                let max_h = crate::views::start::MAX_HEIGHT.min(self.screens[n].ctx.h - 24.0).max(crate::views::start::MIN_HEIGHT);
+                let h = (*start_h + delta).clamp(crate::views::start::MIN_HEIGHT, max_h).round();
+                if self.st.cfg.search.start_height != Some(h) {
+                    self.st.cfg.search.start_height = Some(h);
+                    self.unsaved.config = true;
+                    self.after(Tick::Save, 600);
+                    self.dirty |= topic::VIEW;
+                }
+                win::resize_cursor(true);
+            }
             Grab::StartDrag { slot, folder, idx } => {
                 let (slot, folder, idx) = (*slot, folder.clone(), *idx);
                 let Some((Slot::Folder | Slot::Bar(_), Some(place))) = self.screens[n].hit(&self.st, x, y).filter(|(s, _)| *s == slot) else { return };
@@ -254,17 +298,30 @@ impl App {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
+        let on_resize = at.is_some_and(|(x, y)| self.start_resize_edge(n, x, y).is_some());
+        if on_resize {
+            win::resize_cursor(true);
+        }
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
+            if !on_resize {
+                let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.role);
+                win::text_cursor(spot == Some(Role::Field));
+            }
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
             }
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        let desk_on = matches!(hit, Some((w, Slot::Desktop, _)) if w == win);
+        let _ = self.screens[n].set_desk_hover(desk_on, self.motion);
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
+                if slot == Slot::Desktop {
+                    let _ = self.screens[k].set_desk_hover(false, self.motion);
+                }
                 let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
                 if let Slot::Bar(i) = slot {
                     self.screens[k].lift(&self.st, i, false, self.motion);
@@ -284,7 +341,11 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
-        win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
+        if at.is_some_and(|(x, y)| self.start_resize_edge(n, x, y).is_some()) {
+            win::resize_cursor(true);
+        } else {
+            win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
+        }
         // Pointing chooses in the switcher.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
             if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
@@ -306,7 +367,7 @@ impl App {
             _ => None,
         };
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.shown.panel.as_ref().is_some_and(|p| crate::overlay::grows_from(&p.what) == Some(i))));
+            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.shown.panel.as_ref().is_some_and(|p| crate::overlay::grows_from(&p.what, &self.st.cfg.bar) == Some(i))));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
@@ -397,8 +458,8 @@ impl App {
         let hit = self.screens[n].hit(&self.st, x, y);
         let re_open_menu = button == Button::Right
             && matches!(hit, Some((s, Some(p))) if !matches!(s, Slot::Menu | Slot::SubMenu) && matches!(self.screens[n].spot(s, p).map(|(sp, _)| &sp.alt), Some(Act::Open(What::Menu(_)))));
-        let folder_close = button == Button::Left
-            && matches!(hit, Some((Slot::Folder, Some(p))) if matches!(self.screens[n].spot(Slot::Folder, p).map(|(sp, _)| &sp.act), Some(Act::StartFolder(None))));
+        let folder_close =
+            button == Button::Left && matches!(hit, Some((Slot::Folder, Some(p))) if matches!(self.screens[n].spot(Slot::Folder, p).map(|(sp, _)| &sp.act), Some(Act::StartFolder(None))));
         if folder_close {
             self.close_folder();
             return;
@@ -426,6 +487,12 @@ impl App {
         }
         let Some((slot, place)) = hit else { return };
         if button == Button::Left {
+            if let Some(start_h) = self.start_resize_edge(n, x, y) {
+                win::capture(Some(h));
+                win::resize_cursor(true);
+                self.grab = Grab::StartResize { start_y: y, start_h };
+                return;
+            }
             if let Some(offset) = self.screens[n].surface(slot).and_then(|s| s.page.bar_grab(x - s.rect.x, y - s.rect.y)) {
                 win::capture(Some(h));
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
@@ -552,6 +619,9 @@ impl App {
             Grab::Scroll { slot, .. } => {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.bar_hold(cx, false));
             }
+            Grab::StartResize { .. } => {
+                win::resize_cursor(false);
+            }
             Grab::StartDrag { .. } => {
                 self.st.dragging = None;
                 self.dirty |= topic::APPS | topic::VIEW;
@@ -581,6 +651,9 @@ impl App {
                 for s in &mut self.screens {
                     let _ = s.with(&self.st, self.motion, slot, |cx, p| p.page.bar_hold(cx, false));
                 }
+            }
+            Grab::StartResize { .. } => {
+                win::resize_cursor(false);
             }
             Grab::StartDrag { .. } => {
                 self.st.dragging = None;
@@ -638,6 +711,8 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::ShelfBlur => self.set(|c| c.bar.shelf_blur = (v * 24.0).round() as u32),
+            Slide::ShelfTint => self.set(|c| c.bar.shelf_tint = v * 0.85),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -921,7 +996,7 @@ impl App {
         let p = self.shown.submenu.as_ref().or(self.shown.menu.as_ref()).or(self.shown.folder.as_ref()).or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
         let slot = [Slot::SubMenu, Slot::Menu, Slot::Folder, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
-        Some((n, slot.or_else(|| crate::overlay::grows_from(&p.what).map(Slot::Bar))?))
+        Some((n, slot.or_else(|| crate::overlay::grows_from(&p.what, &self.st.cfg.bar).map(Slot::Bar))?))
     }
     /// Move the focus along the reading order.
     fn step(&mut self, by: isize) {

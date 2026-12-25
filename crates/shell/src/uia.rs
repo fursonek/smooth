@@ -81,7 +81,8 @@ fn surface_no(s: Slot) -> usize {
         Slot::Folder => 3,
         Slot::Sheet => 4,
         Slot::Pop => 5,
-        Slot::Bar(i) => 6 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
+        Slot::Desktop => 6,
+        Slot::Bar(i) => 7 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
 fn encode(s: Slot, p: Place) -> usize {
@@ -98,7 +99,8 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         3 => Slot::Folder,
         4 => Slot::Sheet,
         5 => Slot::Pop,
-        n => Slot::Bar(*Island::ALL.get(n.checked_sub(6)?)?),
+        6 => Slot::Desktop,
+        n => Slot::Bar(*Island::ALL.get(n.checked_sub(7)?)?),
     };
     let n = id & 0x3ffff;
     Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))

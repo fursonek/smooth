@@ -67,6 +67,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::NewFolder(_) => tr("New folder").into(),
         What::RenameFolder(_) => tr("Rename folder").into(),
         What::Tip(t) => t.clone(),
+        What::Desktop => tr("Show desktop").into(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -98,7 +99,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Folder(_) => VIEW | ICONS | APPS,
         What::NewFolder(_) | What::RenameFolder(_) => VIEW | EDIT,
-        What::Tip(_) => 0,
+        What::Tip(_) | What::Desktop => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -114,7 +115,7 @@ pub fn key(st: &State, w: &What) -> String {
             p => format!("{p:?}"),
         },
         What::Island(i) => format!("{i:?}"),
-        What::Home => format!("home{:?}{}", st.tab, st.month),
+        What::Home => "home".into(),
         What::Clips => format!("clips{:?}", st.sort),
         What::Start => format!("start{}", st.draft(Field::Search).is_empty()),
         What::Update => format!("update{:?}", std::mem::discriminant(&st.update.stage)),
@@ -140,6 +141,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Folder(id) => start::folder_size(st, ctx, id),
         What::NewFolder(_) | What::RenameFolder(_) => start::new_folder_size(),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
+        What::Desktop => (12.0, crate::layout::STRIP),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
     }
@@ -158,6 +160,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
         What::Island(_) => (h / 2.0).min(24.0),
+        What::Desktop => 0.0,
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -189,6 +192,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c);
             }
             ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
+        }
+        What::Desktop => {
+            let a = ui.p.area();
+            let s = ui.spot(a, smooth_core::i18n::tr("Show desktop"), 0.0, Act::ShowDesktop);
+            s.glow = None;
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),

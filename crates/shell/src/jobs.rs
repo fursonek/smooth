@@ -345,6 +345,8 @@ fn age(p: &std::path::Path) -> Option<i64> {
 pub struct Found {
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// Whether the Antigravity CLI (`agy`) is on this PC.
+    pub antigravity: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -372,14 +374,15 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.codex {
             all.extend(codex());
         }
+        let agy_bin = antigravity_bin();
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { t3: files.map(|_| t3.len()), antigravity: agy_bin.is_some(), own: vec![] };
         if cfg.t3 {
-            all.extend(t3);
+            all.extend(t3.into_iter().filter(|p| cfg.antigravity || p.id != "antigravity"));
         }
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {
@@ -389,16 +392,104 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             found.own.push(own.len());
             all.extend(own);
         }
-        all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
-        let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
-        all.sort_by_key(|p| match p.id.as_str() {
-            "claude" => 0,
-            "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
-        });
-        link.send(Msg::Limits(all, found));
+        let send = |link: &Link, mut all: Vec<Plan>, found: Found| {
+            all = usage::merge(all);
+            // Claude, Codex and Antigravity first, accounts of one service together.
+            let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
+            all.sort_by_key(|p| match p.id.as_str() {
+                "claude" => 0,
+                "codex" => 1,
+                "antigravity" => 2,
+                _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            });
+            link.send(Msg::Limits(all, found));
+        };
+        if cfg.antigravity {
+            if let Some(cached) = antigravity_disk() {
+                all.push(cached);
+            }
+            if let Some(bin) = agy_bin {
+                if antigravity_is_fresh() {
+                    send(&link, all, found);
+                    return;
+                }
+                // Send local + last saved readings immediately so `agy` startup doesn't hold them back.
+                send(&link, all.clone(), found.clone());
+                if let Some(p) = antigravity_fetch(&bin) {
+                    all.push(p);
+                    send(&link, all, found);
+                }
+                return;
+            }
+        }
+        send(&link, all, found);
     });
+}
+/// Where the last successful `agy usage --json` reading is cached for instant startup.
+fn antigravity_file() -> PathBuf {
+    data_dir().join("antigravity.json")
+}
+fn antigravity_disk() -> Option<Plan> {
+    let f = antigravity_file();
+    let seen = age(&f)?;
+    let text = std::fs::read_to_string(&f).ok()?;
+    usage::antigravity(&text, seen)
+}
+fn antigravity_bin() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let exe = dir.join("agy.exe");
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+    }
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"agy\bin\agy.exe");
+    local.is_file().then_some(local)
+}
+static AGY_KEPT: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+static AGY_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn antigravity_is_fresh() -> bool {
+    let kept = AGY_KEPT.lock().unwrap();
+    match kept.as_ref() {
+        Some((at, ok)) => at.elapsed().as_secs() < if *ok { 55 } else { 15 },
+        None => {
+            // If we just restarted and the disk cache is recent, avoid spawning `agy` right away.
+            age(&antigravity_file()).is_some_and(|seen| os::util::now().saturating_sub(seen) < 55)
+        }
+    }
+}
+fn antigravity_fetch(bin: &std::path::Path) -> Option<Plan> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::Ordering;
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    if AGY_BUSY.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    struct BusyGuard;
+    impl Drop for BusyGuard {
+        fn drop(&mut self) {
+            AGY_BUSY.store(false, Ordering::Release);
+        }
+    }
+    let _guard = BusyGuard;
+    let out = Command::new(bin).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok();
+    let plan = out.and_then(|out| {
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let plan = usage::antigravity(&text, os::util::now())?;
+        let f = antigravity_file();
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&f, text.as_bytes());
+        Some(plan)
+    });
+    *AGY_KEPT.lock().unwrap() = Some((Instant::now(), plan.is_some()));
+    plan
 }
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {
@@ -437,7 +528,7 @@ fn codex() -> Option<Plan> {
 }
 
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
-pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) {
+pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>, blur: u32) {
     let link = link.clone();
     thread("wallpaper", move || {
         let small = os::wallpaper::pixels(&os::wallpaper::current(main.0, main.1), 320, 180);
@@ -446,7 +537,9 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
             .into_iter()
             .map(|(id, x, y, w, h)| {
                 let mut p = os::wallpaper::pixels(&os::wallpaper::current(x + w / 2, y + h / 2), (w / 8).max(1) as u32, (h / 8).max(1) as u32);
-                p.blur(9);
+                if blur > 0 {
+                    p.blur(blur as usize);
+                }
                 (id, p)
             })
             .collect();
