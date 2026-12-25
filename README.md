@@ -43,7 +43,11 @@ of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on 
 its file is, or uninstalls it.
 
 For faster file and folder results, turn on *Settings → Start and search → Fast file search*. Type at least two characters,
-try several words in any order, or use `*.pdf` to find an extension. Smooth keeps names and paths in memory while it runs.
+try several words in any order, or use `*.pdf` to find an extension. Scroll the results with the mouse wheel or touchpad,
+or use the arrow keys and Page Up / Page Down. The counter shows your position in the loaded results. A **+** means
+more matches will load as you get closer to the bottom. Press Enter to open the selected item.
+
+Smooth keeps names and paths in memory while it runs.
 It builds the index in the background on each start and watches for changes. Windows Search can still fill gaps.
 
 The optional index covers your profile and data on fixed local drives. It skips hidden and system items, links and junctions,

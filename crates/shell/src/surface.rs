@@ -622,6 +622,10 @@ impl Page {
             _ => r,
         })
     }
+    /// Top and bottom of the viewport in the list's own coordinates.
+    pub fn viewport(&self) -> Option<(f32, f32)> {
+        self.body.as_ref().map(|b| (b.scroll, b.scroll + b.area.h))
+    }
     /// Whether something in the scrolled part can be seen.
     pub fn in_view(&self, r: Rect) -> bool {
         self.body.as_ref().is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)

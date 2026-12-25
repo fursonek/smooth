@@ -116,6 +116,24 @@ pub fn as_url(q: &str) -> Option<String> {
     (host.contains('.') && !host.starts_with('.') && known.contains(&tld)).then(|| format!("https://{q}"))
 }
 
+/// Keep Enter and the detail card on a fully visible result after a wheel or touchpad scroll.
+/// Return the selection and the exclusive end of the visible rows for prefetching.
+pub fn scrolled(selected: usize, count: usize, top: f32, bottom: f32, row: f32) -> Option<(usize, usize)> {
+    let first = (top / row).ceil() as usize;
+    let end = ((bottom / row).floor() as usize).min(count);
+    (first < end).then(|| (selected.clamp(first, end - 1), end))
+}
+
+/// Arrow keys wrap on a complete list. Page keys always stop at the edge.
+pub fn step(selected: usize, count: usize, delta: isize, more: bool) -> usize {
+    let last = count.saturating_sub(1);
+    match delta {
+        -1 if selected == 0 && !more => last,
+        1 if selected == last && !more => 0,
+        _ => selected.saturating_add_signed(delta).min(last),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +152,27 @@ mod tests {
         assert_eq!(best("qqq", &apps), None);
         assert_eq!(best("", &apps), None);
         assert!(score("steam", "Steam") > score("steam", "Steam Support Center"));
+    }
+    #[test]
+    fn scroll_keeps_the_selection_visible_and_reaches_the_last_row() {
+        assert_eq!(scrolled(0, 100, 92.0, 442.0, 50.0), Some((2, 8)));
+        assert_eq!(scrolled(7, 100, 92.0, 442.0, 50.0), Some((7, 8)));
+        assert_eq!(scrolled(70, 100, 0.0, 350.0, 50.0), Some((6, 7)));
+        assert_eq!(scrolled(99, 100, 4650.0, 5000.0, 50.0), Some((99, 100)));
+        assert_eq!(scrolled(4, 2, 0.0, 350.0, 50.0), Some((1, 2)));
+        assert_eq!(scrolled(0, 0, 0.0, 350.0, 50.0), None);
+    }
+    #[test]
+    fn keyboard_passes_the_first_screen_and_waits_at_a_pending_page() {
+        assert_eq!(step(6, 64, 1, true), 7);
+        assert_eq!(step(7, 64, 6, true), 13);
+        assert_eq!(step(63, 64, 1, true), 63);
+        assert_eq!(step(63, 128, 1, false), 64);
+        assert_eq!(step(127, 128, 1, false), 0);
+        assert_eq!(step(0, 128, -1, false), 127);
+        assert_eq!(step(2, 128, -6, false), 0);
+        assert_eq!(step(125, 128, 6, false), 127);
+        assert_eq!(step(0, 0, 1, false), 0);
     }
     #[test]
     fn urls_and_shortcuts() {

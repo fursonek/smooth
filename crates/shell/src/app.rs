@@ -432,7 +432,6 @@ impl App {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
         }
-        let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
         if std::mem::take(&mut self.reveal) {
             if let Some((n, slot)) = self.front() {
@@ -442,6 +441,8 @@ impl App {
                 });
             }
         }
+        // Revealing a selection can paint another strip and request its icons.
+        let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         if !wanted.is_empty() {
             self.thin_out();
         }
@@ -991,8 +992,9 @@ impl App {
                 if !st.cfg.search.files || !self.shown.panel.as_ref().is_some_and(|p| p.what == What::Start) {
                     return;
                 }
-                if let Some(files) = self.to.files.receive(id, local, hits, st.draft(Field::Search).trim()) {
-                    crate::search::set_files(st, files);
+                if let Some((files, more)) = self.to.files.receive(id, local, hits, st.draft(Field::Search).trim()) {
+                    st.more_files = more;
+                    self.reveal |= crate::search::set_files(st, files);
                     self.dirty |= topic::SEARCH;
                 }
             }
@@ -1242,8 +1244,7 @@ impl App {
         if q.trim().is_empty() {
             return;
         }
-        self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
-        self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+        self.reveal |= crate::search::refresh(&mut self.st, &q);
     }
 
     /// Exchange pins that cannot be started for the apps they stand for.
@@ -1483,6 +1484,9 @@ impl App {
             s.island(island).or_else(|| s.island(Island::Pill))
         });
         let fresh = self.panel() != Some(&what);
+        if fresh && self.panel() == Some(&What::Start) {
+            self.end_search();
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
@@ -1525,6 +1529,7 @@ impl App {
                 self.to.files.cancel();
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
+                self.st.more_files = false;
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
@@ -1573,6 +1578,12 @@ impl App {
             _ => {}
         }
     }
+    fn end_search(&mut self) {
+        self.st.results = vec![];
+        self.st.more_files = false;
+        self.to.files.cancel();
+        self.cancel(Tick::Files);
+    }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.clear_tray_menu();
@@ -1580,8 +1591,7 @@ impl App {
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
         if p.what == What::Start {
-            self.to.files.cancel();
-            self.cancel(Tick::Files);
+            self.end_search();
         }
         self.commit_field();
         self.set_field(None);

@@ -276,8 +276,9 @@ pub fn wallpapers(link: &Link) {
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
 }
 
-const MAX_FILES: usize = 8;
-type Request = (u64, String);
+// Grow the ranked prefix only when someone scrolls. One extra match tells us if there is another page.
+const FIRST_FILES: usize = 64;
+type Request = (u64, String, usize);
 
 /// Windows can take a while to answer. Its queue must never hold up a search in memory.
 pub struct Files {
@@ -286,33 +287,43 @@ pub struct Files {
     fast: Option<(os::files::Fast, Sender<Request>)>,
     local: Vec<os::files::Hit>,
     other: Vec<os::files::Hit>,
+    limit: usize,
+    windows_requested: usize,
+    more: bool,
 }
 
 impl Files {
+    fn empty(windows: Sender<Request>) -> Self {
+        Self { turn: Default::default(), windows, fast: None, local: vec![], other: vec![], limit: FIRST_FILES, windows_requested: 0, more: false }
+    }
+
     pub fn new(link: &Link, fast: bool) -> Self {
-        let turn = Arc::new(AtomicU64::new(0));
         let (windows, rx) = channel::<Request>();
-        let (out, latest) = (link.clone(), turn.clone());
+        let mut files = Self::empty(windows);
+        let (out, latest) = (link.clone(), files.turn.clone());
         thread("files", move || {
-            while let Ok((id, query)) = rx.recv() {
+            while let Ok((id, query, max)) = rx.recv() {
                 let current = || latest.load(SeqCst) == id;
                 if !current() {
                     continue;
                 }
-                let mut hits = os::files::search(&query, MAX_FILES).unwrap_or_default();
-                if !hits.is_empty() && current() {
-                    out.send(Msg::Files(id, false, hits.clone()));
-                }
-                if hits.len() < MAX_FILES && current() {
-                    let more = os::files::elsewhere(&query, MAX_FILES - hits.len());
-                    if !more.is_empty() && current() {
-                        hits.extend(more);
-                        out.send(Msg::Files(id, false, hits));
+                let mut hits = os::files::search_while(&query, max, current).unwrap_or_default();
+                if hits.len() < max && current() {
+                    let early = !hits.is_empty() && max == FIRST_FILES + 1;
+                    if early {
+                        out.send(Msg::Files(id, false, hits.clone()));
                     }
+                    let more = os::files::elsewhere_while(&query, max - hits.len(), current);
+                    if early && more.is_empty() {
+                        continue;
+                    }
+                    hits.extend(more);
+                }
+                if current() {
+                    out.send(Msg::Files(id, false, hits));
                 }
             }
         });
-        let mut files = Self { turn, windows, fast: None, local: vec![], other: vec![] };
         files.enable(link, fast);
         files
     }
@@ -324,10 +335,10 @@ impl Files {
             let (tx, rx) = channel::<Request>();
             let (out, latest, index) = (link.clone(), self.turn.clone(), fast.index.clone());
             thread("file-names", move || {
-                while let Ok((id, query)) = rx.recv() {
+                while let Ok((id, query, max)) = rx.recv() {
                     let current = || latest.load(SeqCst) == id;
                     if current() {
-                        let hits = index.read().unwrap().search(&query, MAX_FILES, current);
+                        let hits = index.read().unwrap().search(&query, max, current);
                         if current() {
                             out.send(Msg::Files(id, true, hits));
                         }
@@ -342,36 +353,55 @@ impl Files {
         self.turn.fetch_add(1, SeqCst);
         self.local.clear();
         self.other.clear();
+        self.limit = FIRST_FILES;
+        self.windows_requested = 0;
+        self.more = false;
     }
 
     pub fn lookup(&self, query: &str) {
         if let Some((_, tx)) = &self.fast {
-            let _ = tx.send((self.turn.load(SeqCst), query.into()));
+            let _ = tx.send((self.turn.load(SeqCst), query.into(), self.limit + 1));
         }
     }
 
-    pub fn supplement(&self, query: &str) {
-        if self.local.len() < MAX_FILES {
-            let _ = self.windows.send((self.turn.load(SeqCst), query.into()));
+    pub fn supplement(&mut self, query: &str) {
+        if self.local.len() <= self.limit && self.windows_requested < self.limit {
+            self.windows_requested = self.limit;
+            let _ = self.windows.send((self.turn.load(SeqCst), query.into(), self.limit + 1));
         }
     }
 
-    pub fn receive(&mut self, turn: u64, local: bool, mut hits: Vec<os::files::Hit>, query: &str) -> Option<Vec<&os::files::Hit>> {
+    pub fn more(&mut self, query: &str) {
+        // Many wheel events can arrive before either worker answers.
+        if !std::mem::take(&mut self.more) {
+            return;
+        }
+        let local = self.local.len() > self.limit;
+        self.limit *= 2;
+        if local {
+            self.lookup(query);
+        } else {
+            self.supplement(query);
+        }
+    }
+
+    pub fn receive(&mut self, turn: u64, local: bool, hits: Vec<os::files::Hit>, query: &str) -> Option<(Vec<&os::files::Hit>, bool)> {
         if turn != self.turn.load(SeqCst) {
             return None;
         }
         if local {
             self.local = hits;
-        } else {
-            if self.fast.is_some() {
-                if let Some(ext) = smooth_core::file_index::extension(query) {
-                    let suffix = ext.to_lowercase();
-                    hits.retain(|h| h.name.to_lowercase().ends_with(&suffix));
-                }
+            // The first page waits for the typing delay. On later pages, fill any gap right away.
+            if self.limit > FIRST_FILES {
+                self.supplement(query);
             }
+        } else {
             self.other = hits;
         }
-        Some(smooth_core::file_index::combine(&self.local, &self.other, MAX_FILES))
+        let mut hits = smooth_core::file_index::combine(&self.local, &self.other, self.limit + 1);
+        self.more = hits.len() > self.limit;
+        hits.truncate(self.limit);
+        Some((hits, self.more))
     }
 }
 
@@ -564,16 +594,64 @@ mod file_tests {
     use super::*;
 
     #[test]
+    fn prefetch_once_per_page_and_cancel_when_typing() {
+        let (tx, rx) = channel();
+        let mut files = Files::empty(tx);
+        let batch = |n: usize| (0..n).map(|i| os::files::Hit { name: format!("note-{i}"), path: format!("notes/{i}"), folder: false }).collect();
+        files.supplement("note");
+        let (turn, _, max) = rx.try_recv().unwrap();
+        assert_eq!(max, FIRST_FILES + 1);
+        let (hits, more) = files.receive(turn, false, batch(max), "note").unwrap();
+        assert!(more);
+        assert_eq!(hits.len(), FIRST_FILES);
+        for _ in 0..10 {
+            files.more("note");
+        }
+        let (_, _, next) = rx.try_recv().unwrap();
+        assert!(next > max);
+        assert!(rx.try_recv().is_err());
+        let (hits, more) = files.receive(turn, false, batch(max + 1), "note").unwrap();
+        assert_eq!(hits.len(), max + 1);
+        assert!(!more);
+        files.more("note");
+        assert!(rx.try_recv().is_err());
+        files.cancel();
+        files.supplement("photo");
+        assert_eq!(rx.try_recv().unwrap(), (turn + 1, "photo".into(), max));
+        assert!(files.receive(turn, false, batch(next), "note").is_none());
+    }
+
+    #[test]
+    fn local_results_fill_first_and_windows_picks_up_at_the_end() {
+        let (tx, rx) = channel();
+        let mut files = Files::empty(tx);
+        let batch = |n: usize| (0..n).map(|i| os::files::Hit { name: "test".into(), path: format!("{i}/test"), folder: false }).collect();
+        let (hits, more) = files.receive(0, true, batch(FIRST_FILES + 1), "test").unwrap();
+        assert!(more);
+        assert_eq!(hits.len(), FIRST_FILES);
+        files.supplement("test");
+        assert!(rx.try_recv().is_err());
+        files.more("test");
+        let (hits, _) = files.receive(0, true, batch(FIRST_FILES + 10), "test").unwrap();
+        assert_eq!(hits.len(), FIRST_FILES + 10);
+        let (_, _, max) = rx.try_recv().unwrap();
+        let (hits, more) = files.receive(0, false, batch(max), "test").unwrap();
+        assert!(more);
+        assert_eq!(hits.len(), max - 1);
+        assert_eq!(hits.last().unwrap().path, format!("{}/test", max - 2));
+    }
+
+    #[test]
     fn late_windows_answers_cannot_replace_newer_searches() {
-        let mut files = Files { turn: Default::default(), windows: channel().0, fast: None, local: vec![], other: vec![] };
+        let mut files = Files::empty(channel().0);
         let hit = |name: &str| os::files::Hit { name: name.into(), path: name.into(), folder: false };
         files.cancel();
         assert!(files.receive(0, false, vec![hit("old")], "doc").is_none());
         files.receive(1, true, vec![hit("doc")], "doc");
-        let hits = files.receive(1, false, vec![hit("DOC"), hit("document")], "doc").unwrap();
+        let (hits, _) = files.receive(1, false, vec![hit("DOC"), hit("document")], "doc").unwrap();
         assert_eq!(hits, [&hit("doc"), &hit("document")]);
         files.cancel();
         assert!(files.receive(1, true, vec![hit("doc")], "document").is_none());
-        assert!(files.receive(2, false, vec![], "document").unwrap().is_empty());
+        assert!(files.receive(2, false, vec![], "document").unwrap().0.is_empty());
     }
 }

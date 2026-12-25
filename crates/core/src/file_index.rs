@@ -1,6 +1,6 @@
 //! A file name index. Keep the parent path once per directory and only build paths for the winners.
 use crate::search::fold;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,7 +94,9 @@ impl Index {
             return vec![];
         }
         let mask = words.iter().fold(0, |m, w| m | pairs(w));
-        let mut best: Vec<((u8, usize), &PathBuf, &str, bool)> = Vec::new();
+        // The worst match is on top. Replacing it costs log(max) even deep into a long list.
+        let mut best = BinaryHeap::new();
+        let mut order = 0usize;
         for (dir, d) in &self.0 {
             if !current() {
                 return vec![];
@@ -125,17 +127,17 @@ impl Index {
                 } else {
                     continue;
                 };
-                let score = (rank, name.len());
-                let pos = best.partition_point(|(s, ..)| *s <= score);
-                if pos < max {
-                    best.insert(pos, (score, dir, name, e.folder));
-                    if best.len() > max {
-                        best.pop();
-                    }
+                // Keep discovery order for ties, so a larger request starts with the same rows.
+                order += 1;
+                let entry = ((rank, name.len(), order), dir, name, e.folder);
+                if best.len() < max {
+                    best.push(entry);
+                } else if entry.0 < best.peek().unwrap().0 {
+                    *best.peek_mut().unwrap() = entry;
                 }
             }
         }
-        best.into_iter().map(|(_, dir, name, folder)| Hit { name: name.into(), path: dir.join(name).to_string_lossy().into_owned(), folder }).collect()
+        best.into_sorted_vec().into_iter().map(|(_, dir, name, folder)| Hit { name: name.into(), path: dir.join(name).to_string_lossy().into_owned(), folder }).collect()
     }
 }
 
@@ -146,16 +148,8 @@ pub fn extension(query: &str) -> Option<&str> {
 
 /// Keep results from the fast search first when Windows finds some of the same paths.
 pub fn combine<'a>(local: &'a [Hit], windows: &'a [Hit], max: usize) -> Vec<&'a Hit> {
-    let mut hits = vec![];
-    for hit in local.iter().chain(windows) {
-        if hits.len() == max {
-            break;
-        }
-        if !hits.iter().any(|h: &&Hit| h.path.eq_ignore_ascii_case(&hit.path)) {
-            hits.push(hit);
-        }
-    }
-    hits
+    let mut seen = HashSet::new();
+    local.iter().chain(windows).filter(|h| seen.insert(h.path.to_ascii_lowercase())).take(max).collect()
 }
 
 #[cfg(test)]
@@ -206,6 +200,29 @@ mod tests {
         assert_eq!(idx.replace(home.into(), list(&["ab/", "new/", "new.txt"])), [home.join("new")]);
         assert_eq!(names(&idx, "*.txt", 5), ["new.txt", "kept.txt"]);
     }
+    #[test]
+    fn scrolling_keeps_the_prefix_even_with_ties_and_better_matches_at_the_end() {
+        let mut idx = Index::default();
+        for dir in 0..10 {
+            let mut list = Directory::default();
+            for i in (0..100).rev() {
+                list.add(&format!("{i:02} report.txt"), false);
+            }
+            idx.replace(format!("dir-{dir}").into(), list);
+        }
+        idx.replace("last".into(), list(&["Report.pdf", "report/"]));
+        let all = idx.search("report", 1200, || true);
+        assert_eq!(all.len(), 1002);
+        assert_eq!(all[0].name, "report");
+        assert_eq!(all[1].name, "Report.pdf");
+        assert_eq!(all[2].name, "99 report.txt");
+        for n in [7, 8, 64, 65, 129, 257, 513] {
+            assert_eq!(idx.search("report", n, || true), all[..n]);
+        }
+        let mixed = combine(&all[..513], &all[400..], 1200);
+        assert!(mixed.into_iter().eq(all.iter()));
+    }
+
     #[test]
     fn two_sources_share_one_limit_and_one_hit_per_path() {
         let hit = |p: &str| Hit { name: "file".into(), path: p.into(), folder: false };
