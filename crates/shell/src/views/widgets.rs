@@ -4,7 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{span, Date, DAY};
-use smooth_core::i18n::{capital, plural, tr, weekday, weekday_short};
+use smooth_core::i18n::{capital, decimal, plural, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::wins::Win;
@@ -176,12 +176,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 /// Small loads with a digit after the point, or everything would be 0%.
 fn share(v: f32) -> String {
     let p = v * 100.0;
-    let s = if p < 9.95 { format!("{p:.1}%") } else { format!("{p:.0}%") };
-    if smooth_core::i18n::polish() {
-        s.replace('.', ",")
-    } else {
-        s
-    }
+    decimal(if p < 9.95 { format!("{p:.1}%") } else { format!("{p:.0}%") })
 }
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
@@ -208,7 +203,9 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
     a.cut_top(8.0);
     let row = a.cut_top(24.0).columns(3, 4.0);
-    for (r, (l, v)) in row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} km/h", w.wind)), (tr("Humidity"), format!("{:.0}%", w.humidity))]) {
+    for (r, (l, v)) in
+        row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), tr("{} km/h").replace("{}", &format!("{:.0}", w.wind))), (tr("Humidity"), format!("{:.0}%", w.humidity))])
+    {
         let lw = ui.p.measure(l, 12.0, 400) + 5.0;
         ui.text(l, r, 12.0, 400, c.faint);
         ui.text(&v, rect(r.x + lw, r.y, r.w - lw, r.h), 12.0, 600, c.dim);
@@ -354,7 +351,13 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     if p.spare > 0 {
         ui.text(
-            &plural(p.spare as u64, "reset left to use", "resets left to use", ["reset do wykorzystania", "resety do wykorzystania", "resetów do wykorzystania"]),
+            &plural(
+                p.spare as u64,
+                "reset left to use",
+                "resets left to use",
+                ["reset do wykorzystania", "resety do wykorzystania", "resetów do wykorzystania"],
+                ["сброс в запасе", "сброса в запасе", "сбросов в запасе"],
+            ),
             q.cut_top(LINE),
             12.0,
             400,

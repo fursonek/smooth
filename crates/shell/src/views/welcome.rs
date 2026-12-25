@@ -2,7 +2,7 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Edge, Theme};
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{tr, tr_as};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -76,7 +76,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 ui.toggle(r, pad, 16.0, on, t, act);
             }
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
-            ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);
+            ui.button(next, None, tr_as("Start (button)", "Start"), Kind::Primary, Act::Close);
         }
     }
 }
