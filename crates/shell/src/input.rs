@@ -617,6 +617,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
+            What::Start if matches!(self.st.start_page, smooth_core::start::Page::Move(_)) => Some(Field::Folder),
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             _ => None,
@@ -717,6 +718,9 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if self.panel() == Some(&What::Start) && !searching && self.st.start_page != smooth_core::start::Page::Main => {
+                return self.start_page(smooth_core::start::Page::Main);
+            }
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {

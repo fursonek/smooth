@@ -99,6 +99,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-folders" => {
+            for id in st.taskbar_pins.iter().take(2) {
+                st.cfg.bar.move_start_pin(&st.taskbar_pins, id, "Work");
+            }
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

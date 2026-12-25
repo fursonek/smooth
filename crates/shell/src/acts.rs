@@ -73,13 +73,23 @@ impl App {
                 self.set(|c| c.bar.pins = Some(v));
             }
             Act::StatusPin(id, on) => self.set(|c| c.bar.pin_status(id, on)),
+            Act::StartPage(page) => {
+                if self.panel() != Some(&What::Start) {
+                    self.open(What::Start, Some(at.monitor), None);
+                }
+                self.start_page(page);
+            }
+            Act::MovePin(id, name) => self.move_pin(&id, &name),
             Act::StartPin(id, on) => {
-                let mut v = crate::views::start::pinned(&self.st);
+                let mut v = crate::views::start::pinned(&self.st).to_vec();
                 v.retain(|p| *p != id);
                 if on {
                     v.push(id);
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
+                if self.panel() == Some(&What::Start) && matches!(&self.st.start_page, smooth_core::start::Page::Folder(name) if !self.st.cfg.bar.start_folders.values().any(|f| f.trim() == name)) {
+                    self.start_page(smooth_core::start::Page::Main);
+                }
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -479,6 +489,24 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    pub(crate) fn start_page(&mut self, page: smooth_core::start::Page) {
+        self.show_focus(None);
+        let moving = matches!(page, smooth_core::start::Page::Move(_));
+        self.st.start_page = page;
+        self.st.drafts.insert(Field::Search, TextBox::default());
+        self.st.drafts.insert(Field::Folder, TextBox::default());
+        self.set_field(Some(if moving { Field::Folder } else { Field::Search }));
+        self.dirty |= topic::VIEW;
+    }
+
+    fn move_pin(&mut self, id: &str, name: &str) {
+        let pins = crate::views::start::pinned(&self.st).to_vec();
+        self.set(|c| c.bar.move_start_pin(&pins, id, name));
+        if self.panel() == Some(&What::Start) {
+            self.start_page(smooth_core::start::Page::Main);
+        }
+    }
+
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -488,6 +516,13 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Folder => {
+                if let smooth_core::start::Page::Move(id) = self.st.start_page.clone() {
+                    if !text.is_empty() {
+                        self.move_pin(&id, &text);
+                    }
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 let Some(e) = quickadd::parse(&text, today) else { return };

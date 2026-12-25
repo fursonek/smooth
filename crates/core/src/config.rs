@@ -174,6 +174,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     pub status_apps: Vec<String>,
     pub on_screen_keyboard: bool,
+    /// Pinned app id to folder name.
+    pub start_folders: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -311,6 +313,7 @@ impl Default for Bar {
             start_pins: None,
             status_apps: vec![],
             on_screen_keyboard: false,
+            start_folders: BTreeMap::new(),
         }
     }
 }
@@ -397,6 +400,9 @@ impl Config {
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        if let Some(pins) = &self.bar.start_pins {
+            self.bar.start_folders.retain(|id, name| pins.contains(id) && !name.trim().is_empty());
+        }
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);

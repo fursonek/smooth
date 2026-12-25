@@ -99,6 +99,7 @@ pub enum Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Search,
+    Folder,
     Todo,
     Agenda,
     Timer,
@@ -152,6 +153,8 @@ pub enum Act {
     Unpin(String),
     StartPin(String, bool),
     StatusPin(String, bool),
+    StartPage(smooth_core::start::Page),
+    MovePin(String, String),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -406,6 +409,7 @@ pub struct State {
     pub clips: Vec<u64>,
     pub sort: Sort,
     /// Which of them, in search, in that list and in the switcher.
+    pub start_page: smooth_core::start::Page,
     pub selected: usize,
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
@@ -482,6 +486,7 @@ impl State {
             results: vec![],
             clips: vec![],
             sort: Sort::All,
+            start_page: Default::default(),
             selected: 0,
             screen_day: 0,
             wifi_ask: None,

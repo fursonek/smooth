@@ -76,6 +76,12 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             } else if apps.len() < smooth_core::config::Bar::STATUS_SLOTS {
                 v.push(i(g::PIN, tr("Pin to status"), Act::StatusPin(id.clone(), true)));
             }
+            if super::start::pinned(st).contains(id) {
+                v.push(i(g::FOLDER, tr("Move to folder…"), Act::StartPage(smooth_core::start::Page::Move(id.clone()))));
+                if st.cfg.bar.start_folders.contains_key(id) {
+                    v.push(i(g::BACK, tr("Remove from folder"), Act::MovePin(id.clone(), String::new())));
+                }
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));

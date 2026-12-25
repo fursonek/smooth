@@ -45,6 +45,9 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it.
 
+To group pinned apps, right-click one in Start, choose *Move to folder…* and type a name or choose an existing folder.
+*Remove from folder* keeps the app pinned. A folder disappears when the last app leaves it.
+
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
