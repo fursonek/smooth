@@ -42,7 +42,8 @@ pub enum Msg {
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
-    Pins(Vec<String>),
+    /// What is pinned to the taskbar: the id and the program.
+    Pins(Vec<(String, String)>),
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),

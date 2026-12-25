@@ -160,6 +160,7 @@ pub struct App {
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
+    pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
@@ -258,6 +259,7 @@ impl App {
             last: (0, 0),
             turned: 0,
             grab: crate::input::Grab::None,
+            focus_tray: false,
             focus: None,
             soft: false,
             before: 0,
@@ -882,6 +884,7 @@ impl App {
             }
             Msg::Apps(v) => {
                 st.apps = v;
+                self.mend_pins();
                 self.windows();
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
@@ -904,7 +907,9 @@ impl App {
                 self.say(&tr("{} is uninstalled").replace("{}", &name), "");
             }
             Msg::Pins(v) => {
-                st.taskbar_pins = v;
+                st.taskbar_pins = v.iter().map(|p| p.0.clone()).collect();
+                st.shortcuts = v;
+                self.mend_pins();
                 self.windows();
             }
             Msg::Name(exe, name) => {
@@ -1150,13 +1155,21 @@ impl App {
         }
     }
 
+    /// Exchange pins that cannot be started for the apps they stand for.
+    fn mend_pins(&mut self) {
+        let st = &mut self.st;
+        let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
+        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
+        st.taskbar_pins = mend(&st.taskbar_pins);
+        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+    }
+
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let list = self.lister.list();
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        smooth_core::tasks::settle(&mut st.taskbar_pins, &apps);
-        let own_pins = st.cfg.bar.pins.as_mut().is_some_and(|p| smooth_core::tasks::settle(p, &apps));
         let mut owner = HashMap::new();
         for w in &list {
             let id = smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone()).unwrap_or_else(|| {
@@ -1183,10 +1196,6 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
-        if own_pins {
-            self.unsaved.config = true;
-            self.after(Tick::Save, 400);
-        }
         self.activated();
         if let Some(p) = &self.passing {
             if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {

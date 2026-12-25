@@ -759,7 +759,8 @@ impl App {
                 }
                 return;
             }
-            VK_RETURN | VK_SPACE if self.focus.is_some() => return self.press_focus(),
+            VK_RETURN | VK_SPACE if self.focus.is_some() => return self.press_focus(false),
+            VK_APPS | VK_F10 if (k == VK_APPS || shift) && !menu => return self.press_focus(true),
             _ => {}
         }
         if let (Some(f), None) = (self.st.field, self.focus) {
@@ -867,11 +868,14 @@ impl App {
         }
         crate::uia::focused(self);
     }
-    fn press_focus(&mut self) {
+    fn press_focus(&mut self, menu: bool) {
         let Some((w, slot, p)) = self.focus else { return };
         let Some(n) = self.index(w) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, p).map(|(s, r)| (s.clone(), r)) else { return };
-        self.act(s.act, At { monitor: self.screens[n].m.id, slot, from: r, x: r.x, y: r.bottom() });
+        // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
+        let act = if menu { s.alt } else { s.act };
+        let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
+        self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
     }
     /// Arrow keys on a slider change it.
     fn nudge(&mut self, by: f32) -> bool {
@@ -884,7 +888,14 @@ impl App {
     }
     /// After repainting: places have new numbers or are gone, and pages may be new.
     pub fn check_focus(&mut self) {
-        if let Some((w, slot, p)) = self.focus {
+        if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
+            if let Some((n, slot)) = self.front() {
+                let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
+                if let Some(p) = p {
+                    self.focus_on(n, slot, p);
+                }
+            }
+        } else if let Some((w, slot, p)) = self.focus {
             let there = self.index(w).is_some_and(|n| self.screens[n].spot(slot, p).is_some());
             self.show_focus(there.then_some((w, slot, p)));
         }
@@ -933,7 +944,12 @@ impl App {
             }
             Key::Search => toggle(self, What::Start),
             Key::Clips => toggle(self, What::Clips),
-            Key::Quick | Key::Tray => toggle(self, What::Quick(Quick::Main)),
+            Key::Quick => toggle(self, What::Quick(Quick::Main)),
+            Key::Tray => {
+                self.open(What::Quick(Quick::Main), Some(self.here()), None);
+                // The icons only have places once Quick settings has been painted.
+                self.focus_tray = true;
+            }
             Key::App(n, new) => {
                 if let Some(id) = self.st.tasks.get(n).map(|t| t.id.clone()) {
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, self.keyboard());
@@ -1123,5 +1139,22 @@ impl App {
         let side = if ux + 180.0 > s.ctx.w { -90.0 } else { 90.0 };
         self.shown.tip = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
         self.dirty |= topic::VIEW;
+    }
+}
+
+fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
+    spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn win_b_skips_controls_and_hidden_icons() {
+        let controls = [(Place::Chrome(0), &Act::Wifi(true))];
+        assert_eq!(first_tray(controls.into_iter()), None);
+        let icons = [(Place::Chrome(1), &Act::Tray(3)), (Place::Chrome(2), &Act::Tray(6))];
+        assert_eq!(first_tray(controls.into_iter().chain(icons)), Some(Place::Chrome(1)));
     }
 }

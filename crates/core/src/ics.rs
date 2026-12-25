@@ -151,21 +151,17 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
                         first.days() * DAY < hi
                     }
                 } else {
-                    by.iter().all(|&(n, w)| {
-                        let len = first.month_len() as i64;
-                        let lead = (w as i64 - first.weekday() as i64).rem_euclid(7);
-                        let day = if n >= 0 {
-                            lead + 7 * (n.max(1) - 1)
-                        } else {
-                            let last = lead + 7 * ((len - 1 - lead) / 7);
-                            last + 7 * (n + 1)
-                        };
-                        if (0..len).contains(&day) {
-                            emit(first.add(day))
-                        } else {
-                            true
-                        }
-                    })
+                    let len = first.month_len() as i64;
+                    let weekday = first.weekday();
+                    // Visit each matching date once, in order, before applying COUNT and UNTIL.
+                    (0..len)
+                        .filter(|&day| {
+                            let w = (weekday + day as usize) % 7;
+                            let nth = day / 7 + 1;
+                            let from_end = -((len - 1 - day) / 7 + 1);
+                            by.iter().any(|&(n, weekday)| w == weekday && (n == 0 || n == nth || n == from_end))
+                        })
+                        .all(|day| emit(first.add(day)))
                 }
             }
             "YEARLY" => {
@@ -217,6 +213,29 @@ mod tests {
         assert_eq!(one("FREQ=MONTHLY", "20260131T100000", Date::new(2026, 3, 1), 31), ["2026-03-31 10:00"]);
         assert_eq!(one("FREQ=YEARLY", "19900315", Date::new(2027, 3, 1), 31), ["2027-03-15 0:00"]);
         assert_eq!(one("FREQ=SECONDLY", "20261224T100000", Date::new(2026, 12, 24), 1).len(), 1);
+    }
+    #[test]
+    fn monthly_plain_weekdays_include_every_match() {
+        let r = list("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261207T090000\nRRULE:FREQ=MONTHLY;BYDAY=MO;COUNT=5\nEND:VEVENT", Date::new(2026, 12, 1), 50);
+        assert_eq!(r.iter().map(|e| e.1.as_str()).collect::<Vec<_>>(), ["2026-12-07 9:00", "2026-12-14 9:00", "2026-12-21 9:00", "2026-12-28 9:00", "2027-01-04 9:00",]);
+    }
+    #[test]
+    fn monthly_weekdays_are_counted_in_date_order() {
+        let r = list("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261207T090000\nRRULE:FREQ=MONTHLY;BYDAY=-1FR,1MO;COUNT=3\nEND:VEVENT", Date::new(2026, 12, 1), 62);
+        assert_eq!(r.iter().map(|e| e.1.as_str()).collect::<Vec<_>>(), ["2026-12-07 9:00", "2026-12-25 9:00", "2027-01-04 9:00"]);
+    }
+    #[test]
+    fn monthly_overlapping_weekdays_count_once() {
+        let r = list("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20260803T090000\nRRULE:FREQ=MONTHLY;BYDAY=1MO,-5MO;COUNT=3\nEXDATE:20260907T090000\nEND:VEVENT", Date::new(2026, 8, 1), 92);
+        assert_eq!(r.iter().map(|e| e.1.as_str()).collect::<Vec<_>>(), ["2026-08-03 9:00", "2026-10-05 9:00"]);
+    }
+    #[test]
+    fn monthly_weekdays_respect_start_and_until() {
+        let r = list("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261209T090000\nRRULE:FREQ=MONTHLY;BYDAY=WE,MO;UNTIL=20270104T090000\nEND:VEVENT", Date::new(2026, 12, 1), 45);
+        assert_eq!(
+            r.iter().map(|e| e.1.as_str()).collect::<Vec<_>>(),
+            ["2026-12-09 9:00", "2026-12-14 9:00", "2026-12-16 9:00", "2026-12-21 9:00", "2026-12-23 9:00", "2026-12-28 9:00", "2026-12-30 9:00", "2027-01-04 9:00",]
+        );
     }
     #[test]
     fn garbage_is_harmless() {
