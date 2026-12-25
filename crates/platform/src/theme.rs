@@ -51,7 +51,7 @@ fn has_backup() -> bool {
 fn load_backup() -> Backup {
     std::fs::read_to_string(note()).map_or_else(|_| Backup::default(), |t| Backup::parse(&t))
 }
-fn save_backup(b: Backup) -> bool {
+fn save_backup(b: &Backup) -> bool {
     if b.is_empty() {
         let _ = std::fs::remove_file(note());
         true
@@ -83,8 +83,12 @@ fn high_contrast() -> bool {
     }
 }
 
-fn current_apps_dark() -> bool {
-    util::reg_u32(HKEY_CURRENT_USER, PERSONALIZE, APPS_LIGHT).or_else(|| util::reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "SystemUsesLightTheme")) != Some(1)
+fn read_dark_mode(h: HWND) -> Option<bool> {
+    if !supports_dark_titlebar() {
+        return None;
+    }
+    let mut v = 0u32;
+    unsafe { DwmGetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &mut v as *mut _ as _, 4).ok().map(|()| v != 0) }
 }
 
 fn cloaked(h: HWND) -> bool {
@@ -149,7 +153,7 @@ fn apply_window(h: HWND, chrome: WindowChrome) -> bool {
     ok
 }
 
-fn reset_window(h: HWND, apps_dark: bool) {
+fn reset_window(h: HWND, orig_dark: Option<bool>) {
     unsafe {
         if !IsWindow(Some(h)).as_bool() {
             return;
@@ -161,8 +165,10 @@ fn reset_window(h: HWND, apps_dark: bool) {
             }
         }
         if supports_dark_titlebar() {
-            let dark = BOOL(i32::from(apps_dark));
-            let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, 4);
+            if let Some(dark) = orig_dark {
+                let v = BOOL(i32::from(dark));
+                let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &v as *const _ as _, 4);
+            }
             if !supports_frame_colors() {
                 let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             }
@@ -203,28 +209,64 @@ impl Worker {
     fn new() -> Self {
         Self { backup: load_backup(), touched: HashSet::new(), last_chrome: None, last_apps_light: None }
     }
+    fn prune_dead(&mut self) {
+        self.touched.retain(|&x| unsafe { IsWindow(Some(hwnd(x))).as_bool() });
+        self.backup.dark.retain(|&x, _| unsafe { IsWindow(Some(hwnd(x))).as_bool() });
+    }
     fn apply(&mut self, chrome: Option<WindowChrome>, apps_light: Option<bool>) {
-        let was = self.backup;
+        let was = self.backup.clone();
         if high_contrast() {
+            ACTIVE.store(false, Relaxed);
             if self.last_apps_light.is_some() || self.last_chrome.is_some() || !self.backup.is_empty() {
                 self.restore_apps_light();
                 self.reset_windows();
                 self.last_apps_light = None;
                 self.last_chrome = None;
                 if self.backup != was {
-                    save_backup(self.backup);
+                    save_backup(&self.backup);
                 }
             }
             return;
         }
+
+        // Snapshot eligible windows' original dark-mode flags before any `WM_SETTINGCHANGE` broadcast
+        // so apps that respond to `AppsUseLightTheme` don't race ahead of the backup.
+        let chrome_changed = chrome != self.last_chrome;
+        let wins = if chrome.is_some() && (chrome_changed || apps_light != self.last_apps_light) {
+            let mut list = Vec::new();
+            each_eligible(|h| list.push(h));
+            if self.backup.dark.len() >= PRUNE_AT {
+                self.prune_dead();
+            }
+            let mut next = self.backup.clone();
+            next.windows = true;
+            for &h in &list {
+                let raw = id(h);
+                if let std::collections::btree_map::Entry::Vacant(e) = next.dark.entry(raw) {
+                    if let Some(d) = read_dark_mode(h) {
+                        e.insert(d);
+                    }
+                }
+            }
+            if next != self.backup {
+                if !save_backup(&next) {
+                    return;
+                }
+                self.backup = next;
+            }
+            Some(list)
+        } else {
+            None
+        };
+
         let mut broadcasted = false;
         if apps_light != self.last_apps_light {
             match apps_light {
                 Some(want) => {
                     if self.backup.apps_light.is_none() {
-                        let mut next = self.backup;
+                        let mut next = self.backup.clone();
                         next.apps_light = Some(util::reg_u32(HKEY_CURRENT_USER, PERSONALIZE, APPS_LIGHT));
-                        if !save_backup(next) {
+                        if !save_backup(&next) {
                             return;
                         }
                         self.backup = next;
@@ -245,24 +287,19 @@ impl Worker {
             }
         }
 
-        let chrome_changed = chrome != self.last_chrome;
         if chrome_changed || (broadcasted && chrome.is_some()) {
             match chrome {
                 Some(c) => {
-                    if !self.backup.windows {
-                        let mut next = self.backup;
-                        next.windows = true;
-                        if !save_backup(next) {
-                            return;
-                        }
-                        self.backup = next;
-                    }
-                    let touched = &mut self.touched;
-                    each_eligible(|h| {
-                        if apply_window(h, c) {
-                            touched.insert(id(h));
-                        }
+                    let list = wins.unwrap_or_else(|| {
+                        let mut l = Vec::new();
+                        each_eligible(|h| l.push(h));
+                        l
                     });
+                    for h in list {
+                        if apply_window(h, c) {
+                            self.touched.insert(id(h));
+                        }
+                    }
                     self.last_chrome = Some(c);
                 }
                 None => {
@@ -272,7 +309,7 @@ impl Worker {
             }
         }
         if self.backup != was {
-            save_backup(self.backup);
+            save_backup(&self.backup);
         }
     }
     fn shown(&mut self, raw: isize, class: &str) {
@@ -281,10 +318,24 @@ impl Worker {
             return;
         }
         let h = hwnd(raw);
-        if eligible(h, class) && apply_window(h, chrome) {
-            if self.touched.len() >= PRUNE_AT {
-                self.touched.retain(|&x| unsafe { IsWindow(Some(hwnd(x))).as_bool() });
+        if !eligible(h, class) {
+            return;
+        }
+        if !self.backup.dark.contains_key(&raw) {
+            if self.touched.len() >= PRUNE_AT || self.backup.dark.len() >= PRUNE_AT {
+                self.prune_dead();
             }
+            if let Some(d) = read_dark_mode(h) {
+                let mut next = self.backup.clone();
+                next.windows = true;
+                next.dark.insert(raw, d);
+                if !save_backup(&next) {
+                    return;
+                }
+                self.backup = next;
+            }
+        }
+        if apply_window(h, chrome) {
             self.touched.insert(raw);
         }
     }
@@ -300,14 +351,24 @@ impl Worker {
         }
     }
     fn reset_windows(&mut self) {
-        let apps_dark = current_apps_dark();
-        if !self.touched.is_empty() {
-            for raw in self.touched.drain() {
-                reset_window(hwnd(raw), apps_dark);
-            }
-        } else if self.backup.windows {
-            each_eligible(|h| reset_window(h, apps_dark));
+        let mut seen = HashSet::new();
+        for raw in self.touched.drain() {
+            seen.insert(raw);
+            reset_window(hwnd(raw), self.backup.dark.get(&raw).copied());
         }
+        for (&raw, &orig) in &self.backup.dark {
+            if seen.insert(raw) {
+                reset_window(hwnd(raw), Some(orig));
+            }
+        }
+        if self.backup.windows {
+            each_eligible(|h| {
+                if !seen.contains(&id(h)) {
+                    reset_window(h, None);
+                }
+            });
+        }
+        self.backup.dark.clear();
         self.backup.windows = false;
     }
     fn restore_all(&mut self) {
@@ -316,7 +377,7 @@ impl Worker {
         ACTIVE.store(false, Relaxed);
         self.restore_apps_light();
         self.reset_windows();
-        save_backup(self.backup);
+        save_backup(&self.backup);
     }
 }
 
@@ -403,10 +464,21 @@ pub fn restore() {
             }
         }
     }
-    if b.windows {
-        let apps_dark = current_apps_dark();
-        each_eligible(|h| reset_window(h, apps_dark));
+    if b.windows || !b.dark.is_empty() {
+        let mut seen = HashSet::new();
+        for (&raw, &orig) in &b.dark {
+            seen.insert(raw);
+            reset_window(hwnd(raw), Some(orig));
+        }
+        if b.windows {
+            each_eligible(|h| {
+                if !seen.contains(&id(h)) {
+                    reset_window(h, None);
+                }
+            });
+        }
+        b.dark.clear();
         b.windows = false;
     }
-    save_backup(b);
+    save_backup(&b);
 }
