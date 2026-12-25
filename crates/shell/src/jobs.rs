@@ -213,7 +213,8 @@ pub fn apps(link: &Link) {
     let link = link.clone();
     let turn = APPS.fetch_add(1, SeqCst) + 1;
     thread("apps", move || {
-        let pins = os::apps::taskbar_pins();
+        // Quick to read, so the bar does not wait for the list of apps to have its pins.
+        link.send(Msg::Pins(os::apps::taskbar_pins()));
         let mut v = os::apps::installed();
         for g in os::apps::steam() {
             // Steam puts shortcuts of its own into the Start menu.
@@ -224,7 +225,6 @@ pub fn apps(link: &Link) {
         v.sort_by_key(|a| a.name.chars().flat_map(|c| smooth_core::search::fold(c).to_lowercase()).collect::<String>());
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
-            link.send(Msg::Pins(pins));
             link.send(Msg::Apps(v));
         }
     });
