@@ -62,6 +62,8 @@ pub enum Tick {
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
+    /// Win is still down after the number of an app: show its windows.
+    Pick,
     Apps,
     Files,
     Towns,
@@ -569,7 +571,7 @@ impl App {
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
-                if self.soft {
+                if self.soft && self.st.pick.is_none() {
                     self.close(false);
                 }
             }
@@ -581,6 +583,7 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::Pick => self.show_pick(),
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
@@ -1266,6 +1269,8 @@ impl App {
             });
             owner.insert(w.hwnd, id);
         }
+        let all: Vec<isize> = list.iter().map(|w| w.hwnd).collect();
+        smooth_core::tasks::opened(&mut st.opened, &all, wins::exists);
         let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
         let pins = st.pins().to_vec();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
@@ -1286,6 +1291,13 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        // The chosen window was closed.
+        if let Some((id, _)) = st.pick.take_if(|p| !st.owner.contains_key(&p.1)) {
+            st.pick = st.windows_of(&id).first().map(|w| w.hwnd).map(|h| (id, h));
+            if st.pick.is_none() {
+                self.close(false);
+            }
+        }
         self.activated();
         if let Some(p) = &self.passing {
             if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
@@ -1455,6 +1467,8 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.st.pick = None;
+        self.cancel(Tick::Pick);
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -1565,6 +1579,8 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.st.pick = None;
+        self.cancel(Tick::Pick);
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;

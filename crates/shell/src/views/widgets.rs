@@ -19,7 +19,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
-            let n = windows(st, id).len().max(1);
+            let n = st.windows_of(id).len().max(1);
             let cols = n.min(4) as f32;
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0).min(max))
         }
@@ -41,9 +41,6 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
-fn windows<'s>(st: &'s State, id: &str) -> Vec<&'s Win> {
-    st.wins.iter().filter(|w| st.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect()
-}
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
     a.cut_top(6.0);
@@ -461,10 +458,14 @@ fn screen(ui: &mut Ui, mut a: Rect) {
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
-    let list = windows(st, id);
+    let list = st.windows_of(id);
+    let pick = st.pick.as_ref().filter(|p| p.0 == id).map(|p| p.1);
     for (n, w) in list.iter().enumerate() {
         let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * 176.0, PREVIEW.0, PREVIEW.1);
-        let on = w.hwnd == st.active;
+        let on = w.hwnd == pick.unwrap_or(st.active);
+        if on && pick.is_some() {
+            ui.out.ring = Some((r, 15.0));
+        }
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
         }

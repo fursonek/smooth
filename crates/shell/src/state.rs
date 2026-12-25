@@ -348,6 +348,10 @@ pub struct State {
     pub attention: HashSet<isize>,
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
+    /// All windows in the order they were opened.
+    pub opened: Vec<isize>,
+    /// The app whose number was pressed, and which of its windows is chosen.
+    pub pick: Option<(String, isize)>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
@@ -436,6 +440,8 @@ impl State {
             agents: None,
             tasks: vec![],
             order: vec![],
+            opened: vec![],
+            pick: None,
             taskbar_pins: vec![],
             shortcuts: vec![],
             icons: Default::default(),
@@ -533,6 +539,12 @@ impl State {
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+    }
+    /// The windows of an app in the order they were opened.
+    pub fn windows_of(&self, id: &str) -> Vec<&os::wins::Win> {
+        let mut v: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect();
+        v.sort_by_key(|w| self.opened.iter().position(|h| *h == w.hwnd).unwrap_or(usize::MAX));
+        v
     }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
