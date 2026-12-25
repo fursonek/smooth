@@ -172,6 +172,11 @@ reaches it), whether the pointer called it back, whether something of it is open
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away.
+- Where another screen begins at that edge, nothing stops the pointer, and it runs onto the next screen. So there it is the hand that calls the bar
+  (`platform::seam`): the place lights up when the pointer slows down around the edge, a little before it or further past it (`Reach`, in the settings of the bar), and the bar comes out
+  once it has nearly stopped. It then waits a second and a half for the pointer to come back, or until that goes further away or clicks on something. Whoever only
+  passes by is too fast to call it; who stops right behind the edge does. The mouse is only listened to while a bar is hidden at such an edge, not in
+  games, and the pointer is looked at some 60 times a second at most.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about
   unseen while the mouse turns the view.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,

@@ -245,6 +245,14 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            // Only the bar of a screen with another one behind its edge is called like that.
+            if st.between && cfg.bar.hide != Hide::Never {
+                l.pick(
+                    tr("Reach between screens"),
+                    tr("How far from their edge you can bring it back"),
+                    picks!(cfg.bar.reach, bar.reach; tr("Small") => Reach::Small, tr("Normal") => Reach::Medium, tr("Large") => Reach::Large),
+                );
+            }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));

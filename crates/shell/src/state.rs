@@ -421,6 +421,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// A bar is at an edge where another screen begins.
+    pub between: bool,
 }
 
 impl State {
@@ -501,6 +503,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            between: false,
         }
     }
     pub fn today(&self) -> Date {

@@ -190,6 +190,8 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    /// It was called at an edge between two screens: until when it waits for the pointer, where, and where along the bar.
+    beckoned: Option<(Instant, isize, f32)>,
     pub game: bool,
     visible: bool,
     listening: bool,
@@ -290,6 +292,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            beckoned: None,
             game: false,
             visible: true,
             listening: false,
@@ -318,6 +321,9 @@ impl App {
         a.take_over();
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
+        if !run.hands_off {
+            os::seam::watch(a.link.post(Msg::Seam));
+        }
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
@@ -576,6 +582,7 @@ impl App {
             Tick::Reveal => {
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
+                    self.beckoned = None;
                     self.look_around();
                 }
             }
@@ -901,6 +908,7 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
+            Msg::Seam(t) => self.at_a_seam(t),
             Msg::Stats(s, top) => {
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
@@ -1135,6 +1143,7 @@ impl App {
         for s in &self.screens {
             crate::drop::accept(s.input);
         }
+        self.neighbours();
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
@@ -1145,6 +1154,14 @@ impl App {
         self.reserve();
         Ok(())
     }
+    fn neighbours(&mut self) {
+        let (all, below) = (util::monitors(), self.st.cfg.bar.edge == Edge::Bottom);
+        for s in &mut self.screens {
+            s.open_edge = s.m.goes_on(below, &all);
+        }
+        self.st.between = self.screens.iter().any(|s| !s.open_edge.is_empty());
+        self.after(Tick::Look, 60);
+    }
     /// Screens came, went or changed size.
     fn rebuild(&mut self) {
         let same = {
@@ -1152,6 +1169,8 @@ impl App {
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
         if same {
+            // One without a bar may have come or gone.
+            self.neighbours();
             if self.gfx.recover() {
                 self.restyle();
             }
@@ -1339,16 +1358,50 @@ impl App {
         }
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+            // The pointer may have ended up on the next screen, and needs a moment to come back.
+            let waits =
+                self.beckoned.is_some_and(|b| Instant::now() < b.0) && self.screen(m).is_some_and(|s| self.around(s)) && !util::pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON);
+            let near = !covered.contains(&m) && (waits || self.screens.iter().any(|s| s.m.id == m && self.near(s)));
+            let busy = [&self.shown.panel, &self.shown.menu].into_iter().flatten().any(|p| p.monitor == m) || !matches!(self.grab, crate::input::Grab::None);
             if !near && !busy {
                 self.revealed = None;
             } else {
-                self.after(Tick::Look, 400);
+                self.after(Tick::Look, if waits { 50 } else { 400 });
             }
         }
         self.covered = covered;
         self.aside();
+        if self.revealed.is_none() {
+            self.beckoned = None;
+        }
+    }
+    /// The pointer slows down at an edge between two screens, or has come to rest there.
+    fn at_a_seam(&mut self, t: os::seam::Touch) {
+        let Some(n) = self.screens.iter().position(|s| s.m.id == t.monitor) else { return };
+        if self.screens[n].side == Side::Here || self.game || self.covered.contains(&t.monitor) {
+            return;
+        }
+        let x = self.screens[n].point(t.x - self.screens[n].m.x, 0).0;
+        if t.called {
+            self.revealed = Some(t.monitor);
+            self.beckoned = Some((Instant::now() + Duration::from_millis(1500), t.monitor, x));
+            // Earlier clicks do not count.
+            util::pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON);
+            self.look_around();
+        } else if !self.waiting(Tick::Reveal) {
+            self.screens[n].touched(&self.st, self.motion, x);
+        }
+    }
+    /// The edges between two screens where a bar can be called now. In a game the mouse is left alone.
+    fn seams(&self) -> Vec<os::seam::Seam> {
+        let above = self.st.cfg.bar.edge == Edge::Bottom;
+        let (before, past) = self.st.cfg.bar.reach.units();
+        let away = self.screens.iter().filter(|s| !self.game && s.side != Side::Here && !self.covered.contains(&s.m.id));
+        let seams = away.flat_map(|s| {
+            let y = if above { s.m.y + s.m.h } else { s.m.y };
+            s.open_edge.iter().map(move |(a, b)| os::seam::Seam { monitor: s.m.id, from: s.m.x + a, to: s.m.x + b, y, above, scale: s.scale, before, past })
+        });
+        seams.collect()
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -1387,6 +1440,7 @@ impl App {
                 self.after(Tick::Look, 400);
             }
         }
+        os::seam::set(self.seams());
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
     fn news(&self, full: bool) -> bool {
@@ -1413,10 +1467,17 @@ impl App {
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
+        let called = || self.beckoned.filter(|b| b.1 == s.m.id).map(|b| b.2);
+        (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0).or_else(called)
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
+    }
+    /// The pointer is not far from the edge the bar is at, on whichever side.
+    fn around(&self, s: &Overlay) -> bool {
+        let y = self.pointer().1;
+        let past = if self.st.cfg.bar.edge == Edge::Bottom { y - (s.m.y + s.m.h) } else { s.m.y - y };
+        (past.abs() as f32) < (self.st.cfg.bar.reach.units().1 + 32.0) * s.scale
     }
     fn near(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
