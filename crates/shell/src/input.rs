@@ -959,24 +959,26 @@ impl App {
 
     pub fn key(&mut self, k: keys::Key) {
         use keys::Key;
-        let toggle = |a: &mut App, w: What| {
-            if a.panel() == Some(&w) && !a.soft {
-                a.close(true)
-            } else {
-                a.open(w, Some(a.here()), None)
+        let toggle = |a: &mut App, w: What, any: bool| {
+            let here = a.here();
+            let open = a.shown.panel.as_ref().filter(|_| !a.soft).map(|p| (&p.what, p.monitor));
+            match answer(open, &w, here, any) {
+                Answer::Close => a.close(true),
+                Answer::Open => a.open(w, Some(here), None),
+                Answer::Move => {
+                    // The keyboard goes back to the same window as before.
+                    let before = a.before;
+                    a.close(false);
+                    a.before = before;
+                    a.open(w, Some(here), None)
+                }
             }
         };
         match k {
-            Key::Win => {
-                if self.shown.panel.is_some() && !self.soft && self.panel() != Some(&What::Start) {
-                    self.close(true)
-                } else {
-                    toggle(self, What::Start)
-                }
-            }
-            Key::Search => toggle(self, What::Start),
-            Key::Clips => toggle(self, What::Clips),
-            Key::Quick => toggle(self, What::Quick(Quick::Main)),
+            Key::Win => toggle(self, What::Start, true),
+            Key::Search => toggle(self, What::Start, false),
+            Key::Clips => toggle(self, What::Clips, false),
+            Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Tray => {
                 self.open(What::Quick(Quick::Main), Some(self.here()), None);
                 // The icons only have places once Quick settings has been painted.
@@ -1179,6 +1181,24 @@ fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<P
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
 
+/// What a key for a panel does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    Open,
+    Close,
+    /// What is open is on another screen than the pointer.
+    Move,
+}
+/// `open`: the panel that is open and its screen. `any`: the key closes every panel, not only its own.
+fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> Answer {
+    match open {
+        Some((w, _)) if !any && w != key => Answer::Open,
+        Some((_, screen)) if screen == here => Answer::Close,
+        Some(_) => Answer::Move,
+        None => Answer::Open,
+    }
+}
+
 fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     match *origin {
         Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
@@ -1200,6 +1220,19 @@ mod tests {
         assert_eq!(first_tray(controls.into_iter()), None);
         let icons = [(Place::Chrome(1), &Act::Tray(3)), (Place::Chrome(2), &Act::Tray(6))];
         assert_eq!(first_tray(controls.into_iter().chain(icons)), Some(Place::Chrome(1)));
+    }
+
+    #[test]
+    fn a_key_opens_its_panel_where_the_pointer_is() {
+        let (start, home, clips) = (What::Start, What::Home, What::Clips);
+        assert_eq!(answer(None, &start, 1, true), Answer::Open);
+        assert_eq!(answer(Some((&start, 1)), &start, 1, true), Answer::Close);
+        assert_eq!(answer(Some((&start, 1)), &start, 2, true), Answer::Move);
+        // The Windows key closes whatever is open, but only on its own screen.
+        assert_eq!(answer(Some((&home, 1)), &start, 1, true), Answer::Close);
+        assert_eq!(answer(Some((&home, 1)), &start, 2, true), Answer::Move);
+        assert_eq!(answer(Some((&start, 1)), &clips, 1, false), Answer::Open);
+        assert_eq!(answer(Some((&clips, 1)), &clips, 2, false), Answer::Move);
     }
 
     #[test]
