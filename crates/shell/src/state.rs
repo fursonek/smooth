@@ -793,6 +793,7 @@ pub struct State {
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+    last_id: std::cell::Cell<u64>,
 }
 
 /// A screen, as the settings list it.
@@ -972,6 +973,7 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+            last_id: Default::default(),
         }
     }
     /// Whether things move, or are where they belong at once.
@@ -1005,6 +1007,13 @@ impl State {
             Border::Off => Color::WHITE.alpha(0.0),
         };
         self.pal.rim = (line, line.alpha(line.a * 0.6));
+    }
+    /// For a new to-do or event.
+    pub fn fresh_id(&self) -> u64 {
+        let taken = self.todos.iter().map(|t| t.id).chain(self.own.iter().map(|e| e.id)).chain([self.last_id.get()]);
+        let id = smooth_core::store::fresh_id(os::util::now_ms(), taken);
+        self.last_id.set(id);
+        id
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
@@ -1734,7 +1743,7 @@ pub mod tests {
         assert!(st.between_songs(None, false) && !st.between_songs(Some(&track("a", true)), false));
         assert!(!st.between_songs(Some(&paused), false), "the song stays in the pill anyway");
         st.now = Date::new(2026, 12, 24).at(14 * 60 + 30);
-        st.own = vec![OwnEvent { title: "Dentist".into(), start: st.now + 600 }];
+        st.own = vec![OwnEvent { id: 0, title: "Dentist".into(), start: st.now + 600 }];
         assert!(st.between_songs(Some(&paused), false));
         assert!(!st.between_songs(Some(&paused), true) && !st.between_songs(Some(&other), false));
     }
@@ -1859,14 +1868,14 @@ pub mod tests {
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
-        st.own = (0..5).map(|h| OwnEvent { title: "x".into(), start: d.at(h * 60) }).collect();
+        st.own = (0..5).map(|h| OwnEvent { id: 0, title: "x".into(), start: d.at(h * 60) }).collect();
         assert_eq!([st.count(d, 3), st.count(d, 9), st.count(d.add(1), 3), st.count(d.add(2), 3)], [3, 6, 1, 0]);
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        let own = |title: &str, start| OwnEvent { title: title.into(), start };
+        let own = |title: &str, start| OwnEvent { id: 0, title: title.into(), start };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
         assert_eq!(st.pill(0), Pill::Next(d.at(15 * 60), "Dentist".into()));

@@ -261,6 +261,12 @@ If you keep them apart with `CLAUDE_CONFIG_DIR`, each account shows up on its ow
 Smooth connects one folder by itself. For the others, copy the `statusLine` part of that `settings.json` into theirs. Claude Code inside
 WSL can use the same command, with the path of Linux and `WSLENV=CLAUDE_CONFIG_DIR` in front of it.
 
+## For scripts and AI assistants
+
+Switched on under *Settings → Privacy*, Smooth lets other programs on your computer read and change to-dos, events, the timer, music, sound and settings:
+`smooth --api todos_add text=Milk` from a script, `smooth --mcp` for Claude Code and others that speak the Model Context Protocol. What is private, such as
+the clipboard and notifications, has a switch of its own. [docs/API.md](docs/API.md) lists everything.
+
 ## Limits from anywhere
 
 *Settings → AI limits → Something else* takes the path of a JSON file or an `https://` address. Whatever can write this

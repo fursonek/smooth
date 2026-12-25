@@ -137,6 +137,8 @@ pub enum Msg {
     Kept(Result<(), String>),
     /// Settings from such a file; `None` if there are none in it.
     Loaded(Option<Box<Config>>),
+    /// Another program wants something.
+    Api(crate::api::Ask),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }

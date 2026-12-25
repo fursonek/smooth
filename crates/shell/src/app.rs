@@ -407,6 +407,8 @@ pub struct App {
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     quit: bool,
+    /// Where other programs come in.
+    pub door: Option<os::pipe::Server>,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -566,7 +568,13 @@ impl App {
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
+            door: None,
         };
+        let ids = a.st.todos.iter_mut().map(|t| &mut t.id).chain(a.st.own.iter_mut().map(|e| &mut e.id));
+        if store::give_ids(util::now_ms(), ids) {
+            (a.unsaved.todos, a.unsaved.own) = (true, true);
+            a.after(Tick::Save, 500);
+        }
         a.tidy();
         if a.st.stash.forget_codes() {
             a.unsaved.stash = true;
@@ -603,6 +611,7 @@ impl App {
         a.look_at_keyboard();
         a.look_for_drives();
         a.arrived();
+        a.open_door();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
@@ -1943,10 +1952,10 @@ impl App {
             Msg::Kept(Err(e)) => self.say(tr("That did not work"), &e),
             Msg::Loaded(None) => self.say(tr("That did not work"), tr("This file does not hold settings of Smooth")),
             Msg::Loaded(Some(new)) => {
-                // Which programs start is not for a file to say that may come from somebody else.
+                // Which programs start and what others may do is not for a file to say that may come from somebody else.
                 self.set(|c| {
                     let general = smooth_core::config::General { welcomed: c.general.welcomed, ..new.general.clone() };
-                    *c = Config { general, tools: std::mem::take(&mut c.tools), ..*new };
+                    *c = Config { general, tools: std::mem::take(&mut c.tools), api: c.api.clone(), ..*new };
                 });
                 self.say(tr("The settings are loaded"), "");
             }
@@ -1969,6 +1978,7 @@ impl App {
                 self.after(Tick::Drives, 500);
             }
             Msg::Recycled(what) => self.say(tr("Moved to the Recycle Bin"), &what),
+            Msg::Api(a) => self.requested(a),
         }
     }
 
@@ -2637,7 +2647,7 @@ impl App {
         let _ = self.to.light.send(power::Cmd::Refresh);
     }
     /// Give the time since the last look to the app that was in front, unless nobody was there.
-    fn screen_time(&mut self) {
+    pub fn screen_time(&mut self) {
         let now = util::now();
         let secs = now - self.used.1;
         self.used.1 = now;
@@ -3587,6 +3597,9 @@ impl App {
         if was.ai != now.ai {
             self.watch_sources();
             self.after(Tick::Limits, 0);
+        }
+        if was.api != now.api {
+            self.open_door();
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();

@@ -82,18 +82,13 @@ pub fn sweep(stash: &Stash) {
 
 impl App {
     /// Is this text to be on the list?
-    fn remembers(&self, t: &str) -> bool {
+    pub fn remembers(&self, t: &str) -> bool {
         let f = &self.st.cfg.feeds;
-        f.clipboard && !(f.skip_secrets && looks_secret(t))
+        // A code that was just offered is already there.
+        f.clipboard && !(f.skip_secrets && looks_secret(t)) && self.st.code.as_ref().is_none_or(|c| c.digits != t.trim())
     }
     /// Something was copied somewhere.
     pub fn copied(&mut self, c: Copied) {
-        // A code that was just offered is already there.
-        if let (StashKind::Text(t), Some(code)) = (&c.kind, &self.st.code) {
-            if *t == code.digits {
-                return;
-            }
-        }
         if !self.remembers(if let StashKind::Text(t) = &c.kind { t } else { "" }) {
             return;
         }
