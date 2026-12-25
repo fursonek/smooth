@@ -20,6 +20,10 @@ pub struct Disk {
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
+    /// Celsius, when a sensor answers.
+    pub cpu_temp: Option<f32>,
+    pub igpu: Option<crate::sensors::Gpu>,
+    pub gpu: Option<crate::sensors::Gpu>,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -40,6 +44,7 @@ pub struct Sampler {
     net: Option<(u64, u64, Instant)>,
     per_process: std::collections::HashMap<u32, u64>,
     process_total: u64,
+    sensors: crate::sensors::Reader,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -72,7 +77,18 @@ impl Sampler {
             (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
         }
         self.net = Some((rx, tx, now));
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: disks(), down, up }
+        let (cpu_temp, igpu, gpu) = self.sensors.sample();
+        Stats {
+            cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 },
+            cpu_temp,
+            igpu,
+            gpu,
+            mem_used: m.ullTotalPhys - m.ullAvailPhys,
+            mem_total: m.ullTotalPhys,
+            disks: disks(),
+            down,
+            up,
+        }
     }
 
     /// The hungriest programs, processes of one program added together.

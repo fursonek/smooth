@@ -48,6 +48,10 @@ choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
+choice!(
+    /// What the Processor island shows.
+    CpuShow { Chart, Temp, Both }
+);
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
 impl Size {
@@ -89,6 +93,8 @@ pub enum Island {
     Apps,
     Memory,
     Cpu,
+    Igpu,
+    Gpu,
     Disk,
     Network,
     Ai,
@@ -98,8 +104,21 @@ pub enum Island {
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Igpu,
+        Island::Gpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -167,6 +186,8 @@ pub struct Bar {
     pub reserve_space: bool,
     pub magnify: bool,
     pub labels: bool,
+    /// Chart, temperature, or both on the Processor island.
+    pub cpu_show: CpuShow,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -285,12 +306,13 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Igpu, Gpu, Status, Pill, Apps, Ai],
             all_screens: true,
             hide: Hide::Never,
             reserve_space: true,
             magnify: true,
             labels: true,
+            cpu_show: CpuShow::Chart,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -445,5 +467,11 @@ mod tests {
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+    }
+    #[test]
+    fn processor_can_show_chart_or_temperature() {
+        assert_eq!(Config::default().bar.cpu_show, CpuShow::Chart);
+        assert_eq!(Config::parse("[bar]\ncpu_show = \"both\"\n").bar.cpu_show, CpuShow::Both);
+        assert_eq!(Config::parse("[bar]\ncpu_show = \"chart\"\n").bar.cpu_show, CpuShow::Chart);
     }
 }
