@@ -1115,10 +1115,10 @@ impl App {
             }
             Msg::Wallpaper(small, accent, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
+                let had = !self.walls.is_empty();
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
                 let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
-                let glass = !self.walls.is_empty();
-                if accent != st.accent || glass {
+                if accent != st.accent || had || !self.walls.is_empty() {
                     st.accent = accent;
                     self.look();
                     self.restyle();
@@ -1172,21 +1172,26 @@ impl App {
         !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
     }
     fn wallpaper_glass(&self) -> bool {
-        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
+        self.st.cfg.look.glass == Glass::Wallpaper || (matches!(self.st.cfg.look.glass, Glass::Live | Glass::Mixed) && !util::win11())
+    }
+    fn mixed_glass(&self) -> bool {
+        self.st.cfg.look.glass == Glass::Mixed && !self.wallpaper_glass() && !self.solid()
     }
     pub fn restyle(&mut self) {
         let solid = self.solid();
-        let use_wall = self.wallpaper_glass();
+        let mixed = self.mixed_glass();
+        let use_wall = mixed || self.wallpaper_glass();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
-            let _ = s.restyle(&self.st, self.motion, solid, wall);
+            let _ = s.restyle(&self.st, self.motion, solid, wall, mixed);
         }
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
-        let v = if self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
+        let mixed = self.mixed_glass();
+        let v = if mixed || self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
         let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
-        jobs::wallpaper(&self.link, main, v);
+        jobs::wallpaper(&self.link, main, v, mixed);
     }
 
     fn monitors(&self) -> Vec<util::Monitor> {
@@ -1305,7 +1310,7 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
+        wins::FOLLOW.store(c.bar.hide == Hide::Covered || c.look.glass == Glass::Mixed, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
@@ -1417,6 +1422,10 @@ impl App {
             if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
                 covered.push(s.m.id);
             }
+        }
+        let mixed = self.mixed_glass();
+        for s in &mut self.screens {
+            s.calm(mixed && !wins::behind(s.m.id, s.area(&self.st)), self.motion);
         }
         let front_is_game = !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
@@ -2040,6 +2049,8 @@ impl App {
             self.look();
             if was.look.glass != now.look.glass {
                 self.wallpaper();
+                self.reserve();
+                self.after(Tick::Look, 60);
             }
             self.after(Tick::Restyle, 25);
         }

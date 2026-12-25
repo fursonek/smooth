@@ -127,19 +127,32 @@ fn owner_of(h: HWND) -> Owner {
     }
 }
 
+unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+    unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+    true.into()
+}
+/// Every window there is, front to back.
+fn all() -> Vec<HWND> {
+    let mut all: Vec<HWND> = Vec::with_capacity(256);
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
+    }
+    all
+}
+/// Does another program paint this window of the desktop? Moving wallpapers do.
+fn painted_over(desktop: HWND) -> bool {
+    let mut inside: Vec<HWND> = vec![];
+    unsafe {
+        let _ = EnumChildWindows(Some(desktop), Some(add), LPARAM(&mut inside as *mut _ as isize));
+        inside.into_iter().any(|h| IsWindowVisible(h).as_bool() && pid(h) != pid(desktop))
+    }
+}
+
 impl Lister {
     /// Front to back.
     pub fn list(&self) -> Vec<Win> {
-        unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
-            unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
-            true.into()
-        }
-        let mut all: Vec<HWND> = Vec::with_capacity(256);
-        unsafe {
-            let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
-        }
         let mut owners = self.owners.borrow_mut();
-        let out: Vec<Win> = all
+        let out: Vec<Win> = all()
             .into_iter()
             .filter(|h| on_taskbar(*h))
             .filter_map(|h| {
@@ -397,6 +410,19 @@ pub fn fullscreen(h: isize) -> Option<isize> {
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
         is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor).then_some(m.0 as isize)
     }
+}
+/// Is anything but the desktop in this part of a monitor, or is the desktop not only a picture? Our own windows do not count.
+pub fn behind(monitor: isize, area: (i32, i32, i32, i32)) -> bool {
+    let ours = std::process::id();
+    all().into_iter().any(|h| unsafe {
+        IsWindowVisible(h).as_bool()
+            && !IsIconic(h).as_bool()
+            && !overlay_style(WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32))
+            && reaches(id(h), monitor, area)
+            && !cloaked(h)
+            && pid(h) != ours
+            && (!matches!(class(h).as_str(), "Progman" | "WorkerW") || painted_over(h))
+    })
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
 pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> bool {

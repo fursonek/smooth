@@ -4,7 +4,7 @@ use crate::layout;
 use crate::state::*;
 use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
-use crate::views;
+use crate::views::{self, bar};
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
@@ -143,6 +143,10 @@ pub struct Overlay {
     touch: Touch,
     style: GlassStyle,
     wall: Option<Layer>,
+    /// Nothing but the wallpaper is behind the islands.
+    calm: bool,
+    /// When to see whether an island that was moving can have it too.
+    calm_at: Option<Instant>,
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
@@ -212,6 +216,8 @@ impl Overlay {
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
+            calm: false,
+            calm_at: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
@@ -257,8 +263,9 @@ impl Overlay {
         self.point(sx - self.m.x, sy - self.m.y)
     }
 
-    /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
-    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+    /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour. `mixed`: of the picture
+    /// only while nothing else is behind the islands.
+    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>, mixed: bool) -> Result<()> {
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
             Some(b) => {
@@ -267,7 +274,11 @@ impl Overlay {
                 l.stretch()?;
                 let brush = l.brush().cast()?;
                 self.wall = Some(l);
-                Backdrop::Wallpaper(brush)
+                if mixed {
+                    Backdrop::Mixed(brush)
+                } else {
+                    Backdrop::Wallpaper(brush)
+                }
             }
             None => Backdrop::Live,
         };
@@ -277,6 +288,28 @@ impl Overlay {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
+        self.settle(Duration::ZERO)
+    }
+    /// Whether anything but the wallpaper is behind the islands.
+    pub fn calm(&mut self, on: bool, motion: Motion) {
+        if std::mem::replace(&mut self.calm, on) != on {
+            let _ = self.settle(motion.popover());
+        }
+    }
+    /// The picture of the wallpaper for islands with nothing behind them. What opens reaches further than anyone
+    /// looked for windows, and so does a pill with a message, so they stay live. An island that was a panel gets its
+    /// picture once it is small again.
+    fn settle(&mut self, time: Duration) -> Result<()> {
+        let now = Instant::now();
+        self.calm_at = None;
+        for (_, s) in &self.bar {
+            let on = self.calm && matches!(s.what, What::Island(_)) && s.rect.h <= bar::PILL_H;
+            if on && !s.glass.settled(now) {
+                self.calm_at = Some(now + Duration::from_millis(200));
+            } else {
+                s.glass.calm(on, time)?;
+            }
+        }
         Ok(())
     }
 
@@ -449,6 +482,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        self.settle(motion.popover())?;
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
             self.pictures(motion);
@@ -898,6 +932,10 @@ impl Overlay {
             self.thumbs.show(&list, 9.0 * self.scale);
         }
         soon(self.thumbs_at);
+        if self.calm_at.is_some_and(|t| now >= t) {
+            let _ = self.settle(Duration::from_millis(200));
+        }
+        soon(self.calm_at);
         let panels = &self.panels;
         self.fading_drags.retain(|(v, t)| {
             if now >= *t {

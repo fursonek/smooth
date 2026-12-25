@@ -44,8 +44,13 @@ A `Glass` is a backdrop, a tint, a rim, a shadow and content. All of them are ti
 set**: x, y, width, height, corner radius. The springs run on those numbers. The parts cannot drift apart while the shape
 changes, because none of them has a size of its own.
 
-Three backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
-cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
+Four backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
+cheapest that still looks like glass), *mixed* and *solid* (also used when Windows is told to show no transparency).
+
+A single visible piece of live glass costs dwm.exe work with every frame of the screen, whatever is behind it. *Mixed* is live, but an
+island has the picture of the wallpaper in its place (`Glass::calm`) as long as no window reaches the strip the bar is in
+(`wins::behind`). The live brush is taken off then, because only that saves anything. What opens from the bar stays live. When Windows does not
+fill the screen with the wallpaper, the picture would differ from it, so there is none and everything stays live.
 
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).

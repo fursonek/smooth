@@ -482,18 +482,21 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     })
 }
 
-/// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
-pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) {
+/// `screens`: the ones that need a blurred picture, as id, x, y, width, height. `exact`: none at all rather than one
+/// that differs from what is on screen.
+pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>, exact: bool) {
     let link = link.clone();
     thread("wallpaper", move || {
         let small = os::wallpaper::pixels(&os::wallpaper::current(main.0, main.1), 320, 180);
         let accent = smooth_core::color::accent(&small.rgba());
         let blurred = screens
             .into_iter()
-            .map(|(id, x, y, w, h)| {
-                let mut p = os::wallpaper::pixels(&os::wallpaper::current(x + w / 2, y + h / 2), (w / 8).max(1) as u32, (h / 8).max(1) as u32);
-                p.blur(9);
-                (id, p)
+            .filter_map(|(id, x, y, w, h)| {
+                let (picture, w, h) = (os::wallpaper::current(x + w / 2, y + h / 2), (w / 8).max(1) as u32, (h / 8).max(1) as u32);
+                let mut p = if exact { os::wallpaper::exact(&picture, w, h)? } else { os::wallpaper::pixels(&picture, w, h) };
+                // Three is what the compositor's own blur looks like, which it takes turns with.
+                p.blur(if exact { 3 } else { 9 });
+                Some((id, p))
             })
             .collect();
         link.send(Msg::Wallpaper(small, accent, blurred));
