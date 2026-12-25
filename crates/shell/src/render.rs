@@ -12,7 +12,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
-use smooth_core::release::{Note, Release, Version};
+use smooth_core::release::{Build, Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
@@ -331,7 +331,7 @@ fn new_version(newer: bool) -> Update {
         item("Notifications show the picture of whoever wrote."),
     ];
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
-    let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
+    let release = Release { build: Build::stable(version), notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
 

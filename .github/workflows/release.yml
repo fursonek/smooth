@@ -17,11 +17,23 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+      # A canary tag, v0.5.0-canary.1, publishes a prerelease for the Canary channel. Its base
+      # version must be the one in Cargo.toml, and its notes are the changelog section of the
+      # full tag when there is one, else the section of the base version.
       - name: The tag, the program and the changelog agree
         run: |
           v="${TAG#v}"
-          grep -qx "version = \"$v\"" Cargo.toml
+          base="${v%%-canary.*}"
+          if [ "$base" != "$v" ]; then
+            n="${v##*-canary.}"
+            case "$n" in ''|*[!0-9]*|0) echo "Not a canary tag: $TAG" >&2; exit 1;; esac
+            echo "SMOOTH_BUILD=canary.$n" >> "$GITHUB_ENV"
+          fi
+          grep -qx "version = \"$base\"" Cargo.toml
           awk -v v="$v" '/^## /{on = ($2 == v)} on && !/^## /' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md && [ "$base" != "$v" ]; then
+            awk -v v="$base" '/^## /{on = ($2 == v)} on && !/^## /' CHANGELOG.md > notes.md
+          fi
           grep -q '[^[:space:]]' notes.md
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --workspace --locked
@@ -29,4 +41,10 @@ jobs:
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
       # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
-      - run: gh release create "$TAG" target/release/smooth.exe --verify-tag --title "Smooth ${TAG#v}" --notes-file notes.md
+      # A canary is a prerelease, so it never becomes the latest release Stable copies see.
+      - run: |
+          if [ -n "$SMOOTH_BUILD" ]; then
+            gh release create "$TAG" target/release/smooth.exe --verify-tag --prerelease --title "Smooth ${TAG#v}" --notes-file notes.md
+          else
+            gh release create "$TAG" target/release/smooth.exe --verify-tag --title "Smooth ${TAG#v}" --notes-file notes.md
+          fi

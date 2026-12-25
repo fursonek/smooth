@@ -322,6 +322,13 @@ GitHub is asked for new versions, unless you switch that off. The rest only if y
 Your data = Twoje dane
 Open folder = Otwórz folder
 Version = Wersja
+Release channel = Kanał wydań
+Stable = Stabilny
+Nightly = Nocny
+Canary is a test build the author publishes before a release. Nightly is a fresh build of the newest code, every day, less tested. = Canary to wersja testowa publikowana przed wydaniem. Nightly to świeża wersja najnowszego kodu, codziennie, mniej sprawdzona.
+For a bug report = Do zgłoszenia błędu
+Version, channel, Windows, processor and graphics = Wersja, kanał, Windows, procesor i grafika
+Copy version = Kopiuj wersję
 Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft. = Wolne oprogramowanie na licencji GPL 3.0. Niezależny projekt, niezwiązany z firmą Microsoft.
 The Windows taskbar comes back at once = Pasek zadań Windows od razu wraca
 Accent = Akcent

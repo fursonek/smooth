@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, machine, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 
 /// Where an action was started.
@@ -349,6 +349,14 @@ impl App {
                     self.say(tr("Copied"), &t);
                 }
             }
+            Act::CopyVersion => {
+                let m = machine::machine();
+                let build = smooth_core::release::Build::own();
+                let text = smooth_core::release::report(&build, self.st.cfg.general.channel, m.windows.as_deref(), m.cpu.as_deref(), m.gpu.as_deref());
+                if self.copy(&text) {
+                    self.say(tr("Copied"), &format!("{} {build}", smooth_core::APP));
+                }
+            }
             Act::Town(t) => {
                 self.st.drafts.insert(Field::Town, TextBox::default());
                 self.set_field(None);
@@ -372,7 +380,7 @@ impl App {
             }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
-                if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
+                if let (Some(r), false) = (self.st.update.newer(self.st.cfg.general.channel).cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
                     self.dirty |= topic::UPDATE;
                     crate::update::fetch(&self.link, r, self.run.trial);

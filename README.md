@@ -106,7 +106,9 @@ Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
 it. Smooth is back within a second or two, with a running timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking. There you also choose
+the channel: Stable releases, Canary test builds the author publishes before a release (only when there is one to test), or
+Nightly, a fresh build of the newest code every day. Switching back to Stable brings the newest release again.
 
 ## What it costs
 

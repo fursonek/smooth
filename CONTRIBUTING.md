@@ -40,6 +40,15 @@ cargo test --workspace
 [The workflow](.github/workflows/release.yml) compares the three, tests, builds and publishes. Every copy of Smooth offers the new version within six hours,
 so try the build before the tag. To take a release back, delete it on GitHub and publish a higher number: nobody goes back to a lower one.
 
+A canary is a test build for the Canary channel, published when there is something to test before a release. Set the version
+in `Cargo.toml` to the release it leads to, then tag `vx.y.z-canary.1` (then `.2`, and so on) and push the tag. The same
+workflow publishes it as a prerelease, so Stable copies never see it. Its notes are the `## x.y.z-canary.1` changelog
+section when there is one, else the `## x.y.z` section. A canary exists only when one is tagged; that is the channel.
+
+Nightly needs nothing: [the nightly workflow](.github/workflows/nightly.yml) builds `main` once a day and republishes the
+one rolling `nightly` prerelease, unless main has not moved since the last one. It can also be run by hand from the Actions
+tab. The first nightly appears after the first run of that workflow on `main`.
+
 ## Reporting a problem
 
 Say which build of Windows you have (`winver`), how many screens and at what scaling, and whether it also happens with `--try`. If Smooth ended by itself,

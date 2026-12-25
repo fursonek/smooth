@@ -14,7 +14,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
-use smooth_core::release::{Memory, News, Version};
+use smooth_core::release::{Build, Memory, News};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::usage::{self, Turn};
@@ -628,7 +628,7 @@ impl App {
             }
             Tick::Update => {
                 if self.st.cfg.general.updates && !self.st.update.busy() {
-                    crate::update::look(&self.link);
+                    crate::update::look(&self.link, self.st.cfg.general.channel);
                     self.after(Tick::Update, LOOK);
                 }
             }
@@ -1725,8 +1725,8 @@ impl App {
             }
         }
         let was = self.memory.clone();
-        let own = Version::own();
-        let news = self.memory.begin(own);
+        let own = Build::own();
+        let news = self.memory.begin(&own);
         if self.memory != was {
             crate::install::refresh();
             let _ = store::save(&crate::update::memory_file(), &self.memory);
@@ -1754,10 +1754,14 @@ impl App {
         if !self.st.update.busy() {
             self.st.update.stage = Stage::Looking;
             self.dirty |= topic::UPDATE;
-            crate::update::look(&self.link);
+            crate::update::look(&self.link, self.st.cfg.general.channel);
         }
     }
     fn newest(&mut self, a: Answer) {
+        // Asked for a channel the user has since left: its answer is not theirs.
+        if a.channel() != self.st.cfg.general.channel {
+            return;
+        }
         let u = &mut self.st.update;
         if u.busy() {
             return;
@@ -1765,9 +1769,9 @@ impl App {
         let asked = u.stage == Stage::Looking;
         u.stage = Stage::Rest;
         match a {
-            Answer::Newest(r) => (u.release, u.looked) = (Some(r), Some(util::local_now())),
-            Answer::Nothing => u.looked = Some(util::local_now()),
-            Answer::Silence => {
+            Answer::Newest(_, r) => (u.release, u.looked) = (Some(r), Some(util::local_now())),
+            Answer::Nothing(_) => u.looked = Some(util::local_now()),
+            Answer::Silence(_) => {
                 if asked {
                     u.stage = Stage::Failed(tr("GitHub does not answer").into());
                 }
@@ -1775,10 +1779,10 @@ impl App {
             }
         }
         self.dirty |= topic::UPDATE;
-        // Told once for each version, and not while somebody wants quiet. A later look tells it then.
-        let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
+        // Told once for each build, and not while somebody wants quiet. A later look tells it then.
+        let Some(v) = self.st.update.newer(self.st.cfg.general.channel).map(|r| r.build.clone()) else { return };
         let looking = asked || matches!(self.panel(), Some(What::Update));
-        if (looking || !self.quiet() && !self.game) && self.memory.tell(v) {
+        if (looking || !self.quiet() && !self.game) && self.memory.tell(&v) {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
             if looking {
                 return;
@@ -1863,6 +1867,16 @@ impl App {
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
+        }
+        if was.general.channel != now.general.channel {
+            // What the old channel found is not this channel's to offer. Look again at once.
+            self.st.update.release = None;
+            self.st.update.looked = None;
+            if now.general.updates {
+                self.look_for_update();
+            } else if !self.st.update.busy() {
+                self.st.update.stage = Stage::Rest;
+            }
         }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
