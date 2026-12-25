@@ -10,6 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::tasks::Desktop;
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -121,6 +122,22 @@ impl App {
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
+            }
+            Act::Desktop => {
+                self.close(false);
+                let open: Vec<_> = self.st.wins.iter().map(|w| (w.hwnd, w.minimized)).collect();
+                match smooth_core::tasks::desktop(&open, &self.st.cleared) {
+                    // From the back, so that none of them comes forward for a moment on its way out.
+                    Desktop::Clear(up) => {
+                        wins::at_once(|| up.iter().rev().for_each(|h| wins::minimize(*h)));
+                        self.st.cleared = up;
+                    }
+                    Desktop::Return(back) => {
+                        wins::bring_back(back);
+                        self.st.cleared.clear();
+                    }
+                }
+                self.after(Tick::Windows, 200);
             }
             Act::CloseWindow(h) => {
                 wins::close(h);

@@ -7,6 +7,7 @@ use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -314,6 +315,58 @@ pub fn minimize(h: isize) {
             let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
         }
     }
+}
+/// How many calls of `at_once` still want the windows to move without a motion of their own.
+static STILL: Mutex<u32> = Mutex::new(0);
+/// The motion of windows on their way to the taskbar and back; `set` changes it until the user signs out.
+fn window_motion(set: Option<bool>) -> bool {
+    let mut a = ANIMATIONINFO { cbSize: size_of::<ANIMATIONINFO>() as u32, iMinAnimate: set.unwrap_or(false) as i32 };
+    let what = if set.is_some() { SPI_SETANIMATION } else { SPI_GETANIMATION };
+    unsafe { SystemParametersInfoW(what, a.cbSize, Some(&mut a as *mut _ as _), Default::default()).is_ok() && a.iMinAnimate != 0 }
+}
+/// Put away or bring back many windows in one go. Windows moves each of them on its own, and a handful of large ones
+/// take up to a second to settle, so that motion rests until all of them had the time to answer.
+pub fn at_once(f: impl FnOnce()) {
+    let ours = {
+        let mut n = STILL.lock().unwrap();
+        let ours = *n > 0 || window_motion(None);
+        if ours {
+            if *n == 0 {
+                window_motion(Some(false));
+            }
+            *n += 1;
+        }
+        ours
+    };
+    f();
+    if ours {
+        crate::util::thread("motion", || {
+            std::thread::sleep(Duration::from_millis(300));
+            let mut n = STILL.lock().unwrap();
+            *n -= 1;
+            if *n == 0 {
+                window_motion(Some(true));
+            }
+        });
+    }
+}
+/// Bring these back, front to back. Each window answers in its own time and comes forward when it does, so each waits
+/// for the one behind it; one that does not answer holds up the rest only for a moment.
+pub fn bring_back(windows: Vec<isize>) {
+    crate::util::thread("bring back", move || {
+        at_once(|| {
+            for h in windows.iter().rev() {
+                activate(*h);
+                let since = Instant::now();
+                while unsafe { IsIconic(hwnd(*h)).as_bool() } && since.elapsed() < Duration::from_millis(80) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            if let Some(h) = windows.first() {
+                front(*h);
+            }
+        });
+    });
 }
 pub fn close(h: isize) {
     unsafe {

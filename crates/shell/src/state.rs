@@ -161,6 +161,7 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    Desktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -352,6 +353,8 @@ pub struct State {
     pub active: isize,
     pub attention: HashSet<isize>,
     pub tasks: Vec<Task>,
+    /// The windows that were put away to show the desktop, front to back.
+    pub cleared: Vec<isize>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
@@ -444,6 +447,7 @@ impl State {
             attention: Default::default(),
             agents: None,
             tasks: vec![],
+            cleared: vec![],
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],

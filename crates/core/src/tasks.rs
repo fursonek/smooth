@@ -49,6 +49,26 @@ pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Tas
     own.filter(|t| !t.windows.is_empty() || pins && t.pinned).collect()
 }
 
+/// What the button that shows the desktop does when it is pressed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Desktop {
+    /// Put these away; they are front to back.
+    Clear(Vec<isize>),
+    /// Bring these back; they are front to back.
+    Return(Vec<isize>),
+}
+/// `windows` are front to back, each with whether it is put away; `cleared` is what the last press put away.
+/// As long as nothing is up, the next press brings exactly those back. Once a window is up again, by whatever
+/// means, the desktop is no longer shown, and a press clears it anew.
+pub fn desktop(windows: &[(isize, bool)], cleared: &[isize]) -> Desktop {
+    let up: Vec<isize> = windows.iter().filter(|w| !w.1).map(|w| w.0).collect();
+    if up.is_empty() {
+        Desktop::Return(cleared.iter().copied().filter(|h| windows.iter().any(|w| w.0 == *h)).collect())
+    } else {
+        Desktop::Clear(up)
+    }
+}
+
 /// Pins first and in their order, then the rest as it was. For when the pins become known after the open windows.
 pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
@@ -186,6 +206,17 @@ mod tests {
         let id = "steam://rungameid/10";
         assert!(same_steam_game("Shortcut", "Game", id, "Game"));
         assert!(!same_steam_game("Shortcut", "Other", id, "Game"));
+    }
+    #[test]
+    fn the_desktop_comes_and_goes() {
+        // 2 was put away by hand before; it stays there when the rest comes back.
+        assert_eq!(desktop(&[(1, false), (2, true), (3, false)], &[]), Desktop::Clear(vec![1, 3]));
+        assert_eq!(desktop(&[(1, true), (2, true), (3, true)], &[1, 3]), Desktop::Return(vec![1, 3]));
+        // One was closed while the desktop was shown.
+        assert_eq!(desktop(&[(2, true), (3, true)], &[1, 3]), Desktop::Return(vec![3]));
+        // One was opened from the desktop: the next press clears again, and forgets the old ones.
+        assert_eq!(desktop(&[(4, false), (1, true), (3, true)], &[1, 3]), Desktop::Clear(vec![4]));
+        assert_eq!(desktop(&[], &[]), Desktop::Return(vec![]));
     }
     #[test]
     fn a_message_shows_the_window_in_use() {

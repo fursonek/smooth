@@ -14,6 +14,8 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// The width of the button that shows the desktop.
+pub const DESK: f32 = 16.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -507,6 +509,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
+    // Where Windows has it: a sliver at the far end, not one more icon among the apps.
+    f.add(DESK, |ui, r| {
+        ui.p.fill(r.center(2.0, 16.0), 1.0, c.faint);
+        ui.spot(r.center(DESK - 2.0, 32.0), tr("Show desktop"), 6.0, Act::Desktop);
+    });
     f.gap(5.0);
 }
 
