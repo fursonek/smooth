@@ -127,10 +127,14 @@ pub fn duration(text: &str) -> Option<i64> {
         unit.clear();
         Some(())
     };
+    let mut last = ' ';
     for c in t.chars() {
+        let before = std::mem::replace(&mut last, c);
         if c.is_ascii_digit() {
             if !unit.is_empty() {
                 flush(&mut num, &mut unit)?;
+            } else if !num.is_empty() && before.is_whitespace() {
+                return None;
             }
             num.push(c);
         } else if matches!(c, '.' | ',') && !num.is_empty() && unit.is_empty() {
@@ -138,6 +142,9 @@ pub fn duration(text: &str) -> Option<i64> {
             num.push(c);
         } else if c.is_alphabetic() {
             unit.push(c);
+        } else if !c.is_whitespace() && !num.is_empty() && unit.is_empty() {
+            // "5-10 min" is not 510 of them.
+            return None;
         }
     }
     flush(&mut num, &mut unit)?;
@@ -179,6 +186,12 @@ mod tests {
             ("0.5 h 10m", 2400),
             ("1..5h", 0),
             ("1.5", 0),
+            ("5-10 min", 0),
+            ("5/10m", 0),
+            ("1 30m", 0),
+            ("1h, 30m", 5400),
+            ("5 m", 300),
+            ("5m!", 300),
         ] {
             assert_eq!(duration(s).unwrap_or(0), v, "{s}");
         }
