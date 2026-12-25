@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 static POLISH: AtomicBool = AtomicBool::new(false);
+static PORTUGUESE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_polish(on: bool) {
     POLISH.store(on, Ordering::Relaxed);
@@ -11,15 +12,28 @@ pub fn set_polish(on: bool) {
 pub fn polish() -> bool {
     POLISH.load(Ordering::Relaxed)
 }
+pub fn set_portuguese(on: bool) {
+    PORTUGUESE.store(on, Ordering::Relaxed);
+}
+pub fn portuguese() -> bool {
+    PORTUGUESE.load(Ordering::Relaxed)
+}
 
 fn table() -> &'static HashMap<&'static str, &'static str> {
     static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     T.get_or_init(|| include_str!("pl.txt").lines().filter_map(|l| l.split_once(" = ")).collect())
 }
 
+fn table_pt() -> &'static HashMap<&'static str, &'static str> {
+    static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    T.get_or_init(|| include_str!("pt.txt").lines().filter_map(|l| l.split_once(" = ")).collect())
+}
+
 pub fn tr(en: &'static str) -> &'static str {
     if polish() {
         table().get(en).copied().unwrap_or(en)
+    } else if portuguese() {
+        table_pt().get(en).copied().unwrap_or(en)
     } else {
         en
     }
@@ -29,7 +43,7 @@ pub fn known(en: &str) -> bool {
 }
 
 /// `n` of something, with Polish plural forms: `plural(5, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"])`.
-pub fn plural(n: u64, one: &str, many: &str, pl: [&str; 3]) -> String {
+pub fn plural(n: u64, one: &'static str, many: &'static str, pl: [&str; 3]) -> String {
     let word = if polish() {
         match (n, n % 10, n % 100) {
             (1, ..) => pl[0],
@@ -37,9 +51,9 @@ pub fn plural(n: u64, one: &str, many: &str, pl: [&str; 3]) -> String {
             _ => pl[2],
         }
     } else if n == 1 {
-        one
+        tr(one)
     } else {
-        many
+        tr(many)
     };
     format!("{n} {word}")
 }
@@ -47,6 +61,9 @@ pub fn plural(n: u64, one: &str, many: &str, pl: [&str; 3]) -> String {
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const MONTHS_PL: [&str; 12] = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"];
 const MONTHS_PL_NOM: [&str; 12] = ["Styczeń", "Luty", "Marzec", "Kwiecień", "Maj", "Czerwiec", "Lipiec", "Sierpień", "Wrzesień", "Październik", "Listopad", "Grudzień"];
+const MONTHS_PT: [&str; 12] = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const DAYS_PT: [&str; 7] = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo"];
+const SHORT_PT: [&str; 7] = ["seg.", "ter.", "qua.", "qui.", "sex.", "sáb.", "dom."];
 const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const DAYS_PL: [&str; 7] = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"];
 const SHORT_PL: [&str; 7] = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."];
@@ -54,6 +71,8 @@ const SHORT_PL: [&str; 7] = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "nied
 pub fn weekday(w: usize) -> &'static str {
     if polish() {
         DAYS_PL[w % 7]
+    } else if portuguese() {
+        DAYS_PT[w % 7]
     } else {
         DAYS[w % 7]
     }
@@ -61,6 +80,8 @@ pub fn weekday(w: usize) -> &'static str {
 pub fn weekday_short(w: usize) -> &'static str {
     if polish() {
         SHORT_PL[w % 7]
+    } else if portuguese() {
+        SHORT_PT[w % 7]
     } else {
         &DAYS[w % 7][..3]
     }
@@ -69,6 +90,9 @@ pub fn month(m: u8) -> &'static str {
     let i = (m.max(1) as usize - 1) % 12;
     if polish() {
         MONTHS_PL_NOM[i]
+    } else if portuguese() {
+        // A title on its own line starts with a capital.
+        ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"][i]
     } else {
         MONTHS[i]
     }
@@ -78,11 +102,13 @@ pub fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
 }
-/// `Thursday, December 24` / `czwartek, 24 grudnia`.
+/// `Thursday, December 24` / `czwartek, 24 grudnia` / `quinta-feira, 24 de dezembro`.
 pub fn long_date(d: crate::date::Date) -> String {
     let i = (d.m.max(1) as usize - 1) % 12;
     if polish() {
         format!("{}, {} {}", weekday(d.weekday()), d.d, MONTHS_PL[i])
+    } else if portuguese() {
+        format!("{}, {} de {}", weekday(d.weekday()), d.d, MONTHS_PT[i])
     } else {
         format!("{}, {} {}", weekday(d.weekday()), MONTHS[i], d.d)
     }
@@ -91,6 +117,11 @@ pub fn long_date(d: crate::date::Date) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_polish_text_has_a_portuguese_one() {
+        let missing: Vec<_> = table().keys().filter(|k| !table_pt().contains_key(**k)).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
     #[test]
     fn plurals_and_dates() {
         let p = ["plik", "pliki", "plików"];
@@ -102,5 +133,9 @@ mod tests {
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "czwartek, 24 grudnia");
         set_polish(false);
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24");
+        set_portuguese(true);
+        assert_eq!([f(1), f(2)], ["1 arquivo", "2 arquivos"].map(String::from));
+        assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "quinta-feira, 24 de dezembro");
+        set_portuguese(false);
     }
 }

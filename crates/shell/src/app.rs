@@ -1045,8 +1045,13 @@ impl App {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
         smooth_core::i18n::set_polish(match cfg.general.language {
             Lang::Auto => sys.polish,
-            Lang::En => false,
             Lang::Pl => true,
+            Lang::En | Lang::Pt => false,
+        });
+        smooth_core::i18n::set_portuguese(match cfg.general.language {
+            Lang::Auto => sys.portuguese,
+            Lang::Pt => true,
+            Lang::En | Lang::Pl => false,
         });
         let dark = match cfg.look.theme {
             Theme::Dark => true,
