@@ -264,9 +264,17 @@ static LISTENING: AtomicU32 = AtomicU32::new(0);
 pub fn listen(post: Post<[f32; BANDS]>) {
     let me = LISTENING.fetch_add(1, Relaxed) + 1;
     crate::util::thread("levels", move || {
+        let mut flat = true;
         while LISTENING.load(Relaxed) == me {
             // The output may change or vanish; start over with whatever is there.
-            let _ = capture(me, &post);
+            let _ = capture(me, &post, &mut flat);
+            if LISTENING.load(Relaxed) != me {
+                break;
+            }
+            if !flat {
+                post([0.0; BANDS]);
+                flat = true;
+            }
             std::thread::sleep(Duration::from_millis(500));
         }
     });
@@ -276,7 +284,7 @@ pub fn stop_listening() {
 }
 
 const N: usize = 1024;
-fn capture(me: u32, post: &Post<[f32; BANDS]>) -> Result<()> {
+fn capture(me: u32, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
     unsafe {
         let d = enumerator()?.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
         let c: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
@@ -297,6 +305,9 @@ fn capture(me: u32, post: &Post<[f32; BANDS]>) -> Result<()> {
         let mut quiet = 0;
         while LISTENING.load(Relaxed) == me {
             std::thread::sleep(Duration::from_millis(33));
+            if LISTENING.load(Relaxed) != me {
+                break;
+            }
             let mut any = false;
             while cap.GetNextPacketSize()? > 0 {
                 let (mut p, mut n, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
@@ -311,17 +322,29 @@ fn capture(me: u32, post: &Post<[f32; BANDS]>) -> Result<()> {
                 cap.ReleaseBuffer(n)?;
             }
             let now = if any { bands(&ring, at, rate) } else { [0.0; BANDS] };
-            for (o, n) in out.iter_mut().zip(now) {
-                // Up at once, down gently.
-                *o = if n > *o { *o + (n - *o) * 0.65 } else { *o * 0.80 + n * 0.20 };
-            }
-            quiet = if out.iter().all(|v| *v < 0.01) { quiet + 1 } else { 0 };
-            if quiet < 4 {
-                post(out);
+            if let Some(levels) = smooth_levels(&mut out, now, &mut quiet) {
+                if LISTENING.load(Relaxed) == me {
+                    *flat = levels == [0.0; BANDS];
+                    post(levels);
+                }
             }
         }
         c.Stop()
     }
+}
+
+fn smooth_levels(out: &mut [f32; BANDS], now: [f32; BANDS], quiet: &mut u32) -> Option<[f32; BANDS]> {
+    for (o, n) in out.iter_mut().zip(now) {
+        // Up at once, down gently.
+        *o = if n > *o { *o + (n - *o) * 0.65 } else { *o * 0.80 + n * 0.20 };
+    }
+    if out.iter().all(|v| *v < 0.01) {
+        *out = [0.0; BANDS];
+        *quiet = quiet.saturating_add(1);
+    } else {
+        *quiet = 0;
+    }
+    (*quiet <= 1).then_some(*out)
 }
 
 /// Loudness of five bands, 0–1, from the last `N` samples.
@@ -384,5 +407,18 @@ mod tests {
             assert_eq!(top, band, "{hz} Hz: {b:?}");
         }
         assert_eq!(bands(&vec![0.0; N], 0, 48000.0), [0.0; BANDS]);
+    }
+    #[test]
+    fn silence_settles_to_exact_zero_and_goes_idle() {
+        let mut out = [0.8, 0.6, 0.9, 0.4, 0.5];
+        let mut quiet = 0;
+        let mut sent = vec![];
+        for _ in 0..40 {
+            if let Some(v) = smooth_levels(&mut out, [0.0; BANDS], &mut quiet) {
+                sent.push(v);
+            }
+        }
+        assert_eq!(sent.last().copied(), Some([0.0; BANDS]));
+        assert_eq!(smooth_levels(&mut out, [0.0; BANDS], &mut quiet), None);
     }
 }
