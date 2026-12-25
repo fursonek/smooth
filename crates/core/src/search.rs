@@ -79,6 +79,26 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
             (gaps <= n as i32).then_some(200 - gaps * 15)
         })
         .max()
+        // A slip of the fingers, below everything that was typed right.
+        .or_else(|| (n >= 4 && (0..low.len()).any(|i| low[i] == q[0] && start(i) && slip(&q[1..], &low[i + 1..], true))).then_some(80))
+}
+
+/// Whether `q` begins `name` but for one slip, if there is one to `spare`: a wrong letter, one too many,
+/// one left out, or two the wrong way round.
+fn slip(q: &[char], name: &[char], spare: bool) -> bool {
+    match (q, name) {
+        ([], _) => true,
+        ([_], []) => spare,
+        (_, []) => false,
+        ([a, q @ ..], [b, name @ ..]) if a == b => slip(q, name, spare),
+        _ if !spare => false,
+        _ => {
+            slip(&q[1..], &name[1..], false)
+                || slip(&q[1..], name, false)
+                || slip(q, &name[1..], false)
+                || (q.len() > 1 && name.len() > 1 && q[0] == name[1] && q[1] == name[0] && slip(&q[2..], &name[2..], false))
+        }
+    }
 }
 
 /// `yt lofi` and friends. Returns the label and the address.
@@ -147,6 +167,19 @@ mod tests {
             assert!(score(typed, name).is_some(), "{typed}");
             assert_eq!(score(typed, name), score(name, name), "{typed}");
         }
+    }
+    #[test]
+    fn a_slip_of_the_fingers_still_finds_it() {
+        let apps = ["Google Chrome", "Discord", "Spotify", "Notepad", "Visual Studio Code"];
+        // Two the wrong way round, a wrong one, one too many, one left out.
+        for typed in ["chorme", "chrime", "chroome", "chome"] {
+            assert_eq!(best(typed, &apps), Some("Google Chrome"), "{typed}");
+        }
+        assert_eq!(best("sptify", &apps), Some("Spotify"));
+        assert_eq!(best("studoi", &apps), Some("Visual Studio Code"));
+        // Typed right always wins, two slips are one too many, and short words are taken at their word.
+        assert!(score("note", "Notepad") > score("nite", "Notepad"));
+        assert_eq!((best("chorem", &apps), best("dsi", &apps), best("xhrome", &apps)), (None, None, None));
     }
     #[test]
     fn urls_and_shortcuts() {
