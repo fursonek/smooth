@@ -262,6 +262,33 @@ impl Palette {
             }
         }
     }
+
+    /// Push the text inks toward white on dark glass or black on light glass,
+    /// as Nex's `--glass-ink` does: primary text at `amount`, dim at 95% and
+    /// faint at 92%. `0` keeps the palette's base tones. The dim/faint weights
+    /// are slightly stronger than Nex's 90/85% so all three clear 4.5:1 even
+    /// at the lowest allowed tint strength.
+    pub fn with_glass_ink(mut self, amount: f32) -> Self {
+        let amount = amount.clamp(0.0, 1.0);
+        let target = if self.dark { Color::WHITE } else { Color::BLACK };
+        self.text = self.text.mix(target, amount);
+        self.dim = self.dim.mix(target, amount * 0.95);
+        self.faint = self.faint.mix(target, amount * 0.92);
+        self
+    }
+
+    /// The subtle wash the live glass lens puts over its backdrop for this
+    /// palette. Much lighter than the legacy panel tint, especially on light
+    /// glass: a heavy white film was visible during a palette change on open.
+    /// The lower bounds keep text at 4.5:1 across the allowed tint range.
+    pub fn lens_wash(&self) -> Color {
+        let a = if self.dark {
+            (self.tint.0.a * 0.16).clamp(0.08, 0.12)
+        } else {
+            (self.tint.0.a * 0.10).clamp(0.06, 0.10)
+        };
+        self.tint.0.alpha(a)
+    }
 }
 
 #[cfg(test)]
@@ -310,6 +337,42 @@ mod tests {
         assert_eq!(l.text.hex(), "#373737");
         // The tint strength still moves the glass tint.
         assert!(Palette::glass(true, 0.4).tint.0.a < Palette::glass(true, 0.8).tint.0.a);
+    }
+
+    #[test]
+    fn glass_ink_follows_the_backdrop_with_readable_text() {
+        for dark in [true, false] {
+            let base = Palette::glass(dark, 0.62);
+            assert_eq!(base.with_glass_ink(0.0), base);
+            let inked = base.with_glass_ink(1.0);
+            assert_eq!(inked.text, if dark { Color::WHITE } else { Color::BLACK });
+            assert!(inked.dim.contrast(inked.solid) > base.dim.contrast(base.solid));
+            assert!(inked.faint.contrast(inked.solid) > base.faint.contrast(base.solid));
+        }
+        let over = |bg: Color, top: Color| Color { r: top.r * top.a + bg.r * (1.0 - top.a), g: top.g * top.a + bg.g * (1.0 - top.a), b: top.b * top.a + bg.b * (1.0 - top.a), a: 1.0 };
+        for strength in [0.3, 0.62, 0.95] {
+            let glass = |dark: bool| {
+                let p = Palette::glass(dark, strength).with_glass_ink(1.0);
+                let tint = p.lens_wash();
+                (p, tint)
+            };
+            let (dark, dark_tint) = glass(true);
+            for i in 0..=47 {
+                let v = i as f32 / 100.0;
+                let surface = over(Color { r: v, g: v, b: v, a: 1.0 }, dark_tint);
+                for ink in [dark.text, dark.dim, dark.faint] {
+                    assert!(ink.contrast(surface) >= 4.5, "dark glass ink at strength {strength} backdrop {v}: {}", ink.contrast(surface));
+                }
+            }
+            let (light, light_tint) = glass(false);
+            for i in 47..=100 {
+                let v = i as f32 / 100.0;
+                let surface = over(Color { r: v, g: v, b: v, a: 1.0 }, light_tint);
+                for ink in [light.text, light.dim, light.faint] {
+                    assert!(ink.contrast(surface) >= 4.5, "light glass ink at strength {strength} backdrop {v}: {}", ink.contrast(surface));
+                }
+            }
+        }
     }
 
     #[test]
