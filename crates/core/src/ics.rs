@@ -21,6 +21,8 @@ struct Raw<'a> {
     length: Option<i64>,
     rule: String,
     skip: Vec<i64>,
+    /// Further days besides those of the rule.
+    more: Vec<i64>,
     recurrence_id: Option<i64>,
     uid: String,
     cancelled: bool,
@@ -196,6 +198,8 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             "DURATION" => r.length = length(val),
             "RRULE" => r.rule = val.to_string(),
             "EXDATE" => r.skip.extend(val.split(',').filter_map(|v| local(params, v))),
+            // It can be a time with a length. The length of the event has to do.
+            "RDATE" => r.more.extend(val.split(',').filter_map(|v| local(params, v.split('/').next()?))),
             "RECURRENCE-ID" => r.recurrence_id = local(params, val),
             "UID" => r.uid = val.to_string(),
             "STATUS" => r.cancelled = val.eq_ignore_ascii_case("CANCELLED"),
@@ -211,18 +215,21 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
         }
         let start = here(first, zone);
         let len = (r.end.or(r.length.map(|l| start + l)).unwrap_or(start + if all_day { DAY } else { 0 }) - start).max(0);
-        let mut push = |t: i64| {
-            let s = here(t, zone);
+        let mut starts = vec![];
+        if r.rule.is_empty() || r.recurrence_id.is_some() {
+            starts.push(start);
+        } else {
+            // It repeats by the clocks of its zone. Those here may change on another day, so each one is translated by itself.
+            repeat(&r.rule, first, lo - len - APART, hi + APART, &|u| zone.map_or_else(|| to_local(u), |z| z.clock(u)), &mut |t| starts.push(here(t, zone)));
+        }
+        starts.extend(&r.more);
+        starts.sort();
+        starts.dedup();
+        for s in starts {
             let gone = r.skip.contains(&s) || r.recurrence_id.is_none() && moved.iter().any(|m| m.0 == r.uid && m.1 == s);
             if !gone && s < hi && (s + len > lo || s >= lo) {
                 out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day });
             }
-        };
-        if r.rule.is_empty() || r.recurrence_id.is_some() {
-            push(first);
-        } else {
-            // It repeats by the clocks of its zone. Those here may change on another day, so each one is translated by itself.
-            repeat(&r.rule, first, lo - len - APART, hi + APART, &|u| zone.map_or_else(|| to_local(u), |z| z.clock(u)), &mut push);
         }
     }
     out.sort_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)));
@@ -419,6 +426,18 @@ mod tests {
         assert_eq!(one("FREQ=MONTHLY", "20260131T100000", Date::new(2026, 3, 1), 31), ["2026-03-31 10:00"]);
         assert_eq!(one("FREQ=YEARLY", "19900315", Date::new(2027, 3, 1), 31), ["2027-03-15 0:00"]);
         assert_eq!(one("FREQ=SECONDLY", "20261224T100000", Date::new(2026, 12, 24), 1).len(), 1);
+    }
+    #[test]
+    fn dates_that_were_added() {
+        let at = |body: &str| list(&format!("{NEW_YORK}\nBEGIN:VEVENT\nUID:a\nSUMMARY:x\n{body}\nEND:VEVENT"), Date::new(2026, 12, 1), 31).into_iter().map(|e| e.1).collect::<Vec<_>>();
+        assert_eq!(at("DTSTART:20261201T090000\nRDATE:20261209T100000,20261217T090000\nRDATE:20261203T090000"), ["2026-12-01 9:00", "2026-12-03 9:00", "2026-12-09 10:00", "2026-12-17 9:00"]);
+        assert_eq!(at("DTSTART:20261201T090000\nRRULE:FREQ=WEEKLY;COUNT=2\nRDATE:20261208T090000,20261210T090000"), ["2026-12-01 9:00", "2026-12-08 9:00", "2026-12-10 9:00"], "in both is still once");
+        assert_eq!(
+            at("DTSTART;TZID=America/New_York:20261201T093000\nRDATE;TZID=America/New_York:20261202T093000\nRDATE;VALUE=PERIOD:20261203T143000Z/PT1H"),
+            ["2026-12-01 15:30", "2026-12-02 15:30", "2026-12-03 15:30"]
+        );
+        assert_eq!(at("DTSTART;VALUE=DATE:20261224\nRDATE;VALUE=DATE:20261231"), ["2026-12-24 0:00", "2026-12-31 0:00"]);
+        assert_eq!(at("DTSTART:20261201T090000\nRDATE:20261209T090000,20261210T090000\nEXDATE:20261209T090000"), ["2026-12-01 9:00", "2026-12-10 9:00"]);
     }
     #[test]
     fn monthly_plain_weekdays_include_every_match() {
