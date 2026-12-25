@@ -75,7 +75,12 @@ fn releases() {
         &[
             r##"{"tag_name":"v0.3.0","html_url":"https://github.com/fursonek/smooth/releases/tag/v0.3.0","body":"Hi\n## New\n- **a** [b](c) `d`\n  e","assets":[{"name":"smooth.exe","size":3000000,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","url":"https://api.github.com/repos/fursonek/smooth/releases/assets/1","browser_download_url":"https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe"}]}"##,
         ],
-        |t| drop(release::read(t)),
+        |t| {
+            for channel in config::Channel::ALL {
+                drop(release::read(t, *channel));
+            }
+            drop(release::read_list(t));
+        },
     );
 }
 

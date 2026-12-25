@@ -47,6 +47,11 @@ choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
+choice!(
+    /// Which builds are offered: releases, test builds the author publishes before one,
+    /// or a fresh build of the newest code every day.
+    Channel { Stable, Canary, Nightly }
+);
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -138,6 +143,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// Which builds that asking may bring.
+    pub channel: Channel,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -262,6 +269,7 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            channel: Channel::Stable,
         }
     }
 }
@@ -426,6 +434,14 @@ mod tests {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
+    }
+    #[test]
+    fn the_channel_defaults_to_stable() {
+        // A file from before channels existed, and one that chose.
+        assert_eq!(Config::parse("[general]\nupdates = true\n").general.channel, Channel::Stable);
+        assert_eq!(Config::parse("[general]\nchannel = \"canary\"\n").general.channel, Channel::Canary);
+        assert_eq!(Config::parse("[general]\nchannel = \"nightly\"\n").general.channel, Channel::Nightly);
+        assert_eq!(Config::parse("[general]\nchannel = \"beta\"\nname = \"Ola\"\n").general.channel, Channel::Stable);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

@@ -1,0 +1,78 @@
+name: nightly
+on:
+  schedule:
+    # Once a day, off the hour, in UTC. The first one appears after the first run of this
+    # workflow on main; until then the Nightly channel honestly finds nothing.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    # A fork does not publish nightlies on a schedule. Running it by hand there is fine
+    # for trying the workflow out; it publishes to the fork, which no copy looks at.
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'fursonek/smooth'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The rolling tag says which commit the last nightly was built from. When main has
+      # not moved since, there is nothing new to publish. A run by hand always publishes.
+      - id: check
+        run: |
+          prev="$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)"
+          echo "PREV=$prev" >> "$GITHUB_ENV"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$prev" = "$GITHUB_SHA" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Main has not moved since the last nightly."
+          fi
+      - if: steps.check.outputs.skip != 'true'
+        run: rustup update stable --no-self-update && rustup default stable
+      - if: steps.check.outputs.skip != 'true'
+        run: cargo test --workspace --locked
+      # The stamp is the build's identity: the program prints it, and a copy on the Nightly
+      # channel compares it with its own to tell a newer night from the same one.
+      - if: steps.check.outputs.skip != 'true'
+        name: Stamp the build
+        run: |
+          stamp="$(date -u '+%Y-%m-%d %H:%M') ${GITHUB_SHA::7}"
+          version="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          echo "SMOOTH_BUILD=nightly $stamp" >> "$GITHUB_ENV"
+          echo "TITLE=Smooth $version (nightly $stamp)" >> "$GITHUB_ENV"
+          echo "STAMP=$stamp" >> "$GITHUB_ENV"
+      - if: steps.check.outputs.skip != 'true'
+        run: cargo build --release --locked -p smooth-shell
+      - if: steps.check.outputs.skip != 'true'
+        name: It says what it should
+        run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "$TITLE"
+      # One rolling prerelease under the nightly tag, recreated each time. Deleting first
+      # means a copy looking in between finds nothing for a moment, rather than a new name
+      # on an old file or the other way round. A prerelease never becomes the latest
+      # release, so Stable copies never see it.
+      - if: steps.check.outputs.skip != 'true'
+        name: Publish the nightly
+        run: |
+          {
+            echo "## Nightly $STAMP"
+            echo
+            echo "A fresh build of the newest code, less tested than a release. Switching back to the Stable channel in Settings brings the newest release again."
+            if [ -n "$PREV" ] && [ "$PREV" != "$GITHUB_SHA" ]; then
+              echo
+              echo "- [What changed since the last nightly](https://github.com/${{ github.repository }}/compare/$PREV...$GITHUB_SHA)"
+            fi
+            echo "- Built from commit $GITHUB_SHA"
+          } > notes.md
+          gh release delete nightly --yes --cleanup-tag || true
+          gh release create nightly target/release/smooth.exe --target "$GITHUB_SHA" --prerelease --title "$TITLE" --notes-file notes.md

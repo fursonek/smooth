@@ -2,12 +2,12 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Channel, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
-use smooth_core::release::{Release, Version};
+use smooth_core::release::{self, Build, Release};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -183,6 +183,8 @@ pub enum Act {
     NoteDismiss(u32),
     NotesClear,
     CopyCode,
+    /// The version, channel and computer, for a bug report.
+    CopyVersion,
     Day(Date),
     Month,
     EventDelete(usize),
@@ -288,9 +290,9 @@ pub enum Stage {
     Failed(String),
 }
 impl Update {
-    /// A version newer than this one.
-    pub fn newer(&self) -> Option<&Release> {
-        self.release.as_ref().filter(|r| r.version > Version::own())
+    /// A build this channel would move to from the one that is running.
+    pub fn newer(&self, channel: Channel) -> Option<&Release> {
+        self.release.as_ref().filter(|r| release::offered(channel, &Build::own(), r))
     }
     pub fn busy(&self) -> bool {
         matches!(self.stage, Stage::Fetching(_) | Stage::Ready)

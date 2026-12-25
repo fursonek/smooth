@@ -3,6 +3,7 @@
 //! start, everything goes back to how it was.
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
+use smooth_core::config::Channel;
 use smooth_core::i18n::tr;
 use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
 use smooth_core::store;
@@ -14,12 +15,20 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
 
-/// What came of looking for a new version.
+/// What came of looking for a new version, and for which channel it was asked:
+/// an answer for a channel the user has since left is not theirs any more.
 pub enum Answer {
-    Newest(Release),
+    Newest(Channel, Release),
     /// There is no release, or none this program could use.
-    Nothing,
-    Silence,
+    Nothing(Channel),
+    Silence(Channel),
+}
+impl Answer {
+    pub fn channel(&self) -> Channel {
+        match self {
+            Answer::Newest(c, _) | Answer::Nothing(c) | Answer::Silence(c) => *c,
+        }
+    }
 }
 
 /// What is remembered between two runs.
@@ -50,17 +59,28 @@ fn gh(args: &[&str]) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
-pub fn look(link: &Link) {
+pub fn look(link: &Link, channel: Channel) {
     let link = link.clone();
     thread("update", move || {
-        let path = format!("repos/{REPO}/releases/latest");
+        // Canary may see stable releases and canaries alike, so it reads the list and picks.
+        // Thirty is plenty: releases and canaries are published on purpose, a handful a month,
+        // and the nightly is one rolling release that never fills the list.
+        let path = match channel {
+            Channel::Stable => format!("repos/{REPO}/releases/latest"),
+            Channel::Canary => format!("repos/{REPO}/releases?per_page=30"),
+            Channel::Nightly => format!("repos/{REPO}/releases/tags/nightly"),
+        };
         let text = match web::get(&format!("https://api.github.com/{path}")) {
             Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
             r => r.map(Some),
         };
+        let found = |t: &str| match channel {
+            Channel::Canary => release::read_list(t),
+            _ => release::read(t, channel),
+        };
         link.send(Msg::Release(match text {
-            Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
-            Err(_) => Answer::Silence,
+            Ok(t) => t.and_then(|t| found(&t)).map_or(Answer::Nothing(channel), |r| Answer::Newest(channel, r)),
+            Err(_) => Answer::Silence(channel),
         }));
     });
 }
@@ -105,7 +125,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     };
     // A folder that belongs to administrators, for example.
     write().map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
-    if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
+    if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.build)) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
     }
@@ -114,7 +134,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
     swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
     let mut c = Command::new(&old);
-    c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
+    c.args(["--handover", &std::process::id().to_string(), &r.build.to_string()]).args(trial.then_some("--try"));
     c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
         let _ = std::fs::rename(exe, &new);
         let _ = std::fs::rename(&old, exe);
@@ -197,7 +217,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
-        let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
+        let r = Release { build: release::Build::stable(release::Version(9, 9, 9)), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
         assert!(replace(&exe, b"not a program", &r, false).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
