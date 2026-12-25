@@ -57,8 +57,8 @@ pub enum Msg {
     Fetched(f32),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
-    /// The threads of T3 Code, if they could be read.
-    Agents(Option<Vec<Agent>>),
+    /// The agents, if anything could be read, and the files GitHub Copilot tells about them in.
+    Agents(Option<Vec<Agent>>, Vec<PathBuf>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
@@ -343,6 +343,8 @@ fn age(p: &std::path::Path) -> Option<i64> {
 pub struct Found {
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// GitHub Copilot has been used on this PC.
+    pub copilot: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -354,11 +356,18 @@ fn t3_files() -> Option<Vec<PathBuf>> {
     v.sort();
     Some(v)
 }
-pub fn agents(link: &Link) {
+pub fn agents(link: &Link, t3: bool, copilot: bool) {
     let link = link.clone();
     thread("agents", move || {
-        let rows = os::agents::root().and_then(|r| os::agents::read(&r));
-        link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
+        let rows = os::agents::root().filter(|_| t3).and_then(|r| os::agents::read(&r));
+        let mut all = rows.map(|r| smooth_core::agents::agents(&r));
+        let mut files = vec![];
+        if let Some(r) = os::copilot::root().filter(|_| copilot) {
+            let (sessions, from) = os::copilot::read(&r);
+            all.get_or_insert_default().extend(sessions);
+            files = from;
+        }
+        link.send(Msg::Agents(all, files));
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
@@ -375,7 +384,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { t3: files.map(|_| t3.len()), copilot: os::copilot::root().is_some(), own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }

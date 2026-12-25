@@ -262,6 +262,50 @@ pub fn process_path(pid: u32) -> Option<String> {
         Some(String::from_utf16_lossy(&b[..n as usize]))
     }
 }
+/// When a process has begun, if it is still running.
+pub fn started(pid: u32) -> Option<SystemTime> {
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut from, mut to, mut kernel, mut user) = Default::default();
+        let r = GetProcessTimes(p, &mut from, &mut to, &mut kernel, &mut user);
+        // Somebody may still hold on to one that has ended.
+        let mut code = 0;
+        let ended = GetExitCodeProcess(p, &mut code).is_err() || code != STILL_ACTIVE.0 as u32;
+        let _ = CloseHandle(p);
+        r.ok()?;
+        if ended {
+            return None;
+        }
+        let t = (from.dwHighDateTime as u64) << 32 | from.dwLowDateTime as u64;
+        UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(t.checked_sub(EPOCH as u64 * 10_000_000)? * 100))
+    }
+}
+/// A process, the one that started it, and so on. Ends before Explorer, which starts most programs and
+/// has windows of its own.
+pub fn ancestry(pid: u32) -> Vec<u32> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut all = std::collections::HashMap::new();
+    unsafe {
+        if let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut more = Process32FirstW(s, &mut e).is_ok();
+            while more {
+                if !text(&e.szExeFile).eq_ignore_ascii_case("explorer.exe") {
+                    all.insert(e.th32ProcessID, e.th32ParentProcessID);
+                }
+                more = Process32NextW(s, &mut e).is_ok();
+            }
+            let _ = CloseHandle(s);
+        }
+    }
+    // Numbers are used again, so this could go in circles: each is taken out.
+    let (mut out, mut at) = (vec![], pid);
+    while let Some(parent) = all.remove(&at) {
+        out.push(at);
+        at = parent;
+    }
+    out
+}
 /// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
 pub fn sha256(b: &[u8]) -> String {
     use windows::Win32::Security::Cryptography::*;
