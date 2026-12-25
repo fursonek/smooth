@@ -3,7 +3,7 @@ use crate::state::*;
 use crate::ui::g;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
-use smooth_core::{calc, quickadd, search};
+use smooth_core::{calc, convert, quickadd, search};
 
 /// Pages of Windows settings people look for, with words they might type.
 const PAGES: &[(&str, &str, char)] = &[
@@ -101,14 +101,19 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         return vec![];
     }
     let mut v = vec![];
+    if let Some((answer, _)) = convert::convert(q) {
+        v.push(hit(&answer, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(answer.clone()), 1000));
+    }
     if let Some(x) = calc::eval(q) {
         let s = calc::show(x);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
-    if words.len() > 1 && ["timer", "minutnik"].contains(&words[0].to_lowercase().as_str()) {
+    if words.len() > 1 && ["timer", "minutnik", "focus"].contains(&words[0].to_lowercase().as_str()) {
         if let Some(s) = quickadd::duration(&words[1..].join(" ")) {
-            v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
+            let focus = words[0].eq_ignore_ascii_case("focus");
+            let (name, act) = if focus { (tr("Focus"), Act::FocusFor(s)) } else { (tr("Timer"), Act::Timer(s)) };
+            v.push(hit(&format!("{} {}", name, smooth_core::date::exact(s)), "", IconRef::Glyph(if focus { g::FOCUS } else { g::TIMER }), tr("Command"), act, 990));
         }
     }
     if let Some((name, url)) = search::shortcut(q) {
@@ -185,6 +190,8 @@ mod tests {
         assert_eq!(first("notep"), "Notepad");
         assert_eq!(first("2+2*3"), "8");
         assert_eq!(first("timer 10"), "Timer 10m");
+        assert_eq!(first("focus 25"), "Focus 25m");
+        assert_eq!(first("10 km to miles"), "6.2137119224 mi");
         assert_eq!(first("yt lofi beats"), "YouTube: lofi beats");
         assert_eq!(first("rust-lang.org"), "rust-lang.org");
         assert_eq!(first("shut"), "Shut down");

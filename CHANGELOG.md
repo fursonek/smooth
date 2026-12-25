@@ -3,6 +3,15 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Optional synced lyrics in the pill and player, from LRCLIB. Off by default.
+- A Bluetooth device that has just connected shows in the pill with its battery.
+- Custom JSON metric widgets: up to twelve readings from files or HTTPS addresses, on their own island and panel.
+- Search understands `focus 25` and unit conversions such as `10 km to miles`.
+
 ## 0.4.0
 
 ### New
@@ -54,3 +63,4 @@ The first version to download, and the first that can replace itself with the ne
 - Alt+Tab lays windows out wider than tall, so two or three of them are next to each other.
 - A bar that hides comes back faster, and spreads out from where the pointer is.
 - AI limits take less room: small rings on the bar, everything else after a click.
+

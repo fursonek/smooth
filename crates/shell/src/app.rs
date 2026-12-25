@@ -68,6 +68,7 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    Widgets,
     Agents,
     /// Is there a new version?
     Update,
@@ -297,7 +298,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Widgets, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -458,12 +459,13 @@ impl App {
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if playing && (home || self.st.lyrics.as_ref().is_some_and(|l| !l.lines.is_empty())) {
+            // One repaint a second, only while a song and its words are up.
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until), self.st.device.as_ref().map(|d| d.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -495,7 +497,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | topic::MEDIA;
             }
             Tick::Stats => {
                 let top = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -509,6 +511,9 @@ impl App {
                 let now = Instant::now();
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
+                }
+                if self.st.device.as_ref().is_some_and(|d| d.until <= now) {
+                    self.st.device = None;
                 }
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.code = None;
@@ -594,6 +599,14 @@ impl App {
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+            }
+            Tick::Widgets => {
+                let wanted = self.st.cfg.bar.order.contains(&Island::Custom) || matches!(self.panel(), Some(What::Widget(Island::Custom)));
+                if wanted && !self.st.cfg.widgets.is_empty() {
+                    jobs::widgets(&self.link, self.st.cfg.widgets.clone());
+                    let mins = self.st.cfg.widgets.iter().map(|w| w.refresh_minutes).min().unwrap_or(15).max(5);
+                    self.after(Tick::Widgets, mins as u64 * 60_000);
+                }
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -811,7 +824,25 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                let key = t.as_ref().map(|t| format!("{}\0{}\0{}", t.title, t.artist, t.duration.round() as i64)).unwrap_or_default();
+                let changed = key != st.lyrics_for;
+                if changed {
+                    st.lyrics = None;
+                    st.lyrics_for = key.clone();
+                }
+                let fetch = changed
+                    .then(|| {
+                        let t = t.as_ref()?;
+                        if !st.cfg.home.lyrics {
+                            return None;
+                        }
+                        smooth_core::lyrics::query_url(&t.title, &t.artist, t.duration)
+                    })
+                    .flatten();
                 st.track = t;
+                if let Some(url) = fetch {
+                    jobs::lyrics(&self.link, key, url);
+                }
                 self.dirty |= topic::MEDIA;
             }
             Msg::Levels(v) => {
@@ -830,9 +861,26 @@ impl App {
             }
             Msg::Net(n) => {
                 if st.net != n {
+                    // A device that has just connected says its battery in the
+                    // pill; the quick panel already listed it.
+                    let fresh = n.devices.iter().find(|d| d.connected && !st.net.devices.iter().any(|o| o.name == d.name && o.connected)).cloned();
                     st.net = n;
+                    if let Some(d) = fresh {
+                        st.device = Some(DeviceToast { name: d.name, battery: d.battery, until: Instant::now() + Duration::from_secs(6) });
+                        self.dirty |= topic::PILL;
+                    }
                     self.dirty |= topic::NET;
                 }
+            }
+            Msg::Lyrics(key, found) => {
+                if key == st.lyrics_for {
+                    st.lyrics = found;
+                    self.dirty |= topic::MEDIA;
+                }
+            }
+            Msg::Readings(v) => {
+                st.readings = v;
+                self.dirty |= topic::VIEW;
             }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
@@ -1431,6 +1479,7 @@ impl App {
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Custom) => self.after(Tick::Widgets, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -1776,6 +1825,20 @@ impl App {
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);
+        }
+        if was.widgets != now.widgets || was.bar.order.contains(&Island::Custom) != now.bar.order.contains(&Island::Custom) {
+            self.st.readings.clear();
+            self.later(Tick::Widgets, 0);
+        }
+        if now.home.lyrics && !was.home.lyrics {
+            // Ask again for the song that is already playing.
+            self.st.lyrics_for.clear();
+            if let Some(t) = self.st.track.clone() {
+                self.message(Msg::Track(Some(t)));
+            }
+        }
+        if was.home.lyrics && !now.home.lyrics {
+            self.st.lyrics = None;
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();

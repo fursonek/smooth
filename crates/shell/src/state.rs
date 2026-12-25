@@ -7,11 +7,13 @@ use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
+use smooth_core::lyrics::Lyrics;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
+use smooth_core::widgets::Reading;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::RefCell;
@@ -163,6 +165,7 @@ pub enum Act {
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
+    FocusFor(i64),
     TimerPause,
     TimerStop,
     Tab(Tab),
@@ -305,6 +308,14 @@ pub struct Code {
     pub until: Instant,
 }
 
+/// A Bluetooth device that has just connected, with its battery if known.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeviceToast {
+    pub name: String,
+    pub battery: Option<u8>,
+    pub until: Instant,
+}
+
 /// A screenshot the pill has on offer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shot {
@@ -323,6 +334,7 @@ pub enum Pill {
     Toast,
     Shot,
     Code,
+    Device,
     Timer,
     Media,
     Next(usize),
@@ -353,6 +365,11 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    pub lyrics: Option<Lyrics>,
+    /// Title/artist/duration the lyrics belong to; stale answers are dropped.
+    pub lyrics_for: String,
+    pub readings: Vec<Reading>,
+    pub device: Option<DeviceToast>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
@@ -438,6 +455,10 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            lyrics: None,
+            lyrics_for: String::new(),
+            readings: vec![],
+            device: None,
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
@@ -556,6 +577,8 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if self.device.as_ref().is_some_and(|d| d.until > now) {
+            Pill::Device
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
@@ -604,6 +627,13 @@ impl State {
         v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// The lyric line for the current position, if lyrics are on and loaded.
+    pub fn lyric(&self) -> Option<&str> {
+        if !self.cfg.home.lyrics {
+            return None;
+        }
+        self.lyrics.as_ref()?.at(self.track.as_ref()?.now())
     }
     pub fn unread(&self) -> usize {
         self.notes.len()

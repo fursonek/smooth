@@ -42,7 +42,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
+        y += if st.lyric().is_some() { 140.0 } else { 116.0 } + 10.0;
     }
     if h.timer {
         y += 52.0 + 10.0;
@@ -79,7 +79,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+        media(ui, a.cut_top(if st.lyric().is_some() { 140.0 } else { 116.0 }));
         a.cut_top(10.0);
     }
     if h.timer {
@@ -150,10 +150,13 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    if let Some(line) = st.lyric() {
+        ui.text(line, rect(a.x, a.y + 2.0, a.w, 20.0), 13.0, 600, tint);
+    }
     let mut keys = a.cut_bottom(32.0);
     let now = t.now();
     if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
+        let line = rect(a.x, a.y + if st.lyric().is_some() { 27.0 } else { 3.0 }, a.w, 14.0);
         let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
         let v = (now / t.duration) as f32;
         ui.p.fill(bar, 2.0, c.track);

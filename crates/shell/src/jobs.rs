@@ -1,13 +1,16 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
+use smooth_core::config::WidgetCfg;
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
+use smooth_core::lyrics::{self, Lyrics};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
+use smooth_core::widgets::{self, Reading};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
@@ -50,6 +53,8 @@ pub enum Msg {
     Towns(Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
+    Lyrics(String, Option<Lyrics>),
+    Readings(Vec<Reading>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
@@ -459,4 +464,40 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+/// Synced lyrics for one song. Fetched once per song change, only when the
+/// user switched lyrics on; the answer is size-capped before parsing.
+pub fn lyrics(link: &Link, key: String, url: String) {
+    let link = link.clone();
+    thread("lyrics", move || {
+        let found = os::web::get_limited(&url, 512 << 10).ok().and_then(|j| lyrics::from_lrclib(&j));
+        link.send(Msg::Lyrics(key, found));
+    });
+}
+
+/// Custom metric widgets. At most twelve small JSON documents, each capped
+/// at a megabyte, read only while their island is on the bar or open.
+pub fn widgets(link: &Link, cfgs: Vec<WidgetCfg>) {
+    let link = link.clone();
+    thread("widgets", move || {
+        let at = os::util::now();
+        let readings = cfgs
+            .iter()
+            .map(|c| {
+                let text = if c.source.starts_with("https://") { os::web::get_limited(&c.source, 1 << 20).unwrap_or_default() } else { read_capped(&c.source, 1 << 20) };
+                let value = widgets::extract(&text, &c.path);
+                Reading { name: c.name.clone(), value: value.clone().unwrap_or_default(), unit: c.unit.clone(), link: c.link.clone(), at, ok: value.is_some() }
+            })
+            .collect();
+        link.send(Msg::Readings(readings));
+    });
+}
+
+fn read_capped(path: &str, limit: u64) -> String {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else { return String::new() };
+    let mut b = Vec::new();
+    let _ = f.by_ref().take(limit).read_to_end(&mut b);
+    String::from_utf8_lossy(&b).into_owned()
 }

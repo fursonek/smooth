@@ -95,11 +95,12 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    Custom,
 }
 
 impl Island {
     pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
+        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Custom];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -119,6 +120,8 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    /// User-defined JSON metric widgets; empty means no fetching at all.
+    pub widgets: Vec<WidgetCfg>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -183,6 +186,9 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    /// Fetch synced lyrics from LRCLIB for the playing song. Off by default:
+    /// it is the one media feature that sends a song title off the PC.
+    pub lyrics: bool,
     pub focus_minutes: i64,
 }
 
@@ -229,6 +235,29 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+}
+
+/// One custom metric widget: a JSON file or HTTPS address plus a dotted
+/// path into it, e.g. `sales.today`. No headers are supported on purpose, so
+/// no other service's key is ever stored in this file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WidgetCfg {
+    pub name: String,
+    /// Local JSON file path or an `https://` address.
+    pub source: String,
+    /// Dotted path, with numbers for arrays: `data.0.value`.
+    pub path: String,
+    pub unit: String,
+    /// Optional `https://` page a click opens.
+    pub link: String,
+    /// Never below five minutes; see `Config::repair`.
+    pub refresh_minutes: u32,
+}
+impl Default for WidgetCfg {
+    fn default() -> Self {
+        Self { name: String::new(), source: String::new(), path: String::new(), unit: String::new(), link: String::new(), refresh_minutes: 15 }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -300,7 +329,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, lyrics: false, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -374,6 +403,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            widgets: t.get("widgets").and_then(|v| v.clone().try_into().ok()).unwrap_or_default(),
         };
         c.repair();
         c
@@ -392,6 +422,17 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        // Bounded on purpose: at most a dozen tiny readings, refreshed rarely.
+        self.widgets.truncate(12);
+        for w in &mut self.widgets {
+            w.name = w.name.trim().chars().take(40).collect();
+            w.source = w.source.trim().chars().take(500).collect();
+            w.path = w.path.trim().chars().take(200).collect();
+            w.unit = w.unit.trim().chars().take(12).collect();
+            w.link = if w.link.trim().starts_with("https://") { w.link.trim().chars().take(500).collect() } else { String::new() };
+            w.refresh_minutes = w.refresh_minutes.clamp(5, 1440);
+        }
+        self.widgets.retain(|w| !w.name.is_empty() && !w.source.is_empty());
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
