@@ -70,11 +70,15 @@ and values for screen readers, and no movement when Windows is told to show no a
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | new window |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
-| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon ends its program |
+| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 
 Each of these can be handed back to Windows in the settings.
 
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*.
+
+To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
+You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
+Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
 
 ## Your taskbar always comes back
 

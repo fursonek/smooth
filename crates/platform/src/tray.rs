@@ -13,11 +13,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Icon {
     pub hwnd: isize,
     pub uid: u32,
     guid: u128,
+    /// Window handles, list positions and tooltips can all change during a session.
+    pub pin_key: String,
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
@@ -26,10 +28,28 @@ pub struct Icon {
 }
 
 impl Icon {
+    pub fn available(&self) -> bool {
+        !self.hidden && !self.of_windows() && self.image.is_some()
+    }
+
     /// Volume, network, battery and notifications, which Windows itself puts there.
     pub fn of_windows(&self) -> bool {
         (0x7820_AE73..=0x7820_AE76).contains(&(self.guid as u32))
     }
+}
+
+fn pin_key(r: &Request, by_guid: bool) -> String {
+    if by_guid {
+        return format!("guid:{:032x}", r.guid);
+    }
+    let h = hwnd(r.hwnd);
+    if let Some(path) = crate::util::process_path(crate::wins::pid(h)) {
+        return format!("app:{}:{}", crate::util::file_stem(&path).to_lowercase(), r.uid);
+    }
+    // A higher-integrity process may not allow a query for its executable.
+    let mut name = [0u16; 256];
+    let len = unsafe { GetClassNameW(h, &mut name) };
+    format!("class:{}:{}", String::from_utf16_lossy(&name[..len as usize]), r.uid)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -108,7 +128,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                 return None;
             }
             let i = at.unwrap_or_else(|| {
-                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: if by_guid { r.guid } else { 0 }, tip: String::new(), image: None, hidden: false, callback: 0, version: 0 });
+                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: if by_guid { r.guid } else { 0 }, pin_key: pin_key(r, by_guid), ..Default::default() });
                 list.len() - 1
             });
             let before = list[i].clone();
@@ -369,8 +389,12 @@ mod tests {
         let mut l = vec![];
         let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None);
         assert_eq!(go(&mut l, named(ADD, 67296, NIS_HIDDEN.0)), Some(true));
+        let key = l[0].pin_key.clone();
         assert_eq!(go(&mut l, named(MODIFY, 0, 0)), Some(true), "it comes out of hiding");
         assert_eq!((l.len(), l[0].hwnd, l[0].hidden), (1, 67296, false));
+        go(&mut l, named(DELETE, 67296, 0));
+        go(&mut l, named(ADD, 72951, 0));
+        assert_eq!(l[0].pin_key, key);
     }
     #[test]
     fn rubbish_is_refused() {

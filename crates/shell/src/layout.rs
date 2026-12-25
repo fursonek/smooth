@@ -19,6 +19,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    // Keep the user's position in the order even when all favourite apps are closed.
+    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks.len();
     loop {
@@ -93,6 +95,33 @@ mod tests {
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
     }
+    #[test]
+    fn tray_only_takes_space_for_visible_pins() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let original = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.toggle_tray_pin("app:chat:1");
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.pin_key = "app:chat:1".into();
+        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        st.tray.push(icon);
+        let shown = islands(&st, &sh, &mut ctx, None);
+        assert!(shown.iter().any(|(i, r)| *i == Island::Tray && r.w > 0.0));
+        st.tray[0].hidden = true;
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+        st.tray[0].hidden = false;
+        assert_eq!(islands(&st, &sh, &mut ctx, None), shown);
+        for i in 2..=30 {
+            let mut other = st.tray[0].clone();
+            other.pin_key = format!("app:chat:{i}");
+            st.cfg.bar.toggle_tray_pin(&other.pin_key);
+            st.tray.push(other);
+        }
+        let width = bar::size(&st, &sh, ctx, Island::Tray).0;
+        assert!(width > 42.0 && width <= ctx.w * 0.2);
+    }
+
     #[test]
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();
