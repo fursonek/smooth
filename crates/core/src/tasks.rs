@@ -58,6 +58,22 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
     apps.iter().position(|a| split(a.1).is_some_and(|(d, n)| (n == "update.exe" || n == name) && dir.starts_with(&d)))
 }
 
+/// A shortcut without an app id is pinned by the path of its program, while the windows of that program go by
+/// the id of the installed app. Give such pins that id too, or the app is on the bar twice. Says whether anything changed.
+pub fn settle(pins: &mut Vec<String>, apps: &[(&str, &str)]) -> bool {
+    let was = pins.clone();
+    for p in pins.iter_mut().filter(|p| p.contains(":\\")) {
+        if !apps.iter().any(|a| a.0 == *p) {
+            if let Some(a) = apps.iter().find(|a| a.1.eq_ignore_ascii_case(p)) {
+                *p = a.0.into();
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    pins.retain(|p| seen.insert(p.clone()));
+    *pins != was
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +95,22 @@ mod tests {
         let t = arrange(&mut o, &s(&["a", "c", "b"]), &w[..2], &[]);
         assert_eq!(ids(&t), "xacb");
         assert_eq!(ids(&arrange(&mut o, &s(&["a"]), &w, &s(&["x"]))), "aby");
+    }
+    #[test]
+    fn a_program_pinned_by_its_path_is_one_app() {
+        let apps = [(r"{6D80}\T\Terminal.exe", r"C:\Program Files\T\Terminal.exe"), ("Brave", r"C:\Brave\brave.exe"), (r"D:\own.exe", r"D:\own.exe")];
+        let mut pins = s(&["Brave", r"c:\program files\t\terminal.exe", r"C:\unknown.exe", r"D:\own.exe"]);
+        assert!(settle(&mut pins, &apps));
+        assert_eq!(pins, s(&["Brave", r"{6D80}\T\Terminal.exe", r"C:\unknown.exe", r"D:\own.exe"]));
+        assert!(!settle(&mut pins, &apps));
+        // Its window is now under the pin, not next to it.
+        let of = match_app("", r"C:\Program Files\T\Terminal.exe", &apps).unwrap();
+        let t = arrange(&mut vec![], &pins, &[(1, apps[of].0.into())], &[]);
+        assert_eq!((t.len(), t[1].windows.as_slice(), t[1].pinned), (4, &[1][..], true));
+        // Pinned both ways: once is enough.
+        let mut pins = s(&[r"C:\Brave\brave.exe", "Brave"]);
+        assert!(settle(&mut pins, &apps));
+        assert_eq!(pins, s(&["Brave"]));
     }
     #[test]
     fn whose_window() {

@@ -1155,6 +1155,8 @@ impl App {
         let list = self.lister.list();
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        smooth_core::tasks::settle(&mut st.taskbar_pins, &apps);
+        let own_pins = st.cfg.bar.pins.as_mut().is_some_and(|p| smooth_core::tasks::settle(p, &apps));
         let mut owner = HashMap::new();
         for w in &list {
             let id = smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone()).unwrap_or_else(|| {
@@ -1181,6 +1183,10 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if own_pins {
+            self.unsaved.config = true;
+            self.after(Tick::Save, 400);
+        }
         self.activated();
         if let Some(p) = &self.passing {
             if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
