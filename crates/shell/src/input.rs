@@ -35,6 +35,12 @@ pub enum Grab {
     },
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
+    /// Dragging inside the custom colour picker's SV square or Hue bar.
+    Color {
+        first: bool,
+        rect: Rect,
+        hue: bool,
+    },
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
@@ -161,6 +167,14 @@ impl App {
             Grab::Slide(s, r, thick) => {
                 let (s, r, thick) = (s.clone(), *r, *thick);
                 self.slide(&s, r, thick, x);
+            }
+            Grab::Color { first, rect: r, hue } => {
+                let (first, r, hue) = (*first, *r, *hue);
+                if hue {
+                    self.pick_hue(first, r, x);
+                } else {
+                    self.pick_sv(first, r, x, y);
+                }
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
@@ -374,6 +388,16 @@ impl App {
                 self.slide(s, r, thick, x);
                 Grab::Slide(s.clone(), r, thick)
             }
+            (Act::PickSv(first), Button::Left) => {
+                let first = *first;
+                self.pick_sv(first, r, x, y);
+                Grab::Color { first, rect: r, hue: false }
+            }
+            (Act::PickHue(first), Button::Left) => {
+                let first = *first;
+                self.pick_hue(first, r, x);
+                Grab::Color { first, rect: r, hue: true }
+            }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
                 self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
@@ -462,6 +486,7 @@ impl App {
                 self.feel(n, slot, place, None);
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Color { .. } => {}
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Island(..) => {
                 self.shown.held = None;
@@ -486,6 +511,7 @@ impl App {
                 }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Color { .. } => {}
             Grab::App(id, win) => {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
@@ -506,6 +532,38 @@ impl App {
     fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
         let v = if thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w };
         self.slide_to(s, v.clamp(0.0, 1.0));
+    }
+    fn pick_sv(&mut self, first: bool, r: Rect, x: f32, y: f32) {
+        let idx = if first { 0 } else { 1 };
+        let h = self.st.picker_hue[idx];
+        let s = ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
+        let v = (1.0 - (y - r.y) / r.h.max(1.0)).clamp(0.0, 1.0);
+        let col = crate::views::menu::hsv_to_color(h, s, v);
+        self.apply_custom_color(first, col);
+    }
+    fn pick_hue(&mut self, first: bool, r: Rect, x: f32) {
+        let idx = if first { 0 } else { 1 };
+        let h = (((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0) * 359.9).clamp(0.0, 359.9);
+        self.st.picker_hue[idx] = h;
+        let cur = if first { &self.st.cfg.look.custom_a } else { &self.st.cfg.look.custom_b };
+        let (_, s, v) = smooth_core::color::Color::parse(cur).map(crate::views::menu::color_to_hsv).unwrap_or((h, 0.7, 0.9));
+        let (s, v) = if v < 0.05 { (s.max(0.75), 0.85) } else { (s.max(0.15), v) };
+        let col = crate::views::menu::hsv_to_color(h, s, v);
+        self.apply_custom_color(first, col);
+    }
+    fn apply_custom_color(&mut self, first: bool, col: smooth_core::color::Color) {
+        let hex = col.hex();
+        let field = if first { Field::CustomA } else { Field::CustomB };
+        self.st.drafts.insert(field, TextBox::new(&hex));
+        self.set(|c| {
+            c.look.palette = smooth_core::config::Gradient::Custom;
+            c.look.accent.clear();
+            if first {
+                c.look.custom_a = hex;
+            } else {
+                c.look.custom_b = hex;
+            }
+        });
     }
     pub fn slide_to(&mut self, s: &Slide, v: f32) {
         match s {
@@ -1072,8 +1130,8 @@ impl App {
     fn go_switcher(&mut self, dy: f32) {
         let Some((n, slot)) = self.front() else { return };
         let Some(s) = self.screens[n].surface(slot) else { return };
-        let Some(here) = s.page.out.spots.get(self.st.selected).map(|s| s.r) else { return };
-        let best = s.page.out.spots.iter().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
+        let Some(here) = s.page.out.spots.iter().filter(|sp| matches!(sp.act, Act::Window(_))).nth(self.st.selected).map(|s| s.r) else { return };
+        let best = s.page.out.spots.iter().filter(|sp| matches!(sp.act, Act::Window(_))).enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
             let d = |r: &Rect| (r.y - here.y).abs() * 10.0 + (r.cx() - here.cx()).abs();
             d(&a.1.r).total_cmp(&d(&b.1.r))
         });

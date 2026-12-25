@@ -68,7 +68,7 @@ impl Color {
     }
     pub fn parse(s: &str) -> Option<Color> {
         let h = s.trim().trim_start_matches('#');
-        (h.len() == 6).then(|| u32::from_str_radix(h, 16).ok()).flatten().map(rgb)
+        (h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit())).then(|| u32::from_str_radix(h, 16).ok()).flatten().map(rgb)
     }
 }
 
@@ -144,12 +144,21 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
+        Self::new_with_gradient(dark, accent, strength, None)
+    }
+    pub fn new_with_gradient(dark: bool, accent: Color, strength: f32, grad: Option<(Color, Color)>) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
         if dark {
-            let base = Color::from_hsl(h, 0.16, 0.075);
-            let deep = Color::from_hsl(h, 0.20, 0.055);
+            let (base, deep, solid) = match grad {
+                Some((a, b)) if a.luminance() < 0.01 && b.luminance() < 0.01 => (a, b, rgb(0x000000)),
+                Some((a, b)) => (rgb(0x0b0c12).mix(a, 0.30), rgb(0x090a0f).mix(b, 0.34), rgb(0x0f1016).mix(a.mix(b, 0.5), 0.14)),
+                None => (Color::from_hsl(h, 0.16, 0.075), Color::from_hsl(h, 0.20, 0.055), Color::from_hsl(h, 0.10, 0.09)),
+            };
+            let pure_black = matches!(grad, Some((a, b)) if a.luminance() < 0.01 && b.luminance() < 0.01);
+            let tint = if pure_black { (base.alpha((strength + 0.24).min(0.98)), deep.alpha((strength + 0.28).min(0.99))) } else { (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))) };
+            let rim = if pure_black { Color::WHITE.alpha(0.11) } else { Color::WHITE.alpha(0.16) };
             Self {
                 dark,
                 text: rgb(0xf6f6f8),
@@ -163,9 +172,9 @@ impl Palette {
                 line: Color::WHITE.alpha(0.09),
                 accent,
                 on_accent,
-                tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
-                solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: Color::WHITE.alpha(0.16),
+                tint,
+                solid,
+                rim,
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
@@ -173,7 +182,13 @@ impl Palette {
         } else {
             // White glass needs more body than black, or a dark wallpaper makes it look dirty.
             let strength = 1.0 - (1.0 - strength) * 0.62;
-            let base = Color::from_hsl(h, 0.30, 0.97);
+            let (top, bot, solid) = match grad {
+                Some((a, b)) => (rgb(0xf8f9fc).mix(a, 0.22), rgb(0xf4f6fa).mix(b, 0.26), rgb(0xf4f5f8).mix(a.mix(b, 0.5), 0.10)),
+                None => {
+                    let base = Color::from_hsl(h, 0.30, 0.97);
+                    (base, base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6), Color::from_hsl(h, 0.16, 0.95))
+                }
+            };
             let mut accent = accent;
             while accent.contrast(Color::WHITE) < 4.5 {
                 accent = accent.mix(Color::BLACK, 0.06);
@@ -191,8 +206,8 @@ impl Palette {
                 line: Color::BLACK.alpha(0.08),
                 accent,
                 on_accent: Color::WHITE,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
-                solid: Color::from_hsl(h, 0.16, 0.95),
+                tint: (top.alpha(strength), bot.alpha((strength + 0.06).min(0.97))),
+                solid,
                 rim: Color::WHITE.alpha(0.7),
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
@@ -230,6 +245,30 @@ mod tests {
                 let p = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
                 assert!(p.text.contrast(p.solid) > 7.0);
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
+            }
+        }
+    }
+    #[test]
+    fn gradient_palettes_stay_readable() {
+        for (a, b) in [
+            (0xf7a072, 0xb8a1f5),
+            (0xc9b8f9, 0x8ec5fc),
+            (0xff5c8a, 0xffb347),
+            (0x4f46a5, 0xa16ae8),
+            (0x14b8a6, 0x38bdf8),
+            (0xff6a3d, 0xe11d48),
+            (0xe8dcc8, 0xb8d8f8),
+            (0x3b82f6, 0x64748b),
+            (0x0f766e, 0xd946ef),
+            (0x7c3aed, 0x06b6d4),
+            (0x000000, 0x08080c),
+            (0x000000, 0x000000),
+        ] {
+            let (ca, cb) = (rgb(a), rgb(b));
+            let acc = if ca.luminance() < 0.01 && cb.luminance() < 0.01 { rgb(0xe4e4e7) } else { vivid(ca.mix(cb, 0.5)) };
+            for dark in [true, false] {
+                let p = Palette::new_with_gradient(dark, acc, 0.68, Some((ca, cb)));
+                assert!(p.text.contrast(p.solid) > 7.0, "dark {dark} grad {a:#x}-{b:#x}: {}", p.text.contrast(p.solid));
             }
         }
     }

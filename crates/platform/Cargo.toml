@@ -7,6 +7,9 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+offline = []
+
 [dependencies]
 smooth-core.workspace = true
 windows.workspace = true

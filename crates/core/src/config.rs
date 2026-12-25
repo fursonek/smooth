@@ -42,13 +42,92 @@ choice!(
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
-choice!(MotionStyle { Springy, Calm });
+choice!(
+    /// Curated gradient colour palettes for glass surfaces.
+    Gradient { Auto, FirstLight, UltraSilk, Rayot, SoftSpace, NorthGlow, Flashover, Pearl, ColdFront, HotOil, Underglow, DeepBlack, BlackOled, Custom }
+);
+choice!(MotionStyle { Calm, Springy });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+choice!(Lang { Auto, En, Fr, Es, De, Pt, Tr, It, Pl });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+
+impl Gradient {
+    pub fn name(self) -> &'static str {
+        match self {
+            Gradient::Auto => "Auto",
+            Gradient::FirstLight => "First Light",
+            Gradient::UltraSilk => "Ultra Silk",
+            Gradient::Rayot => "Rayot",
+            Gradient::SoftSpace => "Soft Space",
+            Gradient::NorthGlow => "North Glow",
+            Gradient::Flashover => "Flashover",
+            Gradient::Pearl => "Pearl",
+            Gradient::ColdFront => "Cold Front",
+            Gradient::HotOil => "Hot Oil",
+            Gradient::Underglow => "Underglow",
+            Gradient::DeepBlack => "Deep Black",
+            Gradient::BlackOled => "Black OLED",
+            Gradient::Custom => "Custom",
+        }
+    }
+    /// Returns `(start, end, accent)` for curated and custom gradients; `None` for `Auto`.
+    pub fn colors(self, custom_a: &str, custom_b: &str) -> Option<(Color, Color, Color)> {
+        use crate::color::{rgb, vivid};
+        let (a, b, acc) = match self {
+            Gradient::Auto => return None,
+            Gradient::FirstLight => (rgb(0xf7a072), rgb(0xb8a1f5), rgb(0xf59e7d)),
+            Gradient::UltraSilk => (rgb(0xc9b8f9), rgb(0x8ec5fc), rgb(0xa78bfa)),
+            Gradient::Rayot => (rgb(0xff5c8a), rgb(0xffb347), rgb(0xff6b93)),
+            Gradient::SoftSpace => (rgb(0x4f46a5), rgb(0xa16ae8), rgb(0x8b7cf6)),
+            Gradient::NorthGlow => (rgb(0x14b8a6), rgb(0x38bdf8), rgb(0x2dd4bf)),
+            Gradient::Flashover => (rgb(0xff6a3d), rgb(0xe11d48), rgb(0xfb7156)),
+            Gradient::Pearl => (rgb(0xe8dcc8), rgb(0xb8d8f8), rgb(0x94b8e6)),
+            Gradient::ColdFront => (rgb(0x3b82f6), rgb(0x64748b), rgb(0x60a5fa)),
+            Gradient::HotOil => (rgb(0x0f766e), rgb(0xd946ef), rgb(0xe879f9)),
+            Gradient::Underglow => (rgb(0x7c3aed), rgb(0x06b6d4), rgb(0x22d3ee)),
+            Gradient::DeepBlack => (rgb(0x000000), rgb(0x000000), rgb(0xffffff)),
+            Gradient::BlackOled => (rgb(0x000000), rgb(0x08080c), rgb(0xe4e4e7)),
+            Gradient::Custom => {
+                let ca = Color::parse(custom_a).unwrap_or(rgb(0x6366f1));
+                let cb = Color::parse(custom_b).unwrap_or(rgb(0xec4899));
+                return Some((ca, cb, vivid(ca.mix(cb, 0.5))));
+            }
+        };
+        Some((a, b, acc))
+    }
+}
+
+impl Lang {
+    pub fn name(self) -> &'static str {
+        match self {
+            Lang::Auto => "Automatic",
+            Lang::En => "English",
+            Lang::Fr => "Français",
+            Lang::Es => "Español",
+            Lang::De => "Deutsch",
+            Lang::Pt => "Português",
+            Lang::Tr => "Türkçe",
+            Lang::It => "Italiano",
+            Lang::Pl => "Polski",
+        }
+    }
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::Auto => "auto",
+            Lang::En => "en",
+            Lang::Fr => "fr",
+            Lang::Es => "es",
+            Lang::De => "de",
+            Lang::Pt => "pt",
+            Lang::Tr => "tr",
+            Lang::It => "it",
+            Lang::Pl => "pl",
+        }
+    }
+}
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -147,7 +226,12 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
-    /// `#rrggbb`; empty follows the wallpaper.
+    /// Gradient palette for the glass surface.
+    pub palette: Gradient,
+    /// Start/end hex colours when `palette == Gradient::Custom`.
+    pub custom_a: String,
+    pub custom_b: String,
+    /// `#rrggbb`; empty follows the wallpaper or active palette.
     pub accent: String,
     pub font: String,
     pub style: MotionStyle,
@@ -271,9 +355,12 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            palette: Gradient::Auto,
+            custom_a: "#6366f1".into(),
+            custom_b: "#ec4899".into(),
             accent: String::new(),
             font: String::new(),
-            style: MotionStyle::Springy,
+            style: MotionStyle::Calm,
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
@@ -387,6 +474,12 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        if Color::parse(&self.look.custom_a).is_none() {
+            self.look.custom_a = "#6366f1".into();
+        }
+        if Color::parse(&self.look.custom_b).is_none() {
+            self.look.custom_b = "#ec4899".into();
+        }
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -443,7 +536,19 @@ mod tests {
     }
     #[test]
     fn values_are_clamped() {
-        let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
-        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\ncustom_a = \"bad\"\ncustom_b = \"#123456\"\n[alerts]\nseconds = 0\n");
+        assert_eq!((c.look.tint, c.look.accent.as_str(), c.look.custom_a.as_str(), c.look.custom_b.as_str(), c.alerts.seconds), (0.95, "", "#6366f1", "#123456", 2));
+    }
+    #[test]
+    fn gradient_presets_round_trip() {
+        for g in Gradient::ALL {
+            let c = Config { look: Look { palette: *g, ..Default::default() }, ..Default::default() };
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).look.palette, *g);
+            if *g == Gradient::Auto {
+                assert!(g.colors("#112233", "#445566").is_none());
+            } else {
+                assert!(g.colors("#112233", "#445566").is_some());
+            }
+        }
     }
 }

@@ -26,13 +26,42 @@ pub struct At {
 
 impl App {
     pub fn act(&mut self, a: Act, at: At) {
-        // A menu is gone once something was chosen from it.
-        if at.slot == Slot::Menu {
+        // A menu is gone once something was chosen from it (except colour picker interactions).
+        if at.slot == Slot::Menu && !matches!(a, Act::PickSv(_) | Act::PickHue(_) | Act::SetCustomColor(..)) {
             self.close_menu();
         }
         match a {
-            Act::None | Act::Slide(_) => {}
+            Act::None | Act::Slide(_) | Act::PickSv(_) | Act::PickHue(_) => {}
+            Act::SetCustomColor(first, hex) => {
+                if let Some(col) = smooth_core::color::Color::parse(&hex) {
+                    let norm = col.hex();
+                    let (h, s, _) = col.hsl();
+                    if s > 0.01 {
+                        self.st.picker_hue[if first { 0 } else { 1 }] = h;
+                    }
+                    let field = if first { Field::CustomA } else { Field::CustomB };
+                    self.st.drafts.insert(field, TextBox::new(&norm));
+                    self.set(|c| {
+                        c.look.palette = smooth_core::config::Gradient::Custom;
+                        c.look.accent.clear();
+                        if first {
+                            c.look.custom_a = norm;
+                        } else {
+                            c.look.custom_b = norm;
+                        }
+                    });
+                }
+            }
             Act::Open(What::Menu(m)) => {
+                if let Menu::ColorPicker(first) = m {
+                    let hex = if first { &self.st.cfg.look.custom_a } else { &self.st.cfg.look.custom_b };
+                    if let Some(col) = smooth_core::color::Color::parse(hex) {
+                        let (h, s, _) = col.hsl();
+                        if s > 0.01 {
+                            self.st.picker_hue[if first { 0 } else { 1 }] = h;
+                        }
+                    }
+                }
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(p) != Some(i))) {
                     self.close(false);
@@ -123,16 +152,36 @@ impl App {
             }
             Act::CloseWindow(h) => {
                 wins::close(h);
+                if self.panel() == Some(&What::Switcher) {
+                    self.st.switch.retain(|x| *x != h);
+                    self.switch_all.retain(|x| *x != h);
+                    self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+                    self.dirty |= topic::VIEW;
+                }
                 self.after(Tick::Windows, 200);
             }
 
             Act::Media(c) => {
-                if c == media::Cmd::Toggle {
-                    // Do not wait for the player to answer.
-                    if let Some(t) = &mut self.st.track {
-                        (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
-                        self.dirty |= topic::MEDIA;
+                match &c {
+                    media::Cmd::Toggle => {
+                        // Do not wait for the player to answer.
+                        if let Some(t) = &mut self.st.track {
+                            (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                            self.dirty |= topic::MEDIA;
+                        }
                     }
+                    media::Cmd::For(id, media::Transport::Toggle) => {
+                        if let Some(t) = &mut self.st.track {
+                            if t.app == *id {
+                                (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                            }
+                            if let Some(p) = t.players.iter_mut().find(|p| p.id == *id) {
+                                p.playing = !p.playing;
+                            }
+                            self.dirty |= topic::MEDIA;
+                        }
+                    }
+                    _ => {}
                 }
                 let _ = self.to.media.send(c);
             }
@@ -216,7 +265,8 @@ impl App {
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
-                    if self.copy(&c.digits) {
+                    let ok = self.run.hands_off || clipboard::write_secret(self.link_host(), &c.digits);
+                    if ok {
                         self.st.code = Some(Code { copied: true, until: Instant::now() + Duration::from_millis(1800), ..c });
                         self.dirty |= topic::PILL;
                     }
@@ -393,7 +443,8 @@ impl App {
                 // Windows usually starts it again by itself.
                 std::thread::sleep(Duration::from_secs(3));
                 if taskbar::explorer_bars().is_empty() {
-                    util::run("explorer.exe", "", false);
+                    let explorer = format!(r"{}\explorer.exe", util::system_root());
+                    util::run(&explorer, "", false);
                 }
             }),
         }
@@ -531,7 +582,17 @@ impl App {
             }
             Field::WifiPassword => {
                 if let Some(ssid) = self.st.wifi_ask.take() {
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(self.st.draft(f).to_string())));
+                    let pw = self
+                        .st
+                        .drafts
+                        .remove(&f)
+                        .map(|mut b| {
+                            let out = b.text.clone();
+                            util::zero_string(&mut b.text);
+                            out
+                        })
+                        .unwrap_or_default();
+                    let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(pw)));
                 }
                 clear(self);
                 self.set_field(None);
@@ -545,6 +606,10 @@ impl App {
                 }
             }
             Field::Calendar => {
+                if cfg!(feature = "offline") {
+                    self.say(tr("Network access is disabled in this offline build"), "");
+                    return;
+                }
                 let url = text.replacen("webcal://", "https://", 1);
                 if url.starts_with("http://") {
                     self.say(tr("Only addresses that start with https:// work"), "");
@@ -561,9 +626,11 @@ impl App {
             Field::Limits => {
                 // Explorer copies paths in quotes.
                 let from = text.trim().trim_matches('"').to_string();
-                if from.starts_with("http://") {
+                if cfg!(feature = "offline") && (from.starts_with("http://") || from.starts_with("https://")) {
+                    self.say(tr("Network access is disabled in this offline build"), "");
+                } else if from.starts_with("http://") {
                     self.say(tr("Only addresses that start with https:// work"), "");
-                } else if from.starts_with("https://") || std::path::Path::new(&from).is_file() {
+                } else if from.starts_with("https://") || util::is_local_path(&from) && std::path::Path::new(&from).is_file() {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| {
@@ -573,6 +640,24 @@ impl App {
                     });
                 } else if !from.is_empty() {
                     self.say(tr("There is no such file"), &from);
+                }
+            }
+            Field::CustomA | Field::CustomB => {
+                if let Some(col) = smooth_core::color::Color::parse(&text) {
+                    let hex = col.hex();
+                    self.st.drafts.insert(f, TextBox::new(&hex));
+                    self.set_field(None);
+                    self.set(|c| {
+                        c.look.palette = smooth_core::config::Gradient::Custom;
+                        c.look.accent.clear();
+                        if f == Field::CustomA {
+                            c.look.custom_a = hex;
+                        } else {
+                            c.look.custom_b = hex;
+                        }
+                    });
+                } else if !text.is_empty() {
+                    self.say(tr("Use a hex colour like #6366f1"), &text);
                 }
             }
             Field::Name | Field::Font | Field::Github => self.set_field(None),
@@ -585,6 +670,18 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::CustomA | Field::CustomB => {
+                if let Some(col) = smooth_core::color::Color::parse(&t) {
+                    let hex = col.hex();
+                    self.set(|c| {
+                        if f == Field::CustomA {
+                            c.look.custom_a = hex;
+                        } else {
+                            c.look.custom_b = hex;
+                        }
+                    });
+                }
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

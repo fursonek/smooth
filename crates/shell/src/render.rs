@@ -35,14 +35,21 @@ pub fn run(args: &[String]) -> Result<()> {
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_polish(has("pl"));
+        let lang_code = ["fr", "es", "de", "pt", "tr", "it", "pl"].into_iter().find(|c| has(c)).unwrap_or("en");
+        smooth_core::i18n::set_code(lang_code);
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if let Some(p) = val("palette").and_then(|s| smooth_core::config::Gradient::ALL.iter().copied().find(|g| g.name().eq_ignore_ascii_case(&s.replace('-', " ")))) {
+            st.cfg.look.palette = p;
+            let grad = p.colors(&st.cfg.look.custom_a, &st.cfg.look.custom_b);
+            let acc = grad.map_or(st.accent, |g| g.2);
+            st.pal = Palette::new_with_gradient(!has("light"), acc, st.cfg.look.tint, grad.map(|g| (g.0, g.1)));
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "pl" && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && !["fr", "es", "de", "pt", "tr", "it", "pl"].contains(&a.as_str()) && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -143,6 +150,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "switcher" => What::Switcher,
         "windows" => What::Windows("Notes".into()),
+        "windows-media" => {
+            if let Some(t) = &mut st.track {
+                t.app = "Notes".into();
+            }
+            What::Windows("Notes".into())
+        }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
         "wifi" => What::Quick(Quick::Wifi),
@@ -151,6 +164,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-lang" => What::Menu(Menu::Language),
+        "menu-media" => What::Menu(Menu::Media),
+        "menu-picker" => What::Menu(Menu::ColorPicker(true)),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
@@ -438,7 +454,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
-    let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, polish: false });
+    let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, lang: "en" });
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
@@ -526,6 +542,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_prev: true,
         can_seek: true,
         sources: 2,
+        players: vec![
+            os::media::Source { id: "Spotify".into(), title: "Raindrops (Insane)".into(), playing: false },
+            os::media::Source { id: "MSEdge".into(), title: "Northern Lights".into(), playing: true },
+        ],
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };

@@ -1,3 +1,11 @@
 /target/
-*.pdb
 /out/
+*.exe
+*.pdb
+*.tmp
+.env
+.env.*
+*.key
+*.pem
+.DS_Store
+Thumbs.db

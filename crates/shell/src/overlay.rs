@@ -250,7 +250,8 @@ impl Overlay {
                 self.wall = Some(l);
                 Backdrop::Wallpaper(brush)
             }
-            None => Backdrop::Live,
+            None if smooth_platform::util::supports_host_backdrop() => Backdrop::Live,
+            None => Backdrop::Solid,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -379,7 +380,19 @@ impl Overlay {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| s.what == p.what).or(motion.panel()) })?;
+                    let same_shell = matches!((&s.what, &p.what), (What::Settings(_), What::Settings(_)) | (What::Quick(_), What::Quick(_)));
+                    let spring = if jump {
+                        None
+                    } else if same_shell {
+                        if r.w == s.rect.w && r.h == s.rect.h {
+                            None
+                        } else {
+                            motion.follow().map(|sp| smooth_motion::Spring::new(sp.omega, 1.0))
+                        }
+                    } else {
+                        motion.follow().filter(|_| s.what == p.what).or(motion.panel())
+                    };
+                    s.update(&cx, &p.what, r, dirty, spring)?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
@@ -390,7 +403,11 @@ impl Overlay {
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
-                    let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
+                    let time = match &p.what {
+                        What::Switcher => motion.popover().mul_f32(0.6),
+                        What::Menu(_) => motion.popover().mul_f32(0.75),
+                        _ => motion.popover(),
+                    };
                     s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
                     *slot = Some(s);
                 }

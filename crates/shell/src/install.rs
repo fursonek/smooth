@@ -78,7 +78,7 @@ pub fn install() -> Done {
         std::fs::copy(&from, &to).map_err(wrong)?;
     }
     let path = to.to_string_lossy();
-    apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
+    apps::write_link(&shortcut(), &path, "", tr("A shell for Windows"))?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
         ("DisplayName", APP),
@@ -140,8 +140,14 @@ pub fn uninstall() -> Done {
     if exe() == to {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
-        let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), home().display());
-        Command::new("cmd.exe").raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
+        let home_dir = home();
+        let (file, dir) = (to.to_string_lossy(), home_dir.to_string_lossy());
+        let safe = |s: &str| util::is_local_path(s) && !s.chars().any(|c| matches!(c, '"' | '&' | '|' | '^' | '%' | '!' | '\r' | '\n'));
+        if safe(&file) && safe(&dir) {
+            let cmd = format!(r"{}\System32\cmd.exe", util::system_root());
+            let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{file}\" & rmdir \"{dir}\"");
+            Command::new(cmd).raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
+        }
     } else {
         let _ = std::fs::remove_file(&to);
         let _ = std::fs::remove_dir(home());
@@ -240,10 +246,10 @@ fn git_bash() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let told = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from);
     let found = std::env::split_paths(&path).filter(|d| {
-        let d = d.to_string_lossy().to_lowercase();
-        !d.starts_with(&windows) && !d.contains("windowsapps")
+        let low = d.to_string_lossy().to_lowercase();
+        d.is_absolute() && util::is_local_path(&low) && !low.starts_with(&windows) && !low.contains("windowsapps")
     });
-    told.into_iter().chain(found.map(|d| d.join("bash.exe"))).find(|p| p.is_file())
+    told.filter(|p| p.is_absolute() && util::is_local_path(&p.to_string_lossy())).into_iter().chain(found.map(|d| d.join("bash.exe"))).find(|p| p.is_file())
 }
 
 /// The status line itself: remember the limits, then print what the user's own line prints.
@@ -251,13 +257,21 @@ pub fn claude_line() {
     let mut json = String::new();
     let _ = std::io::stdin().read_to_string(&mut json);
     let plan = smooth_core::usage::claude(&json, util::now());
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
     if plan.is_some() {
-        let _ = write_atomic(&crate::jobs::claude_file(), json.as_bytes());
+        // Persist only `rate_limits`; never dump cwd, transcript_path, or session_id to disk.
+        if let Some(rl) = v.get("rate_limits") {
+            let minimal = serde_json::json!({ "rate_limits": rl });
+            if let Ok(text) = serde_json::to_string(&minimal) {
+                let _ = write_atomic(&crate::jobs::claude_file(), text.as_bytes());
+            }
+        }
     }
     if let Ok(line) = std::fs::read_to_string(earlier_line()) {
         let bash = (std::env::var_os("MSYSTEM").is_some() || std::env::var_os("SHELL").is_some()).then(git_bash).flatten();
         let args = if bash.is_some() { &["-c"][..] } else { &["-NoProfile", "-Command"][..] };
-        let mut c = Command::new(bash.unwrap_or("powershell.exe".into()));
+        let ps = PathBuf::from(format!(r"{}\System32\WindowsPowerShell\v1.0\powershell.exe", util::system_root()));
+        let mut c = Command::new(bash.unwrap_or(ps));
         c.args(args).arg(line).stdin(Stdio::piped()).creation_flags(CREATE_NO_WINDOW.0);
         if let Ok(mut p) = c.spawn() {
             if let Some(mut i) = p.stdin.take() {
@@ -267,7 +281,6 @@ pub fn claude_line() {
             return;
         }
     }
-    let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
     let ai = smooth_core::config::Config::load(&crate::app::file("config.toml")).ai;
     let left = if ai.count == smooth_core::config::Count::Left { " left" } else { "" };
     let mut out = v.pointer("/model/display_name").and_then(|m| m.as_str()).unwrap_or("Claude").to_string();

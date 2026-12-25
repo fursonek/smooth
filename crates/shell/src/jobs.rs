@@ -56,6 +56,7 @@ pub enum Msg {
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
+    #[cfg_attr(feature = "offline", allow(dead_code))]
     Fetched(f32),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
@@ -297,6 +298,10 @@ pub fn files(link: &Link, query: String) {
 }
 
 pub fn weather(link: &Link, t: &Town) {
+    if cfg!(feature = "offline") {
+        let _ = (link, t);
+        return;
+    }
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
         t.lat, t.lon
@@ -305,27 +310,50 @@ pub fn weather(link: &Link, t: &Town) {
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
-    let lang = if smooth_core::i18n::polish() { "pl" } else { "en" };
+    if cfg!(feature = "offline") {
+        let _ = (link, name);
+        return;
+    }
+    let lang = smooth_core::i18n::code();
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+}
+/// Remove cached `.ics` files for calendars that are no longer configured.
+pub fn prune_calendars(urls: &[String]) {
+    let dir = data_dir().join("calendars");
+    let keep: Vec<String> = urls.iter().map(|u| format!("{:016x}.ics", hash(u))).collect();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if name.ends_with(".ics") && !keep.iter().any(|k| k == name.as_ref()) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
     let link = link.clone();
     thread("calendars", move || {
+        prune_calendars(&urls);
         let today = Date::of(os::util::local_now());
         let dir = data_dir().join("calendars");
         let _ = std::fs::create_dir_all(&dir);
         let mut all = vec![];
         for u in &urls {
             let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::get(u) {
-                Ok(t) if t.contains("BEGIN:VCALENDAR") => {
-                    let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
-                    t
+            let text = if cfg!(feature = "offline") {
+                std::fs::read_to_string(&copy).unwrap_or_default()
+            } else {
+                match os::web::get(u) {
+                    Ok(t) if t.contains("BEGIN:VCALENDAR") => {
+                        let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
+                        t
+                    }
+                    _ => std::fs::read_to_string(&copy).unwrap_or_default(),
                 }
-                _ => std::fs::read_to_string(&copy).unwrap_or_default(),
             };
             all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
         }
@@ -337,7 +365,7 @@ fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 pub fn github(link: &Link, user: &str) {
-    if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+    if cfg!(feature = "offline") || user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return;
     }
     let url = format!("https://github.com/users/{user}/contributions");
@@ -398,9 +426,16 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(t3);
         }
         for s in &cfg.sources {
-            let own = match s.starts_with("https://") {
-                true => usage::own(&fetched(s), s, os::util::now()),
-                false => std::fs::read_to_string(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
+            let own = if s.starts_with("https://") {
+                if cfg!(feature = "offline") {
+                    vec![]
+                } else {
+                    usage::own(&fetched(s), s, os::util::now())
+                }
+            } else if os::util::is_local_path(s) {
+                std::fs::read_to_string(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default()
+            } else {
+                vec![]
             };
             found.own.push(own.len());
             all.extend(own);

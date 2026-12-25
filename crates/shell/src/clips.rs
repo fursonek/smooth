@@ -102,13 +102,13 @@ impl App {
         let ours = file("stash");
         for p in gone {
             let path = std::path::Path::new(&p);
-            if path.starts_with(&ours) {
+            if inside_dir(path, &ours) {
                 let mut icons = self.st.icons.borrow_mut();
                 icons.remove(&format!("preview:{p}"));
                 icons.remove(&format!("{BIG}{p}"));
                 let _ = std::fs::remove_file(path);
                 // Its folder goes with it; one that is not empty stays by itself.
-                if let Some(dir) = path.parent().filter(|d| *d != ours) {
+                if let Some(dir) = path.parent().filter(|d| *d != ours && inside_dir(d, &ours)) {
                     let _ = std::fs::remove_dir(dir);
                 }
             }
@@ -231,10 +231,15 @@ impl App {
         if self.run.hands_off {
             return true;
         }
+        if let StashKind::Code { code, .. } = k {
+            return clipboard::write_secret(self.link_host(), code);
+        }
+        let ours = file("stash");
         let clip = match k {
-            StashKind::Text(t) | StashKind::Code { code: t, .. } => Some(clipboard::Clip::Text(t.clone())),
+            StashKind::Text(t) => Some(clipboard::Clip::Text(t.clone())),
+            StashKind::Code { .. } => unreachable!(),
             StashKind::Files(f) => Some(f.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files),
-            StashKind::Image(p) => std::fs::read(p).ok().map(clipboard::Clip::Png),
+            StashKind::Image(p) => inside_dir(std::path::Path::new(p), &ours).then(|| std::fs::read(p).ok()).flatten().map(clipboard::Clip::Png),
         };
         match clip {
             Some(c) => clipboard::write(self.link_host(), &c),
@@ -247,7 +252,9 @@ impl App {
     pub fn copy_item(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
         if self.put(&k) {
-            self.keep(k);
+            if !matches!(k, StashKind::Code { .. }) {
+                self.keep(k);
+            }
             self.close(true);
             self.say(tr("Copied"), "");
         }
@@ -263,7 +270,9 @@ impl App {
         }
         // Moving up is for when nobody is looking any more.
         self.close(false);
-        self.keep(k.clone());
+        if !matches!(k, StashKind::Code { .. }) {
+            self.keep(k.clone());
+        }
         self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }
@@ -491,4 +500,10 @@ impl App {
         }
         self.aside();
     }
+}
+
+/// Strictly inside `root` without any `..` traversal component.
+fn inside_dir(path: &std::path::Path, root: &std::path::Path) -> bool {
+    let s = path.to_string_lossy();
+    util::is_local_path(&s) && path.starts_with(root) && !path.components().any(|c| matches!(c, std::path::Component::ParentDir))
 }

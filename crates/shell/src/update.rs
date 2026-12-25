@@ -4,21 +4,22 @@
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
+use smooth_core::release::{Memory, Release};
 use smooth_core::store;
-use smooth_platform::util::{sha256, thread};
-use smooth_platform::web;
+use smooth_platform::util::thread;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
-use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
+use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
 
 /// What came of looking for a new version.
 pub enum Answer {
+    #[cfg_attr(feature = "offline", allow(dead_code))]
     Newest(Release),
     /// There is no release, or none this program could use.
     Nothing,
+    #[cfg_attr(feature = "offline", allow(dead_code))]
     Silence,
 }
 
@@ -43,36 +44,45 @@ pub fn clean() {
     }
 }
 
-/// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
-/// Smooth itself never sees a password or a token.
-fn gh(args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("gh").arg("api").args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
-    out.status.success().then_some(out.stdout)
-}
-
+/// Checks GitHub's public releases API over hardened HTTPS only (no external `gh` CLI subprocess).
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
-        let path = format!("repos/{REPO}/releases/latest");
-        let text = match web::get(&format!("https://api.github.com/{path}")) {
-            Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
-            r => r.map(Some),
-        };
-        link.send(Msg::Release(match text {
-            Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
-            Err(_) => Answer::Silence,
-        }));
+        #[cfg(feature = "offline")]
+        {
+            link.send(Msg::Release(Answer::Nothing));
+        }
+        #[cfg(not(feature = "offline"))]
+        {
+            let url = format!("https://api.github.com/repos/{}/releases/latest", smooth_core::release::REPO);
+            let answer = match smooth_platform::web::get(&url) {
+                Ok(t) => smooth_core::release::read(&t).map_or(Answer::Nothing, Answer::Newest),
+                Err(_) => Answer::Silence,
+            };
+            link.send(Msg::Release(answer));
+        }
     });
 }
 
-/// Fetch it and put it in place. When that has worked, this program only has to end.
+/// Fetch it over hardened HTTPS, verify size and SHA-256, and put it in place.
+/// When that has worked, this program only has to end.
 pub fn fetch(link: &Link, r: Release, trial: bool) {
     let link = link.clone();
     thread("update", move || {
-        let done = bytes(&link, &r).and_then(|b| replace(&exe(), &b, &r, trial));
-        link.send(Msg::Updated(done));
+        #[cfg(feature = "offline")]
+        {
+            let _ = (r, trial);
+            link.send(Msg::Updated(Err(tr("Network access is disabled in this offline build").into())));
+        }
+        #[cfg(not(feature = "offline"))]
+        {
+            let done = bytes(&link, &r).and_then(|b| replace(&exe(), &b, &r, trial));
+            link.send(Msg::Updated(done));
+        }
     });
 }
+
+#[cfg(not(feature = "offline"))]
 fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
     let mut told = 0;
     let part = |n: usize| {
@@ -82,19 +92,14 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
             link.send(Msg::Fetched(p as f32 / 100.0));
         }
     };
-    let b = match web::fetch(&r.url, LARGEST as usize, part) {
-        Err(e) if web::missing(&e) => {
-            let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
-            gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?
-        }
-        b => b.map_err(|e| e.message())?,
-    };
-    if b.len() as u64 != r.size || sha256(&b) != r.sum {
+    let b = smooth_platform::web::fetch(&r.url, smooth_core::release::LARGEST as usize, part).map_err(|e| e.message())?;
+    if b.len() as u64 != r.size || smooth_platform::util::sha256(&b) != r.sum {
         return Err(tr("What arrived is not what was published").into());
     }
     Ok(b)
 }
 
+#[cfg(any(test, not(feature = "offline")))]
 fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), String> {
     let (new, old) = (new(exe), old(exe));
     let write = || {
@@ -121,8 +126,12 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
         e.to_string()
     })
 }
+
 /// What a program answers to `--version`, if it does so within a moment.
+#[cfg(any(test, not(feature = "offline")))]
 fn says(exe: &Path) -> Option<String> {
+    use std::process::Stdio;
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
     let mut p = Command::new(exe).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
     // Whoever looks for viruses wants to see a new program first, and may take a while.
     let end = wait(&mut p, Duration::from_secs(20));
@@ -132,6 +141,7 @@ fn says(exe: &Path) -> Option<String> {
     let out = p.wait_with_output().ok()?;
     end.filter(|ok| *ok).map(|_| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
+
 /// `Some(true)`: it has ended well. `None`: it is still running after that time.
 fn wait(p: &mut Child, time: Duration) -> Option<bool> {
     let since = Instant::now();
@@ -197,7 +207,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
-        let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
+        let r =
+            smooth_core::release::Release { version: smooth_core::release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
         assert!(replace(&exe, b"not a program", &r, false).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
