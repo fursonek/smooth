@@ -1,12 +1,14 @@
 //! Notifications that other apps show.
 use crate::sqlite::Db;
 use crate::Post;
+use smooth_core::looks::Looks;
 use smooth_core::toast::{face, lines, link, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
-use std::path::Path;
+use std::fs::File;
+use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use windows::core::*;
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
@@ -38,14 +40,30 @@ pub enum Cmd {
     Clear,
 }
 
+/// The list that Windows itself keeps.
+fn database() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\Windows\Notifications\wpndatabase.db"))
+}
+type Stamp = (u64, SystemTime);
+/// Changes whenever a notification comes or goes, and costs next to nothing to ask for. The time in the
+/// folder lags behind, only an open file tells the real one.
+fn stamp() -> Option<(Stamp, Option<Stamp>)> {
+    let of = |p: PathBuf| {
+        let m = File::open(p).ok()?.metadata().ok()?;
+        Some((m.len(), m.modified().ok()?))
+    };
+    let db = database()?;
+    // New entries go to a second file first, which is not always there.
+    Some((of(db.clone())?, of(db.with_extension("db-wal"))))
+}
+
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
 /// some builds of Windows 11 down, along with whoever asked, as soon as there are three of them. It also leaves
 /// out the pictures. `None` when the list cannot be read or looks different than expected. `known` are those
 /// from the last time.
 fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
     const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    let db = Db::open(&Path::new(&dir).join(r"Microsoft\Windows\Notifications\wpndatabase.db"))?;
+    let db = Db::open(&database()?)?;
     let mut out = vec![];
     for id in ids {
         let Some([xml, sender, at]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
@@ -102,23 +120,35 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         // What there was at the last look, words or not.
         let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
         let mut seen: Option<HashSet<u32>> = None;
+        let mut looks = Looks::default();
         loop {
-            // The change event only works for packaged apps, so look every now and then.
-            // One look costs well under a millisecond when nothing changed.
+            // The change event only works for packaged apps, so look every now and then. Every notification
+            // there is costs several calls into another process, so ask first whether anything was written.
             match rx.recv_timeout(Duration::from_millis(1500)) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
+                    looks.again();
                 }
                 Ok(Cmd::Clear) => {
                     let _ = l.ClearNotifications();
+                    looks.again();
                 }
-                Ok(Cmd::Look) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Cmd::Look) => looks.again(),
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
             }
-            if !allowed(l.GetAccessStatus()) {
+            // Before the look: what is written during it counts for the next one.
+            if !looks.due(stamp()) {
                 continue;
             }
-            let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else { continue };
+            if !allowed(l.GetAccessStatus()) {
+                looks.again();
+                continue;
+            }
+            let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else {
+                looks.again();
+                continue;
+            };
             let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
             if seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
                 continue;
@@ -127,13 +157,19 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 Some(v) => v,
                 None if late < 5 => {
                     late += 1;
+                    looks.again();
                     continue;
                 }
                 None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
             late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
-            looked = if late == 0 { ids } else { vec![] };
+            looked = if late == 0 {
+                ids
+            } else {
+                looks.again();
+                vec![]
+            };
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
             let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
