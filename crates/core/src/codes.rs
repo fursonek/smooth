@@ -43,7 +43,14 @@ pub fn find(text: &str) -> Option<String> {
     if !HINTS.iter().any(|h| low.contains(h)) {
         return None;
     }
-    let hint_at = HINTS.iter().filter_map(|h| low.find(h)).min().unwrap_or(0);
+    // Places are counted in characters of the text, but `find` counts bytes of the small letters.
+    let first = HINTS.iter().filter_map(|h| low.find(h)).min().unwrap_or(0);
+    let mut end = 0;
+    let before = |c: &char| {
+        end += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+        end <= first
+    };
+    let hint_at = text.chars().take_while(before).count();
     let bytes: Vec<char> = text.chars().collect();
     let mut toks: Vec<(usize, String, bool)> = Vec::new();
     let mut i = 0;
@@ -84,6 +91,18 @@ mod tests {
         assert_eq!(find("Verification code: 7KQ2XM").as_deref(), Some("7KQ2XM"));
         assert_eq!(find("Kod: 0042. Ważny 10 minut").as_deref(), Some("0042"));
         assert_eq!(find("G-123456 is your Google verification code").as_deref(), Some("123456"));
+    }
+    /// Letters that take more than one byte must not move the place of the hint.
+    #[test]
+    fn the_nearest_number_counts() {
+        for t in [
+            "Zgłoszenie żółć, źródło, świąteczną łączność: kod 482913, nr 771204",
+            "🔐🔐🔐🔐🔐 code 482913, ticket 771204",
+            "İİİİİİİİİİİİ code 482913, ticket 771204",
+            "Ticket 771204: your code is 482913",
+        ] {
+            assert_eq!(find(t).as_deref(), Some("482913"), "{t}");
+        }
     }
     #[test]
     fn ignores() {
