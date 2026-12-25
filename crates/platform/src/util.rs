@@ -143,6 +143,7 @@ pub struct SystemLook {
     pub animations: bool,
     pub h24: bool,
     pub polish: bool,
+    pub russian: bool,
 }
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -158,6 +159,7 @@ pub fn system_look() -> SystemLook {
             animations: anim.as_bool(),
             h24,
             polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            russian: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x19 || text(&lang).starts_with("ru"),
         }
     }
 }
