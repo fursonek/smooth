@@ -1,4 +1,5 @@
 //! Open windows: which there are, whose they are, and what can be done with them.
+use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
 use smooth_core::layout::land;
@@ -155,6 +156,21 @@ impl Lister {
         owners.retain(|h, _| live.contains(h));
         out
     }
+}
+
+/// The icon a window shows for itself. It may have to answer first, so not for the thread of the interface.
+pub fn icon(h: isize) -> Option<Pixels> {
+    let w = hwnd(h);
+    let asked = |kind: u32| unsafe {
+        let mut out = 0usize;
+        SendMessageTimeoutW(w, WM_GETICON, WPARAM(kind as usize), LPARAM(0), SMTO_ABORTIFHUNG, 300, Some(&mut out));
+        out
+    };
+    let of_class = |i| unsafe { GetClassLongPtrW(w, i) };
+    // These belong to the window and are not ours to destroy.
+    let read = |i: usize| (i != 0).then(|| image::from_hicon(HICON(i as _))).flatten();
+    let own = [ICON_BIG, ICON_SMALL2, ICON_SMALL].into_iter().find_map(|k| read(asked(k)));
+    own.or_else(|| [GCLP_HICON, GCLP_HICONSM].into_iter().find_map(|i| read(of_class(i)))).map(image::trim)
 }
 
 pub fn foreground() -> isize {
@@ -550,6 +566,18 @@ pub fn describe(exe: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_window_shows_the_icon_it_was_given() {
+        unsafe {
+            let w = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("icon"), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
+            assert!(icon(id(w)).is_none());
+            let i = LoadIconW(None, IDI_WARNING).unwrap();
+            SendMessageW(w, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(i.0 as isize)));
+            assert!(icon(id(w)).is_some_and(|p| p.w > 0 && p.bgra.iter().any(|b| *b != 0)));
+            DestroyWindow(w).unwrap();
+            assert!(icon(id(w)).is_none(), "gone");
+        }
+    }
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {
         assert!(!listed_game(""));

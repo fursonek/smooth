@@ -32,6 +32,11 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
     order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
 }
 
+/// Apps that had no window and have one now.
+pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &'a Task> {
+    now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
+}
+
 /// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
 /// one that was used last. `windows` are front to back.
 pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
@@ -140,6 +145,14 @@ mod tests {
         // Already in front: that one stays, instead of the next one coming or it being put away.
         assert_eq!(to_show(&[1], 1), Some(1));
         assert_eq!(to_show(&[1, 2], 2), Some(2));
+    }
+    #[test]
+    fn apps_that_were_opened() {
+        let t = |id: &str, windows: &[isize]| Task { id: id.into(), windows: windows.to_vec(), pinned: false };
+        let before = [t("a", &[]), t("b", &[1]), t("c", &[2])];
+        let now = [t("a", &[3]), t("b", &[1, 4]), t("c", &[]), t("d", &[5]), t("e", &[])];
+        assert_eq!(opened(&before, &now).map(|t| t.id.as_str()).collect::<String>(), "ad");
+        assert_eq!(opened(&now, &now).count(), 0);
     }
     #[test]
     fn pins_first_then_open_ones() {

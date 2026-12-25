@@ -236,6 +236,10 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
         p.map(image::trim)
     }
 }
+/// Is there an icon in this program? Some only give one to their windows.
+pub fn has_icon(exe: &str) -> bool {
+    unsafe { ExtractIconExW(&HSTRING::from(exe), -1, None, None, 0) > 0 }
+}
 /// The icon straight from the file it is in. The usual way leaves every icon it has touched in a
 /// list of the shell's, at 256×256 and for as long as the process lives: 48 MB for all apps here.
 fn drawn(it: &IShellItem, px: i32) -> Option<Pixels> {
@@ -515,6 +519,11 @@ mod tests {
         let cmd = format!("{}\\system32\\cmd.exe", std::env::var("SystemRoot").unwrap());
         let v = own_targets(vec![(a("Build prompt", &cmd), true), (a("Mail", r"C:\B\brave.exe"), true), (a("Brave", r"C:\B\brave.exe"), false), (a("Discord", r"C:\D\Update.exe"), true)]);
         assert_eq!(v.iter().map(|a| a.target.is_empty()).collect::<Vec<_>>(), [true, true, false, false]);
+    }
+    #[test]
+    fn programs_with_and_without_an_icon() {
+        assert!(has_icon(&format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap())));
+        assert!(!has_icon(&std::env::current_exe().unwrap().to_string_lossy()), "tests are built without one");
     }
     #[test]
     fn dir_watcher_hears_added_and_removed_shortcuts() {

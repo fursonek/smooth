@@ -101,23 +101,23 @@ impl Link {
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
-pub struct Loader(Sender<String>);
+pub struct Loader(Sender<(String, Option<isize>)>);
 impl Loader {
     pub fn new(link: &Link) -> Loader {
-        let (tx, rx) = channel::<String>();
+        let (tx, rx) = channel::<(String, Option<isize>)>();
         let rx = Arc::new(Mutex::new(rx));
         for _ in 0..4 {
             let (rx, link) = (rx.clone(), link.clone());
             thread("pictures", move || loop {
-                let Ok(key) = rx.lock().unwrap().recv() else { return };
-                let p = crate::icons::load(&key);
+                let Ok((key, window)) = rx.lock().unwrap().recv() else { return };
+                let p = crate::icons::load(&key, window);
                 link.send(Msg::Icon(key, p));
             });
         }
         Loader(tx)
     }
-    pub fn load(&self, key: String) {
-        let _ = self.0.send(key);
+    pub fn load(&self, key: String, window: Option<isize>) {
+        let _ = self.0.send((key, window));
     }
 }
 
