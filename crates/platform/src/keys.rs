@@ -13,8 +13,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Key {
     /// The Windows key on its own.
     Win,
-    /// Win+1…9, counted from 0; with Shift: a new window.
+    /// Win+1…9 and 0 for the tenth, counted from 0; with Shift: a new window.
     App(usize, bool),
+    /// Win released after one of those: go to the chosen window.
+    AppDone,
+    /// Something else came in between, or Esc: stay here.
+    AppCancel,
     Quick,
     Tray,
     Search,
@@ -55,6 +59,8 @@ struct Machine {
     used: bool,
     /// Something was pressed and we kept it, so Windows thinks Win was pressed alone.
     kept: bool,
+    /// The number of an app was pressed, and Win is still down.
+    picking: bool,
     alt: bool,
     shift: bool,
     alt_kept: bool,
@@ -64,7 +70,7 @@ struct Machine {
 }
 impl Default for Machine {
     fn default() -> Self {
-        Self { win: false, used: false, kept: false, alt: false, shift: false, alt_kept: false, down: [false; 256], eaten: [false; 256] }
+        Self { win: false, used: false, kept: false, picking: false, alt: false, shift: false, alt_kept: false, down: [false; 256], eaten: [false; 256] }
     }
 }
 #[derive(Debug, PartialEq, Default)]
@@ -93,11 +99,11 @@ struct Held {
 impl Machine {
     /// Some releases never arrive: after Win+L they go to the lock screen, and a program
     /// running as administrator keeps its keys to itself. Without this the letters typed next
-    /// would be taken for shortcuts.
-    fn agree(&mut self, vk: u16, h: Held) {
+    /// would be taken for shortcuts. True if a window was still being chosen.
+    fn agree(&mut self, vk: u16, h: Held) -> bool {
         if matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN | VK_LMENU | VK_RMENU | VK_MENU | VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_LCONTROL | VK_RCONTROL) {
             // These change with this very event.
-            return;
+            return false;
         }
         self.win &= h.win;
         self.alt &= h.alt;
@@ -110,6 +116,7 @@ impl Machine {
             self.down[VK_LWIN.0 as usize] = false;
             self.down[VK_RWIN.0 as usize] = false;
         }
+        !self.win && std::mem::take(&mut self.picking)
     }
     /// A release has to go where the press went. If Windows saw one and not the other, the key
     /// would stay down for every program.
@@ -142,6 +149,9 @@ impl Machine {
                         if !self.kept {
                             out.key = Some(Key::Win);
                         }
+                    }
+                    if std::mem::take(&mut self.picking) {
+                        out.key = Some(Key::AppDone);
                     }
                 }
                 return out;
@@ -189,11 +199,15 @@ impl Machine {
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
         }
         if self.win {
+            if v == VK_ESCAPE && down && (self.picking || was && self.eaten[VK_ESCAPE.0 as usize]) {
+                return Verdict { swallow: true, mask: false, key: std::mem::take(&mut self.picking).then_some(Key::AppCancel) };
+            }
             if !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
                 let k = match vk {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
+                    0x30 => Some(Key::App(9, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
                     // Win+Shift+S is a screenshot and stays with Windows.
@@ -202,11 +216,16 @@ impl Machine {
                 };
                 if let Some(k) = k {
                     self.kept = true;
+                    if down {
+                        self.picking = matches!(k, Key::App(_, false));
+                    }
                     return Verdict { swallow: true, mask: false, key: (down && !was).then_some(k) };
                 }
             }
             if down {
                 self.used = true;
+                // Win+L, for one: nobody will see Win come up.
+                out.key = std::mem::take(&mut self.picking).then_some(Key::AppCancel);
             }
         }
         out
@@ -253,7 +272,11 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
-                    m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
+                    if m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) }) {
+                        if let Some(p) = post.as_ref() {
+                            p(Key::AppCancel);
+                        }
+                    }
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
                         SWITCHING.store(false, Relaxed);
@@ -350,7 +373,34 @@ mod tests {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x33, true), (0x33, true), (0x33, false), (LWIN, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
         assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
-        assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
+        assert_eq!(v[4], Verdict { swallow: false, mask: true, key: Some(Key::AppDone) }, "start must not open afterwards");
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x30, true)]);
+        assert_eq!(v[1].key, Some(Key::App(9, false)));
+    }
+    #[test]
+    fn choosing_a_window_by_number() {
+        const ESC: u16 = VK_ESCAPE.0;
+        const ONE: [(u16, bool); 2] = [(0x31, true), (0x31, false)];
+        let keys = |k: &[(u16, bool)]| run(&mut Machine::default(), &ALL, k).into_iter().filter_map(|v| v.key).collect::<Vec<_>>();
+        let first = Key::App(0, false);
+        assert_eq!(keys(&[&[(LWIN, true)], &ONE[..], &ONE, &[(LWIN, false)]].concat()), [first, first, Key::AppDone]);
+        // Esc gives up, and neither it nor the release of Win gets to anyone.
+        let all = [&[(LWIN, true)], &ONE[..], &[(ESC, true), (ESC, true), (ESC, false), (LWIN, false)]].concat();
+        assert_eq!(keys(&all), [first, Key::AppCancel]);
+        let v = run(&mut Machine::default(), &ALL, &all);
+        assert!(v[3..6].iter().all(|v| v.swallow) && v[6].mask);
+        // A new window is not chosen, and another shortcut ends the choice. That one still works.
+        assert_eq!(keys(&[&[(LWIN, true), (VK_LSHIFT.0, true)], &ONE[..], &[(VK_LSHIFT.0, false), (LWIN, false)]].concat()), [Key::App(0, true)]);
+        assert_eq!(keys(&[&[(LWIN, true)], &ONE[..], &[(0x41, true), (0x41, false), (LWIN, false)]].concat()), [first, Key::Quick]);
+        let v = run(&mut Machine::default(), &ALL, &[&[(LWIN, true)], &ONE[..], &[(0x4C, true)]].concat());
+        assert_eq!(v[3], Verdict { swallow: false, mask: false, key: Some(Key::AppCancel) });
+        // Esc without a choice belongs to Windows.
+        assert!(run(&mut Machine::default(), &ALL, &[(LWIN, true), (ESC, true), (ESC, false)]).iter().all(|v| *v == Verdict::default()));
+        // The release of Win never came.
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(LWIN, true), (0x31, true), (0x31, false)]);
+        let none = || Held { win: false, alt: false, shift: false, ctrl: false };
+        assert!(m.agree(0x41, none()) && !m.agree(0x41, none()));
     }
     #[test]
     fn what_was_copied() {

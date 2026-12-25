@@ -3,7 +3,7 @@ use crate::acts::At;
 use crate::app::{App, Tick};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
-use crate::surface::{Place, Poke};
+use crate::surface::{Place, Poke, STEP};
 use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
@@ -49,6 +49,8 @@ const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+/// How long Win has to stay down after the number of an app until its windows are shown.
+const PICK: u64 = 150;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -267,6 +269,10 @@ impl App {
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
+        // The windows on show were asked for by the keyboard, and stay until it is done.
+        if self.st.pick.is_some() {
+            return;
+        }
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
@@ -962,6 +968,9 @@ impl App {
                 a.open(w, Some(a.here()), None)
             }
         };
+        if !matches!(k, Key::App(_, false) | Key::AppDone | Key::VolumeUp | Key::VolumeDown | Key::Mute) {
+            self.end_pick();
+        }
         match k {
             Key::Win => {
                 if self.shown.panel.is_some() && !self.soft && self.panel() != Some(&What::Start) {
@@ -979,10 +988,25 @@ impl App {
                 self.focus_tray = true;
             }
             Key::App(n, new) => {
-                if let Some(id) = self.st.tasks.get(n).map(|t| t.id.clone()) {
-                    self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, self.keyboard());
+                let Some(id) = self.st.tasks.get(n).map(|t| t.id.clone()) else { return };
+                if new {
+                    self.act(Act::NewWindow(id), self.keyboard());
+                } else if self.st.windows_of(&id).len() > 1 {
+                    self.pick(id);
+                } else {
+                    // Nothing to choose from.
+                    self.end_pick();
+                    self.act(Act::App(id), self.keyboard());
                 }
             }
+            Key::AppDone => {
+                if let Some((id, h)) = self.end_pick() {
+                    self.poke(&id, Poke::Hop(STEP));
+                    wins::activate(h);
+                }
+            }
+            // That has happened above.
+            Key::AppCancel => {}
             Key::VolumeUp => self.volume(2),
             Key::VolumeDown => self.volume(-2),
             Key::Mute => {
@@ -1011,6 +1035,53 @@ impl App {
                 }
             }
         }
+    }
+    /// The number of an app with several windows: choose the first one, or the next.
+    fn pick(&mut self, id: String) {
+        let st = &self.st;
+        let all: Vec<isize> = st.windows_of(&id).iter().map(|w| w.hwnd).collect();
+        let away = st.wins.iter().any(|w| w.hwnd == st.active && w.minimized);
+        let now = st.pick.as_ref().filter(|p| p.0 == id).map(|p| p.1);
+        let Some(h) = smooth_core::tasks::choose(&all, now, if away { 0 } else { st.active }) else { return };
+        self.close_menu();
+        if self.shown.panel.is_some() && !self.soft {
+            self.close(true);
+        }
+        let shown = self.soft && matches!(self.panel(), Some(What::Windows(_)));
+        self.st.pick = Some((id, h));
+        self.dirty |= topic::VIEW;
+        if shown {
+            // From one app to the next without waiting.
+            self.show_pick();
+        } else {
+            // A quick press switches at once, without showing anything.
+            self.after(Tick::Pick, PICK);
+        }
+    }
+    /// Show the windows to choose from, above the icon of their app.
+    pub fn show_pick(&mut self) {
+        let Some((id, _)) = self.st.pick.clone() else { return };
+        let what = What::Windows(id.clone());
+        if self.panel() == Some(&what) {
+            return;
+        }
+        let here = self.here();
+        let Some(s) = self.screen(here) else { return };
+        let bar = Slot::Bar(Island::Apps);
+        let icon = s.surface(bar).and_then(|f| f.page.order().into_iter().find(|p| matches!(f.page.spot(*p).map(|s| &s.act), Some(Act::App(a)) if *a == id)));
+        let from = icon.and_then(|p| s.spot(bar, p)).map(|(_, r)| r).or_else(|| s.island(Island::Apps)).or_else(|| s.island(Island::Pill)).unwrap_or_default();
+        self.hide_tip();
+        self.cancel(Tick::Unhover);
+        self.open_soft(what, here, from);
+    }
+    /// Stop choosing. Returns what was chosen.
+    fn end_pick(&mut self) -> Option<(String, isize)> {
+        let p = self.st.pick.take()?;
+        self.cancel(Tick::Pick);
+        if self.soft && matches!(self.panel(), Some(What::Windows(_))) {
+            self.close(false);
+        }
+        Some(p)
     }
     fn choose(&mut self, by: isize) {
         let n = self.st.switch.len();
