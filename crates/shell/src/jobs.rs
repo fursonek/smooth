@@ -419,14 +419,26 @@ fn fetched(url: &str) -> String {
     kept.push((url.into(), Instant::now(), text.clone()));
     text
 }
-/// Only run the CLI selected at build time, never a binary in the current directory.
+/// Resolve the opted-in CLI on this PC. An explicit override is authoritative.
+/// Never fall through to the shell's implicit current-directory search.
+fn agy_exe(override_path: Option<std::ffi::OsString>, paths: &std::ffi::OsStr, is_file: impl Fn(&std::path::Path) -> bool) -> Option<PathBuf> {
+    use std::path::{Component, Path, Prefix};
+    let valid = |p: &Path| {
+        p.is_absolute()
+            && matches!(p.components().next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)))
+            && p.file_name().is_some_and(|s| s.eq_ignore_ascii_case("agy.exe"))
+            && is_file(p)
+    };
+    if let Some(p) = override_path {
+        return Some(PathBuf::from(p)).filter(|p| valid(p));
+    }
+    std::env::split_paths(paths).map(|dir| dir.join("agy.exe")).find(|p| valid(p))
+}
+
 pub fn agy_read() -> Option<Vec<Plan>> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
-    let exe = std::path::Path::new(option_env!("SMOOTH_AGY_EXE")?);
-    if !exe.is_absolute() {
-        return None;
-    }
+    let exe = agy_exe(std::env::var_os("SMOOTH_AGY_EXE"), &std::env::var_os("PATH").unwrap_or_default(), std::path::Path::is_file)?;
     let mut child = Command::new(exe).args(["usage", "--json"]).creation_flags(0x08000000).stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().ok()?;
     let start = Instant::now();
     loop {
@@ -507,4 +519,28 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::agy_exe;
+    use std::path::Path;
+
+    #[test]
+    fn cli_skips_relative_entries_and_network_shares() {
+        let paths = r";.;bin;C:relative;\\server\bin;D:\工具 目录;C:\other";
+        let chosen = agy_exe(None, paths.as_ref(), |_| true).unwrap();
+        assert_eq!(chosen, Path::new(r"D:\工具 目录\agy.exe"));
+        assert!(agy_exe(None, paths.as_ref(), |_| false).is_none());
+    }
+
+    #[test]
+    fn cli_honors_override_and_fails_closed_if_invalid() {
+        let paths = r"C:\other";
+        let pick = |p: &str| agy_exe(Some(p.into()), paths.as_ref(), |file| file != Path::new(r"D:\missing\agy.exe"));
+        assert_eq!(pick(r"C:\tools\AGY.exe").as_deref(), Some(Path::new(r"C:\tools\AGY.exe")));
+        for invalid in ["agy.exe", r".\agy.exe", r"D:\missing\agy.exe", r"C:\tools\other.exe"] {
+            assert!(pick(invalid).is_none());
+        }
+    }
 }

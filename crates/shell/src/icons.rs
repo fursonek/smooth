@@ -26,16 +26,32 @@ pub fn provider(maker: &str, dark: bool) -> Option<&'static str> {
     }
 }
 
+/// Read the current installation's assets on the icon worker. No app icons are bundled.
+fn codex_logo(dark: bool) -> Option<Pixels> {
+    use windows::core::HSTRING;
+    use windows::Management::Deployment::PackageManager;
+
+    let packages = PackageManager::new().ok()?.FindPackagesByUserSecurityIdPackageFamilyName(&HSTRING::new(), &HSTRING::from("OpenAI.Codex_2p2nqsd0c76g0")).ok()?;
+    let suffix = if dark { "unplated" } else { "lightunplated" };
+    let logo = format!(r"assets\Square44x44Logo.targetsize-256_altform-{suffix}.png");
+    packages.into_iter().find_map(|pkg| {
+        let dir = std::path::PathBuf::from(pkg.InstalledPath().ok()?.to_string_lossy());
+        image::load(dir.join(&logo).to_str()?, 64).ok()
+    })
+}
+
+fn antigravity_logo() -> Option<Pixels> {
+    let local = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    let icon = local.join(r"Programs\antigravity\resources\app.asar.unpacked\icon.ico");
+    image::load(icon.to_str()?, 64).ok()
+}
+
 /// Slow; runs on a worker thread.
 pub fn load(key: &str) -> Option<Pixels> {
-    let logo: Option<&[u8]> = match key {
-        CODEX_DARK => Some(include_bytes!(concat!(env!("OUT_DIR"), "/codex-dark.png"))),
-        CODEX_LIGHT => Some(include_bytes!(concat!(env!("OUT_DIR"), "/codex-light.png"))),
-        AGY => Some(include_bytes!(concat!(env!("OUT_DIR"), "/antigravity.png"))),
-        _ => None,
-    };
-    if let Some(data) = logo {
-        return if data.is_empty() { None } else { image::decode(data, 64).ok() };
+    match key {
+        CODEX_DARK | CODEX_LIGHT => return codex_logo(key == CODEX_DARK),
+        AGY => return antigravity_logo(),
+        _ => {}
     }
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);

@@ -1,5 +1,7 @@
 ## Smooth 简体中文定制版
 
+[下载 Windows 11 x64 便携版](https://github.com/sev7eny/smooth/releases/latest) · 在 **Assets** 中选择 **Smooth-ZH.exe**。
+
 本分支基于 [fursonek/smooth 的 be7aef9](https://github.com/fursonek/smooth/tree/be7aef921b107c618b62210fbd76c1c06670ed2e)。保留英文与波兰文，新增简体中文、Antigravity 额度和 Magpie 多账号 Codex 额度。悬浮栏的圆环显示服务图标，设置行高亮与卡片对齐，退出键盘焦点后清除白框，悬浮栏采用更柔和的阴影。
 
 ### 在 Windows 11 x64 上构建
@@ -17,9 +19,9 @@
 
 在 **设置 → AI 额度** 启用需要的数据源，选择在悬浮栏、详情面板显示或隐藏。数字默认表示剩余比例。点击组件查看分项和本地重置时间。
 
-- **Antigravity** 使用已登录的 `agy.exe usage --json` 查询当前账号，按 Gemini 和 Claude/GPT 分组。正常约每五分钟查询一次，失败会自动重试。构建前请确认 `Get-Command agy.exe` 指向可信的本机 CLI，或将 `SMOOTH_AGY_EXE` 指定为它的绝对路径。路径编入本地程序，移动 CLI 后需重新构建。
+- **Antigravity** 使用已登录的 `agy.exe usage --json` 查询当前账号，按 Gemini 和 Claude/GPT 分组。正常约每五分钟查询一次，失败会自动重试。启用后，程序在运行时按 Windows `PATH` 顺序查找本地绝对目录中的 `agy.exe`。请先用 `Get-Command agy.exe` 确认程序来源。也可将环境变量 `SMOOTH_AGY_EXE` 设为可信 `agy.exe` 的绝对路径，重启 Smooth 后生效。指定的路径无效时不会改用其他程序。
 - **Magpie** 读取本机 `~/.config/magpie/quotas.json` 中的 Codex 订阅快照，按账号分开显示。没有可用快照时，可启用 Codex 自带的本机会话读取功能。
-- 构建脚本尝试从已安装的 Codex 和 Antigravity 读取本机图标。应用图标不随仓库分发，缺少图标时显示首字母。未配置本机资源也可使用 `cargo build --locked --release` 编译。
+- 运行时从本机安装的 Codex 和 Antigravity 读取图标。找不到时显示首字母。构建不需要安装这两个应用，生成的 EXE 不嵌入它们的图标或 CLI 路径。
 - 测试命令为 `cargo test --workspace --locked --profile fast`。
 
 ### 上游项目说明
