@@ -313,7 +313,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     h.cut_left(9.0);
     if now - p.seen > 1800 {
-        let old = format!("{} {}", tr("Last seen"), span(now - p.seen));
+        let old = tr("Last seen {}").replace("{}", &span(now - p.seen));
         let w = ui.p.measure(&old, 11.5, 400) + 4.0;
         ui.right(&old, h.cut_right(w), 11.5, 400, c.faint);
     }
@@ -375,7 +375,7 @@ fn github(ui: &mut Ui, mut a: Rect) {
     let today = st.today();
     let sum = |n: i64| st.github.iter().filter(|d| d.0 > today.add(-n) && d.0 <= today).map(|d| d.2 as u64).sum::<u64>();
     let row = a.cut_top(56.0).columns(3, 8.0);
-    for (r, (l, v)) in row.into_iter().zip([(tr("Today"), sum(1)), (tr("Week"), sum(7)), (tr("Streak"), streak(st, today))]) {
+    for (r, (l, v)) in row.into_iter().zip([(tr("Today"), sum(1)), (tr("Past 7 days"), sum(7)), (tr("Streak"), streak(st, today))]) {
         ui.card(r);
         ui.text(&v.to_string(), rect(r.x + 13.0, r.y + 7.0, r.w - 20.0, 24.0), 18.0, 600, c.text);
         ui.text(l, rect(r.x + 13.0, r.y + 31.0, r.w - 20.0, 16.0), 11.5, 400, c.dim);
@@ -453,7 +453,9 @@ fn screen(ui: &mut Ui, mut a: Rect) {
         let mut r = a.cut_top(38.0);
         ui.picture(&IconRef::App(id.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
-        ui.right(&span(s), r.cut_right(74.0), 12.5, 600, c.text);
+        let time = span(s);
+        let width = ui.p.measure(&time, 12.5, 600) + 8.0;
+        ui.right(&time, r.cut_right(width.max(74.0)), 12.5, 600, c.text);
         ui.text(&st.app_name(&id), r, 13.0, 400, c.text);
     }
 }

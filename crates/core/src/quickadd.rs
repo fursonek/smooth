@@ -10,13 +10,13 @@ pub struct Entry {
 }
 
 const DAYS: [&[&str]; 7] = [
-    &["monday", "mon", "poniedziałek", "poniedzialek", "pon"],
-    &["tuesday", "tue", "wtorek", "wt"],
-    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr"],
-    &["thursday", "thu", "czwartek", "czw"],
-    &["friday", "fri", "piątek", "piatek", "pt"],
-    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob"],
-    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
+    &["周一", "星期一", "monday", "mon", "poniedziałek", "poniedzialek", "pon"],
+    &["周二", "星期二", "tuesday", "tue", "wtorek", "wt"],
+    &["周三", "星期三", "wednesday", "wed", "środa", "środę", "sroda", "srode", "śr"],
+    &["周四", "星期四", "thursday", "thu", "czwartek", "czw"],
+    &["周五", "星期五", "friday", "fri", "piątek", "piatek", "pt"],
+    &["周六", "星期六", "saturday", "sat", "sobota", "sobotę", "sobote", "sob"],
+    &["周日", "星期日", "周天", "星期天", "sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
 ];
 
 fn time(tok: &str) -> Option<i64> {
@@ -70,9 +70,9 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
         }
         if day == today {
             let hit = match low.as_str() {
-                "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
-                "tomorrow" | "jutro" => Some(today.add(1)),
-                "pojutrze" => Some(today.add(2)),
+                "今天" | "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
+                "明天" | "tomorrow" | "jutro" => Some(today.add(1)),
+                "后天" | "pojutrze" => Some(today.add(2)),
                 _ => DAYS.iter().position(|n| n.contains(&low.as_str())).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
                     today.add(if ahead == 0 { 7 } else { ahead })
@@ -113,9 +113,9 @@ pub fn duration(text: &str) -> Option<i64> {
             return Some(());
         }
         let k = match unit.as_str() {
-            "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
-            "m" | "min" | "mins" | "minutes" | "minut" => 60,
-            "s" | "sec" | "secs" | "sek" => 1,
+            "小时" | "时" | "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
+            "分钟" | "分" | "m" | "min" | "mins" | "minutes" | "minut" => 60,
+            "秒" | "秒钟" | "s" | "sec" | "secs" | "sek" => 1,
             _ => return None,
         };
         total = total.checked_add(num.parse::<i64>().ok()?.checked_mul(k)?)?;
@@ -151,12 +151,14 @@ mod tests {
         assert_eq!(p("Call Sam on Friday"), Some(("Call Sam".into(), t.add(1), None)));
         assert_eq!(p("Obiad w czwartek 12.00"), Some(("Obiad".into(), t.add(7), Some(720))));
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
+        assert_eq!(p("明天 13:00 午餐"), Some(("午餐".into(), t.add(1), Some(780))));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
     }
     #[test]
     fn durations() {
-        for (s, v) in [("25", 1500), ("10m", 600), ("1h 30m", 5400), ("1h30", 0), ("90s", 90), ("1:30", 90), ("5 min", 300), ("0", 0), ("abc", 0), ("99999999999999999999h", 0)] {
+        for (s, v) in [("1小时30分", 5400), ("25", 1500), ("10m", 600), ("1h 30m", 5400), ("1h30", 0), ("90s", 90), ("1:30", 90), ("5 min", 300), ("0", 0), ("abc", 0), ("99999999999999999999h", 0)]
+        {
             assert_eq!(duration(s).unwrap_or(0), v, "{s}");
         }
     }

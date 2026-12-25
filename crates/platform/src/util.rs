@@ -1,4 +1,5 @@
 //! Small helpers shared by the other modules.
+use smooth_core::config::Lang;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
@@ -138,8 +139,29 @@ pub struct SystemLook {
     pub transparency: bool,
     pub animations: bool,
     pub h24: bool,
-    pub polish: bool,
+    pub language: Lang,
 }
+fn system_language(ui: u16, locale: &str) -> Lang {
+    // Prefer the display language when it is supported, then the regional format.
+    match ui {
+        0x0804 | 0x1004 => Lang::ZhCn, // China, Singapore
+        _ if ui & 0x3ff == 0x15 => Lang::Pl,
+        _ if matches!(locale, "zh-CN" | "zh-SG") || locale.starts_with("zh-Hans") => Lang::ZhCn,
+        _ if locale.starts_with("pl") => Lang::Pl,
+        _ => Lang::En,
+    }
+}
+
+#[test]
+fn automatic_language() {
+    assert_eq!(system_language(0x0804, "en-US"), Lang::ZhCn);
+    assert_eq!(system_language(0x1004, "zh-SG"), Lang::ZhCn);
+    assert_eq!(system_language(0x0409, "zh-Hans-CN"), Lang::ZhCn);
+    assert_eq!(system_language(0x0404, "zh-TW"), Lang::En);
+    assert_eq!(system_language(0x0415, "zh-CN"), Lang::Pl);
+    assert_eq!(system_language(0x0409, "pl-PL"), Lang::Pl);
+}
+
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
@@ -147,13 +169,14 @@ pub fn system_look() -> SystemLook {
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default());
         let mut lang = [0u16; 85];
         windows::Win32::Globalization::GetUserDefaultLocaleName(&mut lang);
+        let language = system_language(windows::Win32::Globalization::GetUserDefaultUILanguage(), &text(&lang));
         let h24 = reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sShortTime").is_none_or(|f| f.contains('H'));
         SystemLook {
             dark: reg_u32(HKEY_CURRENT_USER, P, "SystemUsesLightTheme") != Some(1),
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            language,
         }
     }
 }
