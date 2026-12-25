@@ -87,10 +87,14 @@ fn detail(st: &State, i: Island) -> String {
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
-        Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
-            DiskShows::Free => format!("{}: {} {}", d.letter, bytes(d.free), tr("free")),
-            DiskShows::Activity => format!("{}: {} {}", d.letter, percent(d.busy), tr("active")),
-        }),
+        Island::Disk => match st.cfg.bar.disk {
+            DiskShows::Free => match s.disks.as_slice() {
+                [] => String::new(),
+                [d] => format!("{}: {} {}", d.letter, bytes(d.free), tr("free")),
+                _ => format!("{} {}", bytes(disk_totals(st).0), tr("free")),
+            },
+            DiskShows::Activity => s.disks.first().map_or(String::new(), |d| format!("{}: {} {}", d.letter, percent(d.busy), tr("active"))),
+        },
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
@@ -148,6 +152,23 @@ fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth
 pub fn percent(v: f32) -> String {
     format!("{}%", (v.clamp(0.0, 1.0) * 100.0).round() as u32)
 }
+pub fn disk_totals(st: &State) -> (u64, u64) {
+    st.stats.disks.iter().fold((0u64, 0u64), |(f, t), d| (f.saturating_add(d.free), t.saturating_add(d.total)))
+}
+pub fn disk_color(c: &Palette, free: u64, total: u64) -> Color {
+    if total == 0 {
+        return c.accent;
+    }
+    const GB: u64 = 1_000_000_000;
+    let used = 1.0 - free as f32 / total as f32;
+    if (used > 0.95 && free < 20 * GB) || (used > 0.90 && free < 10 * GB) {
+        c.bad
+    } else if (used > 0.90 && free < 40 * GB) || (used > 0.85 && free < 25 * GB) {
+        c.warn
+    } else {
+        c.accent
+    }
+}
 pub fn load_color(c: &Palette, v: f32) -> Color {
     if v > 0.92 {
         c.bad
@@ -178,9 +199,13 @@ pub fn speed(v: f64) -> String {
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
+    let col = load_color(&f.c, v);
+    gauge_colored(f, v, glyph, col);
+}
+fn gauge_colored(f: &mut Flow, v: f32, glyph: char, col: Color) {
     let c = f.c;
     f.add(24.0, |ui, r| {
-        ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, load_color(&c, v), c.track);
+        ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, col, c.track);
         ui.p.icon(glyph, r, 10.0, c.dim);
     });
 }
@@ -314,24 +339,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
         }
-        Island::Disk => {
-            let d = st.stats.disks.first().cloned().unwrap_or_default();
-            match st.cfg.bar.disk {
-                DiskShows::Free => {
-                    let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
-                    gauge(f, v, g::DISK);
-                    f.gap(8.0);
-                    f.text(&bytes(d.free), 13.0, 600, c.text);
-                    f.gap(5.0);
-                    f.text(tr("free"), 12.5, 400, c.dim);
-                }
-                DiskShows::Activity => {
-                    gauge(f, d.busy, g::DISK);
-                    f.gap(8.0);
-                    f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
-                }
+        Island::Disk => match st.cfg.bar.disk {
+            DiskShows::Free => {
+                let (free, total) = disk_totals(st);
+                let v = if total > 0 { 1.0 - free as f32 / total as f32 } else { 0.0 };
+                gauge_colored(f, v, g::DISK, disk_color(&c, free, total));
+                f.gap(8.0);
+                f.text(&bytes(free), 13.0, 600, c.text);
+                f.gap(5.0);
+                f.text(tr("free"), 12.5, 400, c.dim);
             }
-        }
+            DiskShows::Activity => {
+                let d = st.stats.disks.first().cloned().unwrap_or_default();
+                gauge(f, d.busy, g::DISK);
+                f.gap(8.0);
+                f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
+            }
+        },
         Island::Network => {
             for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
                 f.text(&glyph.to_string(), 13.0, 600, c.accent);
@@ -745,5 +769,14 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+    #[test]
+    fn disk_color_respects_free_space() {
+        const GB: u64 = 1_000_000_000;
+        let c = smooth_core::color::Palette::new(true, smooth_core::color::Color { r: 0.4, g: 0.5, b: 1.0, a: 1.0 }, 1.0);
+        assert_eq!(super::disk_color(&c, 91 * GB, 450 * GB), c.accent);
+        assert_eq!(super::disk_color(&c, 20 * GB, 200 * GB), c.warn);
+        assert_eq!(super::disk_color(&c, 8 * GB, 128 * GB), c.bad);
+        assert_eq!(super::disk_color(&c, 0, 0), c.accent);
     }
 }
