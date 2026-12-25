@@ -303,6 +303,18 @@ impl<'a, 'p> Ui<'a, 'p> {
             s.role = Role::Radio(*on);
         }
     }
+
+    /// A segmented choice that cannot be changed: drawn muted, with no clickable spots.
+    pub fn segments_locked(&mut self, r: Rect, items: &[(String, bool)]) {
+        self.p.fill(r, 12.0, self.c.well);
+        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
+        for ((label, on), cell) in items.iter().zip(cells) {
+            if *on {
+                self.p.fill(cell, 9.5, self.c.raised);
+            }
+            self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, self.c.faint);
+        }
+    }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
         self.p.fill(r, (r.h / 2.0).min(14.0), if on { self.c.raised } else { self.c.well });
