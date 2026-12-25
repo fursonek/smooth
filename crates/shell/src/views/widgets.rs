@@ -76,7 +76,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
             top(ui, a, true);
         }
         Island::Cpu => {
-            title(ui, &mut a, tr("Processor"), "");
+            let temp = st.stats.cpu_temp.map(|t| format!("{}°C", t.round() as i32)).unwrap_or_default();
+            title(ui, &mut a, tr("Processor"), &temp);
             let mut r = a.cut_top(80.0);
             a.cut_top(12.0);
             ui.card(r);

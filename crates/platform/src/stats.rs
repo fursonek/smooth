@@ -20,6 +20,8 @@ pub struct Disk {
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
+    /// Celsius, when a thermal zone counter is available.
+    pub cpu_temp: Option<f32>,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -34,12 +36,87 @@ pub struct Process {
     pub memory: u64,
 }
 
+const PDH_FMT_DOUBLE: u32 = 0x0000_0200;
+
+#[repr(C)]
+struct PdhFmtCounterValue {
+    status: u32,
+    value: f64,
+}
+
+#[link(name = "pdh")]
+extern "system" {
+    fn PdhOpenQueryW(data_source: *const u16, user_data: usize, query: *mut isize) -> i32;
+    fn PdhAddEnglishCounterW(query: isize, full_path: *const u16, user_data: usize, counter: *mut isize) -> i32;
+    fn PdhCollectQueryData(query: isize) -> i32;
+    fn PdhGetFormattedCounterValue(counter: isize, format: u32, type_out: *mut u32, value: *mut PdhFmtCounterValue) -> i32;
+    fn PdhCloseQuery(query: isize) -> i32;
+}
+
+struct Thermal {
+    query: isize,
+    counter: isize,
+}
+
+impl Thermal {
+    fn open() -> Option<Self> {
+        let mut query: isize = 0;
+        if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut query) } != 0 || query == 0 {
+            return None;
+        }
+        let paths = [
+            r"\Thermal Zone Information(\_TZ.CPUZ)\High Precision Temperature",
+            r"\Thermal Zone Information(\_TZ.TZ00)\High Precision Temperature",
+            r"\Thermal Zone Information(\_TZ.THRM)\High Precision Temperature",
+        ];
+        for p in paths {
+            let wide: Vec<u16> = p.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut counter: isize = 0;
+            if unsafe { PdhAddEnglishCounterW(query, wide.as_ptr(), 0, &mut counter) } == 0 && counter != 0 {
+                unsafe {
+                    let _ = PdhCollectQueryData(query);
+                }
+                return Some(Self { query, counter });
+            }
+        }
+        unsafe {
+            let _ = PdhCloseQuery(query);
+        }
+        None
+    }
+
+    fn read(&self) -> Option<f32> {
+        unsafe {
+            if PdhCollectQueryData(self.query) != 0 {
+                return None;
+            }
+            let mut val = PdhFmtCounterValue { status: 0, value: 0.0 };
+            if PdhGetFormattedCounterValue(self.counter, PDH_FMT_DOUBLE, std::ptr::null_mut(), &mut val) != 0 || val.status != 0 {
+                return None;
+            }
+            let c = ((val.value - 2732.0) / 10.0) as f32;
+            (c > 0.0 && c < 125.0).then_some(c)
+        }
+    }
+}
+
+impl Drop for Thermal {
+    fn drop(&mut self) {
+        if self.query != 0 {
+            unsafe {
+                let _ = PdhCloseQuery(self.query);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
     net: Option<(u64, u64, Instant)>,
     per_process: std::collections::HashMap<u32, u64>,
     process_total: u64,
+    thermal: Option<Option<Thermal>>,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -72,7 +149,8 @@ impl Sampler {
             (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
         }
         self.net = Some((rx, tx, now));
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: disks(), down, up }
+        let cpu_temp = self.thermal.get_or_insert_with(Thermal::open).as_ref().and_then(Thermal::read);
+        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, cpu_temp, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: disks(), down, up }
     }
 
     /// The hungriest programs, processes of one program added together.
