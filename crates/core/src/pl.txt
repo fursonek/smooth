@@ -506,3 +506,4 @@ They wait in the pill for a moment, to be dragged where you need them = Czekają
 Palette = Paleta
 Tinted = Barwiona
 Tinted follows the wallpaper; Glass is the neutral glass look = Barwiona idzie za tapetą; Szkło to neutralny szklany wygląd
+Glass uses the live background = Szklo uzywa tla na zywo
