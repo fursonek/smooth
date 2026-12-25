@@ -813,6 +813,11 @@ impl App {
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
         }
+        // A tray app's own menu takes clicks outside us on purpose; the
+        // tray-menu state machine decides when Quick settings should close.
+        if self.tray_menu.is_some() {
+            return;
+        }
         if let Some(n) = self.screens.iter().position(|s| x >= s.m.x && x < s.m.x + s.m.w && y >= s.m.y && y < s.m.y + s.m.h) {
             let (lx, ly) = self.screens[n].point(x - self.screens[n].m.x, y - self.screens[n].m.y);
             if self.screens[n].hit(&self.st, lx, ly).is_some() {
@@ -845,7 +850,7 @@ impl App {
             self.activated();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
-                if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                if self.tray_menu.as_ref().is_none_or(|menu| menu.input != s.input) {
                     s.raise();
                 }
             }
