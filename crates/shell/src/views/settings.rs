@@ -237,6 +237,12 @@ fn rows(l: &mut List, p: Page) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
+            l.section(tr("Clock and status"));
+            l.toggle(tr("On-screen keyboard"), "", cfg.bar.on_screen_keyboard, |c| c.bar.on_screen_keyboard ^= true);
+            l.note(tr("Right-click an app in Start to pin it next to the clock. There is room for three."));
+            for id in &cfg.bar.status_apps {
+                l.button(&st.app_name(id), "", tr("Unpin"), Act::StatusPin(id.clone(), false));
+            }
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);

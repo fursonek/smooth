@@ -172,6 +172,8 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    pub status_apps: Vec<String>,
+    pub on_screen_keyboard: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -280,6 +282,18 @@ impl Default for Look {
         }
     }
 }
+impl Bar {
+    /// Leave room for the clock, the pill and the main app strip.
+    pub const STATUS_SLOTS: usize = 3;
+
+    pub fn pin_status(&mut self, id: String, on: bool) {
+        if !on {
+            self.status_apps.retain(|p| *p != id);
+        } else if self.status_apps.len() < Self::STATUS_SLOTS && !id.is_empty() && !self.status_apps.contains(&id) {
+            self.status_apps.push(id);
+        }
+    }
+}
 impl Default for Bar {
     fn default() -> Self {
         use Island::*;
@@ -295,6 +309,8 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            status_apps: vec![],
+            on_screen_keyboard: false,
         }
     }
 }
@@ -417,6 +433,20 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn status_shortcuts_are_independent_of_start_and_bar_pins() {
+        let mut c = Config::default();
+        for id in ["a", "b", "a", "c", "d"] {
+            c.bar.pin_status(id.into(), true);
+        }
+        assert_eq!(c.bar.status_apps, ["a", "b", "c"]);
+        c.bar.pin_status("b".into(), false);
+        c.bar.pin_status("d".into(), true);
+        c.bar.on_screen_keyboard = true;
+        assert_eq!(c.bar.status_apps, ["a", "c", "d"]);
+        assert!(c.bar.pins.is_none() && c.bar.start_pins.is_none());
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
     }
     #[test]
     fn one_bad_value_costs_one_value() {

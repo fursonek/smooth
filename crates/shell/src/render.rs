@@ -83,6 +83,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-shortcuts" => {
+            st.cfg.bar.on_screen_keyboard = true;
+            st.cfg.bar.status_apps = st.taskbar_pins.iter().take(2).cloned().collect();
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;

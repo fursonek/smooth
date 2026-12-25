@@ -19,6 +19,9 @@ screen, at the bottom or at the top, and always in the middle, whatever is on it
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
 
+Right-click an app in Start and choose *Pin to status* to keep it beside the clock. Up to three apps fit there.
+Remove them or add the Windows on-screen keyboard under *Settings → Bar → Clock and status*.
+
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.

@@ -889,12 +889,13 @@ impl App {
             Msg::Uninstalled(id, name, Ok(())) => {
                 let start = st.cfg.bar.start_pins.clone().filter(|v| v.contains(&id));
                 let bar = Some(st.pins().to_vec()).filter(|v| v.contains(&id));
-                if start.is_some() || bar.is_some() {
+                if start.is_some() || bar.is_some() || st.cfg.bar.status_apps.contains(&id) {
                     let without = |v: Vec<String>| v.into_iter().filter(|p| *p != id).collect::<Vec<_>>();
                     let (start, bar) = (start.map(without), bar.map(without));
                     self.set(|c| {
                         c.bar.start_pins = start.or(c.bar.start_pins.take());
                         c.bar.pins = bar.or(c.bar.pins.take());
+                        c.bar.pin_status(id, false);
                     });
                 }
                 self.apps_at = None;

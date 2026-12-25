@@ -482,3 +482,7 @@ You decide that in the settings, under Privacy = Włączysz to w ustawieniach, w
 Needs “Remember what I copy”, under Privacy = Wymaga „Zapamiętuj, co kopiuję” w Prywatności
 Screenshots = Zrzuty ekranu
 They wait in the pill for a moment, to be dragged where you need them = Czekają chwilę w pigułce, by przeciągnąć je, gdzie trzeba
+Pin to status = Przypnij obok zegara
+Unpin from status = Odepnij od zegara
+On-screen keyboard = Klawiatura ekranowa
+Right-click an app in Start to pin it next to the clock. There is room for three. = Kliknij aplikację w menu Start prawym przyciskiem, aby przypiąć ją obok zegara. Zmieszczą się tam trzy.
