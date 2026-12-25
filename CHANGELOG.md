@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Smooth speaks Traditional Chinese, Simplified Chinese, Japanese and Korean. It follows the language of Windows, or the one you choose under
+  *Settings → General*.
+- "明天 看牙醫 15:30", "金曜日" or "내일" is understood when you add an event, and "計時器 10" starts a timer.
+
 ## 0.4.1
 
 ### Fixed

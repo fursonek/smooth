@@ -1,8 +1,10 @@
 //! Small helpers shared by the other modules.
+use smooth_core::config::Lang;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::{GetUserDefaultLocaleName, GetUserDefaultUILanguage, LCIDToLocaleName};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
@@ -142,22 +144,25 @@ pub struct SystemLook {
     pub transparency: bool,
     pub animations: bool,
     pub h24: bool,
-    pub polish: bool,
+    /// The language of Windows, as far as there is a translation; never `Auto`.
+    pub lang: Lang,
 }
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
         let mut anim = BOOL(1);
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default());
-        let mut lang = [0u16; 85];
-        windows::Win32::Globalization::GetUserDefaultLocaleName(&mut lang);
+        let (mut shown, mut region) = ([0u16; 85], [0u16; 85]);
+        LCIDToLocaleName(GetUserDefaultUILanguage() as u32, Some(&mut shown), 0);
+        GetUserDefaultLocaleName(&mut region);
         let h24 = reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sShortTime").is_none_or(|f| f.contains('H'));
         SystemLook {
             dark: reg_u32(HKEY_CURRENT_USER, P, "SystemUsesLightTheme") != Some(1),
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            // Somebody with an English Windows may still write dates in another language, and gets that one.
+            lang: [text(&shown), text(&region)].iter().filter_map(|t| Lang::from_tag(t)).find(|l| *l != Lang::En).unwrap_or(Lang::En),
         }
     }
 }

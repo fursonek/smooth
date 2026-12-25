@@ -5,7 +5,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
-use smooth_core::i18n::{plural, tr};
+use smooth_core::i18n::{plural, tr, with};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
@@ -135,6 +135,27 @@ impl List<'_, '_, '_> {
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
+    /// For more choices than fit beside the title: they get lines of their own under it.
+    fn grid(&mut self, title: &str, items: &[Pick], columns: usize) {
+        const LINE: f32 = 40.0;
+        let lines = items.len().div_ceil(columns);
+        let r = self.a.cut_top(50.0 + lines as f32 * LINE + 6.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        self.ui.p.fill(r, ROW_RADIUS, self.ui.c.card);
+        let mut q = r.inset(ROW_PAD, 0.0);
+        self.ui.text(title, q.cut_top(44.0), 13.5, 400, self.ui.c.text);
+        let from = self.ui.out.spots.len();
+        for line in items.chunks(columns) {
+            let mut l = q.cut_top(LINE);
+            // A short last line keeps the columns of those above.
+            l.w = l.w * line.len() as f32 / columns as f32;
+            let v: Vec<_> = line.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
+            self.ui.segments(rect(l.x, l.y, l.w, 34.0), &v);
+        }
+        self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
+    }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
         if let Some(q) = self.row(title, sub, w) {
@@ -189,7 +210,7 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             l.section(tr("Basics"));
-            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
+            l.grid(tr("Language"), &Lang::ALL.iter().map(|&x| (x.name(), cfg.general.language == x, Rc::new(move |c: &mut Config| c.general.language = x) as Change)).collect::<Vec<_>>(), 4);
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
@@ -334,7 +355,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {
-                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]));
+                    let sub = with(tr("Found:"), &plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]));
                     l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
                 }
                 None => {
@@ -427,7 +448,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(smooth_core::APP);
             let u = &st.update;
             let title = format!("{} {}", tr("Version"), Version::own());
-            let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock(minutes(t))));
+            let last = || u.looked.map_or(String::new(), |t| with(tr("looked at"), &st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
                 (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),

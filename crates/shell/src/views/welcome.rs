@@ -2,7 +2,7 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Edge, Theme};
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{tr, with};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -21,7 +21,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
         0 => {
             mark(ui, rect(a.x, a.y, 44.0, 44.0));
             a.cut_top(62.0);
-            ui.text(&format!("{} {}", tr("This is"), smooth_core::APP), a.cut_top(36.0), 26.0, 600, c.text);
+            ui.text(&with(tr("This is"), smooth_core::APP), a.cut_top(36.0), 26.0, 600, c.text);
             a.cut_top(6.0);
             let h = ui.para(tr("A floating bar instead of the taskbar, and one pill in the middle that turns into whatever you need: music, search, notes, a timer."), a, 14.0, c.dim);
             a.cut_top(h + 20.0);
