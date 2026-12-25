@@ -359,6 +359,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
             p.stroke(r, q, 2.0, st.pal.accent);
         }
         for s in &out.sprites {
+            if s.alert {
+                crate::ui::halo(p, s.r);
+            }
             draw_sprite(p, &st.pal, &s.draw, s.r);
         }
         if let Some((r, c)) = out.wave {

@@ -229,6 +229,21 @@ fn mask_key() {
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } }
 }
+/// Windows tracks what to restore on the next Win+D. Tag the keystrokes so
+/// Smooth's own Windows-key hook leaves the shortcut alone.
+pub fn toggle_desktop() {
+    unsafe {
+        let held = |key: VIRTUAL_KEY| GetAsyncKeyState(key.0 as i32) < 0;
+        if [VK_SHIFT, VK_CONTROL, VK_MENU, VK_D].into_iter().any(held) {
+            return;
+        }
+        let d = [press(VK_D, false), press(VK_D, true)];
+        let chord = [press(VK_LWIN, false), d[0], d[1], press(VK_LWIN, true)];
+        let input: &[INPUT] = if held(VK_LWIN) || held(VK_RWIN) { &d } else { &chord };
+        SendInput(input, size_of::<INPUT>() as i32);
+    }
+}
+
 /// Press Ctrl+V for the user.
 pub fn paste() {
     unsafe {

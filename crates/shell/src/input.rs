@@ -21,6 +21,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
     None,
+    Desktop(isize),
     /// Pressed on a place; it counts when released on the same one.
     Press {
         win: isize,
@@ -61,6 +62,9 @@ impl App {
         match e {
             Ev::Move(h, x, y) => self.moved(h, x, y),
             Ev::Leave(h) => {
+                if let Some(n) = self.index(h) {
+                    self.screens[n].hover_desktop(false);
+                }
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
                 if matches!(self.grab, Grab::None) && !self.run.hands_off {
                     if let Some(n) = self.index(h) {
@@ -94,6 +98,8 @@ impl App {
     }
     fn moved(&mut self, h: isize, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
+        let screen = &self.screens[n];
+        screen.hover_desktop(screen.desktop_corner(&self.st).is_some_and(|r| r.contains(x as f32, y as f32)));
         self.last = (self.screens[n].m.x + x, self.screens[n].m.y + y);
         if matches!(self.grab, Grab::Window) {
             return self.haul();
@@ -166,7 +172,7 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
-            Grab::Window => {}
+            Grab::Window | Grab::Desktop(_) => {}
         }
     }
 
@@ -331,6 +337,11 @@ impl App {
             win::capture(None);
             return self.let_go();
         }
+        if button == Button::Left && matches!(self.grab, Grab::None) && self.screens[n].desktop_corner(&self.st).is_some_and(|r| r.contains(x as f32, y as f32)) {
+            self.grab = Grab::Desktop(h);
+            win::capture(Some(h));
+            return;
+        }
         let (x, y) = self.screens[n].point(x, y);
         self.point(n, Some((x, y)));
         self.hide_tip();
@@ -405,6 +416,15 @@ impl App {
         let Some(n) = self.index(h) else { return };
         if matches!(self.grab, Grab::Window) {
             self.moved(h, x, y);
+        }
+        if let Grab::Desktop(win) = self.grab {
+            self.grab = Grab::None;
+            win::capture(None);
+            if win == h && button == Button::Left && self.screens[n].desktop_corner(&self.st).is_some_and(|r| r.contains(x as f32, y as f32)) {
+                self.close(false);
+                keys::toggle_desktop();
+            }
+            return;
         }
         let (x, y) = self.screens[n].point(x, y);
         let monitor = self.screens[n].m.id;
@@ -488,7 +508,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            Grab::Text(..) | Grab::Desktop(_) => {}
         }
     }
 

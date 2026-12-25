@@ -6,9 +6,11 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::glass::ui_color;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_core::color::Color;
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -21,6 +23,7 @@ use windows::core::*;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
+use windows_numerics::{Vector2, Vector3};
 
 /// Something open on a screen.
 #[derive(Clone, Debug, PartialEq)]
@@ -131,6 +134,7 @@ pub struct Overlay {
     bars: ContainerVisual,
     panels: ContainerVisual,
     touch: Touch,
+    desktop_line: SpriteVisual,
     style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
@@ -162,18 +166,19 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    trial: bool,
     hide_at: Option<Instant>,
 }
 
 impl Overlay {
-    pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
+    pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor, trial: bool) -> Result<Overlay> {
         let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
-        Self::inside(gfx, st, m, show, input).inspect_err(|_| {
+        Self::inside(gfx, st, m, show, input, trial).inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
         })
     }
-    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
+    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize, trial: bool) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.size.factor();
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
@@ -186,6 +191,15 @@ impl Overlay {
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
+        let corner = smooth_core::layout::desktop_corner(m.w, m.h, scale);
+        let line_w = (2.0 * scale).round().clamp(1.0, corner.w);
+        let line_h = (20.0 * scale).round().clamp(1.0, corner.h);
+        let desktop_line = c.CreateSpriteVisual()?;
+        desktop_line.SetBrush(&c.CreateColorBrushWithColor(ui_color(Color::WHITE))?)?;
+        desktop_line.SetSize(Vector2 { X: line_w, Y: line_h })?;
+        desktop_line.SetOffset(Vector3 { X: (corner.cx() - line_w / 2.0).round(), Y: (corner.bottom() - layout::BAR_CENTER_INSET * scale - line_h / 2.0).round(), Z: 0.0 })?;
+        desktop_line.SetIsVisible(false)?;
+        root.Children()?.InsertAtTop(&desktop_line)?;
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
@@ -197,6 +211,7 @@ impl Overlay {
             bars,
             panels,
             touch,
+            desktop_line,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
@@ -220,6 +235,7 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: false,
+            trial,
             hide_at: None,
         };
         win::visible(show, true);
@@ -502,10 +518,31 @@ impl Overlay {
         [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().flat_map(|s| s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(r.offset(s.rect.x, s.rect.y), k)))).collect()
     }
 
-    /// Take clicks exactly where there is glass.
+    /// Leave the native corner alone when Explorer still owns the taskbar.
+    pub fn desktop_corner(&self, st: &State) -> Option<Rect> {
+        (!self.trial && st.cfg.general.replace_taskbar && !self.kept_off).then(|| smooth_core::layout::desktop_corner(self.m.w, self.m.h, self.scale))
+    }
+
+    pub fn hover_desktop(&self, on: bool) {
+        if self.desktop_line.IsVisible().ok() == Some(on) {
+            return;
+        }
+        let _ = self.desktop_line.SetIsVisible(on);
+        // A hidden bar can still expose the desktop corner.
+        if self.side == Side::Gone && self.hide_at.is_none() {
+            win::visible(self.show, on);
+        }
+    }
+
+    /// Take clicks on the glass and at the screen edges.
     fn mask(&mut self, st: &State) {
         let k = self.scale;
         let mut v: Vec<_> = vec![];
+        if let Some(r) = self.desktop_corner(st) {
+            v.push((r.x as i32, r.y as i32, self.m.w, self.m.h, 0));
+        } else {
+            self.hover_desktop(false);
+        }
         if self.side != Side::Here && !self.kept_off {
             // A thread at the edge brings the bar back.
             let strip = (2.0 * k).round().max(2.0) as i32;
@@ -775,6 +812,9 @@ impl Overlay {
     }
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
+        if gone {
+            self.hover_desktop(false);
+        }
         win::visible(self.input, !gone);
     }
 
@@ -818,7 +858,9 @@ impl Overlay {
         soon(self.fading_drags.iter().map(|f| f.1).min());
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
-            win::visible(self.show, false);
+            if !self.desktop_line.IsVisible().unwrap_or(false) {
+                win::visible(self.show, false);
+            }
         }
         soon(self.hide_at);
         next
