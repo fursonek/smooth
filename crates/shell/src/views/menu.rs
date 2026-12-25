@@ -36,6 +36,14 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             let open = t.is_some_and(|t| !t.windows.is_empty());
             let game = id.starts_with("steam:");
             let mut v = vec![];
+            // As in the taskbar of Windows: what the program offers comes first, under its own headings.
+            for (head, list) in [(tr("Recent"), &st.jumps.recent), (tr("Tasks"), &st.jumps.tasks)] {
+                if !list.is_empty() {
+                    v.push(Some(Item { glyph: QUESTION, label: head.into(), act: Act::None, bad: false }));
+                    v.extend(list.iter().map(|j| i(g::WINDOW, &j.title, Act::Jump(j.path.clone(), j.args.clone()))));
+                    v.push(None);
+                }
+            }
             if open && !game {
                 v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
             } else if !open {

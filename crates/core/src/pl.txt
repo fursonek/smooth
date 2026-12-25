@@ -331,6 +331,7 @@ Account settings = Ustawienia konta
 Pinned = Przypięte
 Right-click an app to pin it here = Kliknij aplikację prawym przyciskiem, żeby ją tu przypiąć
 Recent = Ostatnie
+Tasks = Zadania
 All apps = Wszystkie aplikacje
 As administrator = Jako administrator
 Nothing found = Nic nie znaleziono

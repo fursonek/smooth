@@ -1225,6 +1225,7 @@ impl App {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
+        let pins = st.pins().to_vec();
         for w in &list {
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
             let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
@@ -1236,10 +1237,10 @@ impl App {
                     w.aumid.clone()
                 }
             });
+            let id = smooth_core::tasks::pinned_as(id, &w.aumid, &w.exe, &pins, &st.shortcuts, &apps);
             owner.insert(w.hwnd, id);
         }
         let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
-        let pins = st.pins().to_vec();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
             // of one's own is in the settings.
@@ -1567,6 +1568,11 @@ impl App {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
+        // Read once here: the menu is measured and drawn far more often than it is opened.
+        self.st.jumps = match &what {
+            What::Menu(Menu::App(id)) => self.jumps(id),
+            _ => Default::default(),
+        };
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
@@ -1577,6 +1583,14 @@ impl App {
                 }
             }
         }
+    }
+    /// The jump list of an app, under whichever of its names Windows files it.
+    fn jumps(&self, id: &str) -> os::jump::JumpList {
+        let pinned = self.st.shortcuts.iter().find(|s| s.id == id || s.file == id).map(|s| s.app_id.as_str());
+        let window = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.aumid.as_str());
+        let own = (!id.ends_with(".lnk")).then_some(id);
+        let mut names = [pinned, window, own].into_iter().flatten().filter(|n| !n.is_empty());
+        names.find_map(|n| Some(os::jump::read(n)).filter(|j| !j.tasks.is_empty() || !j.recent.is_empty())).unwrap_or_default()
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {

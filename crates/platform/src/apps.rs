@@ -357,7 +357,7 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
         let file = i.GetDisplayName(SIGDN_FILESYSPATH).map(take).unwrap_or_default();
         let plain = prop(&i, &PKEY_Link_Arguments).is_empty();
         let id = pin_id(&app_id, &target, &file, !plain);
-        (!id.is_empty()).then_some(Shortcut { id, program: if plain { target } else { String::new() }, file })
+        (!id.is_empty()).then_some(Shortcut { id, app_id, program: if plain { target.clone() } else { String::new() }, target, file })
     }
 }
 fn pin_id(app_id: &str, target: &str, file: &str, has_arguments: bool) -> String {

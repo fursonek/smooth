@@ -159,6 +159,8 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    /// An entry of an app's jump list: what to start, and with what.
+    Jump(String, String),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -341,6 +343,8 @@ pub struct State {
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
+    /// The jump list of the app whose menu is open.
+    pub jumps: os::jump::JumpList,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     pub names: HashMap<String, String>,
@@ -429,6 +433,7 @@ impl State {
             user: String::new(),
             apps: vec![],
             wins: vec![],
+            jumps: Default::default(),
             owner: Default::default(),
             names: Default::default(),
             active: 0,

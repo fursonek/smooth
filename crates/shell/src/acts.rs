@@ -121,6 +121,13 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::Jump(path, args) => {
+                self.expect();
+                self.close(false);
+                util::thread("open", move || {
+                    util::run(&path, &args, false);
+                });
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.after(Tick::Windows, 200);
