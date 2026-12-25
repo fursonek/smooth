@@ -202,6 +202,59 @@ impl Palette {
     }
 }
 
+impl Palette {
+    /// The neutral glass palette, ported from the Nex glass theme's design tokens.
+    /// No hue of the wallpaper enters it: greys, white-alpha inks and a near-white accent.
+    pub fn glass(dark: bool, strength: f32) -> Self {
+        let strength = strength.clamp(0.3, 0.95);
+        if dark {
+            let base = rgb(0x121212);
+            Self {
+                dark,
+                text: rgb(0xc8c8c8),
+                dim: rgb(0xb0b0b0),
+                faint: rgb(0x888888),
+                card: Color::WHITE.alpha(0.06),
+                track: Color::WHITE.alpha(0.12),
+                well: Color::WHITE.alpha(0.06),
+                raised: Color::WHITE.alpha(0.13),
+                glow: Color::WHITE.alpha(0.045),
+                line: Color::WHITE.alpha(0.08),
+                accent: rgb(0xededed),
+                on_accent: base,
+                tint: (base.alpha(strength), base.alpha((strength + 0.08).min(0.97))),
+                solid: base,
+                rim: Color::WHITE.alpha(0.10),
+                good: rgb(0x4ade80),
+                warn: rgb(0xfbbf24),
+                bad: rgb(0xe06a6a),
+            }
+        } else {
+            let base = rgb(0xfafafa);
+            Self {
+                dark,
+                text: rgb(0x373737),
+                dim: rgb(0x525252),
+                faint: rgb(0x737373),
+                card: Color::WHITE.alpha(0.46),
+                track: Color::BLACK.alpha(0.10),
+                well: Color::BLACK.alpha(0.045),
+                raised: Color::WHITE.alpha(0.88),
+                glow: Color::BLACK.alpha(0.035),
+                line: Color::BLACK.alpha(0.08),
+                accent: rgb(0x171717),
+                on_accent: base,
+                tint: (base.alpha(strength), rgb(0xededed).alpha((strength + 0.06).min(0.97))),
+                solid: base,
+                rim: Color::WHITE.alpha(0.65),
+                good: rgb(0x16a34a),
+                warn: rgb(0xb45309),
+                bad: rgb(0xb4342f),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +276,26 @@ mod tests {
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
     }
+    #[test]
+    fn glass_palette_keeps_its_neutral_ink_and_readable_contrast() {
+        for dark in [true, false] {
+            let p = Palette::glass(dark, 0.62);
+            assert!(p.text.contrast(p.solid) > 7.0);
+            assert!(p.on_accent.contrast(p.accent) > 3.0);
+            // The accent is neutral: its channels differ by nothing, unlike the tinted palette.
+            assert!((p.accent.r - p.accent.b).abs() < 1e-6);
+        }
+        let d = Palette::glass(true, 0.62);
+        assert_eq!(d.accent.hex(), "#ededed");
+        assert_eq!(d.on_accent.hex(), "#121212");
+        assert_eq!(d.text.hex(), "#c8c8c8");
+        let l = Palette::glass(false, 0.62);
+        assert_eq!(l.accent.hex(), "#171717");
+        assert_eq!(l.text.hex(), "#373737");
+        // The tint strength still moves the glass tint.
+        assert!(Palette::glass(true, 0.4).tint.0.a < Palette::glass(true, 0.8).tint.0.a);
+    }
+
     #[test]
     fn text_is_readable_on_every_accent() {
         for h in (0..360).step_by(15) {

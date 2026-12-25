@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Island, Look, Skin};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -416,12 +416,20 @@ pub struct State {
     pub autostart: bool,
 }
 
+/// The colours for the chosen theme and skin.
+pub fn palette(look: &Look, dark: bool, accent: Color) -> Palette {
+    match look.skin {
+        Skin::Glass => Palette::glass(dark, look.tint),
+        Skin::Tinted => Palette::new(dark, accent, look.tint),
+    }
+}
+
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
-            pal: Palette::new(true, accent, cfg.look.tint),
+            pal: palette(&cfg.look, true, accent),
             cfg,
             look,
             accent,
