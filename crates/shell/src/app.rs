@@ -1162,6 +1162,7 @@ impl App {
     }
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
+        (self.st.over_pill, self.st.hold_music) = (None, false);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
