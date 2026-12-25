@@ -32,6 +32,11 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
     order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
 }
 
+/// Pins first and in their order, then the rest as it was. For when the pins become known after the open windows.
+pub fn pins_first(order: &mut [String], pins: &[String]) {
+    order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
+}
+
 /// Finds the installed app a window belongs to. `apps` are `(id, program behind the shortcut)`.
 pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize> {
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
@@ -127,6 +132,15 @@ mod tests {
         assert_eq!(good, s(&["Edge", "Steam", "Vpn", "Gone", r"C:\other.exe"]));
         assert_eq!(mend(&good, &shortcuts, &apps), good);
         assert_eq!(mend(&pins, &shortcuts, &[]), pins, "before the apps are known");
+    }
+    #[test]
+    fn pins_that_come_late_still_lead() {
+        let w = [(1, "c".to_string()), (2, "x".into()), (3, "a".into())];
+        let mut o = vec![];
+        arrange(&mut o, &[], &w, &[]);
+        let pins = s(&["a", "b", "c"]);
+        pins_first(&mut o, &pins);
+        assert_eq!(ids(&arrange(&mut o, &pins, &w, &[])), "abcx");
     }
     #[test]
     fn whose_window() {

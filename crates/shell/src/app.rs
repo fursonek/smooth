@@ -200,6 +200,8 @@ pub struct App {
     apps_at: Option<Instant>,
     /// About updates, from one run to the next.
     memory: Memory,
+    /// The pins the order of the apps was made for.
+    pins_were: Vec<String>,
     quit: bool,
 }
 
@@ -285,6 +287,7 @@ impl App {
             reveal: false,
             apps_at: None,
             memory: store::load(&crate::update::memory_file()),
+            pins_were: vec![],
             quit: false,
         };
         a.tidy();
@@ -1185,6 +1188,12 @@ impl App {
         }
         let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
         let pins = st.pins().to_vec();
+        if st.cfg.bar.pins.is_none() && self.pins_were != pins {
+            // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
+            // of one's own is in the settings.
+            smooth_core::tasks::pins_first(&mut st.order, &pins);
+            self.pins_were.clone_from(&pins);
+        }
         let tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
         for id in owner.values() {
             if id.contains(":\\") && !st.apps.iter().any(|a| a.id == *id) && !st.names.contains_key(id) {
