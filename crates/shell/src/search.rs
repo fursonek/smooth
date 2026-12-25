@@ -149,6 +149,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
         }
     }
+    v.extend(crate::modules::hits(st, q));
     for w in &st.wins {
         if q.chars().count() >= 3 {
             if let Some(s) = search::score(q, &w.title).filter(|s| *s > 100) {
@@ -248,6 +249,20 @@ mod tests {
     #[test]
     fn the_web_is_always_an_option() {
         assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
+    }
+    #[test]
+    fn modules_answer_only_when_switched_on() {
+        let mut st = state();
+        let text = "id = \"test\"\nname = \"Test\"\ndescription = \"For tests\"\n[[commands]]\ntitle = \"Example\"\nsubtitle = \"Search the web\"\nkeywords = [\"ex\"]\nicon = \"search\"\naction = { type = \"open\", target = \"https://example.com/?q={args_encoded}\" }\n";
+        let module = smooth_core::module::Module::parse(text).unwrap();
+        st.modules.entries.push(crate::modules::Entry { file: "test.toml".into(), module: Some(module), error: None });
+        assert!(results(&st, "ex rust").iter().all(|h| !matches!(h.act, Act::Module(..))));
+        st.cfg.modules.enabled.push("test".into());
+        let hits = results(&st, "ex rust");
+        let h = &hits[0];
+        assert_eq!((h.title.as_str(), h.sub.as_str(), h.kind), ("Example: rust", "Search the web", "Module"));
+        assert_eq!(h.icon, IconRef::Glyph(g::SEARCH));
+        assert!(matches!(&h.act, Act::Module(id, smooth_core::module::Action::Open { target }) if id == "test" && target == "https://example.com/?q=rust"));
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {

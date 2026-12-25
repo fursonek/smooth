@@ -81,11 +81,12 @@ pub enum Page {
     Keys,
     Ai,
     Feeds,
+    Modules,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Modules, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -207,6 +208,11 @@ pub enum Act {
     Url(String),
     Reveal(String),
     Copy(String),
+    /// Run what an installed module offers; only while that module is switched on.
+    Module(String, smooth_core::module::Action),
+    /// Read the modules folder again.
+    ModulesReload,
+    ModulesFolder,
     Town(Town),
     Set(Change),
     Autostart(bool),
@@ -414,6 +420,8 @@ pub struct State {
     pub monitor: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Modules read from the modules folder when it was last loaded.
+    pub modules: crate::modules::Store,
 }
 
 impl State {
@@ -491,6 +499,7 @@ impl State {
             monitor: 0,
             claude_ready: false,
             autostart: false,
+            modules: Default::default(),
         }
     }
     pub fn today(&self) -> Date {

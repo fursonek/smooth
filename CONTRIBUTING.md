@@ -1,6 +1,7 @@
 # Changing Smooth
 
-Start with [docs/DESIGN.md](docs/DESIGN.md); it is short and says which rules must hold.
+Start with [docs/DESIGN.md](docs/DESIGN.md); it is short and says which rules must hold. Commands of your own are TOML
+modules: [docs/MODULES.md](docs/MODULES.md) explains how to write one and which parts of the code it touches.
 
 ## Building
 

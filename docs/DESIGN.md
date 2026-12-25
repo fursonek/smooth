@@ -25,6 +25,16 @@ shell    state, views, input, and the loop that ties them together
 
 `compose` knows nothing about the shell, `platform` draws nothing, and `core` has no Windows in it.
 
+## Modules
+
+What users add lives in `modules` next to the settings: `.toml` files read at startup and when *Reload* is pressed, never
+while nothing happens. `core/module.rs` parses and checks every file, matches keywords at the start of what was typed,
+fills placeholders and quotes arguments the way Windows expects. A module is data, never code, so no guest code runs in
+Smooth. Parsed commands stay off until their id is in `config.modules.enabled`. `shell/modules.rs` turns their answers
+into hits in Start, and `Act::Module` carries the module id and prepared action: `open` and `copy` reuse the existing
+actions, while `run` starts a program on a worker thread with `util::run` (`runas` when it asks for elevation). The
+enabled list is checked again when an action runs. The format and the Rust API are in [MODULES.md](MODULES.md).
+
 ## One screen
 
 Each monitor has a pair of windows covering all of it:

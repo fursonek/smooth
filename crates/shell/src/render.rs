@@ -438,7 +438,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
+    let example = smooth_core::module::Module::parse(include_str!("../../../examples/modules/getting-started.toml")).unwrap();
+    cfg.modules.enabled = vec![example.id().to_string()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, polish: false });
+    st.modules.entries = vec![
+        crate::modules::Entry { file: "getting-started.toml".into(), module: Some(example), error: None },
+        crate::modules::Entry { file: "my-tools.toml".into(), module: None, error: Some("command 1: missing action".into()) },
+    ];
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
