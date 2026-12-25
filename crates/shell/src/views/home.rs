@@ -337,7 +337,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = format!("{} {}", month(st.day.m), st.day.y);
+    let title = format!("{} {}", capital(month(st.day.m)), st.day.y);
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
     ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);

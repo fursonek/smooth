@@ -178,7 +178,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 fn share(v: f32) -> String {
     let p = v * 100.0;
     let s = if p < 9.95 { format!("{p:.1}%") } else { format!("{p:.0}%") };
-    if smooth_core::i18n::polish() {
+    if smooth_core::i18n::comma() {
         s.replace('.', ",")
     } else {
         s
@@ -555,7 +555,7 @@ mod tests {
     use super::*;
 
     fn example() -> State {
-        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: Default::default(), accent: None });
         st.owner.insert(1, "Player".into());
         st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {

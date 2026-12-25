@@ -1,4 +1,4 @@
-//! "Dentist tomorrow 3pm" / "Dentysta jutro 15:30" → a title, a day and maybe a time.
+//! "Dentist tomorrow 3pm" / "Dentysta jutro 15:30" / "Dentista amanhã 15:30" → a title, a day and maybe a time.
 use crate::date::Date;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -10,13 +10,13 @@ pub struct Entry {
 }
 
 const DAYS: [&[&str]; 7] = [
-    &["monday", "mon", "poniedziałek", "poniedzialek", "pon"],
-    &["tuesday", "tue", "wtorek", "wt"],
-    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr"],
-    &["thursday", "thu", "czwartek", "czw"],
-    &["friday", "fri", "piątek", "piatek", "pt"],
-    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob"],
-    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
+    &["monday", "mon", "poniedziałek", "poniedzialek", "pon", "segunda", "segunda-feira"],
+    &["tuesday", "tue", "wtorek", "wt", "terça", "terca", "terça-feira"],
+    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr", "quarta", "quarta-feira"],
+    &["thursday", "thu", "czwartek", "czw", "quinta", "quinta-feira"],
+    &["friday", "fri", "piątek", "piatek", "pt", "sexta", "sexta-feira"],
+    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob", "sábado", "sabado"],
+    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "domingo"],
 ];
 
 /// Short forms that are also ordinary words ("sun", "sat", "wed", "pt"). They count only where a day is meant, see `means_day`.
@@ -54,6 +54,15 @@ fn time(tok: &str) -> Option<i64> {
         (t, None)
     };
     let (h, m) = match body.split_once([':', '.']) {
+        None if pm.is_none() && body.contains('h') => {
+            // "15h", "15h30"
+            let (h, m) = body.split_once('h')?;
+            let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+            if !matches!(h.len(), 1 | 2) || !digits(h) || !digits(m) || !matches!(m.len(), 0 | 2) {
+                return None;
+            }
+            (h.parse::<i64>().ok()?, if m.is_empty() { 0 } else { m.parse().ok()? })
+        }
         Some((h, m)) if m.len() == 2 => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?),
         Some(_) => return None,
         None if pm.is_some() => (body.parse().ok()?, 0),
@@ -72,6 +81,7 @@ pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
     let mut day = None;
     let mut minutes = None;
     let mut words: Vec<&str> = Vec::new();
+    // "2h" may be how long something takes. It is treated the same, but nobody means that with "15h".
     // "12.50" may be a price. It is a time next to a day or after "at", so until then it stays a word: its place, and the time.
     let mut maybe: Option<(usize, i64)> = None;
     let mut after_day = false;
@@ -93,21 +103,34 @@ pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
                 }
             }
             if let Some(m) = time(&low) {
-                if low.contains('.') && !low.ends_with('m') && !beside_day && !words.last().is_some_and(|w| ["at", "o", "@"].contains(&w.to_lowercase().as_str())) {
+                let hours = low.contains('h');
+                // Typed without its accent "às" is an English word, so it counts only right before "15h".
+                let bare = hours && words.last().is_some_and(|w| w.to_lowercase() == "as");
+                let doubt = if hours { m < 13 * 60 } else { low.contains('.') && !low.ends_with('m') };
+                if doubt && !beside_day && !bare && !words.last().is_some_and(|w| ["at", "o", "às", "@"].contains(&w.to_lowercase().as_str())) {
                     maybe = Some((words.len(), m));
                     words.push(raw);
                     continue;
                 }
                 minutes = Some(m);
+                if bare {
+                    words.pop();
+                }
                 drop_joiner(&mut words);
                 continue;
             }
         }
         if day.is_none() {
             let hit = match low.as_str() {
-                "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
-                "tomorrow" | "jutro" => Some(today.add(1)),
+                "today" | "dzisiaj" | "dziś" | "dzis" | "hoje" => Some(today),
+                "tomorrow" | "jutro" | "amanhã" | "amanha" => Some(today.add(1)),
                 "pojutrze" => Some(today.add(2)),
+                "depois"
+                    if toks.get(i).is_some_and(|t| t.to_lowercase() == "de") && toks.get(i + 1).is_some_and(|t| ["amanhã", "amanha"].contains(&t.trim_matches([',', ';']).to_lowercase().as_str())) =>
+                {
+                    i += 2;
+                    Some(today.add(2))
+                }
                 _ => DAYS.iter().position(|n| n.contains(&low.as_str())).filter(|_| !SHORT.contains(&low.as_str()) || means_day(&toks, i - 1)).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
                     today.add(if ahead == 0 { 7 } else { ahead })
@@ -131,7 +154,7 @@ pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
 }
 
 fn joiner(w: &str) -> bool {
-    ["at", "on", "o", "w", "we", "na", "@"].contains(&w.to_lowercase().as_str())
+    ["at", "on", "o", "w", "we", "na", "às", "@"].contains(&w.to_lowercase().as_str())
 }
 
 fn drop_joiner(words: &mut Vec<&str>) {
@@ -208,9 +231,28 @@ mod tests {
         assert_eq!(p("Dentysta jutro o 15:30"), Some(("Dentysta".into(), t.add(1), Some(930))));
         assert_eq!(p("Call Sam on Friday"), Some(("Call Sam".into(), t.add(1), None)));
         assert_eq!(p("Obiad w czwartek 12.00"), Some(("Obiad".into(), t.add(7), Some(720))));
+        assert_eq!(p("Dentista amanhã às 15:30"), Some(("Dentista".into(), t.add(1), Some(930))));
+        assert_eq!(p("Almoço na quinta-feira 12:00"), Some(("Almoço".into(), t.add(7), Some(720))));
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
+    }
+    #[test]
+    fn the_day_after_tomorrow_and_hours_in_portuguese() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let p = |s: &str| parse(s, t, t).map(|e| (e.title, e.day, e.minutes)).unwrap();
+        assert_eq!(p("Dentista depois de amanhã às 15h30"), ("Dentista".into(), t.add(2), Some(930)));
+        assert_eq!(p("Depois de amanha, 9h dentista"), ("dentista".into(), t.add(2), Some(540)));
+        assert_eq!(p("Dentista 15h"), ("Dentista".into(), t, Some(900)));
+        assert_eq!(p("Dentista as 9h"), ("Dentista".into(), t, Some(540)));
+        assert_eq!(p("Dentista 9h amanhã"), ("Dentista".into(), t.add(1), Some(540)));
+        // How long, or no time at all.
+        assert_eq!(p("Estudar 2h"), ("Estudar 2h".into(), t, None));
+        assert_eq!(p("Filme 1h30"), ("Filme 1h30".into(), t, None));
+        assert_eq!(p("Ligar depois de comer"), ("Ligar depois de comer".into(), t, None));
+        for s in ["Sala 25h 15h7", "Sala 9223372036854775807h", "Sala 15h99", "Oh h h30"] {
+            assert_eq!(p(s), (s.into(), t, None));
+        }
     }
     #[test]
     fn a_price_is_not_a_time() {
