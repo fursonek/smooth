@@ -64,6 +64,17 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+/// Enabled islands missing from a bar layout that was already computed for `ctx`.
+pub fn hidden_from(st: &State, sh: &Shared, ctx: Ctx, shown: &[(Island, Rect)]) -> Vec<Island> {
+    st.cfg.bar.order.iter().copied().filter(|i| !i.fixed() && (*i != Island::Tray || bar::size(st, sh, ctx, Island::Tray).0 > 0.0) && !shown.iter().any(|s| s.0 == *i)).collect()
+}
+
+/// Enabled islands that do not fit on this screen's bar right now.
+pub fn hidden_islands(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
+    let shown = islands(st, sh, &mut ctx, None);
+    hidden_from(st, sh, ctx, &shown)
+}
+
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
@@ -200,6 +211,36 @@ mod tests {
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
         }
+    }
+    #[test]
+    fn hidden_islands_lists_only_overflowing_enabled_islands() {
+        let sh = shared();
+        let (wide_ctx, mut st) = screen(2560.0, 1080.0);
+        assert!(hidden_islands(&st, &sh, wide_ctx).is_empty());
+
+        st.cfg.bar.order = Island::ALL.to_vec();
+        let mut narrow = screen(800.0, 900.0).0;
+        let shown = islands(&st, &sh, &mut narrow, None);
+        let hidden = hidden_islands(&st, &sh, screen(800.0, 900.0).0);
+        assert!(!hidden.is_empty());
+        for i in &hidden {
+            assert!(!i.fixed() && *i != Island::Tray && !shown.iter().any(|s| s.0 == *i));
+        }
+        for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
+            assert_ne!(shown.iter().any(|s| s.0 == i), hidden.contains(&i), "{i:?}");
+        }
+
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.pin_key = "app:chat:1".into();
+        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        st.tray.push(icon);
+        st.cfg.bar.toggle_tray_pin("app:chat:1");
+        st.cfg.bar.order.retain(|i| *i != Island::Tray);
+        st.cfg.bar.order.push(Island::Tray);
+        let mut narrow = screen(800.0, 900.0).0;
+        let shown = islands(&st, &sh, &mut narrow, None);
+        let hidden = hidden_islands(&st, &sh, screen(800.0, 900.0).0);
+        assert_ne!(shown.iter().any(|s| s.0 == Island::Tray), hidden.contains(&Island::Tray));
     }
     #[test]
     fn panels_and_menus_stay_on_the_screen() {
