@@ -412,5 +412,5 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {u}", if smooth_core::i18n::polish() { s.replace('.', ",") } else { s })
+    format!("{} {}", if smooth_core::i18n::language() != smooth_core::config::Lang::En { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
 }

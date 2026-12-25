@@ -1,36 +1,76 @@
 //! English is the source language; the key is the English text itself.
+use crate::config::Lang;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
-static POLISH: AtomicBool = AtomicBool::new(false);
+static LANGUAGE: AtomicU8 = AtomicU8::new(Lang::En as u8);
+
+pub fn set_language(lang: Lang) {
+    LANGUAGE.store(lang as u8, Ordering::Relaxed);
+}
+
+pub fn language() -> Lang {
+    match LANGUAGE.load(Ordering::Relaxed) {
+        n if n == Lang::Pl as u8 => Lang::Pl,
+        n if n == Lang::Ru as u8 => Lang::Ru,
+        _ => Lang::En,
+    }
+}
 
 pub fn set_polish(on: bool) {
-    POLISH.store(on, Ordering::Relaxed);
+    set_language(if on { Lang::Pl } else { Lang::En });
 }
 pub fn polish() -> bool {
-    POLISH.load(Ordering::Relaxed)
+    language() == Lang::Pl
+}
+pub fn russian() -> bool {
+    language() == Lang::Ru
 }
 
-fn table() -> &'static HashMap<&'static str, &'static str> {
-    static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    T.get_or_init(|| include_str!("pl.txt").lines().filter_map(|l| l.split_once(" = ")).collect())
+type Table = HashMap<&'static str, &'static str>;
+fn table(lang: Lang) -> &'static Table {
+    static PL: OnceLock<Table> = OnceLock::new();
+    static RU: OnceLock<Table> = OnceLock::new();
+    let (cache, data) = match lang {
+        Lang::Ru => (&RU, include_str!("ru.txt")),
+        Lang::Pl => (&PL, include_str!("pl.txt")),
+        _ => unreachable!(),
+    };
+    cache.get_or_init(|| data.lines().filter_map(|l| l.split_once(" = ")).collect())
 }
 
 pub fn tr(en: &'static str) -> &'static str {
-    if polish() {
-        table().get(en).copied().unwrap_or(en)
-    } else {
-        en
+    match language() {
+        lang @ (Lang::Pl | Lang::Ru) => table(lang).get(en).copied().unwrap_or(en),
+        _ => en,
     }
 }
 pub fn known(en: &str) -> bool {
-    table().contains_key(en)
+    table(Lang::Pl).contains_key(en) && table(Lang::Ru).contains_key(en)
 }
 
-/// `n` of something, with Polish plural forms: `plural(5, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"])`.
+/// Russian forms are keyed by the singular English label. Callers supply Polish forms: `plural(5, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"])`.
 pub fn plural(n: u64, one: &str, many: &str, pl: [&str; 3]) -> String {
-    let word = if polish() {
+    let ru = match one {
+        "window" => ["окно", "окна", "окон"],
+        "item" => ["элемент", "элемента", "элементов"],
+        "character" => ["символ", "символа", "символов"],
+        "day" => ["день", "дня", "дней"],
+        "account with limits" => ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"],
+        "agent waits for you" => ["агент ждёт ответа", "агента ждут ответа", "агентов ждут ответа"],
+        "agent at work" => ["агент работает", "агента работают", "агентов работают"],
+        "reset left to use" => ["сброс доступен", "сброса доступны", "сбросов доступно"],
+        _ => [one, many, many],
+    };
+    let word = if russian() {
+        match (n % 10, n % 100) {
+            (_, 11..=14) => ru[2],
+            (1, _) => ru[0],
+            (2..=4, _) => ru[1],
+            _ => ru[2],
+        }
+    } else if polish() {
         match (n, n % 10, n % 100) {
             (1, ..) => pl[0],
             (_, 2..=4, t) if !(12..=14).contains(&t) => pl[1],
@@ -44,6 +84,10 @@ pub fn plural(n: u64, one: &str, many: &str, pl: [&str; 3]) -> String {
     format!("{n} {word}")
 }
 
+const MONTHS_RU: [&str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+const MONTHS_RU_NOM: [&str; 12] = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+const DAYS_RU: [&str; 7] = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"];
+const SHORT_RU: [&str; 7] = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const MONTHS_PL: [&str; 12] = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"];
 const MONTHS_PL_NOM: [&str; 12] = ["Styczeń", "Luty", "Marzec", "Kwiecień", "Maj", "Czerwiec", "Lipiec", "Sierpień", "Wrzesień", "Październik", "Listopad", "Grudzień"];
@@ -52,14 +96,18 @@ const DAYS_PL: [&str; 7] = ["poniedziałek", "wtorek", "środa", "czwartek", "pi
 const SHORT_PL: [&str; 7] = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."];
 
 pub fn weekday(w: usize) -> &'static str {
-    if polish() {
+    if russian() {
+        DAYS_RU[w % 7]
+    } else if polish() {
         DAYS_PL[w % 7]
     } else {
         DAYS[w % 7]
     }
 }
 pub fn weekday_short(w: usize) -> &'static str {
-    if polish() {
+    if russian() {
+        SHORT_RU[w % 7]
+    } else if polish() {
         SHORT_PL[w % 7]
     } else {
         &DAYS[w % 7][..3]
@@ -67,7 +115,9 @@ pub fn weekday_short(w: usize) -> &'static str {
 }
 pub fn month(m: u8) -> &'static str {
     let i = (m.max(1) as usize - 1) % 12;
-    if polish() {
+    if russian() {
+        MONTHS_RU_NOM[i]
+    } else if polish() {
         MONTHS_PL_NOM[i]
     } else {
         MONTHS[i]
@@ -81,7 +131,9 @@ pub fn capital(s: &str) -> String {
 /// `Thursday, December 24` / `czwartek, 24 grudnia`.
 pub fn long_date(d: crate::date::Date) -> String {
     let i = (d.m.max(1) as usize - 1) % 12;
-    if polish() {
+    if russian() {
+        format!("{}, {} {}", weekday(d.weekday()), d.d, MONTHS_RU[i])
+    } else if polish() {
         format!("{}, {} {}", weekday(d.weekday()), d.d, MONTHS_PL[i])
     } else {
         format!("{}, {} {}", weekday(d.weekday()), MONTHS[i], d.d)

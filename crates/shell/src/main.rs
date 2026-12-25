@@ -27,14 +27,20 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
-const HELP: &str = "smooth [option]
-  (nothing)     start, or open the settings of the running copy
-  --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
-  --quit        end the running copy
-  --restore     bring the Windows taskbar back
-  --install     copy to your programs, with a shortcut
-  --uninstall   remove that copy
-  --version";
+fn help() -> String {
+    use smooth_core::i18n::tr;
+    format!(
+        "smooth [{}]\n  {:14}{}\n  --try         {}\n  --quit        {}\n  --restore     {}\n  --install     {}\n  --uninstall   {}\n  --version",
+        tr("option"),
+        tr("(nothing)"),
+        tr("start, or open the settings of the running copy"),
+        tr("start beside the Windows taskbar: nothing is hidden, no keys are taken"),
+        tr("end the running copy"),
+        tr("bring the Windows taskbar back"),
+        tr("copy to your programs, with a shortcut"),
+        tr("remove that copy"),
+    )
+}
 
 /// How long to wait for Explorer where there is nothing else to do.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -54,7 +60,11 @@ fn main() {
         }
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    smooth_core::i18n::set_polish(util::system_look().polish);
+    let lang = match first {
+        "--install" | "--uninstall" | "--help" | "-h" | "/?" => smooth_core::config::Config::load(&app::file("config.toml")).general.language,
+        _ => smooth_core::config::Lang::Auto,
+    };
+    smooth_core::i18n::set_language(if lang == smooth_core::config::Lang::Auto { util::system_language() } else { lang });
     match first {
         "" | "--try" => run(first == "--try"),
         "--render" => {
@@ -78,9 +88,9 @@ fn main() {
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
-        "--help" | "-h" | "/?" => println!("{HELP}"),
+        "--help" | "-h" | "/?" => println!("{}", help()),
         other => {
-            eprintln!("unknown option: {other}\n{HELP}");
+            eprintln!("{}: {other}\n{}", smooth_core::i18n::tr("unknown option"), help());
             std::process::exit(2);
         }
     }
