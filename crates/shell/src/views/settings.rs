@@ -242,6 +242,7 @@ fn rows(l: &mut List, p: Page) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
+            l.toggle(tr("Keyboard language"), "", cfg.bar.language, |c| c.bar.language ^= true);
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);

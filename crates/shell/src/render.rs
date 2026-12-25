@@ -153,6 +153,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "menu-lang" => What::Menu(Menu::Lang),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
@@ -463,6 +464,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
+    let lang = |hkl, code: &str, region: &str, name: &str, language: &str| os::keyboard::Layout { hkl, code: code.into(), region: region.into(), name: name.into(), language: language.into() };
+    st.layouts = vec![
+        lang(0x0409_0409, "ENG", "US", "US", "English (United States)"),
+        lang(0x0415_0415, "POL", "PL", "Polish (Programmers)", "Polish (Poland)"),
+        lang(0x0405_0405, "CES", "CZ", "Czech", "Czech (Czechia)"),
+    ];
+    st.layout = st.layouts[0].hkl;
     st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![

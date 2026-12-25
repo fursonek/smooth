@@ -68,6 +68,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(u32),
+    /// The keyboard languages installed, to choose one.
+    Lang,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,6 +204,8 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    /// Switch the keyboard to the layout with this input locale identifier.
+    Lang(u32),
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
@@ -379,6 +383,9 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// Keyboard languages installed for this user, and the one in use.
+    pub layouts: Vec<os::keyboard::Layout>,
+    pub layout: u32,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -461,6 +468,8 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            layouts: vec![],
+            layout: 0,
             weather: None,
             towns: vec![],
             events: vec![],

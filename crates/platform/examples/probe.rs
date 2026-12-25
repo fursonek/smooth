@@ -142,6 +142,12 @@ fn main() {
                 privacy::watch(show("in use"));
                 wait(200);
             }
+            "keyboard" => {
+                println!("current {:#010x}", keyboard::current());
+                for l in keyboard::layouts() {
+                    println!("{l:?} => {}", l.label());
+                }
+            }
             _ => println!("unknown"),
         }
         println!("   {:?}", t.elapsed());

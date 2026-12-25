@@ -228,6 +228,15 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
+/// A clickable part inside a chunk, with what it says.
+struct Part {
+    r: Rect,
+    label: String,
+    detail: String,
+    tip: Option<String>,
+    act: Act,
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -236,17 +245,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Status => {
             f.gap(6.0);
-            let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
+            let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow) -> Option<Part>| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
                 f.gap(9.0);
-                draw(f);
+                let inner = draw(f);
                 f.gap(9.0);
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
                     s.alt = Act::Open(What::Menu(Menu::Bar));
                     s.detail = detail;
+                    // After the whole chunk, so that a click on this part picks it, not the chunk.
+                    if let Some(n) = inner {
+                        let s = ui.spot(n.r, &n.label, 10.0, n.act);
+                        s.detail = n.detail;
+                        s.tip = n.tip;
+                    }
                 }
             };
             if let Some(w) = &st.weather {
@@ -254,6 +269,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+                    None
                 });
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
@@ -266,6 +282,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.icon(g::CAMERA, 13.0, c.good);
                     f.gap(7.0);
                 }
+                let mut lang = None;
+                if st.cfg.bar.language && st.layouts.len() > 1 {
+                    if let Some(l) = st.layouts.iter().find(|l| l.hkl == st.layout) {
+                        let from = f.x;
+                        f.icon(g::KEYBOARD, 14.0, c.dim);
+                        f.gap(5.0);
+                        f.sized(&l.code, "ENG", 12.5, 600, c.text);
+                        lang = Some(Part {
+                            r: rect(from - 4.0, 8.0, f.x - from + 8.0, f.h - 16.0),
+                            label: tr("Keyboard language").into(),
+                            detail: l.language.clone(),
+                            tip: Some(l.full()),
+                            act: Act::Open(What::Menu(Menu::Lang)),
+                        });
+                        f.gap(9.0);
+                    }
+                }
                 f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
                 f.gap(8.0);
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
@@ -275,12 +308,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(3.0);
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
                 }
+                lang
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+                None
             });
             f.gap(6.0);
             return;

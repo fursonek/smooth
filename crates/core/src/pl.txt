@@ -183,6 +183,7 @@ Power and sleep = Zasilanie i usypianie
 Storage = Pamięć na dysku
 Mouse = Mysz
 Keyboard = Klawiatura
+Keyboard language = Język klawiatury
 Language and region = Język i region
 Date and time = Data i godzina
 Printers and scanners = Drukarki i skanery

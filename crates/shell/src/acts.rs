@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, keyboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 
 /// Where an action was started.
@@ -319,6 +319,7 @@ impl App {
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::Lang(hkl) => self.pick_language(hkl, at),
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
@@ -474,6 +475,27 @@ impl App {
             }
             tray::click(&t, c, x, y);
         }
+    }
+    /// Chose a keyboard language: switch the program the user was in, and let them go on typing there.
+    fn pick_language(&mut self, hkl: u32, at: At) {
+        let front = wins::foreground();
+        let ours = self.screens.iter().any(|s| s.input == front);
+        let before = self.before();
+        let target = if before != 0 && wins::exists(before) {
+            before
+        } else if !ours && front != 0 {
+            front
+        } else {
+            0
+        };
+        if !self.run.hands_off {
+            keyboard::switch(hkl, target);
+            if at.slot == Slot::Menu && ours && target != 0 {
+                wins::activate(target);
+            }
+        }
+        self.st.layout = hkl;
+        self.dirty |= topic::LANG;
     }
     pub fn copy(&self, t: &str) -> bool {
         // Automatic checks leave the user's clipboard alone.

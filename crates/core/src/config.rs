@@ -167,6 +167,8 @@ pub struct Bar {
     pub reserve_space: bool,
     pub magnify: bool,
     pub labels: bool,
+    /// Shows the keyboard language when more than one is installed.
+    pub language: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -291,6 +293,7 @@ impl Default for Bar {
             reserve_space: true,
             magnify: true,
             labels: true,
+            language: true,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
