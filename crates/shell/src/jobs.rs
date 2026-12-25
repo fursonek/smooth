@@ -292,6 +292,18 @@ pub fn files(link: &Link, query: String) {
             if !more.is_empty() && current() {
                 hits.extend(more);
                 link.send(Msg::Files(query, hits));
+                return;
+            }
+        }
+        if hits.is_empty() && current() {
+            if let Some(alt) = smooth_core::search::other_layout(&query) {
+                let mut found = os::files::search(&alt, MAX).unwrap_or_default();
+                if found.len() < MAX && current() {
+                    found.extend(os::files::elsewhere(&alt, MAX - found.len()));
+                }
+                if !found.is_empty() && current() {
+                    link.send(Msg::Files(query, found));
+                }
             }
         }
     });
