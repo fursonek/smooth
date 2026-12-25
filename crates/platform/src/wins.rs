@@ -63,6 +63,15 @@ pub fn title(h: isize) -> String {
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
 
+/// A transparent window that lets clicks through.
+fn click_through(ex: WINDOW_EX_STYLE) -> bool {
+    ex.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED)
+}
+/// Overlays that never take focus or clicks do not count as full-screen apps.
+fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
+    click_through(ex) || ex.contains(WS_EX_NOACTIVATE)
+}
+
 /// Would the taskbar show it?
 fn on_taskbar(h: HWND) -> bool {
     unsafe {
@@ -70,6 +79,9 @@ fn on_taskbar(h: HWND) -> bool {
             return false;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        if click_through(ex) {
+            return false;
+        }
         let forced = ex.contains(WS_EX_APPWINDOW);
         if !forced && (ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid())) {
             return false;
@@ -354,6 +366,10 @@ pub fn fullscreen(h: isize) -> Option<isize> {
         if pid == GetCurrentProcessId() {
             return None;
         }
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
+        if overlay_style(ex) {
+            return None;
+        }
         let mut r = RECT::default();
         GetWindowRect(w, &mut r).ok()?;
         let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
@@ -522,5 +538,17 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen));
+    }
+    #[test]
+    fn click_through_and_overlay_styles() {
+        assert!(click_through(WS_EX_TRANSPARENT | WS_EX_LAYERED));
+        assert!(click_through(WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOPMOST));
+        assert!(!click_through(WS_EX_TRANSPARENT));
+        assert!(!click_through(WS_EX_LAYERED));
+        assert!(!click_through(WINDOW_EX_STYLE(0)));
+        assert!(overlay_style(WS_EX_TRANSPARENT | WS_EX_LAYERED));
+        assert!(overlay_style(WS_EX_NOACTIVATE));
+        assert!(!overlay_style(WS_EX_TOOLWINDOW));
+        assert!(!overlay_style(WS_EX_TOPMOST));
     }
 }
