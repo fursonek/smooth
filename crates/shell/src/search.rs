@@ -1,7 +1,7 @@
 //! What typing in Start finds.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{tr, with};
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
 
@@ -106,7 +106,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
-    if words.len() > 1 && ["timer", "minutnik"].contains(&words[0].to_lowercase().as_str()) {
+    if words.len() > 1 && ["timer", "minutnik", "計時器", "计时器", "タイマー", "타이머"].contains(&words[0].to_lowercase().as_str()) {
         if let Some(s) = quickadd::duration(&words[1..].join(" ")) {
             v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
         }
@@ -161,7 +161,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
     let e = st.cfg.search.engine;
-    v.push(hit(q, &format!("{} {}", tr("Search with"), e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
+    v.push(hit(q, &with(tr("Search with"), e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
     sort(&mut v);
     v
 }
@@ -182,7 +182,7 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
 mod tests {
     use super::*;
     fn state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::config::Lang::En };
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
@@ -194,6 +194,9 @@ mod tests {
         assert_eq!(first("notep"), "Notepad");
         assert_eq!(first("2+2*3"), "8");
         assert_eq!(first("timer 10"), "Timer 10m");
+        for word in ["計時器", "计时器", "タイマー", "타이머"] {
+            assert_eq!(first(&format!("{word} 10")), "Timer 10m");
+        }
         assert_eq!(first("yt lofi beats"), "YouTube: lofi beats");
         assert_eq!(first("rust-lang.org"), "rust-lang.org");
         assert_eq!(first("shut"), "Shut down");
@@ -228,22 +231,32 @@ mod tests {
     /// Reads the sources, so that no text of the interface is forgotten.
     #[test]
     fn everything_has_a_translation() {
-        fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+        fn walk(dir: &std::path::Path, out: &mut Vec<String>, plurals: &mut Vec<String>) {
             for f in std::fs::read_dir(dir).unwrap().flatten() {
                 if f.path().is_dir() {
-                    walk(&f.path(), out);
+                    walk(&f.path(), out, plurals);
                 } else if f.path().extension().is_some_and(|e| e == "rs") {
                     let s = std::fs::read_to_string(f.path()).unwrap();
                     out.extend(s.split("tr(\"").skip(1).filter_map(|t| Some(t[..t.find("\")")?].to_string())));
+                    plurals.extend(s.split("plural(").skip(1).filter_map(|t| Some(t.split('"').nth(3).filter(|_| t.contains(", ["))?.to_string())));
                 }
             }
         }
+        let mut plurals = vec![];
         let mut all: Vec<String> = PAGES.iter().map(|p| p.0.to_string()).collect();
-        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all, &mut plurals);
         all.retain(|t| !t.contains("\").skip"));
         assert!(all.len() > 300);
-        let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
-        assert!(missing.is_empty(), "{missing:?}");
+        plurals.retain(|t| !t.contains("\").skip") && t.chars().all(|c| c.is_ascii_alphabetic() || c == ' '));
+        assert!(plurals.len() > 6, "{plurals:?}");
+        use smooth_core::config::Lang;
+        for &l in Lang::ALL {
+            let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(l, t)).collect();
+            assert!(missing.is_empty(), "{l:?}: {missing:?}");
+            // Polish has its three forms in the code.
+            let missing: Vec<_> = plurals.iter().filter(|t| l != Lang::Pl && !smooth_core::i18n::known(l, t)).collect();
+            assert!(missing.is_empty(), "{l:?}: {missing:?}");
+        }
     }
     #[test]
     fn the_web_is_always_an_option() {

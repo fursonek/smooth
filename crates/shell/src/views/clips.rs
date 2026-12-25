@@ -5,7 +5,7 @@ use crate::icons::BIG;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::{Align, TextStyle};
-use smooth_core::i18n::{plural, tr};
+use smooth_core::i18n::{plural, tr, with};
 use smooth_core::stash::{Sort, StashItem, StashKind};
 use smooth_core::{rect, Rect};
 
@@ -193,7 +193,7 @@ pub fn title(i: &StashItem) -> String {
 pub fn about(i: &StashItem) -> String {
     match &i.kind {
         StashKind::Image(_) => i.picture.map_or(String::new(), |p| format!("{} × {}", p.w, p.h)),
-        StashKind::Code { from, .. } => format!("{} {from}", tr("Code from")),
+        StashKind::Code { from, .. } => with(tr("Code from"), from),
         StashKind::Text(t) => match t.chars().filter(|c| !c.is_whitespace()).count() {
             n if n > 60 && i.link().is_none() => plural(n as u64, "character", "characters", ["znak", "znaki", "znaków"]),
             _ => String::new(),
