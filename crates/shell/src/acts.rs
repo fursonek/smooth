@@ -455,18 +455,14 @@ impl App {
         self.dirty |= topic::NOTES;
     }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
-        let in_quick = self.panel() == Some(&What::Quick(Quick::Main));
         // Keyboard users can have their pointer on an entirely different monitor.
-        if let (Some(t), Some(screen)) = (self.st.tray.get(i), self.screen(at.monitor)) {
+        if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
             let x = screen.m.x + (at.x * screen.scale).round() as i32;
             let y = screen.m.y + (at.y * screen.scale).round() as i32;
-            if c == tray::Click::Right && in_quick {
-                self.tray_menu_window = Some(t.hwnd);
+            if c == tray::Click::Right && self.panel() == Some(&What::Quick(Quick::Main)) {
+                self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
-            tray::click(t, c, x, y);
-            if c == tray::Click::Right && in_quick {
-                self.after(Tick::TrayMenu, 500);
-            }
+            tray::click(&t, c, x, y);
         }
     }
     pub fn copy(&self, t: &str) -> bool {

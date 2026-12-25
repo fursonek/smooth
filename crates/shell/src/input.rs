@@ -342,10 +342,6 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
-        if self.tray_menu_window.is_some() && wins::foreground() != h && !self.run.hands_off {
-            // The user is back in Smooth after using the app's tray menu.
-            win::focus(h);
-        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -356,6 +352,10 @@ impl App {
             return;
         };
         let place = place.unwrap();
+        // A tray right-click hands focus over on release, after the click is confirmed.
+        if button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_)) {
+            self.resume_tray_input(h);
+        }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
         if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
             self.keep_open(h);
