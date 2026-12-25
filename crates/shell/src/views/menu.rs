@@ -34,13 +34,14 @@ pub fn network_units_label(units: NetworkUnits) -> &'static str {
     fixed_unit(units).1
 }
 
-fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
+fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
-            let open = t.is_some_and(|t| !t.windows.is_empty());
+            let windows = st.windows_on(id, monitor).len();
+            let open = windows > 0;
             let game = id.starts_with("steam:");
             let mut v = vec![];
             if open && !game {
@@ -52,7 +53,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::SHIELD, tr("Run as administrator"), Act::Admin(id.clone())));
             }
             v.extend(search::place(st, id).map(|(glyph, label, act)| i(glyph, label, act)));
-            if t.is_some_and(|t| t.windows.len() > 1) {
+            if windows > 1 {
                 // The way to them without a mouse to hover with.
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
@@ -62,8 +63,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
-                let many = t.is_some_and(|t| t.windows.len() > 1);
-                v.push(i(g::CLOSE, if many { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
+                v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
                 // Explorer is also the desktop.
                 if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
                     v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
@@ -166,12 +166,12 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
-pub fn size(st: &State, sh: &Shared, m: &Menu, max_height: f32) -> (f32, f32) {
-    let v = items(st, m);
+pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
+    let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
     let h = height(&v) + 14.0;
-    (w.ceil() + 68.0, if m.selector() { h.min(max_height.max(60.0)) } else { h })
+    (w.ceil() + 68.0, if m.selector() { h.min((ctx.h - 40.0).max(60.0)) } else { h })
 }
 
 fn height(v: &[Option<Item>]) -> f32 {
@@ -182,7 +182,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     let a = ui.p.area().inset(7.0, 7.0);
     if m.selector() {
         // The existing scroll surface also covers machines with many virtual adapters.
-        ui.out.body = Some((a, height(&items(ui.st, m))));
+        ui.out.body = Some((a, height(&items(ui.st, ui.ctx.monitor, m))));
     } else {
         rows(ui, m, a);
     }
@@ -194,7 +194,7 @@ pub fn body(ui: &mut Ui, m: &Menu) {
 
 fn rows(ui: &mut Ui, m: &Menu, mut a: smooth_core::Rect) {
     let c = ui.c;
-    for i in items(ui.st, m) {
+    for i in items(ui.st, ui.ctx.monitor, m) {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
@@ -238,13 +238,13 @@ mod tests {
     use smooth_platform::stats::Adapter;
 
     fn state() -> State {
-        State::new(Config::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false })
+        State::new(Config::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None })
     }
 
     #[test]
     fn units_menu_selects_every_rate() {
         let st = state();
-        let menu = items(&st, &Menu::NetworkUnits);
+        let menu = items(&st, 0, &Menu::NetworkUnits);
         assert_eq!(menu.len(), 8);
         assert_eq!(menu[3].as_ref().unwrap().label, "KiB/s");
         assert_eq!(menu[3].as_ref().unwrap().glyph, g::CHECK);
@@ -261,11 +261,11 @@ mod tests {
     #[test]
     fn adapters_menu_is_a_single_selection_and_keeps_disconnected_choices() {
         let mut st = state();
-        assert!(matches!(items(&st, &Menu::NetworkAdapters)[0].as_ref().unwrap().act, Act::None));
+        assert!(matches!(items(&st, 0, &Menu::NetworkAdapters)[0].as_ref().unwrap().act, Act::None));
         st.cfg.bar.network_mode = NetworkMode::Manual;
         st.cfg.bar.network_adapter = "a".into();
         st.stats.adapters = (0..35).map(|i| Adapter { id: if i == 0 { "a".into() } else { format!("id{i}") }, name: format!("Adapter {i}"), index: i, up: i % 2 == 0 }).collect();
-        let menu = items(&st, &Menu::NetworkAdapters);
+        let menu = items(&st, 0, &Menu::NetworkAdapters);
         assert_eq!(menu.len(), 35);
         assert_eq!(menu.iter().flatten().filter(|i| i.glyph == g::CHECK).count(), 1);
         let last = menu.last().unwrap().as_ref().unwrap();
