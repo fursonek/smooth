@@ -115,7 +115,7 @@ pub fn merge(all: Vec<Plan>) -> Vec<Plan> {
 }
 
 fn num(v: &Value, keys: &[&str]) -> Option<f64> {
-    keys.iter().find_map(|k| v.get(k)).and_then(|x| x.as_f64().or_else(|| x.as_str()?.parse().ok()))
+    keys.iter().find_map(|k| v.get(k)).and_then(|x| x.as_f64().or_else(|| x.as_str()?.parse().ok())).filter(|x| x.is_finite())
 }
 /// Whole seconds, within reason: what is read may be anything.
 fn secs(n: f64) -> i64 {
@@ -323,5 +323,13 @@ mod tests {
     #[test]
     fn says_it_once() {
         assert_eq!([turn(89.0, 91.0), turn(91.0, 95.0), turn(95.0, 89.0), turn(95.0, 0.0), turn(0.0, 10.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
+    }
+    #[test]
+    fn ignores_non_finite_numbers() {
+        let v = serde_json::json!({ "a": "NaN", "b": "inf", "c": "-inf", "d": "42.5" });
+        assert_eq!(num(&v, &["a"]), None);
+        assert_eq!(num(&v, &["b"]), None);
+        assert_eq!(num(&v, &["c"]), None);
+        assert_eq!(num(&v, &["d"]), Some(42.5));
     }
 }

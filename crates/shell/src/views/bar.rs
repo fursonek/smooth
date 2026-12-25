@@ -11,10 +11,11 @@ use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
-pub const H: f32 = 40.0;
-pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
-const ICON: f32 = 26.0;
+pub const H: f32 = 42.0;
+pub const PILL_H: f32 = 44.0;
+pub const SLOT: f32 = 44.0;
+pub const DIVIDER: f32 = 9.0;
+const ICON: f32 = 28.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -146,13 +147,14 @@ fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth
 pub fn percent(v: f32) -> String {
     format!("{}%", (v.clamp(0.0, 1.0) * 100.0).round() as u32)
 }
+/// Restrained macOS-style indicator color: calm monochrome under normal load, amber/red when high.
 pub fn load_color(c: &Palette, v: f32) -> Color {
     if v > 0.92 {
         c.bad
     } else if v > 0.8 {
         c.warn
     } else {
-        c.accent
+        c.text.alpha(0.76)
     }
 }
 /// The empty part next to it. That is all there is to see of a limit with nothing left, so it has to say so.
@@ -323,7 +325,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Network => {
             for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
-                f.text(&glyph.to_string(), 13.0, 600, c.accent);
+                f.text(&glyph.to_string(), 13.0, 600, c.dim);
                 f.gap(4.0);
                 f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
@@ -423,6 +425,10 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
+    // Subtle macOS Dock separator between launcher and app icons.
+    f.add(DIVIDER, |ui, r| {
+        ui.p.fill(rect(r.cx() - 0.5, r.cy() - (ICON - 8.0) / 2.0, 1.0, ICON - 8.0), 0.5, c.line);
+    });
     let n = st.tasks.len().min(ctx.apps);
     for t in &st.tasks[..n] {
         f.add(SLOT, |ui, r| {
@@ -443,21 +449,22 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
-                let w = if on {
-                    16.0
-                } else if t.windows.len() > 1 {
-                    9.0
-                } else {
+                // Centered macOS Dock indicator dots: bright crisp dot for active, subtle dot for running.
+                let size = if alert {
+                    4.2
+                } else if on {
                     4.0
+                } else {
+                    3.0
                 };
                 let col = if alert {
                     c.warn
                 } else if on {
-                    c.accent
+                    c.text.alpha(0.92)
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - size / 2.0, r.bottom() - 5.2, size, size), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
@@ -495,9 +502,9 @@ pub fn greeting(st: &State) -> String {
         format!("{hello}, {name}")
     }
 }
-/// The colour of the album cover, if that is wanted and there is one.
+/// The colour of the album cover when opted in; otherwise calm neutral ink.
 pub fn music_color(st: &State) -> Color {
-    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(st.pal.accent)
+    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(st.pal.text.alpha(0.72))
 }
 
 /// Where the picture of a screenshot sits in the pill.
@@ -511,11 +518,11 @@ fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
         Pill::Idle => {
-            f.gap(18.0);
-            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
+            f.gap(16.0);
+            f.add(7.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 2.8, c.text.alpha(0.55)));
             f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
+            f.text(&greeting(st), 13.0, 500, c.text);
+            f.gap(18.0);
         }
         Pill::Agents => {
             let list = st.busy_agents();
@@ -545,33 +552,38 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
-            f.gap(8.0);
+            f.gap(7.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
                 match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    Some(k) => {
+                        ui.p.image(&k.1, r, 7.5, 1.0);
+                        ui.p.stroke(r, 7.5, 1.0, c.line);
+                    }
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
-            f.gap(10.0);
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            f.gap(9.0);
+            let w = f.sh.measure(&t.title, 12.5, 600, None).0.max(f.sh.measure(&t.artist, 11.0, 400, None).0).ceil() + 2.0;
+            let shown = w.clamp(60.0, 196.0);
             f.add(shown, |ui, r| {
-                let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
-                let style = Ui::style(13.0, 600, c.text, Align::Left);
+                let full = ui.p.measure(&t.title, 12.5, 600);
+                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 17.0), Some(rect(r.x, 22.0, r.w, 15.0))) };
+                let style = Ui::style(12.5, 600, c.text, Align::Left);
                 if full > r.w && st.cfg.look.marquee && st.look.animations {
                     ui.out.marquee = Some((title, t.title.clone(), style));
                 } else {
                     ui.p.text(&t.title, title, style);
                 }
                 if let Some(a) = artist {
-                    ui.text(&t.artist, a, 11.5, 400, c.dim);
+                    ui.text(&t.artist, a, 11.0, 400, c.dim);
                 }
             });
-            f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-            f.gap(16.0);
+            f.gap(10.0);
+            f.add(1.0, |ui, r| ui.p.fill(rect(r.x, r.cy() - 9.0, 1.0, 18.0), 0.5, c.line));
+            f.gap(9.0);
+            f.add(22.0, |ui, r| ui.out.wave = Some((r.center(22.0, 18.0), music_color(st))));
+            f.gap(11.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };

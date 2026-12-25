@@ -9,7 +9,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
 const W: f32 = 456.0;
-const PAD: f32 = 18.0;
+const PAD: f32 = 16.0;
 const LIST: f32 = 186.0;
 
 fn tabs(st: &State) -> Vec<Tab> {

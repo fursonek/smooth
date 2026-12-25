@@ -7,8 +7,8 @@ use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
 use std::rc::Rc;
 
-const W: f32 = 384.0;
-const PAD: f32 = 16.0;
+const W: f32 = 380.0;
+const PAD: f32 = 14.0;
 const TRAY_COLS: usize = 8;
 
 fn tray(st: &State) -> Vec<usize> {
@@ -70,34 +70,34 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
     ui.text(title, h, 15.0, 600, ui.c.text);
 }
 
-/// A wide tile: the left part switches, the arrow leads further.
+/// A wide Control Center module: the left part switches, the arrow leads further.
 #[allow(clippy::too_many_arguments)]
 fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
     let c = ui.c;
-    ui.p.fill(r, 17.0, if on { c.accent.alpha(0.24) } else { c.card });
-    let s = ui.spot(r, &format!("{title}: {sub}"), 17.0, act);
+    ui.p.fill(r, 14.0, if on { c.accent.alpha(0.22) } else { c.card });
+    let s = ui.spot(r, &format!("{title}: {sub}"), 14.0, act);
     s.role = Role::Toggle(on);
     let mut a = r.inset(11.0, 0.0);
-    let i = a.cut_left(36.0).center(36.0, 36.0);
-    ui.p.circle(i.cx(), i.cy(), 18.0, if on { c.accent } else { c.track });
-    ui.p.icon(glyph, i, 16.0, if on { c.on_accent } else { c.text });
+    let i = a.cut_left(34.0).center(34.0, 34.0);
+    ui.p.circle(i.cx(), i.cy(), 17.0, if on { c.accent } else { c.track });
+    ui.p.icon(glyph, i, 15.5, if on { c.on_accent } else { c.text });
     a.cut_left(10.0);
     if let Some(m) = more {
         let b = a.cut_right(22.0);
         ui.p.icon(g::RIGHT, b, 11.0, c.dim);
-        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &format!("{title}: {}", tr("more")), 17.0, m);
+        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &format!("{title}: {}", tr("more")), 14.0, m);
     }
-    ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
-    ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
+    ui.text(title, rect(a.x, a.cy() - 17.0, a.w, 17.0), 13.0, 600, c.text);
+    ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 15.0), 11.0, 400, c.dim);
 }
 
 fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) {
     let c = ui.c;
     let lit = on == Some(true);
-    ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
-    ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
-    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
-    let s = ui.spot(r, label, 15.0, act);
+    ui.p.fill(r, 14.0, if lit { c.accent } else { c.card });
+    ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 16.5, if lit { c.on_accent } else { c.text });
+    ui.center(label, rect(r.x + 3.0, r.bottom() - 24.0, r.w - 6.0, 16.0), 10.8, 500, if lit { c.on_accent } else { c.dim });
+    let s = ui.spot(r, label, 14.0, act);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
     }

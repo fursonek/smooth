@@ -107,13 +107,25 @@ pub fn as_url(q: &str) -> Option<String> {
     if q.contains(char::is_whitespace) {
         return None;
     }
-    if q.starts_with("https://") || q.starts_with("http://") {
+    let lower = q.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
         return (q.len() > 10).then(|| q.to_string());
     }
-    let host = q.split('/').next()?;
-    let tld = host.rsplit('.').next()?;
-    let known = ["com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
-    (host.contains('.') && !host.starts_with('.') && known.contains(&tld)).then(|| format!("https://{q}"))
+    let authority = q.split('/').next()?;
+    let host = match authority.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => h,
+        _ => authority,
+    };
+    let host_low = host.to_ascii_lowercase();
+    if host_low == "localhost" && (authority.contains(':') || q.contains('/')) {
+        return Some(format!("http://{q}"));
+    }
+    let tld = host_low.rsplit('.').next()?;
+    let known = [
+        "com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs", "sh", "to", "cc", "ly", "fm", "so", "info", "biz", "tech", "site",
+        "cloud", "studio", "design", "local",
+    ];
+    (host_low.contains('.') && !host_low.starts_with('.') && known.contains(&tld)).then(|| format!("https://{q}"))
 }
 
 #[cfg(test)]
@@ -138,6 +150,10 @@ mod tests {
     #[test]
     fn urls_and_shortcuts() {
         assert_eq!(as_url("github.com/x").as_deref(), Some("https://github.com/x"));
+        assert_eq!(as_url("GITHUB.COM/x").as_deref(), Some("https://GITHUB.COM/x"));
+        assert_eq!(as_url("example.com:8080/api").as_deref(), Some("https://example.com:8080/api"));
+        assert_eq!(as_url("localhost:3000").as_deref(), Some("http://localhost:3000"));
+        assert_eq!(as_url("localhost"), None);
         assert_eq!(as_url("notes.txt"), None);
         assert_eq!(as_url("hello world.com"), None);
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");

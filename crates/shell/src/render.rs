@@ -133,10 +133,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
-        "about" => {
-            st.update = new_version(true);
-            What::Settings(Page::About)
-        }
         "newer" => {
             st.update = new_version(true);
             What::Home

@@ -265,18 +265,21 @@ impl Default for General {
         }
     }
 }
+/// Default macOS-style frosted glass tint opacity (lower lets live wallpaper blur breathe).
+const DEFAULT_TINT: f32 = 0.46;
+
 impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
-            tint: 0.62,
-            accent: String::new(),
+            tint: DEFAULT_TINT,
+            accent: "#0a84ff".into(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
-            album_colour: true,
+            album_colour: false,
         }
     }
 }
@@ -386,7 +389,7 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { DEFAULT_TINT };
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -421,7 +424,7 @@ mod tests {
     #[test]
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
-        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", Size::Normal));
+        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, DEFAULT_TINT, "Ola", Size::Normal));
         for must in [Island::Pill, Island::Apps, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }

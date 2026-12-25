@@ -70,13 +70,20 @@ pub unsafe fn text_in(g: HGLOBAL) -> Option<String> {
 fn bytes(format: u32) -> Option<Vec<u8>> {
     unsafe { copy(HGLOBAL(GetClipboardData(format).ok()?.0)) }
 }
+/// Maximum raw clipboard payload we will copy into memory (64 MB).
+const MAX_CLIP_BYTES: usize = 64 << 20;
+
 unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
     unsafe {
+        let size = GlobalSize(g);
+        if size == 0 || size > MAX_CLIP_BYTES {
+            return None;
+        }
         let p = GlobalLock(g) as *const u8;
         if p.is_null() {
             return None;
         }
-        let v = std::slice::from_raw_parts(p, GlobalSize(g)).to_vec();
+        let v = std::slice::from_raw_parts(p, size).to_vec();
         let _ = GlobalUnlock(g);
         Some(v)
     }

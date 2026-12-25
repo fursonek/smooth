@@ -66,10 +66,19 @@ impl Shared {
             })
         }
     }
-    /// Empty name: the system's own typeface.
+    /// Empty name: prefer SF Pro or Inter if installed, falling back to Segoe UI Variable.
     pub fn set_family(&self, name: &str) {
-        let sys = name.is_empty() || !self.has_family(name);
-        *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
+        let chosen = if !name.is_empty() && self.has_family(name) {
+            (HSTRING::from(name), HSTRING::from(name))
+        } else if self.has_family("SF Pro Text") {
+            let disp = if self.has_family("SF Pro Display") { "SF Pro Display" } else { "SF Pro Text" };
+            (HSTRING::from("SF Pro Text"), HSTRING::from(disp))
+        } else if self.has_family("Inter") {
+            (HSTRING::from("Inter"), HSTRING::from("Inter"))
+        } else {
+            (HSTRING::from("Segoe UI Variable Text"), HSTRING::from("Segoe UI Variable Display"))
+        };
+        *self.family.borrow_mut() = chosen;
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
     }

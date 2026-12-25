@@ -68,10 +68,11 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
             let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
             let (qx, qy) = (px - edge + corner, py - edge + corner);
             let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
-            // A wide soft fall-off plus a tight contact shadow.
-            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
-            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
-            let a = ((soft + tight) * strength).clamp(0.0, 1.0);
+            // Soft macOS-style ambient halo paired with a crisp grounding contact shadow.
+            let soft = (1.0 - (d / reach + 0.10).clamp(0.0, 1.0)).powi(3) * 0.56;
+            let mid = (1.0 - (d / (reach * 0.48)).clamp(0.0, 1.0)).powi(2) * 0.18;
+            let tight = (1.0 - (d / (reach * 0.18)).clamp(0.0, 1.0)).powi(2) * 0.28;
+            let a = ((soft + mid + tight) * strength).clamp(0.0, 1.0);
             out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
         }
     }
@@ -150,10 +151,19 @@ impl Glass {
 
         let rim = c.CreateShapeVisual()?;
         rim.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
+        // Outer crisp hairline stroke for clean separation over any wallpaper.
+        let outer_line = c.CreateRoundedRectangleGeometry()?;
+        outer_line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
+        outer_line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
+        outer_line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 0.5, 0), Max(Min(g.r, g.h / 2) - 0.5, 0))"))?)?;
+        let outer_shape = c.CreateSpriteShapeWithGeometry(&outer_line)?;
+        outer_shape.SetStrokeThickness(1.0)?;
+        rim.Shapes()?.Append(&outer_shape)?;
+        // Inner diagonal specular bevel catchlight (macOS-style top-left key light).
         let line = c.CreateRoundedRectangleGeometry()?;
-        line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
-        line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
-        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 1.5, g.py - g.h * g.ay + 1.5)"))?)?;
+        line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 3, 0), Max(g.h - 3, 0))"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 1.5, 0), Max(Min(g.r, g.h / 2) - 1.5, 0))"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
@@ -205,9 +215,9 @@ impl Glass {
         let c = &self.gfx.compositor;
         match &s.backdrop {
             Backdrop::Live => {
-                // Raw blur washes colours out; put some life back.
+                // Raw blur washes colours out; macOS-style vibrancy restores depth.
                 let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.75 } else { 1.45 });
                 let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
                 brush.SetSourceParameter(h!("behind"), &c.CreateHostBackdropBrush()?)?;
                 self.backdrop.SetBrush(&brush)?;
@@ -243,12 +253,16 @@ impl Glass {
         tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
         self.tint.SetBrush(&tint)?;
 
+        let edge = c.CreateColorBrushWithColor(ui_color(p.rim_edge))?;
+        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&edge)?;
+
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+        rim.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.45, ui_color(p.rim.alpha(p.rim.a * 0.28)))?)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim_bottom))?)?;
+        self.rim.Shapes()?.GetAt(1)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;

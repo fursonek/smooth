@@ -1883,25 +1883,25 @@ impl App {
     pub fn save(&mut self) {
         let u = std::mem::take(&mut self.unsaved);
         let st = &self.st;
-        let mut ok = true;
-        if u.config {
-            ok &= st.cfg.save(&file("config.toml")).is_ok();
+        let mut retry = Unsaved::default();
+        if u.config && st.cfg.save(&file("config.toml")).is_err() {
+            retry.config = true;
         }
-        if u.todos {
-            ok &= store::save(&file("todos.json"), &st.todos).is_ok();
+        if u.todos && store::save(&file("todos.json"), &st.todos).is_err() {
+            retry.todos = true;
         }
-        if u.own {
-            ok &= store::save(&file("events.json"), &st.own).is_ok();
+        if u.own && store::save(&file("events.json"), &st.own).is_err() {
+            retry.own = true;
         }
-        if u.stash {
-            ok &= store::save(&file("stash.json"), &st.stash).is_ok();
+        if u.stash && store::save(&file("stash.json"), &st.stash).is_err() {
+            retry.stash = true;
         }
-        if u.screen {
-            ok &= store::save(&file("screen.json"), &st.screen).is_ok();
+        if u.screen && store::save(&file("screen.json"), &st.screen).is_err() {
+            retry.screen = true;
         }
-        if !ok {
-            // The disk may be full or busy; what is not written yet is not forgotten.
-            self.unsaved = u;
+        if retry.config || retry.todos || retry.own || retry.stash || retry.screen {
+            // The disk may be full or busy; retry only the files that failed.
+            self.unsaved = retry;
             self.later(Tick::Save, 30_000);
         }
     }

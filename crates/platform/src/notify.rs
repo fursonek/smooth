@@ -46,7 +46,8 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
     let db = Db::open(&Path::new(&dir).join(r"Microsoft\Windows\Notifications\wpndatabase.db"))?;
     let mut out = vec![];
     for id in ids {
-        let Some([xml, sender, at]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
+        let Some(mut rows) = db.rows(ONE, *id as i64) else { continue };
+        let Some([xml, sender, at]) = rows.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
         let mut lines = lines(&xml);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         out.push(Note {

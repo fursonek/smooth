@@ -121,8 +121,9 @@ pub fn uninstall() -> Done {
         return Ok(());
     }
     let to = home().join("smooth.exe");
-    call(Call::Quit);
-    std::thread::sleep(Duration::from_millis(1500));
+    if let Some(pid) = call(Call::Quit) {
+        crate::guard::ended(pid, Duration::from_secs(10));
+    }
     taskbar::restore();
     let _ = claude_undo();
     set_autostart(false)?;
@@ -139,9 +140,15 @@ pub fn uninstall() -> Done {
     ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
     if exe() == to {
         // A running program cannot delete itself, so a command does it a moment later:
-        // this one file, and its folder if nothing else is in it.
-        let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), home().display());
-        Command::new("cmd.exe").raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
+        // pass paths via environment variables to avoid shell metacharacter injection.
+        Command::new("cmd.exe")
+            .raw_arg("/C ping -n 4 127.0.0.1 >nul & del /q \"%SMOOTH_DEL_FILE%\" & rmdir \"%SMOOTH_DEL_DIR%\"")
+            .env("SMOOTH_DEL_FILE", &to)
+            .env("SMOOTH_DEL_DIR", home())
+            .current_dir(std::env::temp_dir())
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn()
+            .map_err(wrong)?;
     } else {
         let _ = std::fs::remove_file(&to);
         let _ = std::fs::remove_dir(home());

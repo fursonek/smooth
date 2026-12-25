@@ -82,10 +82,9 @@ pub enum Page {
     Ai,
     Feeds,
     Privacy,
-    About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 10] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -211,8 +210,6 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     ClaudeSetup,
-    /// Ask for a new version now.
-    LookForUpdate,
     Update,
     ColorPicker,
     Quit,

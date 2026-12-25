@@ -1,31 +1,64 @@
 //! English is the source language; the key is the English text itself.
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
-static POLISH: AtomicBool = AtomicBool::new(false);
+/// Supported interface languages. Add a new variant and `locales/<lang>.txt` table to extend.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LangId {
+    #[default]
+    En = 0,
+    Pl = 1,
+}
 
+impl LangId {
+    pub const ALL: &'static [LangId] = &[LangId::En, LangId::Pl];
+
+    pub fn from_u8(v: u8) -> LangId {
+        match v {
+            1 => LangId::Pl,
+            _ => LangId::En,
+        }
+    }
+    pub fn code(self) -> &'static str {
+        match self {
+            LangId::En => "en",
+            LangId::Pl => "pl",
+        }
+    }
+}
+
+static ACTIVE: AtomicU8 = AtomicU8::new(LangId::En as u8);
+
+pub fn set_lang(lang: LangId) {
+    ACTIVE.store(lang as u8, Ordering::Relaxed);
+}
+pub fn lang() -> LangId {
+    LangId::from_u8(ACTIVE.load(Ordering::Relaxed))
+}
 pub fn set_polish(on: bool) {
-    POLISH.store(on, Ordering::Relaxed);
+    set_lang(if on { LangId::Pl } else { LangId::En });
 }
 pub fn polish() -> bool {
-    POLISH.load(Ordering::Relaxed)
+    lang() == LangId::Pl
 }
 
-fn table() -> &'static HashMap<&'static str, &'static str> {
-    static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    T.get_or_init(|| include_str!("pl.txt").lines().filter_map(|l| l.split_once(" = ")).collect())
+fn table(id: LangId) -> Option<&'static HashMap<&'static str, &'static str>> {
+    match id {
+        LangId::En => None,
+        LangId::Pl => {
+            static PL: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+            Some(PL.get_or_init(|| include_str!("pl.txt").lines().filter_map(|l| l.split_once(" = ")).collect()))
+        }
+    }
 }
 
 pub fn tr(en: &'static str) -> &'static str {
-    if polish() {
-        table().get(en).copied().unwrap_or(en)
-    } else {
-        en
-    }
+    table(lang()).and_then(|t| t.get(en).copied()).unwrap_or(en)
 }
 pub fn known(en: &str) -> bool {
-    table().contains_key(en)
+    table(LangId::Pl).is_some_and(|t| t.contains_key(en))
 }
 
 /// `n` of something, with Polish plural forms: `plural(5, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"])`.

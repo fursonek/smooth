@@ -283,6 +283,13 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
+/// Whether the low-level keyboard hook installed successfully.
+static HOOK_OK: AtomicBool = AtomicBool::new(false);
+
+pub fn hook_ok() -> bool {
+    HOOK_OK.load(Relaxed)
+}
+
 /// Install the hook. Does nothing if it is already there.
 pub fn start(post: Post<Key>) {
     if THREAD.load(Relaxed) != 0 {
@@ -293,16 +300,21 @@ pub fn start(post: Post<Key>) {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         STATE.set((Machine::default(), Some(post)));
         let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
+        HOOK_OK.store(h.is_ok(), Relaxed);
         THREAD.store(GetCurrentThreadId(), Relaxed);
-        let _ = tx.send(());
+        let _ = tx.send(h.is_ok());
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {}
         if let Ok(h) = h {
             let _ = UnhookWindowsHookEx(h);
         }
+        HOOK_OK.store(false, Relaxed);
         THREAD.store(0, Relaxed);
     });
-    let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+    if let Ok(false) = rx.recv_timeout(std::time::Duration::from_secs(2)) {
+        crate::util::log("ERROR", "keys", "keyboard hook failed to install");
+        eprintln!("smooth: keyboard hook failed to install");
+    }
 }
 /// Remove the hook entirely, for example while a game runs.
 pub fn stop() {

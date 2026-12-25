@@ -224,6 +224,8 @@ fn send_out(strip: [i64; 6]) {
     while matches!(child.try_wait(), Ok(None)) {
         if since.elapsed() > Duration::from_secs(3) {
             let _ = child.kill();
+            let _ = child.wait();
+            break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }

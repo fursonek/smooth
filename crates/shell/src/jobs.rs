@@ -96,7 +96,7 @@ impl Link {
     }
     pub fn post<T: 'static>(&self, wrap: fn(T) -> Msg) -> Post<T> {
         let me = Mutex::new(self.clone());
-        Arc::new(move |v| me.lock().unwrap().send(wrap(v)))
+        Arc::new(move |v| me.lock().unwrap_or_else(|e| e.into_inner()).send(wrap(v)))
     }
 }
 
@@ -109,7 +109,7 @@ impl Loader {
         for _ in 0..4 {
             let (rx, link) = (rx.clone(), link.clone());
             thread("pictures", move || loop {
-                let Ok(key) = rx.lock().unwrap().recv() else { return };
+                let Ok(key) = rx.lock().unwrap_or_else(|e| e.into_inner()).recv() else { return };
                 let p = crate::icons::load(&key);
                 link.send(Msg::Icon(key, p));
             });
@@ -407,15 +407,26 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         link.send(Msg::Limits(all, found));
     });
 }
-/// A page, asked for at most every five minutes.
+/// A page, asked for at most every five minutes. Never holds the cache lock during I/O.
 fn fetched(url: &str) -> String {
+    const MAX_CACHE: usize = 32;
+    const TTL_SECS: u64 = 290;
     static KEPT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(vec![]);
-    let mut kept = KEPT.lock().unwrap();
-    if let Some(k) = kept.iter().find(|k| k.0 == url && k.1.elapsed().as_secs() < 290) {
-        return k.2.clone();
+    {
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|k| k.1.elapsed().as_secs() < TTL_SECS);
+        if let Some(k) = kept.iter().find(|k| k.0 == url) {
+            return k.2.clone();
+        }
     }
-    let text = os::web::get(url).unwrap_or_default();
-    kept.retain(|k| k.0 != url);
+    let Ok(text) = os::web::get(url) else {
+        return String::new();
+    };
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|k| k.0 != url && k.1.elapsed().as_secs() < TTL_SECS);
+    if kept.len() >= MAX_CACHE {
+        kept.remove(0);
+    }
     kept.push((url.into(), Instant::now(), text.clone()));
     text
 }

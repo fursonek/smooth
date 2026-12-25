@@ -180,15 +180,15 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
-/// Corner radius of the glass.
+/// Corner radius of the glass, tuned to concentric macOS curvature.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
-        What::Menu(_) => 18.0,
-        What::Carried(_) => 15.0,
-        What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
-        _ => 28.0,
+        What::Island(_) => (h / 2.0).min(22.0),
+        What::Menu(_) => 14.0,
+        What::Carried(_) => 12.0,
+        What::Tip(_) => 8.0,
+        What::Widget(_) | What::Weather | What::Windows(_) => 22.0,
+        _ => 24.0,
     }
 }
 

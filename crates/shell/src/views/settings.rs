@@ -4,18 +4,16 @@ use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
-use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
-use smooth_core::release::Version;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
 pub const W: f32 = 880.0;
 pub const H: f32 = 620.0;
-const NAV: f32 = 216.0;
+const NAV: f32 = 244.0;
 const ROW_PAD: f32 = 16.0;
-const ROW_RADIUS: f32 = 14.0;
+const ROW_RADIUS: f32 = 12.0;
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
@@ -29,40 +27,51 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
-        Page::About => (g::INFO, tr("About")),
     }
 }
 
 pub fn draw(ui: &mut Ui, p: Page) {
     let c = ui.c;
     let mut a = ui.p.area();
-    let mut nav = a.cut_left(NAV).inset(12.0, 14.0);
-    let mut top = nav.cut_top(46.0);
-    top.cut_left(8.0);
+    let mut nav = a.cut_left(NAV).inset(16.0, 16.0);
+    // Floating inset macOS System Settings sidebar (concentric radius: 24 outer - 8 inset = 16).
+    let side = rect(8.0, 8.0, NAV - 16.0, a.h - 16.0);
+    ui.p.fill(side, 16.0, if c.dark { smooth_core::color::Color::BLACK.alpha(0.16) } else { smooth_core::color::Color::WHITE.alpha(0.32) });
+    ui.p.stroke(side, 16.0, 1.0, c.line);
+    // Traffic-light style window controls (functional close button + decorative inactive dots).
+    let mut lights = nav.cut_top(22.0);
+    lights.cut_left(6.0);
+    let close_r = lights.cut_left(13.0).center(13.0, 13.0);
+    ui.p.circle(close_r.cx(), close_r.cy(), 6.5, smooth_core::color::rgb(0xff5f57));
+    ui.spot(close_r.inset(-4.0, -4.0), tr("Close"), 8.0, Act::Close).tip = Some(tr("Close").into());
+    for _ in 0..2 {
+        lights.cut_left(7.0);
+        let d = lights.cut_left(13.0).center(13.0, 13.0);
+        ui.p.circle(d.cx(), d.cy(), 6.5, if c.dark { smooth_core::color::Color::WHITE.alpha(0.14) } else { smooth_core::color::Color::BLACK.alpha(0.10) });
+    }
+    nav.cut_top(8.0);
+    let mut top = nav.cut_top(38.0);
+    top.cut_left(6.0);
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(36.0).inset(0.0, 1.5);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
-            ui.out.ring = Some((r, 12.0));
+            ui.p.fill(r, 9.0, c.card);
+            ui.p.stroke(r, 9.0, 1.0, c.line);
         }
-        ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
-        let mut q = r.inset(11.0, 0.0);
+        ui.spot(r, name, 9.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
+        let mut q = r.inset(10.0, 0.0);
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
-        q.cut_left(11.0);
-        ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
-        if x == Page::About && ui.st.update.newer().is_some() {
-            ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
-        }
+        q.cut_left(10.0);
+        ui.text(name, q, 13.0, if on { 600 } else { 400 }, if on { c.text } else { c.text.alpha(0.86) });
     }
-    ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
-    let mut a = a.inset(26.0, 16.0);
-    let mut head = a.cut_top(42.0);
-    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    let mut a = a.inset(22.0, 16.0);
+    let head = a.cut_top(42.0);
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -198,6 +207,7 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
         Page::Look => {
             l.section(tr("Glass"));
@@ -422,23 +432,6 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
-        }
-        Page::About => {
-            l.section(smooth_core::APP);
-            let u = &st.update;
-            let title = format!("{} {}", tr("Version"), Version::own());
-            let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock(minutes(t))));
-            match (&u.stage, u.newer()) {
-                (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
-                (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
-                (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
-                (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
-                (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
-            }
-            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
-            l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
-            l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
     }
 }

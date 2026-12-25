@@ -41,15 +41,25 @@ const EFFICIENCY: GUID = GUID::from_u128(0x961cc777_2547_4f9d_8174_7d86181b8a7a)
 const BETTER: GUID = GUID::from_u128(0x3af9b8d9_7c97_431d_ad78_34a8bfea439f);
 const BEST: GUID = GUID::from_u128(0xded574b5_45a0_4f42_8737_46345c09c238);
 
-fn powrprof(name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
-    unsafe { GetProcAddress(LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?, name) }
+fn powrprof_procs() -> Option<(unsafe extern "system" fn(*mut GUID) -> u32, unsafe extern "system" fn(*const GUID) -> u32)> {
+    use std::sync::OnceLock;
+    static PROCS: OnceLock<Option<(usize, usize)>> = OnceLock::new();
+    let &(get, set) = PROCS
+        .get_or_init(|| unsafe {
+            let lib = LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+            let g = GetProcAddress(lib, s!("PowerGetEffectiveOverlayScheme"))?;
+            let s = GetProcAddress(lib, s!("PowerSetActiveOverlayScheme"))?;
+            Some((g as usize, s as usize))
+        })
+        .as_ref()?;
+    unsafe { Some((std::mem::transmute::<usize, unsafe extern "system" fn(*mut GUID) -> u32>(get), std::mem::transmute::<usize, unsafe extern "system" fn(*const GUID) -> u32>(set))) }
 }
 /// The slider in Windows' power settings. `None` when the current plan has no modes.
 pub fn mode() -> Option<Mode> {
+    let (get, _) = powrprof_procs()?;
+    let mut g = GUID::zeroed();
     unsafe {
-        let f: unsafe extern "system" fn(*mut GUID) -> u32 = std::mem::transmute(powrprof(s!("PowerGetEffectiveOverlayScheme"))?);
-        let mut g = GUID::zeroed();
-        (f(&mut g) == 0).then_some(match g {
+        (get(&mut g) == 0).then_some(match g {
             EFFICIENCY => Mode::Efficiency,
             BEST | BETTER => Mode::Performance,
             _ => Mode::Balanced,
@@ -57,16 +67,13 @@ pub fn mode() -> Option<Mode> {
     }
 }
 pub fn set_mode(m: Mode) -> bool {
-    unsafe {
-        let Some(f) = powrprof(s!("PowerSetActiveOverlayScheme")) else { return false };
-        // The id is passed by value; on 64-bit Windows that means a pointer to a copy.
-        let f: unsafe extern "system" fn(GUID) -> u32 = std::mem::transmute(f);
-        f(match m {
-            Mode::Efficiency => EFFICIENCY,
-            Mode::Balanced => GUID::zeroed(),
-            Mode::Performance => BEST,
-        }) == 0
-    }
+    let Some((_, set)) = powrprof_procs() else { return false };
+    let target = match m {
+        Mode::Efficiency => EFFICIENCY,
+        Mode::Balanced => GUID::zeroed(),
+        Mode::Performance => BEST,
+    };
+    unsafe { set(&target) == 0 }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,7 +130,9 @@ fn panel(set: Option<f32>) -> Option<f32> {
         let h = CreateFileW(w!(r"\\.\LCD"), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None).ok()?;
         let mut n = 0u32;
         let r = if let Some(v) = set {
-            let b = [3u8, (v * 100.0).round() as u8, (v * 100.0).round() as u8];
+            let v = v.clamp(0.0, 1.0);
+            let p = (v * 100.0).round() as u8;
+            let b = [3u8, p, p];
             DeviceIoControl(h, SET, Some(b.as_ptr() as _), 3, None, 0, Some(&mut n), None).ok().map(|_| v)
         } else {
             let mut b = [0u8; 3];

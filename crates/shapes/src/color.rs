@@ -136,7 +136,14 @@ pub struct Palette {
     pub tint: (Color, Color),
     /// The opaque fallback when Windows' transparency effects are off.
     pub solid: Color,
+    /// Primary top-left specular catchlight along glass edges.
     pub rim: Color,
+    /// Subtle opposing bottom-right specular fill catchlight.
+    pub rim_bottom: Color,
+    /// Crisp outer hairline stroke defining glass edges over any wallpaper.
+    pub rim_edge: Color,
+    /// Soft translucent highlight sheen for active/focused controls.
+    pub highlight: Color,
     pub good: Color,
     pub warn: Color,
     pub bad: Color,
@@ -148,55 +155,62 @@ impl Palette {
         let strength = strength.clamp(0.3, 0.95);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
         if dark {
-            let base = Color::from_hsl(h, 0.16, 0.075);
-            let deep = Color::from_hsl(h, 0.20, 0.055);
+            // macOS-inspired layered dark obsidian glass with crisp neutral contrast.
+            let base = Color::from_hsl(h, 0.14, 0.088);
+            let deep = Color::from_hsl(h, 0.18, 0.056);
             Self {
                 dark,
-                text: rgb(0xf6f6f8),
-                dim: Color::WHITE.alpha(0.66),
-                faint: Color::WHITE.alpha(0.42),
-                card: Color::WHITE.alpha(0.065),
-                track: Color::WHITE.alpha(0.12),
-                well: Color::WHITE.alpha(0.065),
-                raised: Color::WHITE.alpha(0.17),
-                glow: Color::WHITE.alpha(0.065),
-                line: Color::WHITE.alpha(0.09),
+                text: rgb(0xf5f5f7),
+                dim: Color::WHITE.alpha(0.68),
+                faint: Color::WHITE.alpha(0.44),
+                card: Color::WHITE.alpha(0.072),
+                track: Color::WHITE.alpha(0.13),
+                well: Color::BLACK.alpha(0.24),
+                raised: Color::WHITE.alpha(0.18),
+                glow: Color::WHITE.alpha(0.08),
+                line: Color::WHITE.alpha(0.10),
                 accent,
                 on_accent,
-                tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
-                solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: Color::WHITE.alpha(0.16),
-                good: rgb(0x4ade80),
-                warn: rgb(0xfbbf24),
-                bad: rgb(0xf87171),
+                tint: (base.alpha(strength), deep.alpha((strength + 0.09).min(0.97))),
+                solid: Color::from_hsl(h, 0.10, 0.095),
+                rim: Color::WHITE.alpha(0.24),
+                rim_bottom: Color::WHITE.alpha(0.08),
+                rim_edge: Color::BLACK.alpha(0.34),
+                highlight: Color::WHITE.alpha(0.14),
+                good: rgb(0x30d158),
+                warn: rgb(0xffd60a),
+                bad: rgb(0xff453a),
             }
         } else {
-            // White glass needs more body than black, or a dark wallpaper makes it look dirty.
-            let strength = 1.0 - (1.0 - strength) * 0.62;
-            let base = Color::from_hsl(h, 0.30, 0.97);
+            // Frosted pearl glass: needs body so dark wallpapers stay clean and bright.
+            let strength = 1.0 - (1.0 - strength) * 0.58;
+            let base = Color::from_hsl(h, 0.18, 0.975);
             let mut accent = accent;
             while accent.contrast(Color::WHITE) < 4.5 {
                 accent = accent.mix(Color::BLACK, 0.06);
             }
             Self {
                 dark,
-                text: rgb(0x16161a),
-                dim: Color::BLACK.alpha(0.62),
-                faint: Color::BLACK.alpha(0.44),
-                card: Color::WHITE.alpha(0.46),
-                track: Color::BLACK.alpha(0.08),
-                well: Color::BLACK.alpha(0.055),
-                raised: Color::WHITE.alpha(0.88),
+                text: rgb(0x1d1d1f),
+                dim: Color::BLACK.alpha(0.60),
+                faint: Color::BLACK.alpha(0.42),
+                card: Color::WHITE.alpha(0.56),
+                track: Color::BLACK.alpha(0.075),
+                well: Color::BLACK.alpha(0.06),
+                raised: Color::WHITE.alpha(0.92),
                 glow: Color::BLACK.alpha(0.045),
-                line: Color::BLACK.alpha(0.08),
+                line: Color::BLACK.alpha(0.09),
                 accent,
                 on_accent: Color::WHITE,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
-                solid: Color::from_hsl(h, 0.16, 0.95),
-                rim: Color::WHITE.alpha(0.7),
-                good: rgb(0x16a34a),
-                warn: rgb(0xb45309),
-                bad: rgb(0xdc2626),
+                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.22, 0.91), 0.55).alpha((strength + 0.06).min(0.97))),
+                solid: Color::from_hsl(h, 0.10, 0.955),
+                rim: Color::WHITE.alpha(0.86),
+                rim_bottom: Color::WHITE.alpha(0.34),
+                rim_edge: Color::BLACK.alpha(0.10),
+                highlight: Color::WHITE.alpha(0.65),
+                good: rgb(0x248a3d),
+                warn: rgb(0xc93400),
+                bad: rgb(0xd70015),
             }
         }
     }

@@ -342,6 +342,25 @@ pub mod session {
     }
 }
 
+/// Append a diagnostic line to `%LOCALAPPDATA%\Smooth\smooth.log` with automatic 256 KB rotation.
+/// Never panics and stays completely silent while nothing logs.
+pub fn log(level: &str, area: &str, msg: &str) {
+    use std::io::Write;
+    use std::sync::Mutex;
+    const MAX_BYTES: u64 = 256 * 1024;
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("smooth.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() >= MAX_BYTES) {
+        let _ = std::fs::rename(&path, dir.join("smooth.log.1"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{} [{level}] {area}: {msg}", now());
+    }
+}
+
 /// Hand memory that was freed, but kept at hand by the heaps, back to the system.
 pub fn give_back() {
     use windows::Win32::System::Memory::*;

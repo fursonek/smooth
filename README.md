@@ -1,6 +1,15 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
+<h1 align="center">Smooth V2</h1>
+<p align="center">A refined macOS-inspired fork of <a href="https://github.com/fursonek/smooth">fursonek/smooth</a> — a native Rust shell for Windows 11.</p>
+
+> **Credits & Attribution:** This repository is a personal V2 fork based on **[Smooth](https://github.com/fursonek/smooth)** by **fursonek** and its contributors (licensed under **GPL-3.0-only** for `core`/`platform`/`shell`, and **MIT OR Apache-2.0** for `motion`/`shapes`/`compose`). All original architecture, compositor engine, and core design belong to the upstream project; the original `LICENSE` files are preserved untouched.
+>
+> **Key V2 Changes:**
+> - **Clean-room macOS-style UI polish:** frosted translucent glass (`tint = 0.46` default), dual-layer glass rim (crisp outer hairline + diagonal top-left specular bevel catchlight), Apple System Blue default accent (`#0a84ff`), centered macOS Dock running-app dots, thin vertical Dock divider, monochrome load-reactive metrics, refined Control Center media tile, SF Pro → Inter → Segoe UI Variable font fallback, floating inset Settings sidebar, and removed the Settings About tab (Quit moved to General).
+> - **Reliability & security fixes:** null-checked `WM_COPYDATA` tray messages, env-var-safe uninstall cleanup, PID-wait uninstall shutdown, WinHTTP URL bounds/fragment/query validation + size-limit errors + session pooling, 64 MB clipboard copy cap, lock-free HTTP cache with TTL eviction, poison-safe mutex handling, cached `powrprof.dll` procs + ARM64-safe `*const GUID` signature + clamped brightness, finite-number filtering for AI usage, clamped glass rim radius, per-file save retries, resilient toast DB batch reading, keyboard hook failure logging, rotated local diagnostic log (`smooth.log`), and SQLite WAL `busy_timeout`.
+> - See [V2_HANDOFF.md](V2_HANDOFF.md) for full architecture, bug audit, and build commands.
+
+---
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
