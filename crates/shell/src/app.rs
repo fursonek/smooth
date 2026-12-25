@@ -882,6 +882,7 @@ impl App {
             }
             Msg::Apps(v) => {
                 st.apps = v;
+                self.mend_pins();
                 self.windows();
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
@@ -904,7 +905,9 @@ impl App {
                 self.say(&tr("{} is uninstalled").replace("{}", &name), "");
             }
             Msg::Pins(v) => {
-                st.taskbar_pins = v;
+                st.taskbar_pins = v.iter().map(|p| p.0.clone()).collect();
+                st.shortcuts = v;
+                self.mend_pins();
                 self.windows();
             }
             Msg::Name(exe, name) => {
@@ -1148,6 +1151,16 @@ impl App {
             self.apps_at = Some(Instant::now());
             jobs::apps(&self.link);
         }
+    }
+
+    /// Exchange pins that cannot be started for the apps they stand for.
+    fn mend_pins(&mut self) {
+        let st = &mut self.st;
+        let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
+        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
+        st.taskbar_pins = mend(&st.taskbar_pins);
+        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
     }
 
     /// Read the list of windows and match them with apps.

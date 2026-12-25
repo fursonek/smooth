@@ -300,25 +300,25 @@ pub fn launch(id: &str, admin: bool) -> bool {
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
 }
 
-/// Ids of what is pinned to the Windows taskbar, in its order.
-pub fn taskbar_pins() -> Vec<String> {
+/// What is pinned to the Windows taskbar, in its order: the id, and the program if the shortcut only starts one.
+pub fn taskbar_pins() -> Vec<(String, String)> {
     let blob = reg_bytes(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband", "Favorites").unwrap_or_default();
-    let mut out: Vec<String> = vec![];
+    let mut out: Vec<(String, String)> = vec![];
     let mut at = 0;
     // Records of: one byte, a length, an item id list. 0xFF ends them.
     while at + 5 <= blob.len() && blob[at] != 0xFF {
         let n = u32::from_le_bytes(blob[at + 1..at + 5].try_into().unwrap()) as usize;
         let Some(list) = blob.get(at + 5..at + 5 + n) else { break };
-        if let Some(id) = pin_id(list) {
-            if !out.contains(&id) {
-                out.push(id);
+        if let Some(p) = pin(list) {
+            if !out.iter().any(|o| o.0 == p.0) {
+                out.push(p);
             }
         }
         at += 5 + n;
     }
     out
 }
-fn pin_id(list: &[u8]) -> Option<String> {
+fn pin(list: &[u8]) -> Option<(String, String)> {
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     // Check the chain of lengths before letting the shell walk it.
     let mut at = 0;
@@ -334,15 +334,17 @@ fn pin_id(list: &[u8]) -> Option<String> {
     }
     unsafe {
         let i: IShellItem2 = SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST).ok()?;
-        let id = prop(&i, &PKEY_AppUserModel_ID);
-        if !id.is_empty() {
-            return Some(id);
+        let target = prop(&i, &PKEY_Link_TargetParsingPath);
+        let mut id = prop(&i, &PKEY_AppUserModel_ID);
+        if id.is_empty() {
+            id = target.clone();
         }
-        let t = prop(&i, &PKEY_Link_TargetParsingPath);
-        if !t.is_empty() {
-            return Some(t);
+        if id.is_empty() {
+            id = i.GetDisplayName(SIGDN_FILESYSPATH).ok().map(take)?;
         }
-        i.GetDisplayName(SIGDN_FILESYSPATH).ok().map(take)
+        // With arguments it can be anything that program does, such as a web page in a window of its own.
+        let plain = prop(&i, &PKEY_Link_Arguments).is_empty();
+        Some((id, if plain { target } else { String::new() }))
     }
 }
 
