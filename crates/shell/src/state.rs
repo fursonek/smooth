@@ -122,6 +122,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    BarScale(String),
+    StartScale,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -361,6 +363,7 @@ pub struct State {
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
+    pub monitor_names: Vec<String>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
@@ -447,6 +450,7 @@ impl State {
             net: Default::default(),
             battery: None,
             screens: vec![],
+            monitor_names: vec![],
             mode: None,
             plans: vec![],
             in_use: Default::default(),
@@ -618,7 +622,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, russian: false });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {

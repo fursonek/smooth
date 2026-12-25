@@ -46,7 +46,7 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+choice!(Lang { Auto, En, Pl, Ru });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -162,6 +162,10 @@ pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
+    pub apps_per_screen: bool,
+    pub scale: f32,
+    pub scales: BTreeMap<String, f32>,
+    pub start_scale: f32,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -280,6 +284,11 @@ impl Default for Look {
         }
     }
 }
+impl Bar {
+    pub fn scale_for(&self, monitor: &str) -> f32 {
+        self.scales.get(monitor).copied().unwrap_or(self.scale).clamp(0.7, 1.6)
+    }
+}
 impl Default for Bar {
     fn default() -> Self {
         use Island::*;
@@ -287,6 +296,10 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
+            apps_per_screen: false,
+            scale: 1.0,
+            scales: BTreeMap::new(),
+            start_scale: 1.0,
             hide: Hide::Never,
             reserve_space: true,
             magnify: true,

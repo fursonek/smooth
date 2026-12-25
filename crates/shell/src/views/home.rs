@@ -42,7 +42,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
+        y += 136.0 + 10.0;
     }
     if h.timer {
         y += 52.0 + 10.0;
@@ -79,7 +79,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+        media(ui, a.cut_top(136.0));
         a.cut_top(10.0);
     }
     if h.timer {
@@ -132,34 +132,45 @@ fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
-    ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
-    let mut a = r.inset(12.0, 12.0);
-    let cover = a.cut_left(92.0);
+    ui.p.fill_gradient(r, 20.0, &[(0.0, tint.alpha(0.32)), (1.0, tint.alpha(0.08))], true);
+    ui.p.stroke(r, 20.0, 1.0, tint.alpha(0.28));
+    let mut a = r.inset(14.0, 14.0);
+    let cover = a.cut_left(108.0);
+    ui.p.fill(cover.inset(-3.0, -3.0), 17.0, tint.alpha(0.20));
     match &st.cover {
-        Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
+        Some(k) => ui.p.image(&k.1, cover, 15.0, 1.0),
         None => {
-            ui.p.fill(cover, 13.0, c.track);
-            ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
+            ui.p.fill(cover, 15.0, c.track);
+            ui.picture(&IconRef::App(t.app.clone()), cover.center(48.0, 48.0));
         }
     }
-    a.cut_left(14.0);
-    let mut top = a.cut_top(40.0);
+    a.cut_left(16.0);
+    let mut top = a.cut_top(44.0);
+    // Five sleek equalizer bars next to the title.
+    let eq = top.cut_right(32.0);
+    let now = t.now();
+    for i in 0..5 {
+        let phase = now * 5.2 + i as f64 * 1.15;
+        let h = if t.playing { 6.0 + (phase.sin().abs() as f32) * 16.0 } else { 4.0 + (i % 2) as f32 * 3.0 };
+        let bx = eq.x + i as f32 * 6.0;
+        ui.p.fill(rect(bx, eq.cy() - h / 2.0, 3.6, h), 1.8, tint.alpha(if t.playing { 0.92 } else { 0.35 }));
+    }
+    top.cut_right(6.0);
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
     }
-    ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
-    ui.text(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
-    let mut keys = a.cut_bottom(32.0);
-    let now = t.now();
+    ui.text(&t.title, rect(top.x, top.y + 1.0, top.w, 22.0), 15.0, 600, c.text);
+    ui.text(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, rect(top.x, top.y + 23.0, top.w, 18.0), 12.5, 400, c.dim);
+    let mut keys = a.cut_bottom(38.0);
     if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
-        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
-        let v = (now / t.duration) as f32;
-        ui.p.fill(bar, 2.0, c.track);
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+        let line = rect(a.x, a.y + 4.0, a.w, 16.0);
+        let bar = rect(line.x, line.cy() - 2.5, line.w, 5.0);
+        let v = (now / t.duration).clamp(0.0, 1.0) as f32;
+        ui.p.fill(bar, 2.5, c.track);
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(5.0), 5.0), 2.5, tint);
         if t.can_seek {
-            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+            ui.p.circle(bar.x + bar.w * v, bar.cy(), 6.0, tint.mix(c.text, 0.35));
             let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
             s.role = Role::Slider;
             s.glow = None;
@@ -169,16 +180,16 @@ fn media(ui: &mut Ui, r: Rect) {
         ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
         ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
     }
-    let m = keys.center(128.0, 32.0);
+    let m = keys.center(138.0, 36.0);
     use smooth_platform::media::Cmd;
-    let [p, k, n] = [0.0, 48.0, 96.0].map(|x| rect(m.x + x, m.y, 32.0, 32.0));
+    let [p, k, n] = [0.0, 51.0, 102.0].map(|x| rect(m.x + x, m.y, 36.0, 36.0));
     if t.can_prev {
         ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(Cmd::Prev));
     }
-    ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
+    ui.p.circle(k.cx(), k.cy(), 18.0, c.text);
     let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { smooth_core::color::Color::WHITE };
-    ui.p.icon(if t.playing { g::PAUSE } else { g::PLAY }, k, 14.0, ink);
-    ui.spot(k, if t.playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(Cmd::Toggle));
+    ui.p.icon(if t.playing { g::PAUSE } else { g::PLAY }, k, 15.0, ink);
+    ui.spot(k, if t.playing { tr("Pause") } else { tr("Play") }, 18.0, Act::Media(Cmd::Toggle));
     if t.can_next {
         ui.icon_button(n, g::NEXT, tr("Next"), Act::Media(Cmd::Next));
     }
@@ -235,7 +246,7 @@ pub fn ago(st: &State, utc: i64) -> String {
         0..=59 => tr("now").into(),
         60..=3599 => format!("{} min", s / 60),
         3600..=86399 => format!("{} h", s / 3600),
-        _ => smooth_core::i18n::plural((s / 86400) as u64, "day", "days", ["dzień", "dni", "dni"]),
+        _ => smooth_core::i18n::plural((s / 86400) as u64, "day", "days", ["dzień", "dni", "dni"], ["день", "дня", "дней"]),
     }
 }
 

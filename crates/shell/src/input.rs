@@ -538,6 +538,13 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::BarScale(mon) => {
+                let mon = mon.clone();
+                self.set(|c| {
+                    c.bar.scales.insert(mon, (0.7 + 0.9 * v).clamp(0.7, 1.6));
+                });
+            }
+            Slide::StartScale => self.set(|c| c.bar.start_scale = (0.75 + 0.75 * v).clamp(0.75, 1.5)),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -545,12 +552,21 @@ impl App {
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
             let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
         }
+        if matches!(s, Slide::BarScale(_) | Slide::StartScale) {
+            let open = self.shown.panel.clone();
+            self.start_over();
+            if let Some(p) = open {
+                self.open(p.what, Some(p.monitor), None);
+            }
+        }
     }
 
     fn drag_app(&mut self, n: usize, x: f32) {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
-        let scale = self.screens[n].scale;
+        let bs = self.screens[n].bar_scale;
+        let x = x / bs;
+        let scale = self.screens[n].scale * bs;
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
             s.page.held = Some(id.clone());
             s.page.carry(&id, x - s.rect.x, scale)

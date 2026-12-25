@@ -423,13 +423,35 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
-    let n = st.tasks.len().min(ctx.apps);
-    for t in &st.tasks[..n] {
+    let per_screen = st.cfg.bar.apps_per_screen && ctx.monitor != 0;
+    let is_primary = st.monitor == 0 || st.monitor == ctx.monitor;
+    let shown: Vec<(&smooth_core::tasks::Task, Vec<isize>)> = st
+        .tasks
+        .iter()
+        .filter_map(|t| {
+            if !per_screen {
+                return Some((t, t.windows.clone()));
+            }
+            let local: Vec<isize> = t
+                .windows
+                .iter()
+                .copied()
+                .filter(|&hwnd| st.wins.iter().find(|w| w.hwnd == hwnd).is_none_or(|w| w.monitor == 0 || w.monitor == ctx.monitor))
+                .collect();
+            if !local.is_empty() || (t.pinned && t.windows.is_empty() && is_primary) {
+                Some((t, local))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let n = shown.len().min(ctx.apps);
+    for (t, wins) in &shown[..n] {
         f.add(SLOT, |ui, r| {
             let name = st.app_name(&t.id);
-            let on = t.windows.contains(&st.active);
-            let alert = st.alert(t);
-            let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows", ["okno", "okna", "okien"])) };
+            let on = wins.contains(&st.active);
+            let alert = !wins.is_empty() && st.alert(t);
+            let open = if wins.is_empty() { String::new() } else { format!(", {}", plural(wins.len() as u64, "window", "windows", ["okno", "okna", "okien"], ["окно", "окна", "окон"])) };
             let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
@@ -442,10 +464,10 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 None => Drawn::Letter(name),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
-            if !t.windows.is_empty() {
+            if !wins.is_empty() {
                 let w = if on {
                     16.0
-                } else if t.windows.len() > 1 {
+                } else if wins.len() > 1 {
                     9.0
                 } else {
                     4.0
@@ -461,9 +483,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             }
         });
     }
-    if n < st.tasks.len() {
+    if n < shown.len() {
         f.add(SLOT, |ui, r| {
-            let alert = st.tasks[n..].iter().any(|t| st.alert(t));
+            let alert = shown[n..].iter().any(|(t, wins)| !wins.is_empty() && st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
@@ -530,8 +552,8 @@ fn pill(f: &mut Flow, st: &State) {
             let n = list.len() as u64;
             let title = match n {
                 1 => a.title.clone(),
-                _ if waits => plural(n, "agent waits for you", "agents wait for you", ["agent czeka na Ciebie", "agenci czekają na Ciebie", "agentów czeka na Ciebie"]),
-                _ => plural(n, "agent at work", "agents at work", ["agent pracuje", "agenci pracują", "agentów pracuje"]),
+                _ if waits => plural(n, "agent waits for you", "agents wait for you", ["agent czeka na Ciebie", "agenci czekają na Ciebie", "agentów czeka na Ciebie"], ["агент ждёт тебя", "агента ждут тебя", "агентов ждут тебя"]),
+                _ => plural(n, "agent at work", "agents at work", ["agent pracuje", "agenci pracują", "agentów pracuje"], ["агент работает", "агента работают", "агентов работают"]),
             };
             let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
             f.add(w.clamp(60.0, 230.0), |ui, r| {

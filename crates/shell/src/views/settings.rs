@@ -189,7 +189,7 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             l.section(tr("Basics"));
-            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
+            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl, "Русский" => Lang::Ru));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
@@ -226,6 +226,30 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+            l.toggle(tr("Only on the screen where open"), tr("Each bar shows only the apps on its monitor"), cfg.bar.apps_per_screen, |c| c.bar.apps_per_screen ^= true);
+            if st.monitor_names.len() <= 1 {
+                let mon = st.monitor_names.first().cloned().unwrap_or_default();
+                let sc = cfg.bar.scale_for(&mon);
+                if let Some(q) = l.row(tr("Bar size"), &format!("{}%", (sc * 100.0).round() as u32), 230.0) {
+                    let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                    l.ui.slider(r, (sc - 0.7) / 0.9, None, tr("Bar size"), Slide::BarScale(mon));
+                }
+            } else {
+                for mon in &st.monitor_names {
+                    let sc = cfg.bar.scale_for(mon);
+                    let short = mon.rsplit('\\').next().unwrap_or(mon);
+                    let label = format!("{} ({short})", tr("Bar size"));
+                    if let Some(q) = l.row(&label, &format!("{}%", (sc * 100.0).round() as u32), 230.0) {
+                        let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                        l.ui.slider(r, (sc - 0.7) / 0.9, None, &label, Slide::BarScale(mon.clone()));
+                    }
+                }
+            }
+            let ss = cfg.bar.start_scale.clamp(0.75, 1.5);
+            if let Some(q) = l.row(tr("Start menu size"), &format!("{}%", (ss * 100.0).round() as u32), 230.0) {
+                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                l.ui.slider(r, (ss - 0.75) / 0.75, None, tr("Start menu size"), Slide::StartScale);
+            }
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the edge of the screen to bring it back"),
@@ -334,7 +358,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {
-                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]));
+                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"], ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"]));
                     l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
                 }
                 None => {
@@ -351,7 +375,7 @@ fn rows(l: &mut List, p: Page) {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
                     Some(0) => tr("No limits in there").to_string(),
-                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]),
+                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"], ["аккаунт с лимитами", "аккаунта с лимитами", "аккаунтов с лимитами"]),
                     None => String::new(),
                 };
                 let gone = s.clone();
