@@ -31,6 +31,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Things that happen at a time.
@@ -574,7 +575,8 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                let held = util::down(VK_LBUTTON) || util::down(VK_RBUTTON);
+                if let Some(s) = self.screens.iter().find(|s| can_edge_reveal(s.side, false, self.game, self.covered.contains(&s.m.id), self.at_edge(s), held)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -893,7 +895,17 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
-            Msg::Windows(wins::Change::Foreground) => self.tray_foreground(false),
+            Msg::Windows(wins::Change::Foreground) => {
+                self.tray_foreground(false);
+                self.after(Tick::Windows, 40);
+                if !self.game {
+                    for s in &self.screens {
+                        if s.side != Side::Gone && !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                            s.raise();
+                        }
+                    }
+                }
+            }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
@@ -1327,6 +1339,8 @@ impl App {
         if game != self.game {
             self.game = game;
             if game {
+                self.cancel(Tick::Reveal);
+                self.revealed = None;
                 self.close(false);
                 keys::stop();
             } else {
@@ -1339,7 +1353,7 @@ impl App {
         }
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
+            let near = !self.game && !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
             if !near && !busy {
                 self.revealed = None;
@@ -1355,11 +1369,11 @@ impl App {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id);
-            self.screens[n].keep_off(&self.st, full);
+            self.screens[n].keep_off(&self.st, full || self.game);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
+            if away && !full && !self.game && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
                 self.after(Tick::Look, 400);
             }
@@ -2034,6 +2048,11 @@ impl App {
     }
 }
 
+/// Whether touching the screen edge should call back a hidden bar.
+pub(crate) fn can_edge_reveal(side: Side, waiting_reveal: bool, game: bool, covered: bool, at_edge: bool, button_held: bool) -> bool {
+    side != Side::Here && !waiting_reveal && !game && !covered && at_edge && !button_held
+}
+
 /// Start the interface and stay in it until the end.
 pub fn start(run: Run) -> Result<()> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
@@ -2044,4 +2063,20 @@ pub fn start(run: Run) -> Result<()> {
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
     App::new(run)?.main_loop();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn edge_reveal_stays_off_during_games_and_mouse_drags() {
+        assert!(can_edge_reveal(Side::Gone, false, false, false, true, false));
+        assert!(can_edge_reveal(Side::Pill, false, false, false, true, false));
+        assert!(!can_edge_reveal(Side::Here, false, false, false, true, false));
+        assert!(!can_edge_reveal(Side::Gone, true, false, false, true, false));
+        assert!(!can_edge_reveal(Side::Gone, false, true, false, true, false));
+        assert!(!can_edge_reveal(Side::Gone, false, false, true, true, false));
+        assert!(!can_edge_reveal(Side::Gone, false, false, false, false, false));
+        assert!(!can_edge_reveal(Side::Gone, false, false, false, true, true));
+    }
 }
