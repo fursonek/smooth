@@ -176,6 +176,7 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    pub compact_widgets: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -328,6 +329,7 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            compact_widgets: false,
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
@@ -474,6 +476,14 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn compact_widgets_are_opt_in_and_the_choice_is_saved() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(!c.bar.compact_widgets);
+        c.bar.compact_widgets = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 

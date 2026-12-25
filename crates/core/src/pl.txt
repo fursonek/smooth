@@ -274,6 +274,7 @@ The pill still comes out for notifications, codes and the volume. = Pigułka i t
 Islands = Wyspy
 Drag islands along the bar to arrange them. = Przeciągaj wyspy wzdłuż paska, żeby je ułożyć.
 Magnify icons = Powiększaj ikony
+Compact widgets = Węższe widżety
 Middle-click to close an app = Zamykaj aplikację środkowym przyciskiem myszy
 Closes all its windows instead of opening a new one = Zamyka wszystkie jej okna zamiast otwierać nowe
 App icon size = Rozmiar ikon aplikacji

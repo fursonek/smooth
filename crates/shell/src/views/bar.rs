@@ -16,6 +16,7 @@ pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
+const SEARCH_ICON_WIDTH: f32 = 36.0;
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -29,6 +30,7 @@ struct Flow<'u, 'a, 'p> {
     c: Palette,
     x: f32,
     h: f32,
+    spacing: f32,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
@@ -39,7 +41,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         self.x += w;
     }
     fn gap(&mut self, w: f32) {
-        self.x += w;
+        self.x += w * self.spacing;
     }
     fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
@@ -56,7 +58,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st) } else { H };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, spacing: 1.0 };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
@@ -78,7 +80,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, spacing: 1.0 }, st, ctx, i);
 }
 
 /// What an island says, in words.
@@ -258,6 +260,9 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
+    if st.cfg.bar.compact_widgets && !matches!(i, Island::Pill | Island::Apps | Island::Tray | Island::Wallpaper) {
+        f.spacing = 0.7;
+    }
     match i {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
@@ -450,6 +455,19 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+fn search_width(w: f32) -> f32 {
+    if w < 720.0 {
+        SEARCH_ICON_WIDTH
+    } else {
+        (w * 0.12).clamp(100.0, 148.0).round()
+    }
+}
+
+/// Minimum space for Start, Search and the end padding of the apps island.
+pub fn app_controls_width(w: f32) -> f32 {
+    10.0 + SLOT + search_width(w)
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
@@ -460,6 +478,24 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
+    });
+    f.add(search_width(ctx.w), |ui, r| {
+        let label = tr("Search");
+        let a = r.center(r.w - 4.0, 32.0);
+        ui.p.fill(a, 14.0, c.well);
+        if r.w == SEARCH_ICON_WIDTH {
+            ui.p.icon(g::SEARCH, a, 15.0, c.dim);
+        } else {
+            let mut q = a.inset(11.0, 0.0);
+            ui.p.icon(g::SEARCH, q.cut_left(18.0), 15.0, c.dim);
+            q.cut_left(7.0);
+            ui.text(label, q, 13.0, 400, c.dim);
+        }
+        let s = ui.spot(a, label, 14.0, Act::Toggle(What::Start));
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+        if r.w == SEARCH_ICON_WIDTH {
+            s.tip = Some(label.into());
+        }
     });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
