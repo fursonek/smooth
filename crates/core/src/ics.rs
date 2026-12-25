@@ -278,6 +278,9 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
         if t > until || t >= hi || left <= 0 {
             return false;
         }
+        if !months.is_empty() && !months.contains(&(d.m as i64)) {
+            return true;
+        }
         left -= 1;
         if t >= lo {
             push(t);
@@ -407,6 +410,18 @@ mod tests {
             "BEGIN:VEVENT\nUID:a\nSUMMARY:Standup\nDTSTART;TZID=Europe/Warsaw:20261130T093000\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR\nEXDATE;TZID=Europe/Warsaw:20261225T093000\nEND:VEVENT\nBEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20261223T093000\nSUMMARY:Standup late\nDTSTART:20261223T110000\nEND:VEVENT",
             Date::new(2026, 12, 21), 7);
         assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["2026-12-21 9:30", "2026-12-23 11:00"]);
+    }
+    #[test]
+    fn every_rule_keeps_to_its_months() {
+        let days = |rule: &str, start: &str, from: Date, n| {
+            let r = list(&format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:{start}\nRRULE:{rule}\nEND:VEVENT"), from, n);
+            r.into_iter().map(|e| e.1.split(' ').next().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        let year = |rule: &str, start: &str| days(rule, start, Date::new(2026, 1, 1), 365);
+        assert_eq!(year("FREQ=MONTHLY;BYMONTH=1,4,7,10;BYMONTHDAY=1", "20260101T090000"), ["2026-01-01", "2026-04-01", "2026-07-01", "2026-10-01"], "once a quarter");
+        assert_eq!(year("FREQ=WEEKLY;BYDAY=MO;BYMONTH=11", "20261116T090000"), ["2026-11-16", "2026-11-23", "2026-11-30"]);
+        assert_eq!(year("FREQ=DAILY;INTERVAL=10;BYMONTH=2,3;COUNT=4", "20260210T090000"), ["2026-02-10", "2026-02-20", "2026-03-02", "2026-03-12"]);
+        assert_eq!(days("FREQ=DAILY;BYMONTH=1;COUNT=32", "20260101T090000", Date::new(2027, 1, 1), 31), ["2027-01-01"], "the months between do not count");
     }
     #[test]
     fn rules() {
