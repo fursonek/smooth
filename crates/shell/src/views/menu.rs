@@ -4,6 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::i18n::tr;
+use smooth_core::jumps;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
@@ -27,16 +28,26 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
-fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
+fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
-            let windows = st.windows_on(id, monitor).len();
+            let windows = st.windows_on(id, ctx.monitor).len();
             let open = windows > 0;
             let game = id.starts_with("steam:");
             let mut v = vec![];
+            // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
+            let most = (((ctx.h - 480.0) / ROW) as usize).clamp(3, 12);
+            for group in jumps::fit(&st.jumps, most, &["New window", tr("New window")]) {
+                let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
+                if !group.title.is_empty() {
+                    v.push(i(QUESTION, &group.title, Act::None));
+                }
+                v.extend(group.jumps.into_iter().map(|j| i(glyph, &j.label, Act::Jump(j.exe, j.args))));
+                v.push(None);
+            }
             if open && !game {
                 v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
             } else if !open {
@@ -147,16 +158,16 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
-    let v = items(st, ctx.monitor, m);
+    let v = items(st, ctx, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
-    let w = w.fold(120.0, f32::max).min(320.0);
+    let w = w.fold(120.0, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
-    for i in items(ui.st, ui.ctx.monitor, m) {
+    for i in items(ui.st, ui.ctx, m) {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
