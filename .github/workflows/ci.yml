@@ -16,7 +16,7 @@ env:
 
 jobs:
   check:
-    runs-on: windows-latest
+    runs-on: [self-hosted, Windows, X64, homelab]
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable && rustup component add rustfmt clippy
@@ -32,7 +32,7 @@ jobs:
       - run: cargo test --workspace --locked
 
   release:
-    runs-on: windows-latest
+    runs-on: [self-hosted, Windows, X64, homelab]
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable
