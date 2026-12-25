@@ -42,6 +42,8 @@ pub enum Msg {
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
+    /// Installed apps changed on this computer.
+    AppsChanged,
     /// What is pinned to the taskbar: the id and the program.
     Pins(Vec<(String, String)>),
     Name(String, String),
@@ -206,10 +208,12 @@ pub fn stats(link: &Link) -> Sender<Option<bool>> {
     tx
 }
 
+static APPS: AtomicU64 = AtomicU64::new(0);
 pub fn apps(link: &Link) {
     let link = link.clone();
+    let turn = APPS.fetch_add(1, SeqCst) + 1;
     thread("apps", move || {
-        link.send(Msg::Pins(os::apps::taskbar_pins()));
+        let pins = os::apps::taskbar_pins();
         let mut v = os::apps::installed();
         for g in os::apps::steam() {
             // Steam puts shortcuts of its own into the Start menu.
@@ -218,7 +222,11 @@ pub fn apps(link: &Link) {
             }
         }
         v.sort_by_key(|a| a.name.chars().flat_map(|c| smooth_core::search::fold(c).to_lowercase()).collect::<String>());
-        link.send(Msg::Apps(v));
+        // A newer scan has started in the meantime.
+        if APPS.load(SeqCst) == turn {
+            link.send(Msg::Pins(pins));
+            link.send(Msg::Apps(v));
+        }
     });
 }
 /// Remove an app, and tell when it is gone. An uninstaller asks questions and starts others to do the
