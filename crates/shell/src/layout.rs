@@ -19,6 +19,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    // Nobody in the background, or nobody who should be seen.
+    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks.len();
     loop {
@@ -125,6 +127,27 @@ mod tests {
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
         }
+    }
+    #[test]
+    fn icons_in_the_background_take_only_the_space_they_need() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let mut tray = |st: &State| islands(st, &sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Tray).map(|i| i.1.w);
+        let image = smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] };
+        let icon = |i| smooth_platform::tray::Icon::example(format!(r"C:\{i}.exe"), "", Some(image.clone().into()));
+        st.tray = vec![icon(0), icon(1)];
+        assert_eq!(tray(&st), None, "not unless somebody wants them there");
+        st.cfg.bar.switch_tray();
+        let two = tray(&st).unwrap();
+        st.cfg.bar.switch_tray_of(r"C:\1.exe");
+        let one = tray(&st).unwrap();
+        assert!(one < two);
+        st.tray[0].hidden = true;
+        assert_eq!(tray(&st), None, "an empty island is none");
+        st.tray = (2..12).map(icon).collect();
+        let most = tray(&st);
+        st.tray = (2..60).map(icon).collect();
+        assert!(most.is_some() && tray(&st) == most, "the rest is in quick settings");
     }
     #[test]
     fn panels_and_menus_stay_on_the_screen() {

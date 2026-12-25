@@ -95,11 +95,12 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    Tray,
 }
 
 impl Island {
     pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
+        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -172,6 +173,37 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    /// Programs whose icons stay in quick settings while the others are on the bar. See `tray_key`.
+    pub tray_off: Vec<String>,
+}
+
+/// What a program with an icon in the notification area goes by: the name of its file. The folder of some changes with
+/// every update.
+pub fn tray_key(program: &str) -> String {
+    program.rsplit('\\').next().unwrap_or(program).to_lowercase()
+}
+impl Bar {
+    /// Put the icons of programs in the background on the bar, next to the clock, or take them off.
+    pub fn switch_tray(&mut self) {
+        if self.order.contains(&Island::Tray) {
+            self.order.retain(|i| *i != Island::Tray);
+        } else {
+            let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+            self.order.insert(at, Island::Tray);
+        }
+    }
+    /// The same for the icons of one program.
+    pub fn switch_tray_of(&mut self, program: &str) {
+        let key = tray_key(program);
+        if self.tray_has(program) {
+            self.tray_off.push(key);
+        } else {
+            self.tray_off.retain(|k| *k != key);
+        }
+    }
+    pub fn tray_has(&self, program: &str) -> bool {
+        !self.tray_off.contains(&tray_key(program))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -295,6 +327,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            tray_off: vec![],
         }
     }
 }
@@ -417,6 +450,25 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn icons_in_the_background_come_to_the_clock_when_asked() {
+        let mut c = Config::default();
+        assert!(!c.bar.order.contains(&Island::Tray));
+        c.bar.switch_tray();
+        assert!(c.bar.order.windows(2).any(|w| w == [Island::Tray, Island::Status]));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.switch_tray();
+        assert_eq!(c, Config::default());
+    }
+    #[test]
+    fn a_program_stays_off_the_bar_after_its_update() {
+        let mut c = Config::default();
+        c.bar.switch_tray_of(r"C:\Apps\Chat\app-1.0.1\Chat.exe");
+        let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!c.bar.tray_has(r"C:\Apps\Chat\app-1.0.2\chat.exe") && c.bar.tray_has(r"C:\Apps\Mail\mail.exe"));
+        c.bar.switch_tray_of(r"C:\Apps\Chat\app-1.0.2\chat.exe");
+        assert!(c.bar.tray_off.is_empty());
     }
     #[test]
     fn one_bad_value_costs_one_value() {

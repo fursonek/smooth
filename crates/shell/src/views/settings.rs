@@ -124,6 +124,19 @@ impl List<'_, '_, '_> {
             self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
         }
     }
+    /// A switch for a program in the background, with its icon from the notification area.
+    fn program(&mut self, i: usize) {
+        let st = self.ui.st;
+        let program = st.tray[i].program.clone();
+        let name = if program.is_empty() { tr("App in the background").into() } else { st.app_name(&program) };
+        let Some(r) = self.card("", "", 44.0) else { return };
+        let mut q = r.inset(ROW_PAD, 0.0);
+        self.ui.picture(&IconRef::File(format!("tray:{i}")), q.cut_left(20.0).center(16.0, 16.0));
+        q.cut_left(10.0);
+        q.cut_right(58.0);
+        self.ui.text(&name, q, 13.5, 400, self.ui.c.text);
+        self.ui.toggle(r, ROW_PAD, ROW_RADIUS, st.cfg.bar.tray_has(&program), &name, Act::Set(Rc::new(move |c| c.bar.switch_tray_of(&program))));
+    }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
         let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
@@ -180,6 +193,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Tray => tr("Apps in the background"),
     }
 }
 
@@ -238,7 +252,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed()) {
+            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
@@ -248,6 +262,17 @@ fn rows(l: &mut List, p: Page) {
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
+            }
+            l.section(tr("Apps in the background"));
+            let on = cfg.bar.order.contains(&Island::Tray);
+            let sub = if cfg.general.replace_taskbar { tr("What you switch off here stays in quick settings") } else { tr("Needs “Replace the taskbar”, under General") };
+            l.toggle(tr("Show their icons on the bar"), sub, on, |c| c.bar.switch_tray());
+            if on {
+                // Several icons of one program share a switch.
+                let mut seen = std::collections::HashSet::new();
+                for i in super::quick::tray(st).into_iter().filter(|i| seen.insert(tray_key(&st.tray[*i].program))) {
+                    l.program(i);
+                }
             }
         }
         Page::Home => {

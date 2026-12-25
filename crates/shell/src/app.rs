@@ -973,7 +973,7 @@ impl App {
             }
             Msg::Name(exe, name) => {
                 st.names.insert(exe, name);
-                self.dirty |= topic::APPS | topic::STATS;
+                self.dirty |= topic::APPS | topic::STATS | topic::TRAY;
             }
             Msg::Recent(v) => {
                 st.recent = v;
@@ -1735,6 +1735,12 @@ impl App {
                     icons.insert(format!("tray:{i}"), b);
                 }
                 drop(icons);
+                for t in v.iter().filter(|t| !t.program.is_empty()) {
+                    if !self.st.names.contains_key(&t.program) {
+                        self.st.names.insert(t.program.clone(), util::file_stem(&t.program));
+                        jobs::describe(&self.link, t.program.clone());
+                    }
+                }
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
             }

@@ -11,8 +11,18 @@ const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
 
-fn tray(st: &State) -> Vec<usize> {
+/// Which icons of programs in the background there are to see.
+pub fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| !i.hidden && !i.of_windows() && i.image.is_some()).map(|(i, _)| i).collect()
+}
+/// One of them, here or on the bar.
+pub fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
+    let t = &ui.st.tray[i];
+    let tip = if t.tip.is_empty() { tr("App in the background").to_string() } else { t.tip.replace(['\r', '\n'], " ") };
+    let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
+    s.alt = Act::TrayMenu(i);
+    s.tip = Some(tip);
+    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
@@ -192,13 +202,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.text(tr("In the background"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         for row in icons.chunks(TRAY_COLS) {
             for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
-                let t = &st.tray[*i];
-                let q = r.center(38.0, 38.0);
-                let tip = if t.tip.is_empty() { tr("App in the background").to_string() } else { t.tip.replace(['\r', '\n'], " ") };
-                let s = ui.spot(q, &tip, 11.0, Act::Tray(*i));
-                s.alt = Act::TrayMenu(*i);
-                s.tip = Some(tip);
-                ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+                tray_icon(ui, *i, r.center(38.0, 38.0));
             }
         }
         a.cut_top(8.0);

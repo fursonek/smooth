@@ -145,6 +145,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "windows" => What::Windows("Notes".into()),
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "tray" | "tray-quick" | "tray-settings" => {
+            background(st);
+            match name {
+                "tray" => return Some(vec![]),
+                "tray-quick" => What::Quick(Quick::Main),
+                _ => What::Settings(Page::Bar),
+            }
+        }
         "wifi" => What::Quick(Quick::Wifi),
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "sound" => What::Quick(Quick::Sound),
@@ -186,6 +194,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+/// Programs with an icon in the notification area, one of them not wanted on the bar. The pictures are from Windows.
+fn background(st: &mut State) {
+    st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github));
+    st.cfg.bar.switch_tray();
+    for (i, (exe, name)) in
+        [("Taskmgr", "Task Manager"), ("SnippingTool", "Snipping Tool"), ("mstsc", "Remote Desktop"), ("charmap", "Character Map"), ("magnify", "Magnifier")].into_iter().enumerate()
+    {
+        let program = format!(r"C:\Windows\System32\{exe}.exe");
+        let image = crate::icons::load(&program).map(Arc::new);
+        st.icons.borrow_mut().insert(format!("tray:{i}"), image.as_ref().map(|p| Bitmap::new(p.w, p.h, p.bgra.clone())));
+        st.names.insert(program.clone(), name.into());
+        if i == 3 {
+            st.cfg.bar.switch_tray_of(&program);
+        }
+        st.tray.push(os::tray::Icon::example(program, name, image));
+    }
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.

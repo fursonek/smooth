@@ -13,11 +13,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Icon {
     pub hwnd: isize,
     pub uid: u32,
     guid: u128,
+    /// The path of its program; empty if Windows does not say.
+    pub program: String,
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
@@ -26,6 +28,10 @@ pub struct Icon {
 }
 
 impl Icon {
+    /// One that nobody has sent, for pictures and tests.
+    pub fn example(program: String, tip: &str, image: Option<std::sync::Arc<Pixels>>) -> Icon {
+        Icon { program, tip: tip.into(), image, ..Default::default() }
+    }
     /// Volume, network, battery and notifications, which Windows itself puts there.
     pub fn of_windows(&self) -> bool {
         (0x7820_AE73..=0x7820_AE76).contains(&(self.guid as u32))
@@ -108,7 +114,8 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                 return None;
             }
             let i = at.unwrap_or_else(|| {
-                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: if by_guid { r.guid } else { 0 }, tip: String::new(), image: None, hidden: false, callback: 0, version: 0 });
+                let program = crate::util::process_path(crate::wins::pid(hwnd(r.hwnd))).unwrap_or_default();
+                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: if by_guid { r.guid } else { 0 }, program, ..Default::default() });
                 list.len() - 1
             });
             let before = list[i].clone();
@@ -371,6 +378,16 @@ mod tests {
         assert_eq!(go(&mut l, named(ADD, 67296, NIS_HIDDEN.0)), Some(true));
         assert_eq!(go(&mut l, named(MODIFY, 0, 0)), Some(true), "it comes out of hiding");
         assert_eq!((l.len(), l[0].hwnd, l[0].hidden), (1, 67296, false));
+    }
+    #[test]
+    fn an_icon_knows_its_program() {
+        let h = unsafe { CreateWindowExW(Default::default(), w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) }.unwrap();
+        let mut b = wire(ADD, 1, 0, "");
+        b[8 + 4..][..4].copy_from_slice(&(id(h) as u32).to_le_bytes());
+        let mut l = vec![];
+        apply(&mut l, &parse(&b).unwrap(), |_| None);
+        let _ = unsafe { DestroyWindow(h) };
+        assert!(l[0].program.eq_ignore_ascii_case(&std::env::current_exe().unwrap().to_string_lossy()), "{}", l[0].program);
     }
     #[test]
     fn rubbish_is_refused() {

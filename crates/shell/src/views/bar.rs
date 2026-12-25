@@ -15,6 +15,9 @@ pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 const ICON: f32 = 26.0;
+const TRAY_SLOT: f32 = 30.0;
+/// More icons of programs in the background than this would push the apps aside.
+const TRAY_MOST: usize = 10;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -133,7 +136,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::Status | Island::Apps => None,
+        Island::Status | Island::Apps | Island::Tray => None,
     }
 }
 
@@ -234,6 +237,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     match i {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
+        Island::Tray => return tray(f, st),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -466,6 +470,26 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let alert = st.tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+        });
+    }
+    f.gap(5.0);
+}
+
+/// The icons of programs in the background, except those switched off.
+fn tray(f: &mut Flow, st: &State) {
+    let icons: Vec<usize> = super::quick::tray(st).into_iter().filter(|i| st.cfg.bar.tray_has(&st.tray[*i].program)).collect();
+    if icons.is_empty() {
+        return;
+    }
+    let n = if icons.len() > TRAY_MOST { TRAY_MOST - 1 } else { icons.len() };
+    f.gap(5.0);
+    for i in &icons[..n] {
+        f.add(TRAY_SLOT, |ui, r| super::quick::tray_icon(ui, *i, r.center(TRAY_SLOT, 32.0)));
+    }
+    if n < icons.len() {
+        f.add(TRAY_SLOT, |ui, r| {
+            ui.p.icon(g::MORE, r, 16.0, ui.c.dim);
+            ui.spot(r.center(TRAY_SLOT, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Quick(Quick::Main)));
         });
     }
     f.gap(5.0);
