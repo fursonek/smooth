@@ -292,6 +292,8 @@ impl Page {
     /// `at`: the glass' target in units of the interface. `swap`: another list under the same
     /// chrome, so the list cross-fades and starts at its top, however alike the two lists are.
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
+        // The tabs of the settings are turned like pages: two long lists through each other only blur.
+        let still = matches!(w, What::Settings(_));
         let k = cx.scale;
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
@@ -317,8 +319,11 @@ impl Page {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
-                    if swap {
-                        b.scroll = 0.0;
+                    if swap && still {
+                        if let Some(old) = was {
+                            self.drop_part(&old.clip);
+                        }
+                    } else if swap {
                         fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         if let Some(old) = was {
                             self.retire(cx, old)?;
@@ -336,7 +341,7 @@ impl Page {
             }
             None => {
                 if let Some(b) = self.body.take() {
-                    if swap {
+                    if swap && !still {
                         self.retire(cx, b)?;
                     } else {
                         self.drop_part(&b.clip);
