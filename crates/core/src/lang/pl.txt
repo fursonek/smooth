@@ -536,6 +536,7 @@ You decide that in the settings, under Privacy = Włączysz to w ustawieniach, w
 Needs “Remember what I copy”, under Privacy = Wymaga „Zapamiętuj, co kopiuję” w Prywatności
 Screenshots = Zrzuty ekranu
 They wait in the pill for a moment, to be dragged where you need them = Czekają chwilę w pigułce, by przeciągnąć je, gdzie trzeba
+<<<<<<< HEAD:crates/core/src/lang/pl.txt
 KB = KB
 MB = MB
 GB = GB
@@ -551,3 +552,8 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+=======
+Palette = Paleta
+Tinted = Barwiona
+Tinted follows the wallpaper; Glass is the neutral glass look = Barwiona idzie za tapetą; Szkło to neutralny szklany wygląd
+>>>>>>> de0711e (feat: add neutral glass theme skin):crates/core/src/pl.txt
