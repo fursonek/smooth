@@ -710,7 +710,13 @@ impl App {
         match f {
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
-                self.later(Tick::Files, 120);
+                self.cancel(Tick::Files);
+                self.to.files.cancel();
+                let q = self.st.draft(f).trim();
+                if self.st.cfg.search.files && q.chars().nth(1).is_some() {
+                    self.to.files.lookup(q);
+                    self.later(Tick::Files, 120);
+                }
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => self.later(Tick::Towns, 350),

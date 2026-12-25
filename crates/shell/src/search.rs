@@ -94,6 +94,27 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+/// A late answer should keep the selected result under the keyboard.
+pub fn set_files(st: &mut State, files: Vec<&smooth_platform::files::Hit>) {
+    let selected = st.results.get(st.selected).filter(|_| st.selected != 0).map(|h| (h.icon.clone(), h.title.clone()));
+    let q = st.draft(Field::Search).trim();
+    let mut hits = Vec::with_capacity(files.len());
+    for (i, file) in files.into_iter().enumerate() {
+        let mut hit = file_hit(file);
+        // Keep the index's ranking even though Start breaks ties by title length.
+        if st.cfg.search.index_files() {
+            hit.score = if file.name.eq_ignore_ascii_case(q) { 900 } else { 140 } - i as i32;
+        }
+        hits.push(hit);
+    }
+    st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
+    st.results.extend(hits);
+    sort(&mut st.results);
+    let shown = st.results.len().min(crate::views::start::ROWS);
+    let found = selected.and_then(|(icon, title)| st.results[..shown].iter().position(|h| h.icon == icon && h.title == title));
+    st.selected = found.unwrap_or(st.selected.min(shown.saturating_sub(1)));
+}
+
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let q = query.trim();
@@ -248,6 +269,25 @@ mod tests {
     #[test]
     fn the_web_is_always_an_option() {
         assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
+    }
+    #[test]
+    fn late_files_keep_the_selection_and_their_actions() {
+        let mut st = state();
+        st.cfg.search.fast_files = true;
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("memo"));
+        st.results = results(&st, "memo");
+        let file = |name: &str| smooth_platform::files::Hit { name: name.into(), path: format!(r"C:\{name}"), folder: false };
+        let (a, b, c) = (file("memo.txt"), file("memo.pdf"), file("memo"));
+        set_files(&mut st, vec![&a, &b]);
+        st.selected = st.results.iter().position(|h| h.title == b.name).unwrap();
+        set_files(&mut st, vec![&a, &b, &c]);
+        assert_eq!(st.results[0].title, c.name);
+        let picked = &st.results[st.selected];
+        assert_eq!(picked.title, b.name);
+        assert!(matches!(&picked.act, Act::Url(p) if p == &b.path));
+        assert!(matches!(&picked.more[0].2, Act::Reveal(p) if p == &b.path));
+        set_files(&mut st, vec![]);
+        assert!(st.selected < st.results.len());
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {

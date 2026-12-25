@@ -198,6 +198,8 @@ pub struct WeatherCfg {
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
+    /// Also keep a local name index while file search is on.
+    pub fast_files: bool,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
@@ -308,9 +310,14 @@ impl Default for WeatherCfg {
         Self { town: None, units: Units::Celsius }
     }
 }
+impl SearchCfg {
+    pub fn index_files(&self) -> bool {
+        self.files && self.fast_files
+    }
+}
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, fast_files: false, recent: true, all_apps: true }
     }
 }
 impl Default for Alerts {
@@ -426,6 +433,15 @@ mod tests {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
+    }
+    #[test]
+    fn local_search_is_opt_in_and_respects_the_main_switch() {
+        let mut c = Config::parse("[search]\nfiles = true");
+        assert!(!c.search.index_files());
+        c.search.fast_files = true;
+        assert!(Config::parse(&toml::to_string(&c).unwrap()).search.index_files());
+        c.search.files = false;
+        assert!(!c.search.index_files());
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

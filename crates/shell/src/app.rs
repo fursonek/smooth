@@ -129,6 +129,7 @@ pub struct Services {
     pub stats: Sender<Option<bool>>,
     pub clips: Sender<()>,
     pub loader: Loader,
+    pub files: jobs::Files,
 }
 
 /// How it was started.
@@ -254,6 +255,7 @@ impl App {
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
+            files: jobs::Files::new(&link, st.cfg.search.index_files()),
         };
         let mut a = App {
             gfx,
@@ -589,9 +591,9 @@ impl App {
                 }
             }
             Tick::Files => {
-                let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q);
+                let q = self.st.draft(Field::Search).trim();
+                if self.panel() == Some(&What::Start) && self.st.cfg.search.files && q.chars().nth(1).is_some() {
+                    self.to.files.supplement(q);
                 }
             }
             Tick::Towns => {
@@ -979,11 +981,18 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
-            Msg::Files(q, v) => {
-                if st.draft(Field::Search).trim() == q {
-                    st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
-                    crate::search::sort(&mut st.results);
+            Msg::IndexReady => {
+                let q = st.draft(Field::Search).trim();
+                if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Start) && st.cfg.search.index_files() && q.chars().nth(1).is_some() {
+                    self.to.files.lookup(q);
+                }
+            }
+            Msg::Files(id, local, hits) => {
+                if !st.cfg.search.files || !self.shown.panel.as_ref().is_some_and(|p| p.what == What::Start) {
+                    return;
+                }
+                if let Some(files) = self.to.files.receive(id, local, hits, st.draft(Field::Search).trim()) {
+                    crate::search::set_files(st, files);
                     self.dirty |= topic::SEARCH;
                 }
             }
@@ -1513,6 +1522,7 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
+                self.to.files.cancel();
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
@@ -1569,6 +1579,10 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        if p.what == What::Start {
+            self.to.files.cancel();
+            self.cancel(Tick::Files);
+        }
         self.commit_field();
         self.set_field(None);
         self.forget_password();
@@ -1941,6 +1955,9 @@ impl App {
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
+        }
+        if was.search.index_files() != now.search.index_files() || was.search.files != now.search.files {
+            self.to.files.enable(&self.link, now.search.index_files());
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);

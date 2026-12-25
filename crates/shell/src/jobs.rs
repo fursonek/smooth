@@ -48,7 +48,9 @@ pub enum Msg {
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
-    Files(String, Vec<os::files::Hit>),
+    IndexReady,
+    /// Query generation, whether these came from memory, and the matches.
+    Files(u64, bool, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
@@ -274,26 +276,103 @@ pub fn wallpapers(link: &Link) {
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
 }
 
-static QUERY: AtomicU64 = AtomicU64::new(0);
-pub fn files(link: &Link, query: String) {
-    let link = link.clone();
-    let turn = QUERY.fetch_add(1, SeqCst) + 1;
-    thread("files", move || {
-        const MAX: usize = 8;
-        // Something else may be typed in the meantime.
-        let current = || QUERY.load(SeqCst) == turn;
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
-        if current() {
-            link.send(Msg::Files(query.clone(), hits.clone()));
-        }
-        if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
-            if !more.is_empty() && current() {
-                hits.extend(more);
-                link.send(Msg::Files(query, hits));
+const MAX_FILES: usize = 8;
+type Request = (u64, String);
+
+/// Windows can take a while to answer. Its queue must never hold up a search in memory.
+pub struct Files {
+    turn: Arc<AtomicU64>,
+    windows: Sender<Request>,
+    fast: Option<(os::files::Fast, Sender<Request>)>,
+    local: Vec<os::files::Hit>,
+    other: Vec<os::files::Hit>,
+}
+
+impl Files {
+    pub fn new(link: &Link, fast: bool) -> Self {
+        let turn = Arc::new(AtomicU64::new(0));
+        let (windows, rx) = channel::<Request>();
+        let (out, latest) = (link.clone(), turn.clone());
+        thread("files", move || {
+            while let Ok((id, query)) = rx.recv() {
+                let current = || latest.load(SeqCst) == id;
+                if !current() {
+                    continue;
+                }
+                let mut hits = os::files::search(&query, MAX_FILES).unwrap_or_default();
+                if !hits.is_empty() && current() {
+                    out.send(Msg::Files(id, false, hits.clone()));
+                }
+                if hits.len() < MAX_FILES && current() {
+                    let more = os::files::elsewhere(&query, MAX_FILES - hits.len());
+                    if !more.is_empty() && current() {
+                        hits.extend(more);
+                        out.send(Msg::Files(id, false, hits));
+                    }
+                }
             }
+        });
+        let mut files = Self { turn, windows, fast: None, local: vec![], other: vec![] };
+        files.enable(link, fast);
+        files
+    }
+
+    pub fn enable(&mut self, link: &Link, on: bool) {
+        self.cancel();
+        self.fast = on.then(|| {
+            let fast = os::files::Fast::new(link.post(|()| Msg::IndexReady));
+            let (tx, rx) = channel::<Request>();
+            let (out, latest, index) = (link.clone(), self.turn.clone(), fast.index.clone());
+            thread("file-names", move || {
+                while let Ok((id, query)) = rx.recv() {
+                    let current = || latest.load(SeqCst) == id;
+                    if current() {
+                        let hits = index.read().unwrap().search(&query, MAX_FILES, current);
+                        if current() {
+                            out.send(Msg::Files(id, true, hits));
+                        }
+                    }
+                }
+            });
+            (fast, tx)
+        });
+    }
+
+    pub fn cancel(&mut self) {
+        self.turn.fetch_add(1, SeqCst);
+        self.local.clear();
+        self.other.clear();
+    }
+
+    pub fn lookup(&self, query: &str) {
+        if let Some((_, tx)) = &self.fast {
+            let _ = tx.send((self.turn.load(SeqCst), query.into()));
         }
-    });
+    }
+
+    pub fn supplement(&self, query: &str) {
+        if self.local.len() < MAX_FILES {
+            let _ = self.windows.send((self.turn.load(SeqCst), query.into()));
+        }
+    }
+
+    pub fn receive(&mut self, turn: u64, local: bool, mut hits: Vec<os::files::Hit>, query: &str) -> Option<Vec<&os::files::Hit>> {
+        if turn != self.turn.load(SeqCst) {
+            return None;
+        }
+        if local {
+            self.local = hits;
+        } else {
+            if self.fast.is_some() {
+                if let Some(ext) = smooth_core::file_index::extension(query) {
+                    let suffix = ext.to_lowercase();
+                    hits.retain(|h| h.name.to_lowercase().ends_with(&suffix));
+                }
+            }
+            self.other = hits;
+        }
+        Some(smooth_core::file_index::combine(&self.local, &self.other, MAX_FILES))
+    }
 }
 
 pub fn weather(link: &Link, t: &Town) {
@@ -478,4 +557,23 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn late_windows_answers_cannot_replace_newer_searches() {
+        let mut files = Files { turn: Default::default(), windows: channel().0, fast: None, local: vec![], other: vec![] };
+        let hit = |name: &str| os::files::Hit { name: name.into(), path: name.into(), folder: false };
+        files.cancel();
+        assert!(files.receive(0, false, vec![hit("old")], "doc").is_none());
+        files.receive(1, true, vec![hit("doc")], "doc");
+        let hits = files.receive(1, false, vec![hit("DOC"), hit("document")], "doc").unwrap();
+        assert_eq!(hits, [&hit("doc"), &hit("document")]);
+        files.cancel();
+        assert!(files.receive(1, true, vec![hit("doc")], "document").is_none());
+        assert!(files.receive(2, false, vec![], "document").unwrap().is_empty());
+    }
 }

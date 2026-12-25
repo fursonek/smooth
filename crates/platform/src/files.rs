@@ -1,14 +1,10 @@
-//! Finding files through the index Windows already keeps. Nothing is indexed here.
+//! Windows Search, optionally supplemented by a local file name index.
+mod fast;
+pub use fast::Fast;
+pub use smooth_core::file_index::Hit;
 use windows::core::*;
 use windows::Storage::Search::*;
 use windows::Storage::*;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Hit {
-    pub name: String,
-    pub path: String,
-    pub folder: bool,
-}
 
 /// Files and folders under the user's profile whose name contains every word of `query`.
 pub fn search(query: &str, max: usize) -> Result<Vec<Hit>> {
