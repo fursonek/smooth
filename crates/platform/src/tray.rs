@@ -150,8 +150,16 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 fn explorer() -> Option<HWND> {
     crate::taskbar::explorer_bars().into_iter().next()
 }
+/// Explorer sends this to whichever window is called `Shell_TrayWnd` while it starts its taskbar.
+/// Forwarded with `SendMessage`, Explorer runs the startup inside our synchronous send and
+/// aborts; posted, Explorer handles it in its own loop, as it expects.
+const START_TASKBAR: u32 = 0x574;
 fn forward(m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let Some(h) = explorer() else { return LRESULT(0) };
+    if m == START_TASKBAR {
+        let _ = unsafe { PostMessageW(Some(h), m, w, l) };
+        return LRESULT(0);
+    }
     let mut out = 0usize;
     unsafe {
         SendMessageTimeoutW(h, m, w, l, SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 1500, Some(&mut out));
