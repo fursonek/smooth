@@ -58,6 +58,109 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
     apps.iter().position(|a| split(a.1).is_some_and(|(d, n)| (n == "update.exe" || n == name) && dir.starts_with(&d)))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartPin {
+    Packaged(String),
+    Link(String),
+}
+
+/// Parses the JSON output of `Export-StartLayout`.
+pub fn parse_start_pins(json: &str) -> Vec<StartPin> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json.trim_start_matches('\u{feff}')) else { return vec![] };
+    let Some(list) = v.get("pinnedList").and_then(|x| x.as_array()) else { return vec![] };
+    list.iter()
+        .filter_map(|item| {
+            if let Some(id) = item.get("packagedAppId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                return Some(StartPin::Packaged(id.to_string()));
+            }
+            item.get("desktopAppLink").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(|s| StartPin::Link(s.to_string()))
+        })
+        .collect()
+}
+
+/// Expands `%VAR%` placeholders using `get`.
+pub fn expand_env(s: &str, get: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(a) = rest.find('%') {
+        out.push_str(&rest[..a]);
+        let after = &rest[a + 1..];
+        if let Some(b) = after.find('%') {
+            let name = &after[..b];
+            if !name.is_empty() {
+                if let Some(val) = get(name) {
+                    out.push_str(&val);
+                    rest = &after[b + 1..];
+                    continue;
+                }
+            }
+            out.push('%');
+            out.push_str(name);
+            out.push('%');
+            rest = &after[b + 1..];
+        } else {
+            out.push_str(&rest[a..]);
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Extracts the `URL=` target from a Windows `.url` shortcut file.
+pub fn url_target(ini: &str) -> Option<String> {
+    url_field(ini, "URL")
+}
+
+/// Extracts the `IconFile=` path from a Windows `.url` shortcut file.
+pub fn url_icon_file(ini: &str) -> Option<String> {
+    url_field(ini, "IconFile")
+}
+
+fn url_field(ini: &str, field: &str) -> Option<String> {
+    let mut in_section = false;
+    for line in ini.lines() {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') {
+            in_section = t.eq_ignore_ascii_case("[InternetShortcut]");
+            continue;
+        }
+        if in_section {
+            if let Some((k, v)) = t.split_once('=') {
+                if k.trim().eq_ignore_ascii_case(field) {
+                    let v = v.trim();
+                    if !v.is_empty() {
+                        return Some(v.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Matches a Start menu shortcut against installed apps `(id, name, target)`.
+/// `args` is true when the shortcut passes arguments to its target.
+pub fn match_start_pin(aumid: &str, name: &str, target: &str, args: bool, apps: &[(&str, &str, &str)]) -> Option<usize> {
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    if !aumid.is_empty() {
+        if let Some(i) = apps.iter().position(|a| same(a.0, aumid)) {
+            return Some(i);
+        }
+    }
+    if !name.is_empty() {
+        if let Some(i) = apps.iter().position(|a| same(a.1, name) && (target.is_empty() || a.2.is_empty() || same(a.2, target))) {
+            return Some(i);
+        }
+    }
+    if !target.is_empty() && !args {
+        if let Some(i) = apps.iter().position(|a| same(a.2, target)) {
+            return Some(i);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +201,23 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+    #[test]
+    fn start_layout_and_shortcuts() {
+        let json = "\u{feff}{\"pinnedList\":[{\"packagedAppId\":\"Pkg!App\"},{\"desktopAppLink\":\"%APPDATA%\\\\A.lnk\"},{\"folder\":\"ignored\"}]}";
+        assert_eq!(parse_start_pins(json), vec![StartPin::Packaged("Pkg!App".into()), StartPin::Link(r"%APPDATA%\A.lnk".into())]);
+        assert!(parse_start_pins("not json").is_empty());
+        assert_eq!(expand_env(r"%APPDATA%\Microsoft\%NOPE%\x.lnk", |k| (k == "APPDATA").then(|| r"C:\U".into())), r"C:\U\Microsoft\%NOPE%\x.lnk");
+        assert_eq!(url_target("[InternetShortcut]\r\nURL=steam://rungameid/123\r\n").as_deref(), Some("steam://rungameid/123"));
+        assert_eq!(url_target("[Other]\nURL=https://x"), None);
+        let apps = [
+            ("Code.Id", "Visual Studio Code", r"C:\Code\Code.exe"),
+            ("Discord", "Discord", r"C:\D\Update.exe"),
+            ("Cmd", "Command Prompt", r"C:\Windows\System32\cmd.exe"),
+        ];
+        assert_eq!(match_start_pin("code.id", "Code", "", false, &apps), Some(0));
+        assert_eq!(match_start_pin("", "Discord", r"C:\D\Update.exe", true, &apps), Some(1));
+        assert_eq!(match_start_pin("", "Dev Prompt", r"C:\Windows\System32\cmd.exe", true, &apps), None);
+        assert_eq!(match_start_pin("", "VS Code", r"C:\Code\Code.exe", false, &apps), Some(0));
     }
 }

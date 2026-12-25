@@ -68,7 +68,15 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     }
     let mut v = vec![];
     let start = crate::views::start::pinned(st).iter().any(|p| p == id);
-    v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
+    let has_folders = !smooth_core::start2::folders(&crate::views::start::pinned_items(st)).is_empty();
+    if has_folders {
+        v.push((g::PIN, tr("Pin to Start"), Act::Open(What::Menu(Menu::StartPin(id.into())))));
+        if start {
+            v.push((g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)));
+        }
+    } else {
+        v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
+    }
     let bar = st.pins().iter().any(|p| p == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {

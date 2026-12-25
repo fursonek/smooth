@@ -45,6 +45,8 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    /// Hold completed on a pinned Start/folder tile: begin reordering.
+    StartHold,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -541,6 +543,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
+            Tick::StartHold => self.begin_start_drag(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -907,6 +910,10 @@ impl App {
                 st.taskbar_pins = v;
                 self.windows();
             }
+            Msg::StartPins(v) => {
+                st.start_layout = v;
+                self.dirty |= topic::APPS | topic::SEARCH;
+            }
             Msg::Name(exe, name) => {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
@@ -1122,6 +1129,8 @@ impl App {
             keys::stop();
         }
         if on && g.replace_taskbar {
+            // Reserve our strip first so the work area never drops to zero while Explorer hides.
+            self.reserve();
             if taskbar::hide().is_ok() {
                 self.after(Tick::Cover, 500);
             }
@@ -1130,8 +1139,10 @@ impl App {
             tray::stop();
             taskbar::restore();
             self.st.tray.clear();
+            self.reserve();
+        } else {
+            self.reserve();
         }
-        self.reserve();
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
@@ -1226,7 +1237,7 @@ impl App {
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+            let busy = self.shown.panel.is_some() || self.shown.folder.is_some() || self.shown.menu.is_some() || self.shown.submenu.is_some() || !matches!(self.grab, crate::input::Grab::None);
             if !near && !busy {
                 self.revealed = None;
             } else {
@@ -1252,7 +1263,9 @@ impl App {
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id)
+                || self.shown.submenu.as_ref().is_some_and(|p| p.monitor == id)
+                || self.shown.folder.as_ref().is_some_and(|p| p.monitor == id);
             // The card of a screenshot is the pill still, and the rest of the bar stays away.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -1453,6 +1466,7 @@ impl App {
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.close_menu();
+        self.close_folder();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
         self.commit_field();
@@ -1476,13 +1490,78 @@ impl App {
         self.st.wifi_ask = None;
         self.st.drafts.remove(&Field::WifiPassword);
     }
+    pub fn close_submenu(&mut self) {
+        if self.shown.submenu.take().is_some() {
+            self.focus = None;
+            self.dirty |= topic::VIEW;
+        }
+    }
+    pub fn open_submenu(&mut self, what: What, monitor: isize, row: Rect) {
+        self.shown.tip = None;
+        self.cancel(Tick::Tip);
+        self.focus = None;
+        self.shown.submenu = Some(Panel { what, monitor, from: row });
+        self.dirty |= topic::VIEW;
+    }
     pub fn close_menu(&mut self) {
+        self.close_submenu();
         if self.shown.menu.take().is_some() {
             self.focus = None;
             self.dirty |= topic::VIEW;
         }
     }
+    pub fn close_folder(&mut self) {
+        self.close_menu();
+        self.st.dragging = None;
+        self.st.folder_err = None;
+        if let Some(p) = self.shown.folder.take() {
+            if matches!(p.what, What::NewFolder(_) | What::RenameFolder(_)) {
+                self.st.drafts.remove(&Field::FolderName);
+                if self.panel() == Some(&What::Start) {
+                    self.set_field(Some(Field::Search));
+                } else {
+                    self.set_field(None);
+                }
+            }
+            self.focus = None;
+            self.dirty |= topic::VIEW | topic::EDIT;
+        }
+    }
+    pub fn open_new_folder(&mut self, app_id: String, monitor: isize) {
+        self.close_menu();
+        self.shown.tip = None;
+        self.cancel(Tick::Tip);
+        self.focus = None;
+        self.st.folder_err = None;
+        self.st.drafts.insert(Field::FolderName, TextBox::default());
+        self.shown.folder = Some(Panel { what: What::NewFolder(app_id), monitor, from: rect(0.0, 0.0, 0.0, 0.0) });
+        self.set_field(Some(Field::FolderName));
+        self.dirty |= topic::VIEW | topic::EDIT;
+    }
+    pub fn open_rename_folder(&mut self, folder_id: String, monitor: isize, from: Rect) {
+        self.close_menu();
+        self.shown.tip = None;
+        self.cancel(Tick::Tip);
+        self.focus = None;
+        self.st.folder_err = None;
+        let current = crate::views::start::folder_title(&self.st, &folder_id).to_string();
+        let mut tb = TextBox::default();
+        tb.insert(&current);
+        self.st.drafts.insert(Field::FolderName, tb);
+        self.shown.folder = Some(Panel { what: What::RenameFolder(folder_id), monitor, from });
+        self.set_field(Some(Field::FolderName));
+        self.dirty |= topic::VIEW | topic::EDIT;
+    }
+    pub fn open_folder(&mut self, id: String, monitor: isize, from: Rect) {
+        self.shown.tip = None;
+        self.close_menu();
+        self.cancel(Tick::Tip);
+        self.focus = None;
+        self.shown.folder = Some(Panel { what: What::Folder(id), monitor, from });
+        self.dirty |= topic::VIEW;
+    }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.close_submenu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
@@ -1787,7 +1866,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();
         }
-        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
+        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins || was.bar.start_layout != now.bar.start_layout {
             crate::search::pins_changed(&mut self.st);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify {
@@ -1831,10 +1910,10 @@ impl App {
         audio::stop_listening();
         keys::stop();
         tray::stop();
-        self.screens.clear();
         if !self.run.trial {
             taskbar::restore();
         }
+        self.screens.clear();
     }
 
     // For the parts of the program that live in other files.

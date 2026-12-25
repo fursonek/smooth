@@ -42,6 +42,9 @@ fn main() {
                 }
                 println!("games: {:?}", apps::steam().iter().map(|a| &a.name).collect::<Vec<_>>());
                 println!("pins: {:#?}", apps::taskbar_pins());
+                let sp = apps::start_pins(&v);
+                let folders = sp.iter().filter(|x| matches!(x, smooth_core::start2::StartItem::Folder { .. })).count();
+                println!("start_pins ({} entries, {} folders): {:#?}", sp.len(), folders, sp.iter().take(12).collect::<Vec<_>>());
                 println!("recent: {}", apps::recent(8).len());
             }
             "icons" => {

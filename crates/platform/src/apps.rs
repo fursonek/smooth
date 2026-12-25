@@ -214,6 +214,8 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
         return steam_icon(app, px);
     }
+    let id = if id.contains(":\\") && !Path::new(id).exists() { find_live_shortcut(id).unwrap_or_else(|| id.to_string()) } else { id.to_string() };
+    let id = id.as_str();
     unsafe {
         let it = item(id).ok()?;
         if let Some(p) = drawn(&it, px) {
@@ -271,7 +273,34 @@ pub fn sender_icon(id: &str) -> Option<Pixels> {
     let path = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| reg_text(root, &key, "IconUri"))?;
     image::load(&path, 128).ok()
 }
+fn steam_shortcut_icon(app: &str) -> Option<PathBuf> {
+    let want = format!("{STEAM}{app}");
+    let appdata = PathBuf::from(std::env::var_os("APPDATA")?);
+    let root = appdata.join(r"Microsoft\Windows\Start Menu\Programs");
+    let mut dirs = vec![(root, 0u8)];
+    while let Some((dir, depth)) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = entry.path();
+            if p.is_dir() && depth < 2 {
+                dirs.push((p, depth + 1));
+            } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("url")) {
+                let Ok(text) = std::fs::read_to_string(&p) else { continue };
+                if smooth_core::tasks::url_target(&text).is_some_and(|u| u.eq_ignore_ascii_case(&want)) {
+                    if let Some(ico) = smooth_core::tasks::url_icon_file(&text).map(PathBuf::from).filter(|f| f.is_file()) {
+                        return Some(ico);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
 fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
+    if let Some(ico) = steam_shortcut_icon(app) {
+        if let Ok(p) = image::load(&ico.to_string_lossy(), px as u32) {
+            return Some(p);
+        }
+    }
     let root = PathBuf::from(reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath")?);
     let dir = root.join("appcache/librarycache").join(app);
     // Newer Steam keeps the square icon under a hashed name.
@@ -289,6 +318,11 @@ pub fn launch(id: &str, admin: bool) -> bool {
         return crate::util::open(id);
     }
     let direct = id.contains(":\\");
+    if direct && !Path::new(id).exists() {
+        if let Some(live) = find_live_shortcut(id) {
+            return crate::util::run(&live, "", admin);
+        }
+    }
     if admin && !direct {
         // Only a real program can be started as administrator.
         let target = item(id).ok().and_then(|i| i.cast::<IShellItem2>().ok()).map(|i| prop(&i, &PKEY_Link_TargetParsingPath)).unwrap_or_default();
@@ -298,6 +332,226 @@ pub fn launch(id: &str, admin: bool) -> bool {
         return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
     }
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
+}
+
+/// What is pinned in the Windows Start menu (apps and folders), in display order.
+/// Reads `start2.bin` directly first (preserves folders); falls back to `Export-StartLayout` if needed.
+pub fn start_pins(apps: &[App]) -> Vec<smooth_core::start2::StartItem> {
+    if let Some(items) = read_start2(apps) {
+        if !items.is_empty() {
+            return items;
+        }
+    }
+    export_start_layout(apps).into_iter().map(smooth_core::start2::StartItem::app).collect()
+}
+
+fn read_start2(apps: &[App]) -> Option<Vec<smooth_core::start2::StartItem>> {
+    use smooth_core::start2::{self, StartItem};
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    let path = local.join(r"Packages\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\LocalState\start2.bin");
+    let buf = std::fs::read(path).ok()?;
+    let p = start2::unpack(&buf)?;
+    let plain = decrypt_aes_cbc(p.ciphertext, &p.key, &p.iv)?;
+    let json = std::str::from_utf8(&plain).ok()?;
+    let raw = start2::parse_layout(json);
+    let mut out = Vec::with_capacity(raw.len());
+    for item in raw {
+        match item {
+            StartItem::App { id } => {
+                let id = resolve_start2_id(&id, apps);
+                if !id.is_empty() {
+                    out.push(StartItem::app(id));
+                }
+            }
+            StartItem::Folder { id, name, items } => {
+                let mut resolved: Vec<String> = Vec::with_capacity(items.len());
+                for child in items {
+                    let child = resolve_start2_id(&child, apps);
+                    if !child.is_empty() && !resolved.iter().any(|x| x.eq_ignore_ascii_case(&child)) {
+                        resolved.push(child);
+                    }
+                }
+                if !resolved.is_empty() {
+                    out.push(StartItem::Folder { id, name, items: resolved });
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+fn resolve_start2_id(raw: &str, apps: &[App]) -> String {
+    if let Some(a) = apps.iter().find(|a| a.id.eq_ignore_ascii_case(raw)) {
+        return a.id.clone();
+    }
+    if raw.contains(":\\") {
+        if let Some(a) = apps.iter().find(|a| !a.target.is_empty() && a.target.eq_ignore_ascii_case(raw)) {
+            return a.id.clone();
+        }
+        // If a game/app moved drives (e.g. Steam library moved from E: to D:),
+        // match by its parent folder name (e.g. "Half-Life") against installed apps,
+        // or find a live Start menu `.lnk` pointing to the moved executable.
+        if !Path::new(raw).exists() {
+            if let Some(live) = find_live_shortcut(raw) {
+                if let Some(a) = apps.iter().find(|a| !a.target.is_empty() && a.target.eq_ignore_ascii_case(&live)) {
+                    return a.id.clone();
+                }
+                return live;
+            }
+            let p = Path::new(raw);
+            if let Some(dir) = p.parent().and_then(|d| d.file_name()).and_then(|s| s.to_str()) {
+                let norm = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect::<String>();
+                let want = norm(dir);
+                if want.len() >= 3 {
+                    if let Some(a) = apps.iter().find(|a| norm(&a.name) == want) {
+                        return a.id.clone();
+                    }
+                }
+            }
+        }
+    }
+    raw.to_string()
+}
+
+/// Finds a live Start menu `.lnk` target for an executable path that moved drives.
+fn find_live_shortcut(dead: &str) -> Option<String> {
+    let p = Path::new(dead);
+    let file_name = p.file_name()?.to_string_lossy().to_lowercase();
+    let norm = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect::<String>();
+    let parent_norm = p.parent().and_then(|d| d.file_name()).map(|s| norm(&s.to_string_lossy())).unwrap_or_default();
+    let mut dirs = vec![];
+    for var in ["APPDATA", "ProgramData"] {
+        if let Some(base) = std::env::var_os(var) {
+            dirs.push((PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs"), 0u8));
+        }
+    }
+    let mut fallback = None;
+    while let Some((dir, depth)) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() && depth < 2 {
+                dirs.push((path, depth + 1));
+            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+                let Some(target) = link_target(&path.to_string_lossy()) else { continue };
+                if !Path::new(&target).exists() {
+                    continue;
+                }
+                let tname = Path::new(&target).file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+                if tname == file_name {
+                    return Some(target);
+                }
+                if fallback.is_none() && parent_norm.len() >= 4 {
+                    let stem = path.file_stem().map(|s| norm(&s.to_string_lossy())).unwrap_or_default();
+                    if stem == parent_norm || stem.starts_with(&parent_norm) {
+                        fallback = Some(target);
+                    }
+                }
+            }
+        }
+    }
+    fallback
+}
+
+fn decrypt_aes_cbc(ct: &[u8], key: &[u8; 32], iv: &[u8; 16]) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    unsafe {
+        let mut alg = BCRYPT_ALG_HANDLE::default();
+        BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_AES_ALGORITHM, None, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0)).ok().ok()?;
+        let res = (|| -> Option<Vec<u8>> {
+            let mode: Vec<u16> = BCRYPT_CHAIN_MODE_CBC.as_wide().iter().copied().chain([0]).collect();
+            let mode_bytes = std::slice::from_raw_parts(mode.as_ptr() as *const u8, mode.len() * 2);
+            BCryptSetProperty(alg.into(), BCRYPT_CHAINING_MODE, mode_bytes, 0).ok().ok()?;
+            let mut hkey = BCRYPT_KEY_HANDLE::default();
+            BCryptGenerateSymmetricKey(alg, &mut hkey, None, key, 0).ok().ok()?;
+            let dec = (|| -> Option<Vec<u8>> {
+                let mut iv_buf = *iv;
+                let mut out = vec![0u8; ct.len()];
+                let mut written = 0u32;
+                BCryptDecrypt(hkey, Some(ct), None, Some(&mut iv_buf), Some(&mut out), &mut written, BCRYPT_BLOCK_PADDING).ok().ok()?;
+                out.truncate(written as usize);
+                Some(out)
+            })();
+            let _ = BCryptDestroyKey(hkey);
+            dec
+        })();
+        let _ = BCryptCloseAlgorithmProvider(alg, 0);
+        res
+    }
+}
+
+/// Fallback using `Export-StartLayout` (flat list, no folders).
+fn export_start_layout(apps: &[App]) -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    let tmp = std::env::temp_dir().join(format!("smooth-start-layout-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let escaped = tmp.to_string_lossy().replace('\'', "''");
+    let ok = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &format!("Export-StartLayout -Path '{escaped}'")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .status()
+        .is_ok_and(|s| s.success());
+    let json = if ok { std::fs::read_to_string(&tmp).unwrap_or_default() } else { String::new() };
+    let _ = std::fs::remove_file(&tmp);
+    if json.is_empty() {
+        return vec![];
+    }
+    let refs: Vec<(&str, &str, &str)> = apps.iter().map(|a| (a.id.as_str(), a.name.as_str(), a.target.as_str())).collect();
+    let mut out: Vec<String> = vec![];
+    for pin in smooth_core::tasks::parse_start_pins(&json) {
+        let id = match pin {
+            smooth_core::tasks::StartPin::Packaged(id) => apps.iter().find(|a| a.id.eq_ignore_ascii_case(&id)).map_or(id, |a| a.id.clone()),
+            smooth_core::tasks::StartPin::Link(raw) => {
+                let path = smooth_core::tasks::expand_env(&raw, |k| std::env::var(k).ok());
+                match resolve_start_link(&path, apps, &refs) {
+                    Some(id) => id,
+                    None => continue,
+                }
+            }
+        };
+        if !id.is_empty() && !out.iter().any(|x| x.eq_ignore_ascii_case(&id)) {
+            out.push(id);
+        }
+    }
+    out
+}
+fn resolve_start_link(path: &str, apps: &[App], refs: &[(&str, &str, &str)]) -> Option<String> {
+    let p = Path::new(path);
+    if !p.exists() {
+        return None;
+    }
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if ext == "url" {
+        let text = std::fs::read_to_string(p).ok()?;
+        let url = smooth_core::tasks::url_target(&text)?;
+        if url.to_lowercase().starts_with(STEAM) {
+            return Some(apps.iter().find(|a| a.id.eq_ignore_ascii_case(&url)).map_or(url, |a| a.id.clone()));
+        }
+        return Some(path.to_string());
+    }
+    if ext == "lnk" {
+        if let Ok(i) = unsafe { SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(path), None) } {
+            let aumid = prop(&i, &PKEY_AppUserModel_ID);
+            let target = prop(&i, &PKEY_Link_TargetParsingPath);
+            let args = !prop(&i, &PKEY_Link_Arguments).is_empty();
+            let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            if let Some(idx) = smooth_core::tasks::match_start_pin(&aumid, &name, &target, args, refs) {
+                return Some(apps[idx].id.clone());
+            }
+            if !aumid.is_empty() {
+                return Some(aumid);
+            }
+            if !args && !target.is_empty() {
+                return Some(target);
+            }
+        }
+    }
+    Some(path.to_string())
 }
 
 /// Ids of what is pinned to the Windows taskbar, in its order.

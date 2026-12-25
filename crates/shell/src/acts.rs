@@ -26,12 +26,21 @@ pub struct At {
 
 impl App {
     pub fn act(&mut self, a: Act, at: At) {
+        // Opening a submenu keeps the main context menu open beside it.
+        if matches!((&a, at.slot), (Act::Open(What::Menu(Menu::StartPin(_) | Menu::DeleteFolder(_))), Slot::Menu)) {
+            if let Act::Open(What::Menu(m)) = a {
+                self.open_submenu(What::Menu(m), at.monitor, at.from);
+            }
+            return;
+        }
         // A menu is gone once something was chosen from it.
-        if at.slot == Slot::Menu {
+        if matches!(at.slot, Slot::Menu | Slot::SubMenu) {
             self.close_menu();
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::Open(What::NewFolder(id)) => self.open_new_folder(id, at.monitor),
+            Act::Open(What::RenameFolder(id)) => self.open_rename_folder(id, at.monitor, at.from),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(p) != Some(i))) {
@@ -57,7 +66,10 @@ impl App {
 
             Act::App(id) => self.app(&id),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
-            Act::Launch(id) => self.launch(id, false),
+            Act::Launch(id) => {
+            self.close_folder();
+            self.launch(id, false)
+        }
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
@@ -73,13 +85,72 @@ impl App {
                 self.set(|c| c.bar.pins = Some(v));
             }
             Act::StartPin(id, on) => {
-                let mut v = crate::views::start::pinned(&self.st);
-                v.retain(|p| *p != id);
+                let mut v = crate::views::start::pinned_items(&self.st);
                 if on {
-                    v.push(id);
+                    smooth_core::start2::pin_to_root(&mut v, &id);
+                } else {
+                    smooth_core::start2::unpin(&mut v, &id);
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
+                self.set(|c| {
+                    c.bar.start_pins = None;
+                    c.bar.start_layout = Some(v);
+                });
             }
+            Act::StartPinTo(id, folder_id) => {
+                let mut v = crate::views::start::pinned_items(&self.st);
+                smooth_core::start2::pin_to_folder(&mut v, &folder_id, &id);
+                self.set(|c| {
+                    c.bar.start_pins = None;
+                    c.bar.start_layout = Some(v);
+                });
+            }
+            Act::NewFolder(app_id) => {
+                let name = self.st.draft(Field::FolderName).trim().to_string();
+                let name = if name.is_empty() { tr("Folder").to_string() } else { name };
+                let mut v = crate::views::start::pinned_items(&self.st);
+                if smooth_core::start2::has_folder_name(&v, &name, None) {
+                    self.st.folder_err = Some(tr("A folder with this name already exists"));
+                    self.dirty |= topic::VIEW;
+                    return;
+                }
+                let fid = format!("{{smooth-{}}}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+                smooth_core::start2::create_folder(&mut v, &name, &app_id, fid);
+                self.close_folder();
+                self.set(|c| {
+                    c.bar.start_pins = None;
+                    c.bar.start_layout = Some(v);
+                });
+            }
+            Act::RenameFolder(folder_id) => {
+                let name = self.st.draft(Field::FolderName).trim().to_string();
+                if name.is_empty() {
+                    return;
+                }
+                let mut v = crate::views::start::pinned_items(&self.st);
+                if smooth_core::start2::has_folder_name(&v, &name, Some(&folder_id)) {
+                    self.st.folder_err = Some(tr("A folder with this name already exists"));
+                    self.dirty |= topic::VIEW;
+                    return;
+                }
+                if smooth_core::start2::rename_folder(&mut v, &folder_id, &name) {
+                    self.close_folder();
+                    self.set(|c| {
+                        c.bar.start_pins = None;
+                        c.bar.start_layout = Some(v);
+                    });
+                }
+            }
+            Act::DeleteFolder(folder_id, keep_pinned) => {
+                let mut v = crate::views::start::pinned_items(&self.st);
+                smooth_core::start2::delete_folder(&mut v, &folder_id, keep_pinned);
+                self.close_folder();
+                self.set(|c| {
+                    c.bar.start_pins = None;
+                    c.bar.start_layout = Some(v);
+                });
+            }
+            Act::StartFolder(Some(id)) => self.open_folder(id, at.monitor, at.from),
+            Act::StartFolder(None) => self.close_folder(),
             Act::Uninstall(id) => {
                 self.expect();
                 self.close(false);
@@ -487,6 +558,19 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::FolderName => {
+                match self.shown.folder.as_ref().map(|p| p.what.clone()) {
+                    Some(What::NewFolder(app_id)) => {
+                        let at = self.keyboard();
+                        self.act(Act::NewFolder(app_id), at);
+                    }
+                    Some(What::RenameFolder(folder_id)) => {
+                        let at = self.keyboard();
+                        self.act(Act::RenameFolder(folder_id), at);
+                    }
+                    _ => {}
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 let Some(e) = quickadd::parse(&text, today) else { return };

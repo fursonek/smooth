@@ -13,6 +13,7 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    more: Option<(&'static str, Act)>,
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
@@ -28,8 +29,9 @@ pub fn question(st: &State, id: &str) -> String {
     tr("Uninstall {}?").replace("{}", &name)
 }
 fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, more: None });
+    let sub = |glyph, label: &str, act, more_label: &'static str, more| Some(Item { glyph, label: label.into(), act, bad: false, more: Some((more_label, more)) });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, more: None });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -69,16 +71,52 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
-            v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            v.extend(pins.into_iter().map(|(glyph, label, act)| {
+                if matches!(act, Act::Open(What::Menu(Menu::StartPin(_)))) {
+                    sub(glyph, label, Act::StartPin(id.clone(), true), tr("Pin to folder"), act)
+                } else {
+                    i(glyph, label, act)
+                }
+            }));
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
             }
             v
         }
+        Menu::StartPin(id) => {
+            let layout = crate::views::start::pinned_items(st);
+            let cur_folder = smooth_core::start2::folder_of(&layout, id);
+            let mut v = vec![
+                i(g::PIN, tr("Pin to Start"), Act::StartPin(id.clone(), true)),
+                i(g::ADD, tr("New folder…"), Act::Open(What::NewFolder(id.clone()))),
+            ];
+            let folders = smooth_core::start2::folders(&layout);
+            if !folders.is_empty() {
+                v.push(None);
+                v.push(Some(Item { glyph: QUESTION, label: tr("Pin to folder").into(), act: Act::None, bad: false, more: None }));
+                for (fid, name) in folders {
+                    let here = cur_folder == Some(fid.as_str());
+                    let label = if name.is_empty() { tr("Folder") } else { &name };
+                    v.push(i(if here { g::CHECK } else { g::FOLDER }, label, Act::StartPinTo(id.clone(), fid)));
+                }
+            }
+            v
+        }
+        Menu::StartFolder(id) => vec![
+            i(g::WINDOW, tr("Open"), Act::StartFolder(Some(id.clone()))),
+            i(g::EDIT, tr("Rename folder…"), Act::Open(What::RenameFolder(id.clone()))),
+            None,
+            // Default click deletes the folder and keeps its apps pinned; `>` offers unpinning them too.
+            sub(g::DELETE, tr("Delete folder"), Act::DeleteFolder(id.clone(), true), tr("more"), Act::Open(What::Menu(Menu::DeleteFolder(id.clone())))),
+        ],
+        Menu::DeleteFolder(id) => vec![
+            bad(g::DELETE, tr("Delete and unpin all apps"), Act::DeleteFolder(id.clone(), false)),
+            i(g::APPS, tr("Ungroup apps (keep pinned)"), Act::DeleteFolder(id.clone(), true)),
+        ],
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, more: None };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
@@ -141,7 +179,9 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
 
 pub fn size(st: &State, sh: &Shared, m: &Menu) -> (f32, f32) {
     let v = items(st, m);
-    let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
+    let w = v.iter().flatten().map(|i| {
+        sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 } + if i.more.is_some() { 38.0 } else { 0.0 }
+    });
     let w = w.fold(120.0, f32::max).min(320.0);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
 }
@@ -160,8 +200,19 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
-        let mut q = r.inset(11.0, 0.0);
+        let main_r = if let Some((more_label, more_act)) = i.more {
+            let mut rest = r;
+            let arrow = rest.cut_right(36.0);
+            ui.p.fill(rect(arrow.x, arrow.y + 8.0, 1.0, arrow.h - 16.0), 0.0, c.line);
+            ui.p.icon(g::RIGHT, arrow, 11.0, c.dim);
+            ui.spot(rest, &i.label, 11.0, i.act);
+            ui.spot(arrow, more_label, 11.0, more_act);
+            rest
+        } else {
+            ui.spot(r, &i.label, 11.0, i.act);
+            r
+        };
+        let mut q = main_r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
         q.cut_left(12.0);

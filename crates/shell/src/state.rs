@@ -8,6 +8,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
+use smooth_core::start2::StartItem;
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -42,6 +43,12 @@ pub enum What {
     /// One of them, taken from there by the pointer.
     Carried(isize),
     Menu(Menu),
+    /// A pinned folder opened as a floating popover over Start.
+    Folder(String),
+    /// Dialog to create a new Start menu folder containing the given app id.
+    NewFolder(String),
+    /// Dialog to rename an existing Start menu folder.
+    RenameFolder(String),
     Tip(String),
     Settings(Page),
     Welcome(u8),
@@ -60,6 +67,12 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    /// Submenu to pin an app to Start root or directly into a folder.
+    StartPin(String),
+    /// Context menu for a pinned Start menu folder.
+    StartFolder(String),
+    /// Submenu for deleting a Start menu folder.
+    DeleteFolder(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -113,6 +126,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Name for a newly created Start menu folder.
+    FolderName,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -151,6 +166,11 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    StartPinTo(String, String),
+    NewFolder(String),
+    RenameFolder(String),
+    DeleteFolder(String, bool),
+    StartFolder(Option<String>),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -349,6 +369,11 @@ pub struct State {
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
+    pub start_layout: Vec<StartItem>,
+    /// Currently grabbed Start/folder tile: `(folder_id_if_in_folder, index)`.
+    pub dragging: Option<(Option<String>, usize)>,
+    /// Validation error shown inside the New/Rename folder dialog.
+    pub folder_err: Option<&'static str>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
@@ -435,6 +460,9 @@ impl State {
             tasks: vec![],
             order: vec![],
             taskbar_pins: vec![],
+            start_layout: vec![],
+            dragging: None,
+            folder_err: None,
             icons: Default::default(),
             wanted: Default::default(),
             track: None,

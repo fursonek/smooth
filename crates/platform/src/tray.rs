@@ -143,6 +143,27 @@ struct Host {
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
+/// Temporarily yield `Shell_TrayWnd` Z-order lookup to Explorer so `SHAppBarMessage`
+/// targets Explorer's real taskbar instead of our tray mirror.
+pub fn yield_to_explorer<T>(f: impl FnOnce() -> T) -> T {
+    let h = WINDOW.load(Relaxed);
+    if h == 0 {
+        return f();
+    }
+    let hw = hwnd(h);
+    let was_topmost = unsafe { GetWindowLongW(hw, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32 != 0 };
+    unsafe {
+        let _ = SetWindowPos(hw, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    let out = f();
+    if was_topmost {
+        unsafe {
+            let _ = SetWindowPos(hw, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+    out
+}
+
 fn explorer() -> Option<HWND> {
     crate::taskbar::explorer_bars().into_iter().next()
 }

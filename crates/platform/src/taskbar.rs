@@ -41,7 +41,7 @@ fn set_state(state: u32) {
     if let Some(h) = explorer_bars().first() {
         let mut d = data(*h);
         d.lParam = LPARAM(state as isize);
-        unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) };
+        crate::tray::yield_to_explorer(|| unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) });
     }
 }
 
@@ -50,7 +50,7 @@ pub fn hidden() -> bool {
 }
 pub fn hide() -> std::io::Result<()> {
     if !hidden() {
-        let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32;
+        let state = crate::tray::yield_to_explorer(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) }) as u32;
         smooth_core::store::write_atomic(&note(), state.to_string().as_bytes())?;
         set_state(ABS_AUTOHIDE);
     }
@@ -129,7 +129,7 @@ impl Strip {
         let hwnd = crate::util::hwnd(h);
         let mut d = data(hwnd);
         d.uCallbackMessage = message;
-        unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
+        crate::tray::yield_to_explorer(|| unsafe { SHAppBarMessage(ABM_NEW, &mut d) });
         Strip { hwnd, message }
     }
     pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
@@ -141,14 +141,14 @@ impl Strip {
         } else {
             d.rc.top = m.y + m.h - height;
         }
-        unsafe {
+        crate::tray::yield_to_explorer(|| unsafe {
             // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
             SHAppBarMessage(ABM_SETPOS, &mut d);
-        }
+        });
     }
 }
 impl Drop for Strip {
     fn drop(&mut self) {
-        unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(self.hwnd)) };
+        crate::tray::yield_to_explorer(|| unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(self.hwnd)) });
     }
 }

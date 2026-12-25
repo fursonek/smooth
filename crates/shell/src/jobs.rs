@@ -43,6 +43,7 @@ pub enum Msg {
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
     Pins(Vec<String>),
+    StartPins(Vec<smooth_core::start2::StartItem>),
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
@@ -217,7 +218,9 @@ pub fn apps(link: &Link) {
             }
         }
         v.sort_by_key(|a| a.name.chars().flat_map(|c| smooth_core::search::fold(c).to_lowercase()).collect::<String>());
+        let start_apps = v.clone();
         link.send(Msg::Apps(v));
+        link.send(Msg::StartPins(os::apps::start_pins(&start_apps)));
     });
 }
 /// Remove an app, and tell when it is gone. An uninstaller asks questions and starts others to do the

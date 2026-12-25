@@ -123,12 +123,17 @@ impl Body {
         }
         match self.out.ring {
             Some((r, q)) => {
-                if self.ring.is_none() {
+                let fresh_ring = self.ring.is_none();
+                if fresh_ring {
                     let f = Frame::new(cx.gfx, (self.area.w * k, self.total * k), (2.0 * k).round(), cx.st.pal.accent)?;
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                let f = self.ring.as_ref().unwrap();
+                f.go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                if fresh_ring && !cx.motion.reduced {
+                    fade(&f.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                }
             }
             None => {
                 if let Some(f) = self.ring.take() {
@@ -176,6 +181,53 @@ impl Body {
         let y = (self.area.h - h) * self.scroll / self.limit().max(1.0);
         self.thumb.SetSize(Vector2 { X: (3.0 * k).round(), Y: h * k })?;
         glide(&self.thumb, ((self.area.w - 4.0) * k).round(), y * k, spring)
+    }
+    fn thumb_span(&self) -> (f32, f32) {
+        let h = (self.area.h * self.area.h / self.total.max(1.0)).max(24.0);
+        let y = (self.area.h - h) * self.scroll / self.limit().max(1.0);
+        (y, h)
+    }
+    fn bar_hit(&self, lx: f32, ly: f32) -> Option<f32> {
+        if self.limit() <= 0.0 || ly < self.area.y || ly > self.area.bottom() {
+            return None;
+        }
+        if lx < self.area.right() - 14.0 || lx > self.area.right() + 6.0 {
+            return None;
+        }
+        let by = ly - self.area.y;
+        let (ty, th) = self.thumb_span();
+        // Only grab when clicking directly on the thumb itself (never jump on empty track clicks).
+        (by >= ty - 4.0 && by <= ty + th + 4.0).then_some(by - ty)
+    }
+    fn hold_thumb(&self, k: f32, active: bool) -> Result<()> {
+        let (ty, th) = self.thumb_span();
+        let w = if active { 6.0 } else { 3.0 };
+        let x = self.area.w - if active { 7.0 } else { 4.0 };
+        self.thumb.SetSize(Vector2 { X: (w * k).round(), Y: th * k })?;
+        glide(&self.thumb, (x * k).round(), ty * k, None)?;
+        if active {
+            self.thumb.StopAnimation(h!("Opacity"))?;
+            self.thumb.SetOpacity(0.95)
+        } else {
+            let a = self.thumb.Compositor()?.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrame(0.0, 0.95)?;
+            a.InsertKeyFrame(0.5, 0.95)?;
+            a.InsertKeyFrame(1.0, 0.0)?;
+            a.SetDuration(smooth_compose::glass::span(Duration::from_millis(700)))?;
+            self.thumb.StartAnimation(h!("Opacity"), &a)
+        }
+    }
+    fn drag_to(&mut self, cx: &Cx, w: &What, ly: f32, offset: f32) -> Result<()> {
+        let (_, th) = self.thumb_span();
+        let track = (self.area.h - th).max(1.0);
+        let y = (ly - self.area.y - offset).clamp(0.0, track);
+        let to = y / track * self.limit();
+        self.scroll = to;
+        self.paint(cx, w, false)?;
+        glide(&self.scroller, 0.0, -(to * cx.scale).round(), None)?;
+        let (ty, th) = self.thumb_span();
+        self.thumb.SetSize(Vector2 { X: (6.0 * cx.scale).round(), Y: th * cx.scale })?;
+        glide(&self.thumb, ((self.area.w - 7.0) * cx.scale).round(), ty * cx.scale, None)
     }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
         let to = to.clamp(0.0, self.limit());
@@ -715,6 +767,22 @@ impl Page {
             None => Ok(false),
         }
     }
+    /// If `(lx, ly)` hits the scrollbar strip, returns the drag offset inside the thumb.
+    pub fn bar_grab(&self, lx: f32, ly: f32) -> Option<f32> {
+        self.body.as_ref()?.bar_hit(lx, ly)
+    }
+    pub fn bar_hold(&self, cx: &Cx, active: bool) -> Result<()> {
+        match self.body.as_ref() {
+            Some(b) => b.hold_thumb(cx.scale, active),
+            None => Ok(()),
+        }
+    }
+    pub fn scroll_drag(&mut self, cx: &Cx, w: &What, ly: f32, offset: f32) -> Result<()> {
+        match self.body.as_mut() {
+            Some(b) => b.drag_to(cx, w, ly, offset),
+            None => Ok(()),
+        }
+    }
 
     fn leave(&self, time: Duration) -> Result<()> {
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
@@ -750,7 +818,7 @@ impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
-        if matches!(what, What::Menu(_)) {
+        if matches!(what, What::Menu(_) | What::Folder(_) | What::NewFolder(_) | What::RenameFolder(_)) {
             glass.over()?;
         }
         glass.style(style, &cx.st.pal)?;
