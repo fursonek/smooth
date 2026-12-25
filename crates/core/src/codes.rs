@@ -62,6 +62,17 @@ pub fn find(text: &str) -> Option<String> {
             i += 1;
         }
     }
+    // "800 555 0199" and "800-555-0199" are telephone numbers, and no part of them is a code.
+    let sign = |a: &(usize, String, bool), b: &(usize, String, bool)| {
+        let end = a.0 + a.1.len();
+        (b.0 == end + 1 && [a, b].iter().all(|t| t.1.bytes().all(|c| c.is_ascii_digit()))).then(|| bytes[end])
+    };
+    for i in 2..toks.len() {
+        let first = sign(&toks[i - 2], &toks[i - 1]);
+        if first.is_some() && first == sign(&toks[i - 1], &toks[i]) {
+            toks[i - 2..=i].iter_mut().for_each(|t| t.2 = true);
+        }
+    }
     // "482 913" and "482-913" are one code.
     let mut cands: Vec<(usize, String)> = Vec::new();
     for w in toks.windows(2) {
@@ -84,6 +95,15 @@ mod tests {
         assert_eq!(find("Verification code: 7KQ2XM").as_deref(), Some("7KQ2XM"));
         assert_eq!(find("Kod: 0042. Ważny 10 minut").as_deref(), Some("0042"));
         assert_eq!(find("G-123456 is your Google verification code").as_deref(), Some("123456"));
+    }
+    #[test]
+    fn telephone_numbers_are_no_codes() {
+        assert_eq!(find("Your verification code is 48291. Questions? Call 800 555 0199").as_deref(), Some("48291"));
+        assert_eq!(find("Twój kod: 7391. Infolinia 801 302 302").as_deref(), Some("7391"));
+        assert_eq!(find("Call +1 800-555-0199 if this login was not you"), None);
+        // A date after the code does not make it one.
+        assert_eq!(find("Login code 482913 24-12-2026 14:30").as_deref(), Some("482913"));
+        assert_eq!(find("Login code 482 913, valid until 24.12.2026").as_deref(), Some("482913"));
     }
     #[test]
     fn ignores() {
