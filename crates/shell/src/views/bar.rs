@@ -96,6 +96,7 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::KeyboardLayout => st.keyboard_label.clone(),
         _ => String::new(),
     }
 }
@@ -133,6 +134,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::KeyboardLayout => Some((tr("Keyboard layout").into(), Act::None)),
         Island::Status | Island::Apps => None,
     }
 }
@@ -289,6 +291,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     f.gap(10.0);
     match i {
+        Island::KeyboardLayout => {
+            f.add(34.0, |ui, r| ui.center(&st.keyboard_label, r, 13.0, 600, c.text));
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };

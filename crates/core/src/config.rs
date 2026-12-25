@@ -95,11 +95,24 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    KeyboardLayout,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::KeyboardLayout,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -417,6 +430,15 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn keyboard_layout_is_an_optional_island() {
+        let cfg = Config::default();
+        assert!(!cfg.bar.order.contains(&Island::KeyboardLayout));
+        assert!(!Island::KeyboardLayout.fixed());
+        let mut enabled = cfg;
+        enabled.bar.order.insert(0, Island::KeyboardLayout);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&enabled).unwrap()), enabled);
     }
     #[test]
     fn one_bad_value_costs_one_value() {
