@@ -59,6 +59,8 @@ permission, and a click opens that thread. Off until you switch it on under *Not
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
 
+**The language of the keyboard** stands next to them when there are several. A click offers the others.
+
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
 Colours follow the wallpaper. There is a dark and a light theme, English and Polish, keyboard control everywhere, names

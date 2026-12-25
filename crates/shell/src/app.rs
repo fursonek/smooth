@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, keys, layouts, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// See which language the keyboard has.
+    Keyboard,
 }
 
 struct TrayMenu {
@@ -316,6 +318,7 @@ impl App {
         a.windows();
         a.build()?;
         a.take_over();
+        a.later(Tick::Keyboard, 0);
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -661,6 +664,19 @@ impl App {
             }
             Tick::TrayClick => self.tray_click = None,
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::Keyboard => self.keyboard_language(),
+        }
+    }
+    /// Look again at the languages of the keyboard, and at the one in use.
+    fn keyboard_language(&mut self) {
+        // While a menu is open the keyboard is ours, and it is about the window behind.
+        if self.shown.menu.is_some() {
+            return;
+        }
+        let (all, now) = (layouts::list(), layouts::of(wins::foreground()).unwrap_or(self.st.keyboard));
+        if (&all, now) != (&self.st.keyboards, self.st.keyboard) {
+            (self.st.keyboards, self.st.keyboard) = (all, now);
+            self.dirty |= topic::KEYBOARD;
         }
     }
 
@@ -760,6 +776,7 @@ impl App {
         }
         if ACTIVATED.contains(&code) {
             self.activated();
+            self.later(Tick::Keyboard, 120);
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {

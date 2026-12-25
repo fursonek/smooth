@@ -975,6 +975,8 @@ impl App {
                 }
             }
             Key::Search => toggle(self, What::Start),
+            // Windows changes it a moment after the keys.
+            Key::Released => self.later(Tick::Keyboard, 120),
             Key::Clips => toggle(self, What::Clips),
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
             Key::Tray => {

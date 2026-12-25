@@ -284,6 +284,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            // With only one there is nothing to tell.
+            if let Some(k) = st.keyboards.iter().find(|k| k.id == st.keyboard).filter(|_| st.cfg.bar.language && st.keyboards.len() > 1) {
+                chunk(f, tr("Keyboard language"), k.name.clone(), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| f.text(&k.short, 12.5, 600, c.text));
+            }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {

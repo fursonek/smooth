@@ -184,6 +184,8 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    /// Show the language of the keyboard when there are several.
+    pub language: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -334,6 +336,7 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            language: true,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
