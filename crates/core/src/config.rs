@@ -29,8 +29,12 @@ choice!(
     Count { Left, Used }
 );
 choice!(
-    /// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
-    Detail { Rings, Numbers, Names }
+    /// How the AI limits appear on the bar: one nested ring, or each account on its own.
+    Detail { Rings, Accounts }
+);
+choice!(
+    /// How each account's ring is drawn on the bar.
+    Ring { Single, Dual, Off }
 );
 choice!(
     /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
@@ -237,11 +241,21 @@ pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
     pub codex: bool,
+    /// Read limits from the Antigravity CLI (`agy`).
+    pub antigravity: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
     pub count: Count,
     pub detail: Detail,
+    /// Per-account rings on the bar: one limit, week (outer) + session (inner), or none.
+    pub rings: Ring,
+    /// Show each service's logo on the bar.
+    pub logos: bool,
+    /// Show each account's name on the bar.
+    pub names: bool,
+    /// Show each account's percentage on the bar.
+    pub numbers: bool,
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
@@ -331,7 +345,21 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            codex: true,
+            antigravity: false,
+            sources: vec![],
+            number: Number::Fullest,
+            count: Count::Left,
+            detail: Detail::Rings,
+            rings: Ring::Single,
+            logos: true,
+            names: false,
+            numbers: true,
+            warn: true,
+            accounts: BTreeMap::new(),
+        }
     }
 }
 impl Ai {
@@ -375,6 +403,20 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
         };
+        if let Some(tbl) = t.get("ai").and_then(toml::Value::as_table) {
+            if let Some(old) = tbl.get("detail").and_then(toml::Value::as_str).filter(|s| matches!(*s, "numbers" | "names")) {
+                c.ai.detail = Detail::Accounts;
+                if !tbl.contains_key("logos") {
+                    c.ai.logos = false;
+                }
+                if !tbl.contains_key("names") {
+                    c.ai.names = old == "names";
+                }
+                if !tbl.contains_key("numbers") {
+                    c.ai.numbers = true;
+                }
+            }
+        }
         c.repair();
         c
     }
@@ -392,6 +434,9 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        if self.ai.rings == Ring::Off && !self.ai.logos && !self.ai.names && !self.ai.numbers {
+            self.ai.rings = Ring::Single;
+        }
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -445,5 +490,15 @@ mod tests {
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+    }
+    #[test]
+    fn legacy_ai_detail_migrates() {
+        let nums = Config::parse("[ai]\ndetail = \"numbers\"\n").ai;
+        assert_eq!((nums.detail, nums.rings, nums.logos, nums.names, nums.numbers), (Detail::Accounts, Ring::Single, false, false, true));
+        let names = Config::parse("[ai]\ndetail = \"names\"\n").ai;
+        assert_eq!((names.detail, names.rings, names.logos, names.names, names.numbers), (Detail::Accounts, Ring::Single, false, true, true));
+        let empty = Config::parse("[ai]\ndetail = \"accounts\"\nrings = \"off\"\nlogos = false\nnames = false\nnumbers = false\n").ai;
+        assert_eq!(empty.rings, Ring::Single);
+        assert!(!Config::default().ai.antigravity);
     }
 }

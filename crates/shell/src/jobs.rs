@@ -361,6 +361,8 @@ fn age(p: &std::path::Path) -> Option<i64> {
 pub struct Found {
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// Whether the Antigravity CLI (`agy`) is installed on this PC.
+    pub antigravity: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -388,12 +390,18 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.codex {
             all.extend(codex());
         }
+        let agy = agy_exe();
+        if cfg.antigravity {
+            if let Some(exe) = &agy {
+                all.extend(antigravity(exe));
+            }
+        }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { t3: files.map(|_| t3.len()), antigravity: agy.is_some(), own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -406,12 +414,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(own);
         }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
+        // Claude, Codex and Antigravity first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "antigravity" => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         link.send(Msg::Limits(all, found));
     });
@@ -427,6 +436,39 @@ fn fetched(url: &str) -> String {
     kept.retain(|k| k.0 != url);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
+}
+fn agy_exe() -> Option<PathBuf> {
+    let default = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"agy\bin\agy.exe"));
+    let from_path = std::env::var_os("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).map(|d| d.join("agy.exe"));
+    default.into_iter().chain(from_path).find(|p| p.is_file())
+}
+/// Quota from the Antigravity CLI, asked for at most every five minutes.
+fn antigravity(exe: &std::path::Path) -> Option<Plan> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    static KEPT: Mutex<Option<(Instant, Option<Plan>)>> = Mutex::new(None);
+    // Held while it runs, so that nobody starts a second one in the meantime.
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((at, plan)) = kept.as_ref() {
+        if at.elapsed().as_secs() < 290 {
+            return plan.clone();
+        }
+    }
+    let ask = || {
+        let mut p = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+        // It may never answer, and the other limits must not wait for that.
+        let end = crate::update::wait(&mut p, Duration::from_secs(20));
+        if end.is_none() {
+            let _ = p.kill();
+        }
+        let out = p.wait_with_output().ok()?;
+        end.filter(|ok| *ok).and_then(|_| usage::antigravity(&String::from_utf8_lossy(&out.stdout), os::util::now()))
+    };
+    let plan = ask();
+    // No answer is remembered too, or it would be asked again every minute.
+    *kept = Some((Instant::now(), plan.clone()));
+    plan
 }
 fn codex() -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};

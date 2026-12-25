@@ -71,17 +71,37 @@ impl Window {
 }
 
 impl Plan {
-    /// The one number that stands for the whole plan.
-    pub fn main(&self, which: Number, now: i64) -> Option<Window> {
+    fn whole(&self, now: i64) -> Vec<Window> {
         // A limit on everything says more than one on a single model.
         let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
         let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
-        let from = from.into_iter().map(|w| w.current(now));
+        from.into_iter().map(|w| w.current(now)).collect()
+    }
+    /// The one number that stands for the whole plan.
+    pub fn main(&self, which: Number, now: i64) -> Option<Window> {
+        let from = self.whole(now).into_iter();
         match which {
             Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
             Number::Session => from.min_by_key(|w| w.length),
             Number::Week => from.min_by_key(|w| (w.length - 7 * DAY).abs()),
         }
+    }
+    /// Outer (week/longer) and inner (session/shorter) windows for dual rings.
+    pub fn dual(&self, now: i64) -> Option<(Window, Option<Window>)> {
+        let mut from = self.whole(now);
+        if from.is_empty() {
+            return None;
+        }
+        let outer_i = from
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.length > DAY)
+            .min_by_key(|(_, w)| (w.length - 7 * DAY).abs())
+            .map(|(i, _)| i)
+            .or_else(|| from.iter().enumerate().max_by_key(|(_, w)| w.length).map(|(i, _)| i))?;
+        let outer = from.remove(outer_i);
+        let inner = from.into_iter().min_by_key(|w| w.length);
+        Some((outer, inner))
     }
 }
 
@@ -102,12 +122,21 @@ pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
 }
 
 /// The same account can be read in more than one way: keep the newest numbers, in the order of first sight.
+/// If a newer reading omits a window that an older one had (e.g. an expired 5-hour bucket), keep it.
 pub fn merge(all: Vec<Plan>) -> Vec<Plan> {
     let mut out: Vec<Plan> = vec![];
     for p in all {
         match out.iter_mut().find(|o| o.id == p.id) {
-            Some(o) if p.seen > o.seen => *o = p,
-            Some(_) => {}
+            Some(o) => {
+                let (newer, older) = if p.seen > o.seen { (p, std::mem::take(o)) } else { (std::mem::take(o), p) };
+                let mut merged = newer;
+                for w in older.windows {
+                    if !merged.windows.iter().any(|m| m.label == w.label && m.length == w.length) {
+                        merged.windows.push(w);
+                    }
+                }
+                *o = merged;
+            }
             None => out.push(p),
         }
     }
@@ -152,10 +181,72 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let limits = v.get("rate_limits")?;
     let win = |k: &str, length: i64| {
         let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length })
+        Some(Window { label: String::new(), used: num(w, &["used_percentage", "usedPercent"])?.clamp(0.0, 100.0) as f32, resets_at: w.get("resets_at").and_then(moment).unwrap_or(0), length })
     };
-    let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
+    let five = win("five_hour", 5 * 3600);
+    let seven = win("seven_day", 7 * DAY);
+    let mut windows = Vec::with_capacity(2);
+    if let Some(w) = five {
+        windows.push(w);
+    } else if seven.is_some() {
+        // Claude Code omits `five_hour` once that window has expired or before a session starts.
+        windows.push(Window { label: String::new(), used: 0.0, resets_at: 0, length: 5 * 3600 });
+    }
+    if let Some(w) = seven {
+        windows.push(w);
+    }
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+}
+
+/// Merge a new Claude Code status line JSON with a previously saved one so an omitted window
+/// keeps its last known `resets_at` instead of vanishing.
+pub fn claude_keep(prev: Option<&str>, next: &str) -> String {
+    let Ok(mut new_v) = serde_json::from_str::<Value>(next) else { return next.into() };
+    let Some(old_limits) = prev.and_then(|s| serde_json::from_str::<Value>(s).ok()).and_then(|v| v.get("rate_limits").and_then(Value::as_object).cloned()) else {
+        return next.into();
+    };
+    if let Some(new_limits) = new_v.get_mut("rate_limits").and_then(Value::as_object_mut) {
+        for (k, v) in old_limits {
+            if !new_limits.contains_key(&k) {
+                new_limits.insert(k, v);
+            }
+        }
+    }
+    serde_json::to_string(&new_v).unwrap_or_else(|_| next.into())
+}
+
+/// Output of `agy usage --json` from the Google Antigravity CLI.
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let groups = v.pointer("/command/data/groups")?.as_array()?;
+    let mut windows = vec![];
+    for (gi, g) in groups.iter().enumerate() {
+        let gname = g.get("name").and_then(Value::as_str).unwrap_or_default();
+        let short = gname.strip_suffix(" models").or_else(|| gname.strip_suffix(" Models")).unwrap_or(gname);
+        let Some(buckets) = g.get("buckets").and_then(Value::as_array) else { continue };
+        let mut group_wins = vec![];
+        for b in buckets {
+            let Some(rem) = num(b, &["remaining_fraction", "remainingFraction"]) else { continue };
+            let win_kind = b.get("window").and_then(Value::as_str).unwrap_or_default();
+            let (length, kind_label) = match win_kind {
+                "5h" => (5 * 3600, "5h"),
+                "weekly" => (7 * DAY, "Week"),
+                _ => (0, b.get("name").and_then(Value::as_str).unwrap_or_default()),
+            };
+            let label = if gi == 0 {
+                String::new()
+            } else if short.is_empty() {
+                kind_label.into()
+            } else {
+                format!("{short} · {kind_label}")
+            };
+            group_wins.push(Window { label, used: ((1.0 - rem) * 100.0).clamp(0.0, 100.0) as f32, resets_at: b.get("reset_time").and_then(moment).unwrap_or(0), length });
+        }
+        // Session (5h) before weekly, matching Claude and Codex.
+        group_wins.sort_by_key(|w| w.length);
+        windows.extend(group_wins);
+    }
+    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
 }
 
 /// The last limits recorded in a Codex session file (one JSON object per line).
@@ -259,8 +350,45 @@ mod tests {
     fn reads_claude() {
         let p = claude(r#"{"model":{},"rate_limits":{"five_hour":{"used_percentage":34,"resets_at":1000},"seven_day":{"used_percentage":58.5,"resets_at":2000}}}"#, 5).unwrap();
         assert_eq!(p.windows, [win(34.0, 1000, 18000), win(58.5, 2000, 7 * DAY)]);
+        // Omitted `five_hour` (after expiry) still shows a fresh 5-hour session window alongside weekly.
+        let week_only = claude(r#"{"rate_limits":{"seven_day":{"used_percentage":63,"resets_at":2000}}}"#, 5).unwrap();
+        assert_eq!(week_only.windows, [win(0.0, 0, 18000), win(63.0, 2000, 7 * DAY)]);
+        // Missing or null `resets_at` does not drop the window.
+        let no_reset = claude(r#"{"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":null}}}"#, 5).unwrap();
+        assert_eq!(no_reset.windows, [win(12.0, 0, 18000)]);
+        // Preserving an earlier `five_hour` window when a newer tick omits it.
+        let kept = claude_keep(
+            Some(r#"{"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":1000},"seven_day":{"used_percentage":50,"resets_at":2000}}}"#),
+            r#"{"rate_limits":{"seven_day":{"used_percentage":63,"resets_at":2000}}}"#,
+        );
+        assert_eq!(claude(&kept, 6).unwrap().windows, [win(20.0, 1000, 18000), win(63.0, 2000, 7 * DAY)]);
         assert_eq!(claude(r#"{"rate_limits":{}}"#, 0), None);
         assert_eq!(claude("nope", 0), None);
+    }
+    #[test]
+    fn reads_antigravity() {
+        let j = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[
+                {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.97,"reset_time":"1970-01-02T00:00:00Z"},
+                {"id":"gemini-5h","window":"5h","remaining_fraction":0.90,"reset_time":"1970-01-01T05:00:00Z"}
+            ]},
+            {"name":"Claude and GPT models","buckets":[
+                {"id":"3p-weekly","window":"weekly","remaining_fraction":1},
+                {"id":"3p-5h","window":"5h","remaining_fraction":0.75}
+            ]}
+        ]}}}"#;
+        let p = antigravity(j, 42).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("antigravity", "Antigravity", "Antigravity", 42));
+        assert_eq!(p.windows.len(), 4);
+        assert!((p.windows[0].used - 10.0).abs() < 0.01 && p.windows[0].length == 18000 && p.windows[0].label.is_empty());
+        assert!((p.windows[1].used - 3.0).abs() < 0.01 && p.windows[1].length == 7 * DAY && p.windows[1].resets_at == DAY);
+        assert_eq!(p.windows[2].label, "Claude and GPT · 5h");
+        assert!((p.windows[2].used - 25.0).abs() < 0.01);
+        assert_eq!(p.windows[3].label, "Claude and GPT · Week");
+        // Dual rings use the primary Gemini group (outer = week, inner = 5h).
+        let (outer, inner) = p.dual(100).unwrap();
+        assert!((outer.used - 3.0).abs() < 0.01 && (inner.unwrap().used - 10.0).abs() < 0.01);
+        assert_eq!(antigravity("{}", 0), None);
     }
     #[test]
     fn reads_the_last_codex_line() {
@@ -323,5 +451,21 @@ mod tests {
     #[test]
     fn says_it_once() {
         assert_eq!([turn(89.0, 91.0), turn(91.0, 95.0), turn(95.0, 89.0), turn(95.0, 0.0), turn(0.0, 10.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
+    }
+    #[test]
+    fn dual_picks_week_outer_and_session_inner() {
+        let p = |windows| Plan { windows, ..Default::default() };
+        let (outer, inner) = p(vec![win(58.0, 7200, 5 * 3600), win(34.0, 4 * DAY, 7 * DAY)]).dual(100).unwrap();
+        assert_eq!((outer.used, inner.unwrap().used), (34.0, 58.0));
+        // A single window has no inner ring.
+        let (outer, inner) = p(vec![win(63.0, 4 * DAY, 7 * DAY)]).dual(100).unwrap();
+        assert_eq!((outer.used, inner), (63.0, None));
+        // Month + session still puts the longer window outside.
+        let (outer, inner) = p(vec![win(20.0, 7200, 5 * 3600), win(75.0, 10 * DAY, 30 * DAY)]).dual(100).unwrap();
+        assert_eq!((outer.used, inner.unwrap().used), (75.0, 20.0));
+        // Expired inner window resets to 0%.
+        let (outer, inner) = p(vec![win(80.0, 50, 5 * 3600), win(40.0, 4 * DAY, 7 * DAY)]).dual(100).unwrap();
+        assert_eq!((outer.used, inner.unwrap().used), (40.0, 0.0));
+        assert_eq!(p(vec![]).dual(100), None);
     }
 }

@@ -86,7 +86,7 @@ fn plan_limits() {
         for w in &p.windows {
             let _ = (w.current(1_782_290_000), w.runs_out(1_782_290_000), w.gone(1_782_290_000));
         }
-        let _ = p.main(Default::default(), 1_782_290_000);
+        let _ = (p.main(Default::default(), 1_782_290_000), p.dual(1_782_290_000));
     };
     feed(&[r#"{"rate_limits":{"five_hour":{"used_percentage":58.2,"resets_at":1782300000},"seven_day":{"used_percentage":34,"resets_at":1782900000}},"model":{"display_name":"x"}}"#], |t| {
         usage::claude(t, 1_782_290_000).into_iter().for_each(look)
@@ -105,6 +105,12 @@ fn plan_limits() {
             r#"{"timestamp":"2026-12-24T10:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":81.0,"window_minutes":300,"resets_at":1782300000},"secondary":{"used_percent":61.0,"window_minutes":10080,"resets_in_seconds":4000},"plan_type":"plus"}}}"#,
         ],
         |t| drop(usage::codex(t, 0)),
+    );
+    feed(
+        &[
+            r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.9,"reset_time":"2026-12-25T21:48:26Z"},{"window":"weekly","remaining_fraction":0.98}]}]}}}"#,
+        ],
+        |t| usage::antigravity(t, 1_782_290_000).into_iter().for_each(look),
     );
 }
 

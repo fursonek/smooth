@@ -133,7 +133,7 @@ fn says(exe: &Path) -> Option<String> {
     end.filter(|ok| *ok).map(|_| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 /// `Some(true)`: it has ended well. `None`: it is still running after that time.
-fn wait(p: &mut Child, time: Duration) -> Option<bool> {
+pub fn wait(p: &mut Child, time: Duration) -> Option<bool> {
     let since = Instant::now();
     loop {
         if let Ok(Some(s)) = p.try_wait() {
