@@ -19,6 +19,31 @@ const DAYS: [&[&str]; 7] = [
     &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
 ];
 
+/// Short forms that are also ordinary words ("sun", "sat", "wed", "pt"). They count only where a day is meant, see `means_day`.
+const SHORT: &[&str] = &["mon", "pon", "tue", "wt", "wed", "śr", "thu", "czw", "fri", "pt", "sat", "sob", "sun", "nd"];
+
+/// A short form at `at` is a day after a joiner ("on sat", "w pt"), or when it is not the first word and nothing but a time
+/// follows it ("Dentist sat 3pm"). Never right after "the".
+fn means_day(toks: &[&str], at: usize) -> bool {
+    let low = |t: &str| t.trim_matches([',', ';']).to_lowercase();
+    let Some(before) = at.checked_sub(1).map(|b| low(toks[b])) else { return false };
+    if joiner(&before) {
+        return true;
+    }
+    if before == "the" {
+        return false;
+    }
+    match &toks[at + 1..] {
+        [] => true,
+        [t] => time(&low(t)).is_some(),
+        [n, ap] => {
+            let ap = low(ap);
+            (ap == "am" || ap == "pm") && time(&format!("{}{ap}", low(n))).is_some()
+        }
+        _ => false,
+    }
+}
+
 fn time(tok: &str) -> Option<i64> {
     let t = tok.to_lowercase();
     let (body, pm) = if let Some(b) = t.strip_suffix("pm") {
@@ -73,7 +98,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
                 "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
                 "tomorrow" | "jutro" => Some(today.add(1)),
                 "pojutrze" => Some(today.add(2)),
-                _ => DAYS.iter().position(|n| n.contains(&low.as_str())).map(|wd| {
+                _ => DAYS.iter().position(|n| n.contains(&low.as_str())).filter(|_| !SHORT.contains(&low.as_str()) || means_day(&toks, i - 1)).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
                     today.add(if ahead == 0 { 7 } else { ahead })
                 }),
@@ -90,8 +115,12 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
     (!title.is_empty()).then_some(Entry { title, day, minutes })
 }
 
+fn joiner(w: &str) -> bool {
+    ["at", "on", "o", "w", "we", "na", "@"].contains(&w.to_lowercase().as_str())
+}
+
 fn drop_joiner(words: &mut Vec<&str>) {
-    if words.last().is_some_and(|w| ["at", "on", "o", "w", "we", "na", "@"].contains(&w.to_lowercase().as_str())) {
+    if words.last().is_some_and(|w| joiner(w)) {
         words.pop();
     }
 }
@@ -160,6 +189,27 @@ mod tests {
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
+    }
+    #[test]
+    fn short_day_names_only_where_a_day_is_meant() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let p = |s: &str| parse(s, t).map(|e| (e.title, e.day, e.minutes));
+        // After a joiner.
+        assert_eq!(p("Call Sam on fri"), Some(("Call Sam".into(), t.add(1), None)));
+        assert_eq!(p("Kino w pt"), Some(("Kino".into(), t.add(1), None)));
+        // Not the first word, and nothing but a time after it.
+        assert_eq!(p("Dentist sat 3pm"), Some(("Dentist".into(), t.add(2), Some(900))));
+        assert_eq!(p("Dentist sat 3 pm"), Some(("Dentist".into(), t.add(2), Some(900))));
+        assert_eq!(p("Dentysta sob 15:30"), Some(("Dentysta".into(), t.add(2), Some(930))));
+        assert_eq!(p("Dentist sat"), Some(("Dentist".into(), t.add(2), None)));
+        // Ordinary words.
+        assert_eq!(p("Watch the sun rise"), Some(("Watch the sun rise".into(), t, None)));
+        assert_eq!(p("Watch the sun"), Some(("Watch the sun".into(), t, None)));
+        assert_eq!(p("Get wed in Vegas"), Some(("Get wed in Vegas".into(), t, None)));
+        assert_eq!(p("Sat exam"), Some(("Sat exam".into(), t, None)));
+        // Full names keep working anywhere.
+        assert_eq!(p("Saturday brunch"), Some(("brunch".into(), t.add(2), None)));
+        assert_eq!(p("Brunch the saturday"), Some(("Brunch the".into(), t.add(2), None)));
     }
     #[test]
     fn durations() {
