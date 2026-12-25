@@ -17,6 +17,7 @@ struct Raw {
     place: String,
     start: Option<(i64, bool)>,
     end: Option<i64>,
+    length: Option<i64>,
     rule: String,
     skip: Vec<i64>,
     recurrence_id: Option<i64>,
@@ -42,6 +43,34 @@ fn stamp(v: &str, to_local: &dyn Fn(i64) -> i64) -> Option<(i64, bool)> {
     Some((if v.ends_with('Z') { to_local(t) } else { t }, false))
 }
 
+/// `PT1H30M`, `P2D`, `P1W` → seconds. Negative lengths and months are not lengths an event can have.
+fn length(v: &str) -> Option<i64> {
+    let v = v.trim();
+    let v = v.strip_prefix('+').unwrap_or(v).strip_prefix('P')?;
+    let (mut total, mut num, mut time, mut any) = (0i64, String::new(), false, false);
+    for c in v.chars() {
+        let k = match c {
+            '0'..='9' => {
+                num.push(c);
+                continue;
+            }
+            'T' if num.is_empty() && !time => {
+                time = true;
+                continue;
+            }
+            'W' | 'D' if !time => DAY * if c == 'W' { 7 } else { 1 },
+            'H' if time => 3600,
+            'M' if time => 60,
+            'S' if time => 1,
+            _ => return None,
+        };
+        total = total.checked_add(num.parse::<i64>().ok()?.checked_mul(k)?)?;
+        num.clear();
+        any = true;
+    }
+    (any && num.is_empty()).then_some(total)
+}
+
 /// Everything touching `from..to` (days, `to` excluded). `to_local` turns UTC seconds into local ones.
 pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -> Vec<Event> {
     let unfolded = text.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
@@ -64,6 +93,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             "LOCATION" => r.place = unescape(val),
             "DTSTART" => r.start = stamp(val, to_local),
             "DTEND" => r.end = stamp(val, to_local).map(|s| s.0),
+            "DURATION" => r.length = length(val),
             "RRULE" => r.rule = val.to_string(),
             "EXDATE" => r.skip.extend(val.split(',').filter_map(|v| stamp(v, to_local)).map(|s| s.0)),
             "RECURRENCE-ID" => r.recurrence_id = stamp(val, to_local).map(|s| s.0),
@@ -80,7 +110,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
         if r.cancelled {
             continue;
         }
-        let len = (r.end.unwrap_or(start + if all_day { DAY } else { 0 }) - start).max(0);
+        let len = (r.end.or(r.length.map(|l| start + l)).unwrap_or(start + if all_day { DAY } else { 0 }) - start).max(0);
         let mut push = |s: i64| {
             let gone = r.skip.contains(&s) || r.recurrence_id.is_none() && moved.iter().any(|m| m.0 == r.uid && m.1 == s);
             if !gone && s < hi && (s + len > lo || s >= lo) {
@@ -134,7 +164,15 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
     for i in 0..73_000i64 {
         let k = i * step;
         let go = match freq {
-            "DAILY" => emit(d0.add(k)),
+            // A daily rule with weekdays keeps to them: "every weekday" is `FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR` in some programs.
+            "DAILY" => {
+                let d = d0.add(k);
+                if by.is_empty() || by.iter().any(|b| b.1 == d.weekday()) {
+                    emit(d)
+                } else {
+                    d.days() * DAY < hi
+                }
+            }
             "WEEKLY" if by.is_empty() => emit(d0.add(7 * k)),
             "WEEKLY" => {
                 let mon = d0.week_start(true).add(7 * k);
@@ -250,6 +288,28 @@ mod tests {
         assert_eq!(days("BYDAY=TU;BYSETPOS=2"), ["2026-12-08", "2027-01-12"], "the second Tuesday");
         assert_eq!(days("BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1"), ["2026-12-31", "2027-01-29"], "the last working day");
         assert_eq!(days("BYDAY=SA,SU;BYSETPOS=1,-1;COUNT=3"), ["2026-12-05", "2026-12-27", "2027-01-02"]);
+    }
+    #[test]
+    fn daily_keeps_to_its_weekdays() {
+        let r = list("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261221T090000\nRRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR;COUNT=7\nEND:VEVENT", Date::new(2026, 12, 21), 14);
+        assert_eq!(
+            r.iter().map(|e| e.1.as_str()).collect::<Vec<_>>(),
+            ["2026-12-21 9:00", "2026-12-22 9:00", "2026-12-23 9:00", "2026-12-24 9:00", "2026-12-25 9:00", "2026-12-28 9:00", "2026-12-29 9:00"]
+        );
+    }
+    #[test]
+    fn length_from_duration() {
+        let len = |body: &str| {
+            let t = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:x\r\n{body}\r\nEND:VEVENT\r\nEND:VCALENDAR");
+            events(&t, Date::new(2026, 12, 20), Date::new(2026, 12, 31), &|u| u).into_iter().map(|e| (e.end - e.start) / 60).collect::<Vec<_>>()
+        };
+        assert_eq!(len("DTSTART:20261222T090000\r\nDURATION:PT1H30M"), [90]);
+        assert_eq!(len("DTSTART;VALUE=DATE:20261222\r\nDURATION:P2D"), [2 * 24 * 60]);
+        assert_eq!(len("DTSTART:20261222T090000\r\nDURATION:P1W"), [7 * 24 * 60]);
+        assert_eq!(len("DTSTART:20261222T090000\r\nDTEND:20261222T100000\r\nDURATION:PT5H"), [60], "DTEND wins");
+        for bad in ["P1M", "PT", "P", "-PT1H", "PT1H5", "PTXH"] {
+            assert_eq!(len(&format!("DTSTART:20261222T090000\r\nDURATION:{bad}")), [0], "{bad}");
+        }
     }
     #[test]
     fn garbage_is_harmless() {
