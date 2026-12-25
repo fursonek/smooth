@@ -143,6 +143,8 @@ pub struct Palette {
     pub good: Color,
     pub warn: Color,
     pub bad: Color,
+    /// The neutral glass theme: glass bends what is behind it and catches a specular rim.
+    pub glass: bool,
 }
 
 impl Palette {
@@ -172,6 +174,7 @@ impl Palette {
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
+                glass: false,
             }
         } else {
             // White glass needs more body than black, or a dark wallpaper makes it look dirty.
@@ -200,6 +203,7 @@ impl Palette {
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
                 bad: rgb(0xdc2626),
+                glass: false,
             }
         }
     }
@@ -227,10 +231,11 @@ impl Palette {
                 on_accent: base,
                 tint: (base.alpha(strength), base.alpha((strength + 0.08).min(0.97))),
                 solid: base,
-                rim: Color::WHITE.alpha(0.10),
+                rim: Color::WHITE.alpha(0.32),
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xe06a6a),
+                glass: true,
             }
         } else {
             let base = rgb(0xfafafa);
@@ -253,6 +258,7 @@ impl Palette {
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
                 bad: rgb(0xb4342f),
+                glass: true,
             }
         }
     }

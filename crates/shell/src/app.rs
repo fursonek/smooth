@@ -44,6 +44,8 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    /// Draw the glass theme's material.
+    Glass,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -358,6 +360,9 @@ impl App {
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
+        if a.screens.iter().any(|s| s.has_lens()) {
+            a.after(Tick::Glass, 16);
+        }
         Ok(a)
     }
 
@@ -606,6 +611,17 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::Glass => {
+                let now = Instant::now();
+                let mut any = false;
+                for s in &mut self.screens {
+                    s.glass_tick(&self.st, now);
+                    any |= s.has_lens();
+                }
+                if any {
+                    self.after(Tick::Glass, 16);
+                }
+            }
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
@@ -1212,6 +1228,9 @@ impl App {
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
+        }
+        if self.screens.iter().any(|s| s.has_lens()) && !self.waiting(Tick::Glass) {
+            self.after(Tick::Glass, 16);
         }
         self.dirty = topic::ALL;
     }

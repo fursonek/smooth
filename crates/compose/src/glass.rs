@@ -41,10 +41,13 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    /// The glass theme's shader material draws this surface in its own window; the
+    /// composition shapes here only carry what is in it.
+    pub lens: bool,
 }
 
 impl GlassStyle {
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32, lens: bool) -> Result<GlassStyle> {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
@@ -55,7 +58,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, lens })
     }
 }
 
@@ -202,6 +205,19 @@ impl Glass {
     }
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+        if s.lens {
+            // The shader glass window behind this surface already carries the
+            // backdrop, tint, rim and shadow. Only the content shows here.
+            self.backdrop.SetIsVisible(false)?;
+            self.tint.SetIsVisible(false)?;
+            self.shadow.SetIsVisible(false)?;
+            self.rim.SetIsVisible(false)?;
+            return Ok(());
+        }
+        self.backdrop.SetIsVisible(true)?;
+        self.tint.SetIsVisible(true)?;
+        self.shadow.SetIsVisible(true)?;
+        self.rim.SetIsVisible(true)?;
         let c = &self.gfx.compositor;
         match &s.backdrop {
             Backdrop::Live => {
@@ -249,7 +265,8 @@ impl Glass {
 
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+        // Light comes from the top left on the glass theme, so its rim runs corner to corner.
+        rim.SetEndPoint(if p.glass { Vector2 { X: 1.0, Y: 1.0 } } else { Vector2 { X: 0.0, Y: 1.0 } })?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
