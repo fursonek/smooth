@@ -37,6 +37,7 @@ pub enum Backdrop {
     Solid,
 }
 
+#[derive(Clone)]
 pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
@@ -111,12 +112,14 @@ pub struct Glass {
     fade_len: Cell<Duration>,
     /// A `pop_in` still running: when it started, for how long, and the point it grows from.
     /// The lens pane has to follow the same zoom and fade as the content.
-    pop_in: Cell<Option<(Instant, Duration, (f32, f32))>>,
+    pop_in: Cell<Option<PopIn>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
+
+type PopIn = (Instant, Duration, (f32, f32));
 
 impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
@@ -339,10 +342,7 @@ impl Glass {
             return s;
         }
         let r = &s.rect;
-        Shape {
-            rect: rect(cx + (r.x - cx) * zoom, cy + (r.y - cy) * zoom, r.w * zoom, r.h * zoom),
-            radius: s.radius * zoom,
-        }
+        Shape { rect: rect(cx + (r.x - cx) * zoom, cy + (r.y - cy) * zoom, r.w * zoom, r.h * zoom), radius: s.radius * zoom }
     }
     fn raw_shape(&self, now: Instant) -> Shape {
         let v = self.values.borrow();
@@ -555,7 +555,7 @@ fn ease_out(t: f32) -> f32 {
 /// `(start, length, point)` of a running `pop_in`; `leave` is the end and length of a
 /// running `pop_out` (which zooms around `centre`). Matches what `pop_in`/`pop_out`
 /// animate on the compositor's root visual.
-fn pop_at(now: Instant, enter: Option<(Instant, Duration, (f32, f32))>, leave: Option<Instant>, leave_len: Duration, centre: (f32, f32)) -> (f32, f32, (f32, f32)) {
+fn pop_at(now: Instant, enter: Option<PopIn>, leave: Option<Instant>, leave_len: Duration, centre: (f32, f32)) -> (f32, f32, (f32, f32)) {
     if let Some((start, len, from)) = enter {
         if !len.is_zero() {
             let t = now.saturating_duration_since(start).as_secs_f32() / len.as_secs_f32();

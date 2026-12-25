@@ -282,11 +282,7 @@ impl Palette {
     /// glass: a heavy white film was visible during a palette change on open.
     /// The lower bounds keep text at 4.5:1 across the allowed tint range.
     pub fn lens_wash(&self) -> Color {
-        let a = if self.dark {
-            (self.tint.0.a * 0.16).clamp(0.08, 0.12)
-        } else {
-            (self.tint.0.a * 0.10).clamp(0.06, 0.10)
-        };
+        let a = if self.dark { (self.tint.0.a * 0.16).clamp(0.08, 0.12) } else { (self.tint.0.a * 0.10).clamp(0.06, 0.10) };
         self.tint.0.alpha(a)
     }
 }

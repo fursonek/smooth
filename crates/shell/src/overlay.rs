@@ -144,6 +144,7 @@ pub struct Overlay {
     panels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
+    system_style: GlassStyle,
     /// The shader glass window behind the shell when the glass theme is on.
     glass: Option<GlassRender>,
     wall: Option<Layer>,
@@ -195,7 +196,16 @@ impl Overlay {
         let glass = if lens_wanted { GlassRender::new(show, m.x, m.y, m.w, m.h, m.id) } else { None };
         glass_log(&format!(
             "overlay: skin={:?} glass={:?} transparency={} lens_wanted={} lens_started={} monitor={} {}x{} at {},{}",
-            st.cfg.look.skin, st.cfg.look.glass, st.look.transparency, lens_wanted, glass.is_some(), m.id, m.w, m.h, m.x, m.y
+            st.cfg.look.skin,
+            st.cfg.look.glass,
+            st.look.transparency,
+            lens_wanted,
+            glass.is_some(),
+            m.id,
+            m.w,
+            m.h,
+            m.x,
+            m.y
         ));
         if glass.is_some() {
             exclude_from_capture(show, true);
@@ -211,6 +221,9 @@ impl Overlay {
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
+        let style = GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), glass.is_some())?;
+        // Settings keeps the ordinary theme material even while the glass skin is on.
+        let system_style = GlassStyle { lens: false, ..style.clone() };
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
@@ -223,7 +236,8 @@ impl Overlay {
             bars,
             panels,
             touch,
-            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), glass.is_some())?,
+            style,
+            system_style,
             glass,
             wall: None,
             lens: Lens::new(gfx)?,
@@ -298,6 +312,10 @@ impl Overlay {
         }
         let mut active: Vec<usize> = Vec::with_capacity(list.len());
         for (i, s) in list.iter().enumerate() {
+            // Settings keeps the ordinary theme material; the lens does not draw under it.
+            if matches!(s.what, What::Settings(_)) {
+                continue;
+            }
             let target = px(s.rect, self.scale);
             if (s.glass.visible() || s.glass.leaving()) && s.glass.fade(now) > 0.001 && target.w > 1.0 && target.h > 1.0 {
                 active.push(i);
@@ -354,7 +372,11 @@ impl Overlay {
             glass_log(&format!(
                 "overlay: lens {} (skin={:?} glass={:?} transparency={} solid={} wanted={})",
                 if self.glass.is_some() { "started" } else { "stopped" },
-                st.cfg.look.skin, st.cfg.look.glass, st.look.transparency, solid, wanted
+                st.cfg.look.skin,
+                st.cfg.look.glass,
+                st.look.transparency,
+                solid,
+                wanted
             ));
         }
         let lens = self.glass.is_some();
@@ -371,13 +393,15 @@ impl Overlay {
             None => Backdrop::Live,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), lens)?;
+        self.system_style = GlassStyle { lens: false, ..self.style.clone() };
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, pal: st.pal };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
-            if !lens {
+            if !lens || matches!(s.what, What::Settings(_)) {
                 s.clear_ink();
             }
+            let style = if matches!(s.what, What::Settings(_)) { &self.system_style } else { &self.style };
             let scx = cx.with_pal(s.palette(st));
-            s.redo(&scx, &self.style)?;
+            s.redo(&scx, style)?;
         }
         self.target = None;
         Ok(())
@@ -526,14 +550,28 @@ impl Overlay {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
+                    let settings = matches!(p.what, What::Settings(_));
+                    let style = if settings { &self.system_style } else { &self.style };
+                    let pal = if settings {
+                        st.system_palette()
+                    } else if matches!(s.what, What::Settings(_)) {
+                        st.pal
+                    } else {
+                        s.palette(st)
+                    };
+                    let scx = cx.with_pal(pal);
+                    s.restyle(&scx, style)?;
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
-                    s.update(&cx.with_pal(s.palette(st)), &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
+                    s.update(&scx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
-                    let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
+                    let settings = matches!(p.what, What::Settings(_));
+                    let style = if settings { &self.system_style } else { &self.style };
+                    let pal = if settings { st.system_palette() } else { st.pal };
+                    let s = Surface::new(&cx.with_pal(pal), style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),

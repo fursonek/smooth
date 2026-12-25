@@ -811,6 +811,8 @@ pub struct Surface {
     ink_changed: Option<Instant>,
     /// The palette the current page was painted with.
     painted: Option<Palette>,
+    /// Whether the glass material is the lens one (hidden compositor visuals).
+    lens: bool,
 }
 
 static NEXT_SURFACE: AtomicU64 = AtomicU64::new(1);
@@ -838,6 +840,7 @@ impl Surface {
             ink_pending: None,
             ink_changed: None,
             painted: None,
+            lens: style.lens,
         };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
@@ -846,12 +849,25 @@ impl Surface {
     }
 
     /// The palette this pane paints with: the adaptive glass palette once its
-    /// backdrop has been voted, otherwise the shell's palette.
+    /// backdrop has been voted, otherwise the shell's palette. Settings always
+    /// keeps the ordinary theme palette so it stays readable in the glass theme.
     pub fn palette(&self, st: &State) -> Palette {
+        if matches!(self.what, What::Settings(_)) {
+            return st.system_palette();
+        }
         match self.ink {
             Some(tone) => Palette::glass(!tone.light(), st.cfg.look.tint).with_glass_ink(1.0),
             None => st.pal,
         }
+    }
+
+    /// Change the glass material without touching the content.
+    pub fn restyle(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
+        if self.lens != style.lens {
+            self.glass.style(style, &cx.pal)?;
+            self.lens = style.lens;
+        }
+        Ok(())
     }
 
     /// Record a backdrop ink vote for pane rect `r`. The first vote for a new
@@ -988,6 +1004,7 @@ impl Surface {
         }
         std::mem::replace(&mut self.page, next).remove(&self.glass);
         self.painted = Some(cx.pal);
+        self.lens = style.lens;
         Ok(())
     }
     /// A point of the overlay as a point of the page, if it is on this glass.
