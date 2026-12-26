@@ -234,6 +234,11 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
+/// Whether a program has put itself down for links that start with this.
+pub fn handles(scheme: &str) -> bool {
+    use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
+    reg_text(HKEY_CLASSES_ROOT, &format!(r"{scheme}\shell\open\command"), "").is_some_and(|c| !c.is_empty())
+}
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }

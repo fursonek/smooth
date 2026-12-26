@@ -133,6 +133,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
+        "discord-name" => {
+            st.channel = Some("https://discord.com/channels/1/9".into());
+            st.field = Some(Field::DiscordName);
+            What::Widget(Island::Discord)
+        }
+        "discord-invite" | "discord-link" => {
+            let link = if name == "discord-link" { "https://discord.com/channels/1/9" } else { "https://discord.gg/example" };
+            st.drafts.insert(Field::Discord, TextBox::new(link));
+            st.field = Some(Field::Discord);
+            What::Widget(Island::Discord)
+        }
+        "discord-empty" => {
+            st.cfg.feeds.discord.clear();
+            What::Widget(Island::Discord)
+        }
         "about" => {
             st.update = new_version(true);
             What::Settings(Page::About)
@@ -483,6 +498,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
+    for (link, name) in [("1/2", "general, Dota Squad"), ("1/3", "clips"), ("4/5", "announcements, The Other Details"), ("@me/6", "Olek Kowal")] {
+        let new = smooth_core::discord::Channel::new(&format!("https://discord.com/channels/{link}"), name, &cfg.feeds.discord);
+        cfg.feeds.discord.extend(new);
+    }
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, polish: false, accent: None });
     let day = Date::new(2026, 5, 14);

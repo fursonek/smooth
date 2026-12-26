@@ -13,6 +13,8 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+/// The row of a channel.
+const CHANNEL: f32 = 46.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -32,6 +34,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
+            Island::Discord => {
+                let n = st.cfg.feeds.discord.len();
+                (340.0, (PAD * 2.0 + 30.0 + if n == 0 { 110.0 } else { n as f32 * CHANNEL } + 70.0).min(max).min(520.0))
+            }
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
@@ -132,6 +138,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
+        Island::Discord => discord(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
@@ -394,6 +401,56 @@ fn github(ui: &mut Ui, mut a: Rect) {
     let area = rect(a.x, a.y, a.w, 7.0 * cell);
     ui.spot(area, tr("Open profile"), 6.0, Act::Url(format!("https://github.com/{user}"))).glow = None;
 }
+/// Links to channels, and a field for one more: first the link, then what to call it.
+fn discord(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
+    let gear = rect(a.right() - 26.0, a.y - 1.0, 26.0, 26.0);
+    title(ui, &mut a, "Discord", "");
+    ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Feeds)));
+    let foot = a.cut_bottom(38.0);
+    let hint = a.cut_bottom(22.0);
+    a.cut_bottom(10.0);
+    let typed = st.draft(Field::Discord).trim();
+    // Said while the link is still there to be replaced, and not only after Enter.
+    let (say, col) = match typed {
+        _ if st.channel.is_some() => (tr("Then press Enter"), ui.c.faint),
+        "" => (tr("Right-click a channel in Discord, then Copy Link"), ui.c.faint),
+        t if smooth_core::discord::link(t).is_some() => (tr("Press Enter to go on"), ui.c.good),
+        t if smooth_core::discord::invitation(t) => (tr("This is an invitation. Use Copy Link instead"), ui.c.warn),
+        _ => (tr("That is not a link to a channel"), ui.c.warn),
+    };
+    ui.text(say, rect(hint.x + 4.0, hint.y, hint.w - 8.0, 18.0), 12.0, 400, col);
+    match st.channel {
+        Some(_) => ui.field(foot, Field::DiscordName, tr("Name, server"), Some(g::EDIT), 13.0),
+        None => ui.field(foot, Field::Discord, tr("Add a channel link"), Some(g::ADD), 13.0),
+    }
+    match st.cfg.feeds.discord.len() {
+        0 => ui.empty(a, g::CHAT, tr("No channels yet"), tr("Copy the link of a channel in Discord")),
+        n => ui.out.body = Some((a, n as f32 * CHANNEL)),
+    }
+}
+fn channels(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    for k in &st.cfg.feeds.discord {
+        let r = a.cut_top(CHANNEL).inset(0.0, 1.0);
+        let server = if k.server.is_empty() && k.direct() { tr("Direct message") } else { &k.server };
+        ui.spot(r, &k.name, 13.0, Act::Discord(k.clone())).detail = server.into();
+        let mut q = r.inset(8.0, 0.0);
+        let b = q.cut_left(30.0).center(30.0, 30.0);
+        ui.p.fill(b, 10.0, c.accent);
+        if k.direct() {
+            ui.p.icon(g::PERSON, b, 14.0, c.on_accent);
+        } else {
+            ui.center("#", b, 15.0, 600, c.on_accent);
+        }
+        q.cut_left(11.0);
+        // The name comes first; the server gets what is left of the row, but never more than half.
+        let w = (ui.p.measure(server, 12.0, 400) + 2.0).min(q.w * 0.5);
+        ui.right(server, q.cut_right(w), 12.0, 400, c.dim);
+        q.cut_right(10.0);
+        ui.text(&k.name, q, 13.5, 600, c.text);
+    }
+}
 fn streak(st: &State, today: Date) -> u64 {
     let n = |d: Date| st.github.iter().find(|x| x.0 == d).map_or(0, |x| x.2);
     // Today does not break the streak until it is over.
@@ -533,6 +590,9 @@ pub fn body(ui: &mut Ui, w: &What) {
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
         }
         return;
+    }
+    if *w == What::Widget(Island::Discord) {
+        return channels(ui, a);
     }
     if *w != What::Widget(Island::Wallpaper) {
         return;

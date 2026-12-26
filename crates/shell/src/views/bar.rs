@@ -78,7 +78,11 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
-        s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
+        s.tip = match i {
+            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Discord => Some(s.label.clone()),
+            _ => None,
+        };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
@@ -137,6 +141,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Discord => w("Discord"),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -424,6 +429,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
+        Island::Discord => f.add(20.0, |ui, r| match st.discord() {
+            Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(20.0, 20.0)),
+            None => ui.p.icon(g::CHAT, r, 16.0, c.dim),
+        }),
         Island::Wallpaper => {
             f.x = 5.0;
             f.add(74.0, |ui, r| {
@@ -778,6 +787,17 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_program_goes_before_a_link_of_the_same_name() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = crate::state::State::new(Default::default(), look);
+        assert!(st.discord().is_none());
+        for id in ["com.epicgames.launcher://apps/1?action=launch", "com.squirrel.Discord.Discord"] {
+            let remove = smooth_core::removal::Remove::List;
+            st.apps.push(smooth_platform::apps::App { id: id.into(), name: "Discord".into(), target: String::new(), place: String::new(), remove });
+        }
+        assert_eq!(st.discord().unwrap().id, "com.squirrel.Discord.Discord");
+    }
     #[test]
     fn codes_are_split_in_half() {
         assert_eq!(super::spaced("482913"), "482 913");
