@@ -23,6 +23,13 @@ fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
     (cols, most, most / 1.6 + HEAD)
 }
 
+/// Column and row of the `i`th of `n` windows. A last row that is not full stands in the middle.
+fn cell(i: usize, n: usize, cols: usize) -> (f32, f32) {
+    let row = i / cols;
+    let free = cols - (n - row * cols).min(cols);
+    ((i % cols) as f32 + free as f32 / 2.0, row as f32)
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = st.switch.len();
     let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
@@ -50,7 +57,8 @@ pub fn draw(ui: &mut Ui) {
     for (i, hwnd) in st.switch.iter().enumerate() {
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
         let id = st.owner.get(hwnd).cloned().unwrap_or_default();
-        let r = rect(left + (i % cols) as f32 * w, a.y + (i / cols) as f32 * h, w, h).inset(4.0, 4.0);
+        let (x, y) = cell(i, st.switch.len(), cols);
+        let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
         let on = i == st.selected;
         if on {
             ui.out.ring = Some((r, 16.0));
@@ -115,6 +123,14 @@ mod tests {
                 assert!(tw > 40.0, "{n} on {w}x{h}: {tw}");
             }
         }
+    }
+
+    #[test]
+    fn a_short_last_row_stands_in_the_middle() {
+        let cells = |n, cols| (0..n).map(|i| cell(i, n, cols)).collect::<Vec<_>>();
+        assert_eq!(cells(5, 3), [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.5, 1.0), (1.5, 1.0)]);
+        assert_eq!(cells(4, 2), [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]);
+        assert_eq!(cells(1, 1), [(0.0, 0.0)]);
     }
 
     #[test]
