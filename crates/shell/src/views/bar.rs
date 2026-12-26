@@ -87,6 +87,7 @@ fn detail(st: &State, i: Island) -> String {
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
+        Island::Gpu => s.gpu.first().map_or_else(|| tr("Not available").into(), |x| percent(x.1)),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {} {}", d.letter, bytes(d.free), tr("free")),
             DiskShows::Activity => format!("{}: {} {}", d.letter, percent(d.busy), tr("active")),
@@ -129,6 +130,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         }),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
+        Island::Gpu => w("Graphics processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
@@ -323,22 +325,31 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             gauge(f, v, g::MEMORY);
             f.gap(8.0);
             f.sized(&percent(v), "88%", 13.0, 600, c.text);
-            f.gap(6.0);
-            f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
+            if !st.cfg.bar.compact.contains(&i) {
+                f.gap(6.0);
+                f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
+            }
         }
-        Island::Cpu => {
-            let v = st.stats.cpu;
-            f.icon(g::CPU, 15.0, c.dim);
+        Island::Cpu | Island::Gpu => {
+            let gpu = i == Island::Gpu;
+            let load = if gpu { st.stats.gpu.first().map(|x| x.1) } else { Some(st.stats.cpu) };
+            let v = load.unwrap_or_default();
+            f.icon(if gpu { g::SCREEN } else { g::CPU }, 15.0, c.dim);
             f.gap(7.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
-            f.gap(8.0);
-            f.add(52.0, |ui, r| {
-                let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-                while h.len() < 30 {
-                    h.insert(0, 0.0);
-                }
-                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
-            });
+            f.sized(&load.map_or_else(|| "—".into(), percent), "88%", 13.0, 600, c.text);
+            if !st.cfg.bar.compact.contains(&i) {
+                f.gap(8.0);
+                f.add(52.0, |ui, r| {
+                    if load.is_none() {
+                        return;
+                    }
+                    let mut h: Vec<f32> = (if gpu { &st.gpu } else { &st.cpu }).iter().copied().collect();
+                    while h.len() < 30 {
+                        h.insert(0, 0.0);
+                    }
+                    ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
+                });
+            }
         }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();

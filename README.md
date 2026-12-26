@@ -23,6 +23,8 @@ Hover over a player on the bar to play, pause or skip tracks from its window pre
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.
 
+Enable **Graphics processor** under Settings → Bar for a GPU graph. Click it to see engine loads, dedicated video memory, temperature when available and top apps on the selected hardware adapter. Smooth prefers the GPU with the most dedicated memory and ignores software renderers. The island uses Windows GPU performance counters and shows a dash if no reading is available.
+
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.
