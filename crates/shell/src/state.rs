@@ -35,6 +35,7 @@ pub enum What {
     Update,
     Switcher,
     Quick(Quick),
+    Tray,
     Widget(Island),
     Weather,
     /// The windows of one app.
