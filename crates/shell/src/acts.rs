@@ -332,6 +332,9 @@ impl App {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
+            Act::NextLayout => {
+                self.next_layout(false, true);
+            }
             Act::Url(u) => {
                 self.expect();
                 self.close(false);

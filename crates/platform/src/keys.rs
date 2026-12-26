@@ -20,6 +20,10 @@ pub enum Key {
     Search,
     /// Win+V: what was copied.
     Clips,
+    /// Win+Space: the next keyboard layout; Shift goes backwards. Only chosen so far.
+    Layout(bool),
+    /// Win was let go after that: the layout chosen is the one to use.
+    LayoutDone,
     /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
     /// Alt released: go to the chosen window.
@@ -35,6 +39,7 @@ pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
+pub static LAYOUT: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -55,6 +60,8 @@ struct Machine {
     used: bool,
     /// Something was pressed and we kept it, so Windows thinks Win was pressed alone.
     kept: bool,
+    /// Win+Space was pressed while Win was down.
+    layout: bool,
     alt: bool,
     shift: bool,
     alt_kept: bool,
@@ -64,7 +71,7 @@ struct Machine {
 }
 impl Default for Machine {
     fn default() -> Self {
-        Self { win: false, used: false, kept: false, alt: false, shift: false, alt_kept: false, down: [false; 256], eaten: [false; 256] }
+        Self { win: false, used: false, kept: false, layout: false, alt: false, shift: false, alt_kept: false, down: [false; 256], eaten: [false; 256] }
     }
 }
 #[derive(Debug, PartialEq, Default)]
@@ -79,6 +86,7 @@ struct On {
     alt_tab: bool,
     volume: bool,
     clips: bool,
+    layout: bool,
     switching: bool,
 }
 
@@ -133,7 +141,7 @@ impl Machine {
             VK_LWIN | VK_RWIN => {
                 if down {
                     if !was {
-                        (self.win, self.used, self.kept) = (true, false, false);
+                        (self.win, self.used, self.kept, self.layout) = (true, false, false, false);
                     }
                 } else {
                     self.win = false;
@@ -142,6 +150,10 @@ impl Machine {
                         if !self.kept {
                             out.key = Some(Key::Win);
                         }
+                    }
+                    // Windows may only be asked to change the layout once Win is up: before, it sometimes takes that for the Start menu.
+                    if std::mem::take(&mut self.layout) {
+                        out.key = Some(Key::LayoutDone);
                     }
                 }
                 return out;
@@ -192,6 +204,7 @@ impl Machine {
             if !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
                 let k = match vk {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
+                    0x20 if on.layout => Some(Key::Layout(self.shift)),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
@@ -202,6 +215,7 @@ impl Machine {
                 };
                 if let Some(k) = k {
                     self.kept = true;
+                    self.layout |= matches!(k, Key::Layout(_));
                     return Verdict { swallow: true, mask: false, key: (down && !was).then_some(k) };
                 }
             }
@@ -246,7 +260,14 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-                let on = On { win: WIN.load(Relaxed), alt_tab: ALT_TAB.load(Relaxed), volume: VOLUME.load(Relaxed), clips: CLIPS.load(Relaxed), switching: SWITCHING.load(Relaxed) };
+                let on = On {
+                    win: WIN.load(Relaxed),
+                    alt_tab: ALT_TAB.load(Relaxed),
+                    volume: VOLUME.load(Relaxed),
+                    clips: CLIPS.load(Relaxed),
+                    layout: LAYOUT.load(Relaxed),
+                    switching: SWITCHING.load(Relaxed),
+                };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
@@ -324,7 +345,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, switching: false };
+    const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, layout: true, switching: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on)).collect()
     }
@@ -372,6 +393,23 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
     #[test]
+    fn the_layout_of_the_keyboard() {
+        const SPACE: u16 = 0x20;
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (SPACE, true), (SPACE, true), (SPACE, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::Layout(false)) });
+        assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
+        assert!(v[3].swallow, "Windows never saw it go down");
+        assert_eq!(v[4], Verdict { swallow: false, mask: true, key: Some(Key::LayoutDone) }, "start must not open afterwards, and the layout is chosen");
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LSHIFT.0, true), (SPACE, true)]);
+        assert_eq!(v[2].key, Some(Key::Layout(true)));
+        // Without the setting, or with a single layout, it is Windows that answers.
+        let v = run(&mut Machine::default(), &On { layout: false, ..ALL }, &[(LWIN, true), (SPACE, true), (SPACE, false), (LWIN, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        // Win+Ctrl+Space and Alt+Space are other shortcuts.
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LCONTROL.0, true), (SPACE, true)]);
+        assert_eq!(v[2], Verdict::default());
+    }
+    #[test]
     fn alt_tab() {
         let mut m = Machine::default();
         let v = run(&mut m, &ALL, &[(ALT, true), (TAB, true)]);
@@ -408,7 +446,7 @@ mod tests {
     }
     #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, switching: false };
+        let off = On { win: false, alt_tab: false, volume: false, clips: false, layout: false, switching: false };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }

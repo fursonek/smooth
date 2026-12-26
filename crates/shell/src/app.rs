@@ -44,6 +44,8 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    /// Which keyboard layout is in use?
+    Layout,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -324,7 +326,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look, Tick::Layout] {
             a.at(t, now);
         }
         a.arrived();
@@ -490,7 +492,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.layout_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -565,6 +567,16 @@ impl App {
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
+            }
+            Tick::Layout => {
+                let layout = os::layout::current();
+                // Alt+Shift changes it without a sound from Windows, so look often, but only when there is something to see.
+                self.after(Tick::Layout, if layout.count() > 1 { 400 } else { 3000 });
+                if self.st.layout != layout {
+                    self.st.layout = layout;
+                    self.dirty |= topic::LAYOUT;
+                }
+                self.layout_keys();
             }
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
@@ -1183,6 +1195,10 @@ impl App {
         self.look_around();
     }
 
+    /// Win+Space is ours when the Windows key is, and when there is something to choose between.
+    fn layout_keys(&self) {
+        keys::LAYOUT.store(!self.run.trial && self.st.cfg.general.win_key && self.st.layout.count() > 1, Relaxed);
+    }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
         let g = &self.st.cfg.general;
@@ -1193,6 +1209,7 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
+        self.layout_keys();
         if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
@@ -1395,7 +1412,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || st.layout_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {

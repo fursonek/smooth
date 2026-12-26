@@ -626,6 +626,32 @@ impl App {
         }
         self.volume_shown();
     }
+    /// Step to the next keyboard layout and show the choice. With the Windows key down it only chooses: the change comes when the key is let go.
+    pub fn next_layout(&mut self, back: bool, apply: bool) {
+        let st = &mut self.st;
+        if st.layout.count() < 2 {
+            return;
+        }
+        st.layout_choice = Some(st.layout.after(st.layout_choice.unwrap_or(st.layout.at), back));
+        // Shown for as long as the key is held.
+        st.layout_until = Some(Instant::now() + Duration::from_secs(10));
+        self.dirty |= topic::LAYOUT | topic::PILL;
+        if apply {
+            self.use_layout();
+        }
+    }
+    /// Change to what was chosen, and show it a little longer.
+    pub fn use_layout(&mut self) {
+        let st = &mut self.st;
+        let Some(to) = st.layout_choice.take() else { return };
+        if let Some(h) = st.layout.handles.get(to).filter(|_| to != st.layout.at) {
+            smooth_platform::layout::choose(*h);
+        }
+        st.layout_until = Some(Instant::now() + Duration::from_millis(800));
+        // Windows takes a moment to have it.
+        self.after(Tick::Layout, 200);
+        self.dirty |= topic::LAYOUT | topic::PILL;
+    }
     fn volume_shown(&mut self) {
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
@@ -976,6 +1002,8 @@ impl App {
             }
             Key::Search => toggle(self, What::Start),
             Key::Clips => toggle(self, What::Clips),
+            Key::Layout(back) => self.next_layout(back, false),
+            Key::LayoutDone => self.use_layout(),
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
             Key::Tray => {
                 self.open(What::Quick(Quick::Main), Some(self.here()), None);

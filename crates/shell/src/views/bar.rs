@@ -304,6 +304,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
+            if st.layout.count() > 1 {
+                let now = format!("{} {}", tr("Keyboard layout"), st.layout.code());
+                chunk(f, tr("Keyboard layout"), now, Act::NextLayout, &mut |f| {
+                    f.text(st.layout.code(), 13.0, 600, c.text);
+                });
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
@@ -711,6 +717,20 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(12.0);
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
+        }
+        Pill::Layout => {
+            f.gap(10.0);
+            for (n, code) in st.layout.all.iter().enumerate() {
+                let (on, w) = (n == st.layout_choice.unwrap_or(st.layout.at), f.sh.measure(code, 13.0, 600, None).0.ceil() + 24.0);
+                f.add(w, |ui, r| {
+                    let chip = r.center(r.w, 28.0);
+                    if on {
+                        ui.p.fill(chip, 14.0, c.accent);
+                    }
+                    ui.center(code, chip, 13.0, 600, if on { c.on_accent } else { c.dim });
+                });
+            }
+            f.gap(10.0);
         }
         Pill::Next(i) => {
             let e = &st.events[i];

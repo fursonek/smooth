@@ -220,6 +220,9 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    /// The next keyboard layout.
+    /// Win+Space and a click on the layout.
+    NextLayout,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -323,6 +326,8 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    /// The keyboard layouts, after one was chosen.
+    Layout,
     Toast,
     Shot,
     Code,
@@ -369,6 +374,7 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    pub layout: os::layout::Layout,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -383,6 +389,9 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub layout_until: Option<Instant>,
+    /// What Win+Space has come to while Win is still down.
+    pub layout_choice: Option<usize>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -459,6 +468,7 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            layout: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
@@ -469,6 +479,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            layout_until: None,
+            layout_choice: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -582,7 +594,9 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
+        if self.layout_until.is_some_and(|t| t > now) {
+            Pill::Layout
+        } else if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
