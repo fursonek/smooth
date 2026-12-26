@@ -158,11 +158,34 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// Session files arrive in descending modification order. A later write can be
+/// unrelated to limits, so compare the readings themselves until no newer one can fit.
+pub fn newest_codex<T>(files: &[(i64, T)], read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
+    let mut best: Option<Plan> = None;
+    for (at, file) in files {
+        if best.as_ref().is_some_and(|p| p.seen >= *at) {
+            break;
+        }
+        let Some(bytes) = read(file) else { continue };
+        let Some(plan) = codex(&String::from_utf8_lossy(&bytes), *at) else { continue };
+        if best.as_ref().is_none_or(|p| p.seen < plan.seen) {
+            best = Some(plan);
+        }
+    }
+    best
+}
+
 /// The last limits recorded in a Codex session file (one JSON object per line).
 pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     jsonl.lines().rev().filter(|l| l.contains("rate_limits")).find_map(|l| {
         let v: Value = serde_json::from_str(l).ok()?;
         let limits = v.pointer("/payload/rate_limits").or_else(|| v.get("rate_limits"))?;
+        // Extra limits (for example, a single model) can follow the plan in the same session.
+        if limits.get("limit_id").and_then(Value::as_str).is_some_and(|id| !id.is_empty() && id != "codex") {
+            return None;
+        }
+        // Later writes to the session do not make this reading newer.
+        let seen = v.get("timestamp").and_then(moment).unwrap_or(seen);
         let mut windows = vec![];
         for k in ["primary", "secondary"] {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
@@ -266,6 +289,23 @@ mod tests {
     fn reads_the_last_codex_line() {
         let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits";
         assert_eq!(codex(f, 100).unwrap().windows, [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]);
+    }
+    #[test]
+    fn a_separate_limit_is_not_the_codex_plan() {
+        let plan = r#"{"payload":{"rate_limits":{"limit_id":"codex","primary":{"used_percent":46,"resets_at":600}}}}"#;
+        let other = r#"{"payload":{"rate_limits":{"limit_id":"codex_other","primary":{"used_percent":98,"resets_at":700}}}}"#;
+        assert_eq!(codex(&format!("{plan}\n{other}"), 100).unwrap().windows, [win(46.0, 600, 18000)]);
+        assert_eq!(codex(other, 100), None);
+    }
+    #[test]
+    fn writing_to_a_session_does_not_refresh_its_limits() {
+        let line = r#"{"timestamp":"1970-01-01T00:01:00.500Z","payload":{"rate_limits":{"primary":{"used_percent":80,"resets_in_seconds":30}}}}"#;
+        let p = codex(line, 120).unwrap();
+        assert_eq!(p.seen, 60);
+        assert_eq!(p.windows, [win(80.0, 90, 18000)]);
+        let files = [(120, Some(line.to_string())), (100, None), (80, Some(line.replace("01:00", "01:15"))), (70, None)];
+        let newest = newest_codex(&files, |file| Some(file.as_ref()?.as_bytes().to_vec())).unwrap();
+        assert_eq!((newest.seen, newest.windows[0].resets_at), (75, 105));
     }
     const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
         {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},
