@@ -6,9 +6,10 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::glass::fade;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -146,6 +147,8 @@ pub struct Overlay {
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     strip: Option<Strip>,
+    /// The quiet strip behind the islands, and whether it is to be seen.
+    shelf: Option<(Glass, bool)>,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
@@ -212,6 +215,7 @@ impl Overlay {
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             strip: None,
+            shelf: None,
             bar: vec![],
             carriers: vec![],
             pop: None,
@@ -267,7 +271,44 @@ impl Overlay {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
+        if let Some((g, _)) = self.shelf.take() {
+            self.bars.Children()?.Remove(&g.root)?;
+        }
+        self.shelve(st, motion)
+    }
+    /// Put the strip behind the islands or take it away. It only covers space that is kept for the bar, never a window.
+    fn shelve(&mut self, st: &State, motion: Motion) -> Result<()> {
+        let on = st.cfg.bar.shelf && self.strip.is_some() && self.side == Side::Here;
+        for (_, s) in &self.bar {
+            // Islands at rest are part of the strip. As panels they are glass of their own.
+            s.glass.clear(on && matches!(s.what, What::Island(_)), motion.content_in())?;
+        }
+        if self.shelf.is_none() {
+            if !on {
+                return Ok(());
+            }
+            let g = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
+            // Without a shadow, which would lie on the windows above it.
+            g.style(&GlassStyle::new(&self.gfx, self.style.backdrop.clone(), self.scale, 0.0)?, &st.pal.shelf())?;
+            g.show()?;
+            fade(&g.root, None, 0.0, Duration::ZERO, Duration::ZERO)?;
+            self.bars.Children()?.InsertAtBottom(&g.root)?;
+            self.shelf = Some((g, false));
+        }
+        let place = self.shelf_place(st);
+        let Some((g, shown)) = &mut self.shelf else { return Ok(()) };
+        // Only the line towards the windows is meant to be seen, so the others are off the screen.
+        let r = if st.cfg.bar.edge == Edge::Bottom { rect(-2.0, place.y, place.w + 4.0, place.h + 2.0) } else { rect(-2.0, -2.0, place.w + 4.0, place.h + 2.0) };
+        g.move_to(Shape { rect: r, radius: 0.5 }, None)?;
+        if std::mem::replace(shown, on) != on {
+            fade(&g.root, None, on as u8 as f32, motion.popover(), Duration::ZERO)?;
+        }
         Ok(())
+    }
+    /// The space kept for the bar, in pixels of the window.
+    fn shelf_place(&self, st: &State) -> Rect {
+        let h = (layout::STRIP * self.scale).round();
+        rect(0.0, if st.cfg.bar.edge == Edge::Bottom { self.m.h as f32 - h } else { 0.0 }, self.m.w as f32, h)
     }
 
     /// Keep maximised windows off the bar.
@@ -423,6 +464,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        self.shelve(st, motion)?;
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
             self.pictures(motion);
@@ -532,6 +574,11 @@ impl Overlay {
             let strip = (2.0 * k).round().max(2.0) as i32;
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
+        }
+        if self.shelf.as_ref().is_some_and(|s| s.1) {
+            // Clicks beside the islands belong to the bar too, not to the desktop below.
+            let r = self.shelf_place(st);
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
         for r in resting {
@@ -686,6 +733,7 @@ impl Overlay {
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
+        let _ = self.shelve(st, motion);
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.

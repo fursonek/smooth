@@ -146,6 +146,10 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// For the strip behind the bar: the same hue, but so quiet that only a hint of the wallpaper is left.
+    pub fn shelf(&self) -> Self {
+        Self { tint: (self.solid.alpha(0.88), self.solid.alpha(0.93)), rim: self.rim.alpha(self.rim.a * 0.6), ..*self }
+    }
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
