@@ -92,7 +92,7 @@ pub fn draw(ui: &mut Ui) {
             .map(|t| {
                 let (name, n) = match t {
                     Tab::Stash => (tr("Stash"), 0),
-                    Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
+                    Tab::Todo => (tr("To do"), if st.google_connected { st.google_tasks.iter().filter(|t| !t.done).count() } else { st.todos.iter().filter(|t| !t.done).count() }),
                     Tab::Notes => (tr("Notifications"), st.unread()),
                 };
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
@@ -257,7 +257,13 @@ fn timer(ui: &mut Ui, r: Rect) {
 fn rows(st: &State, t: Tab) -> usize {
     match t {
         Tab::Stash => st.stash.items.len(),
-        Tab::Todo => st.todos.len(),
+        Tab::Todo => {
+            if st.google_connected {
+                st.google_tasks.len()
+            } else {
+                st.todos.len()
+            }
+        }
         Tab::Notes => st.notes.len(),
     }
 }
@@ -314,22 +320,42 @@ pub fn body(ui: &mut Ui) {
             ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
-            for (i, t) in st.todos.iter().enumerate() {
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
-                s.role = Role::Toggle(t.done);
-                r.cut_left(8.0);
-                let b = r.cut_left(20.0).center(18.0, 18.0);
-                if t.done {
-                    ui.p.fill(b, 6.0, c.accent);
-                    ui.p.icon(g::CHECK, b, 11.0, c.on_accent);
-                } else {
-                    ui.p.stroke(b, 6.0, 1.6, c.faint);
+            if st.google_connected {
+                for (i, t) in st.google_tasks.iter().enumerate() {
+                    let mut r = a.cut_top(h);
+                    let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                    let s = ui.spot(hit, &t.title, 10.0, Act::GoogleTaskDone(i));
+                    s.role = Role::Toggle(t.done);
+                    r.cut_left(8.0);
+                    let b = r.cut_left(20.0).center(18.0, 18.0);
+                    if t.done {
+                        ui.p.fill(b, 6.0, c.accent);
+                        ui.p.icon(g::CHECK, b, 11.0, c.on_accent);
+                    } else {
+                        ui.p.stroke(b, 6.0, 1.6, c.faint);
+                    }
+                    r.cut_left(10.0);
+                    ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::GoogleTaskDelete(i));
+                    ui.text(&t.title, r, 13.0, 400, if t.done { c.faint } else { c.text });
                 }
-                r.cut_left(10.0);
-                ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
-                ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
+            } else {
+                for (i, t) in st.todos.iter().enumerate() {
+                    let mut r = a.cut_top(h);
+                    let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                    let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
+                    s.role = Role::Toggle(t.done);
+                    r.cut_left(8.0);
+                    let b = r.cut_left(20.0).center(18.0, 18.0);
+                    if t.done {
+                        ui.p.fill(b, 6.0, c.accent);
+                        ui.p.icon(g::CHECK, b, 11.0, c.on_accent);
+                    } else {
+                        ui.p.stroke(b, 6.0, 1.6, c.faint);
+                    }
+                    r.cut_left(10.0);
+                    ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
+                    ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
+                }
             }
         }
         Tab::Notes => {
@@ -404,17 +430,20 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
-    for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
+    for (i, (start, end, title, place, own, col, link)) in list.iter().take(4).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
         let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
         let past = if all_day { st.day < today } else { *end.max(start) < st.now };
-        ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
+        let bar_col = col.unwrap_or(c.accent);
+        ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { bar_col });
         r.cut_left(18.0);
         let when = if all_day { tr("All day").to_string() } else { clock(minutes(*start), st.h24()) };
         ui.text(&when, r.cut_left(62.0), 12.5, 600, c.dim);
         if let Some(k) = own {
             ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));
+        } else if !link.is_empty() {
+            ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::GLOBE, tr("Open link"), Act::Url(link.clone()));
         }
         if i == 3 && list.len() > 4 {
             ui.right(&format!("+{}", list.len() - 4), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);

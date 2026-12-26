@@ -202,6 +202,41 @@ impl App {
                 }
                 self.todos_changed();
             }
+            Act::GoogleConnect => {
+                self.commit_field();
+                let (id, sec) = (self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone());
+                if id.trim().is_empty() {
+                    self.say("Google", tr("Enter your Client ID first"));
+                } else {
+                    self.say("Google", tr("Finish sign-in in your browser"));
+                    jobs::google_connect(&self.link, id, sec);
+                }
+            }
+            Act::GoogleSync => self.later(Tick::Google, 0),
+            Act::GoogleDisconnect => {
+                smooth_platform::google::disconnect();
+                self.st.google_connected = false;
+                self.st.google_events.clear();
+                self.st.google_lists.clear();
+                self.st.google_tasks.clear();
+                self.cancel(Tick::Google);
+                self.dirty |= topic::VIEW | topic::AGENDA | topic::LISTS;
+            }
+            Act::GoogleTaskDone(i) => {
+                if let Some(t) = self.st.google_tasks.get_mut(i) {
+                    t.done ^= true;
+                    let (list_id, id, title, done) = (t.list_id.clone(), t.id.clone(), t.title.clone(), t.done);
+                    jobs::google_toggle_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), list_id, id, title, done);
+                    self.dirty |= topic::LISTS;
+                }
+            }
+            Act::GoogleTaskDelete(i) => {
+                if i < self.st.google_tasks.len() {
+                    let t = self.st.google_tasks.remove(i);
+                    jobs::google_delete_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), t.list_id, t.id);
+                    self.dirty |= topic::LISTS;
+                }
+            }
             Act::Agent(id) => {
                 if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
                     self.st.toast = None;
@@ -541,11 +576,25 @@ impl App {
                 let day = e.day;
                 match (f, e.minutes) {
                     (Field::Todo, None) => {
-                        self.st.todos.push(Todo { text: e.title, done: false, day });
-                        self.todos_changed();
+                        if self.st.google_connected && !self.st.cfg.feeds.google_client_id.trim().is_empty() {
+                            let list_id = self.st.google_lists.first().map(|l| l.id.clone()).unwrap_or_else(|| "@default".into());
+                            let due = (day != today).then_some(day);
+                            self.st
+                                .google_tasks
+                                .insert(0, smooth_core::google::GoogleTask { id: String::new(), list_id: list_id.clone(), title: e.title.clone(), done: false, notes: String::new(), due });
+                            jobs::google_add_task(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), list_id, e.title, due);
+                            self.dirty |= topic::LISTS;
+                        } else {
+                            self.st.todos.push(Todo { text: e.title, done: false, day });
+                            self.todos_changed();
+                        }
                     }
                     (_, m) => {
-                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
+                        let start = day.at(m.unwrap_or(0));
+                        if self.st.google_connected && !self.st.cfg.feeds.google_client_id.trim().is_empty() {
+                            jobs::google_add_event(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone(), e.title.clone(), start);
+                        }
+                        self.st.own.push(OwnEvent { title: e.title, start });
                         self.events_changed();
                         if f == Field::Todo {
                             self.st.day = day;
@@ -607,7 +656,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::GoogleClientId | Field::GoogleClientSecret => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -622,6 +671,8 @@ impl App {
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
             }
+            Field::GoogleClientId => self.set(|c| c.feeds.google_client_id = t),
+            Field::GoogleClientSecret => self.set(|c| c.feeds.google_client_secret = t),
             _ => {}
         }
     }

@@ -54,6 +54,8 @@ pub enum Msg {
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
+    GoogleAuth(Result<(), String>),
+    GoogleSync(Result<os::google::SyncData, String>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
@@ -534,6 +536,51 @@ pub fn choose_icon(link: &Link, id: String) {
     thread("icon", move || {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
+        }
+    });
+}
+
+pub fn google_connect(link: &Link, client_id: String, client_secret: String) {
+    let link = link.clone();
+    thread("google-auth", move || {
+        link.send(Msg::GoogleAuth(os::google::connect(&client_id, &client_secret)));
+    });
+}
+pub fn google_sync(link: &Link, client_id: String, client_secret: String) {
+    let link = link.clone();
+    thread("google-sync", move || {
+        link.send(Msg::GoogleSync(os::google::sync(&client_id, &client_secret)));
+    });
+}
+pub fn google_add_task(link: &Link, client_id: String, client_secret: String, list_id: String, title: String, due: Option<Date>) {
+    let link = link.clone();
+    thread("google-task", move || {
+        if os::google::add_task(&client_id, &client_secret, &list_id, &title, due).is_ok() {
+            link.send(Msg::GoogleSync(os::google::sync(&client_id, &client_secret)));
+        }
+    });
+}
+pub fn google_toggle_task(link: &Link, client_id: String, client_secret: String, list_id: String, id: String, title: String, done: bool) {
+    let link = link.clone();
+    thread("google-task", move || {
+        if !id.is_empty() && os::google::toggle_task(&client_id, &client_secret, &list_id, &id, &title, done).is_ok() {
+            link.send(Msg::GoogleSync(os::google::sync(&client_id, &client_secret)));
+        }
+    });
+}
+pub fn google_delete_task(link: &Link, client_id: String, client_secret: String, list_id: String, id: String) {
+    let link = link.clone();
+    thread("google-task", move || {
+        if !id.is_empty() && os::google::delete_task(&client_id, &client_secret, &list_id, &id).is_ok() {
+            link.send(Msg::GoogleSync(os::google::sync(&client_id, &client_secret)));
+        }
+    });
+}
+pub fn google_add_event(link: &Link, client_id: String, client_secret: String, title: String, start_local: i64) {
+    let link = link.clone();
+    thread("google-event", move || {
+        if os::google::add_event(&client_id, &client_secret, &title, start_local).is_ok() {
+            link.send(Msg::GoogleSync(os::google::sync(&client_id, &client_secret)));
         }
     });
 }

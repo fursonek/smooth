@@ -454,6 +454,15 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+            l.section("Google");
+            l.field(tr("Client ID"), tr("Desktop OAuth Client ID from Google Cloud Console"), Field::GoogleClientId, "….apps.googleusercontent.com");
+            l.field(tr("Client Secret"), tr("Optional for Desktop OAuth clients"), Field::GoogleClientSecret, "GOCSPX-…");
+            if st.google_connected {
+                l.button(tr("Google Calendar & Tasks"), tr("Synced automatically every 15 minutes"), tr("Sync now"), Act::GoogleSync);
+                l.button(tr("Disconnect Google"), tr("Removes the encrypted token from this PC"), tr("Disconnect"), Act::GoogleDisconnect);
+            } else {
+                l.button(tr("Google Calendar & Tasks"), tr("Read and add events and sync To do with Google Tasks"), tr("Connect"), Act::GoogleConnect);
+            }
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
