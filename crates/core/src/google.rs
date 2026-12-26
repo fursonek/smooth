@@ -174,14 +174,13 @@ pub fn rfc3339_to_utc(s: &str) -> Option<i64> {
     let date = Date::parse(date_s)?;
     let (time_part, tz_offset) = if let Some(t) = rest.strip_suffix('Z').or_else(|| rest.strip_suffix('z')) {
         (t, 0i64)
-    } else if let Some(pos) = rest.rfind(['+', '-']) {
+    } else {
+        let pos = rest.rfind(['+', '-'])?;
         let sign = if &rest[pos..pos + 1] == "-" { -1i64 } else { 1i64 };
         let tz = &rest[pos + 1..];
         let (th, tm) = tz.split_once(':')?;
         let off = sign * (th.parse::<i64>().ok()? * 3600 + tm.parse::<i64>().ok()? * 60);
         (&rest[..pos], off)
-    } else {
-        return None;
     };
     let time_part = time_part.split('.').next().unwrap_or(time_part);
     let mut p = time_part.split(':');
