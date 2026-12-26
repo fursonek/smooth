@@ -84,6 +84,15 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
+        Menu::Lang => st
+            .layouts
+            .iter()
+            .map(|l| {
+                let active = (l.hkl as usize & 0xFFFF) as u32 == st.active_lang;
+                let glyph = if active { g::CHECK } else { '\0' };
+                i(glyph, &format!("{}  ·  {}", l.code, l.name), Act::SetLang(l.hkl))
+            })
+            .collect(),
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
@@ -170,7 +179,10 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
-        ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
+        let icon_r = q.cut_left(16.0);
+        if i.glyph != '\0' {
+            ui.p.icon(i.glyph, icon_r, 14.0, if i.bad { c.bad } else { c.dim });
+        }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
     }

@@ -65,6 +65,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    Lang,
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -220,6 +221,7 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    SetLang(isize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -421,6 +423,9 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Installed Windows keyboard layouts and the active window's LANGID.
+    pub layouts: Vec<os::lang::Layout>,
+    pub active_lang: u32,
 }
 
 impl State {
@@ -501,6 +506,8 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            layouts: os::lang::layouts(),
+            active_lang: os::lang::active_lang(0),
         }
     }
     pub fn today(&self) -> Date {

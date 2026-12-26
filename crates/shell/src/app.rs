@@ -44,6 +44,8 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    /// Lightweight active keyboard language poll while the bar is visible.
+    Lang,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -566,6 +568,12 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
+            Tick::Lang => {
+                self.refresh_lang();
+                if self.st.layouts.len() >= 2 && self.screens.iter().any(|s| s.side == Side::Here) {
+                    self.after(Tick::Lang, 120);
+                }
+            }
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
@@ -834,6 +842,11 @@ impl App {
             self.st.active = h;
             self.st.attention.remove(&h);
             self.dirty |= topic::APPS;
+            let lang = smooth_platform::lang::active_lang(h);
+            if lang != 0 && lang != self.st.active_lang {
+                self.st.active_lang = lang;
+                self.dirty |= topic::CLOCK;
+            }
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
     }
@@ -1303,9 +1316,27 @@ impl App {
         }
     }
 
+    /// Fast, zero-overhead refresh of the active keyboard layout (catches Alt+Shift / Win+Space live).
+    pub fn refresh_lang(&mut self) {
+        let layout_target = if self.st.active != 0 { self.st.active } else { wins::foreground() };
+        let cur_lang = smooth_platform::lang::active_lang(layout_target);
+        if cur_lang != 0 && cur_lang != self.st.active_lang {
+            self.st.active_lang = cur_lang;
+            self.dirty |= topic::CLOCK;
+            for s in &self.screens {
+                s.land(Island::Status, self.motion);
+            }
+        }
+    }
     /// Step aside on screens where something covers everything; let go of the keys during games.
     pub fn look_around(&mut self) {
         let front = wins::foreground();
+        self.refresh_lang();
+        let cur_layouts = smooth_platform::lang::layouts();
+        if cur_layouts != self.st.layouts {
+            self.st.layouts = cur_layouts;
+            self.dirty |= topic::CLOCK;
+        }
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
@@ -1382,6 +1413,10 @@ impl App {
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
                 self.dirty |= topic::CLOCK;
+                if side == Side::Here && self.st.layouts.len() >= 2 {
+                    self.refresh_lang();
+                    self.after(Tick::Lang, 120);
+                }
             }
             if pointed {
                 self.after(Tick::Look, 400);

@@ -310,6 +310,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
+            if st.layouts.len() >= 2 {
+                let cur = st.layouts.iter().find(|l| (l.hkl as usize & 0xFFFF) as u32 == st.active_lang).unwrap_or(&st.layouts[0]);
+                chunk(f, tr("Keyboard language"), cur.name.clone(), Act::Open(What::Menu(Menu::Lang)), &mut |f| {
+                    let w = f.sh.measure("ENG", 12.5, 600, None).0;
+                    f.add(w, |ui, r| ui.center(&cur.code, r, 12.5, 600, c.text));
+                });
+            }
             f.gap(6.0);
             return;
         }
