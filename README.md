@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
+<p align="center">A floating taskbar for Windows 11 with window previews, playback controls and a home panel by the clock.</p>
 <p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
@@ -23,24 +23,24 @@ while a window reaches it: touch the edge of the screen and it comes out from un
 sides.
 
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
-player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
+player offers to Windows when it can match the app to a single media session. Turn off *Settings → Bar → Playback controls in window previews*
 to hide these controls.
 
-**It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
-light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
-three speeds.
+**System meters** fold behind the gauge button. Click once to see disk, memory, processor and network activity,
+then again to put them away. Choose which meters to show under *Settings → Bar → Islands*. Turning off the
+gauge button leaves the meters on the bar. The same settings page lets you switch off the full-width blur.
 
-**The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
-notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
+**The media player** opens when you click the current track. Play, pause, skip or seek there while timers,
+alerts and volume changes appear by the clock.
 
-- player with seeking, timer and focus mode;
-- stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
-- to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
+**Click the date or time** to open notifications, the calendar, timers, focus mode, your to-do list and the stash.
+Type “Dentist at 3 pm tomorrow” to add an event. You can still drop files on the player to save them in the stash.
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 
-**A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
+**Screenshots.** Click the dashed rectangle and choose 0, 3 or 5 seconds. Click the countdown to cancel.
+Once you take a screenshot, it waits on the bar for a few seconds. Drag it straight into a chat or a folder, or point at it for a
 closer look and draw on it. If you do nothing, it goes away by itself, and is in the list if you need it later.
 
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
@@ -56,7 +56,7 @@ quiet until little is left. A click shows how much of every limit is left, when 
 this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 (every account you use in it), the Claude app, Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
 
-**Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
+**Agents.** If you let several of them work in T3 Code, an alert by the clock can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
@@ -93,8 +93,9 @@ If the bar is at the top, panels open below it. Turn the switch off to let the i
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen.
 
-Turn on *Settings → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
-Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
+**Show desktop** is a narrow strip at the far right edge. Hover for a second to peek at the desktop on supported
+systems. Move away to end the preview. Click to show the desktop and click again to restore your windows, as with
+<kbd>Win</kbd>+<kbd>D</kbd>. You can turn it off under *Settings → Bar → Islands*.
 
 To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
@@ -128,7 +129,7 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
+**Updates** come from inside. When a new version appears by the clock, click to see what changed. *Update now* brings
 it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
@@ -165,9 +166,13 @@ else talks to the network only once you switch it on:
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
 leaves out what password managers mark as private. AI plan limits come from files T3 Code, the Claude app and Codex keep on
-your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
-signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
-is only read while the home panel, the pill or login codes need it.
+your computer and from the status line of Claude Code. Smooth never signs in for you. The separate *Claude Code /usage*
+option is off by default. Turning it on periodically runs the installed Claude Code CLI, which can contact Anthropic
+using your existing account. If the CLI treats the command as a paid prompt, that request can cost money and Smooth
+stops polling for the rest of the session when the CLI reports the cost.
+
+The pictures of people in notifications come from the list of notifications Windows keeps, which
+is only read while the home panel, alerts or login codes need it.
 
 ## Limits from anywhere
 
