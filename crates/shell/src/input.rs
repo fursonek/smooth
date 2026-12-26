@@ -12,6 +12,7 @@ use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
+use smooth_core::start::{Drag, Page as StartPage, Target};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -38,6 +39,13 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// Only the pinned grid can be dragged. Keep a snapshot in case the pins change.
+    Start {
+        win: isize,
+        slot: Slot,
+        pins: Vec<String>,
+        can_group: bool,
+    },
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -125,6 +133,19 @@ impl App {
                 if *button != Button::Left {
                     return;
                 }
+                if far > APP_DRAG && self.panel() == Some(&What::Start) {
+                    let (slot, place) = (*slot, *place);
+                    let pin = self.screens[n].spot(slot, place).and_then(|(s, _)| Some((s.pin?, matches!(s.act, Act::Launch(_)))));
+                    if let Some((from, app)) = pin {
+                        let can_group = self.st.start_page == StartPage::Main && app;
+                        self.feel(n, slot, place, None);
+                        self.point(n, None);
+                        self.grab = Grab::Start { win: h, slot, pins: crate::views::start::pinned(&self.st).to_vec(), can_group };
+                        self.st.start_drag = Some(Drag { from, to: None });
+                        self.dirty |= topic::VIEW;
+                        return self.drag_pin(n, x, y);
+                    }
+                }
                 match (slot, drag.clone()) {
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
@@ -167,6 +188,7 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::Start { .. } => self.drag_pin(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -333,7 +355,7 @@ impl App {
 
     fn press(&mut self, h: isize, button: Button, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window) {
+        if matches!(self.grab, Grab::Window | Grab::Start { .. }) {
             // Any other button means "never mind".
             win::capture(None);
             return self.let_go();
@@ -414,7 +436,7 @@ impl App {
 
     fn release(&mut self, h: isize, button: Button, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window) {
+        if matches!(self.grab, Grab::Window | Grab::Start { .. }) {
             self.moved(h, x, y);
         }
         let (x, y) = self.screens[n].point(x, y);
@@ -466,6 +488,22 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::Start { win, pins, .. } => {
+                let drag = self.st.start_drag.take();
+                self.dirty |= topic::VIEW;
+                if win == h && button == Button::Left && self.panel() == Some(&What::Start) && pins == crate::views::start::pinned(&self.st) {
+                    if let Some(drag) = drag {
+                        let page = self.st.start_page.clone();
+                        let mut created = None;
+                        self.set(|c| created = c.bar.drop_start_pin(&pins, &page, drag));
+                        if let Some(name) = created {
+                            self.start_page(StartPage::Rename(name));
+                        } else if drag.to == Some(Target::Out) {
+                            self.start_page(StartPage::Main);
+                        }
+                    }
+                }
+            }
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -489,6 +527,10 @@ impl App {
                 }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Start { .. } => {
+                self.st.start_drag = None;
+                self.dirty |= topic::VIEW;
+            }
             Grab::App(id, win) => {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
@@ -551,6 +593,40 @@ impl App {
         }
     }
 
+    pub(crate) fn cancel_pin_drag(&mut self) {
+        if matches!(self.grab, Grab::Start { .. }) {
+            win::capture(None);
+            self.let_go();
+        }
+    }
+
+    fn drag_pin(&mut self, n: usize, x: f32, y: f32) {
+        let Grab::Start { win, slot, can_group, .. } = self.grab else { return };
+        let Some(drag) = self.st.start_drag else { return };
+        let screen = &self.screens[n];
+        let target = || {
+            if screen.input != win {
+                return None;
+            }
+            let s = screen.surface(slot)?;
+            if s.what != What::Start {
+                return None;
+            }
+            let (x, y) = (x - s.rect.x, y - s.rect.y);
+            if matches!(self.st.start_page, StartPage::Folder(_)) && crate::views::start::header(s.rect.w).contains(x, y) {
+                return Some(Target::Out);
+            }
+            let p = s.page.hit(x, y)?;
+            let r = s.page.place(p)?;
+            drag.over(s.page.spot(p)?.pin?, (x - r.x) / r.w, can_group)
+        };
+        let to = target();
+        if to != drag.to {
+            self.st.start_drag = Some(Drag { to, ..drag });
+            self.dirty |= topic::VIEW;
+        }
+    }
+
     fn drag_app(&mut self, n: usize, x: f32) {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
@@ -598,6 +674,13 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].point(x, y);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if let Grab::Start { slot: source, .. } = self.grab {
+            if source == slot {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll(cx, &What::Start, -delta as f32 / 120.0 * NOTCH));
+                self.drag_pin(n, x, y);
+            }
+            return;
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -636,7 +719,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start if matches!(self.st.start_page, smooth_core::start::Page::Move(_)) => Some(Field::Folder),
+            What::Start if self.st.start_page.editing() => Some(Field::Folder),
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             _ => None,
@@ -695,7 +778,7 @@ impl App {
         self.st.drafts[&f].text != before
     }
     pub fn typed(&mut self, c: char) {
-        if c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
+        if self.st.start_drag.is_some() || c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
         }
         if self.shown.menu.is_some() {
@@ -729,6 +812,12 @@ impl App {
 
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
+        if self.st.start_drag.is_some() {
+            if k == VK_ESCAPE {
+                self.cancel_pin_drag();
+            }
+            return;
+        }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
@@ -737,8 +826,8 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
-            VK_ESCAPE if self.panel() == Some(&What::Start) && !searching && self.st.start_page != smooth_core::start::Page::Main => {
-                return self.start_page(smooth_core::start::Page::Main);
+            VK_ESCAPE if self.panel() == Some(&What::Start) && !searching && self.st.start_page != StartPage::Main => {
+                return self.start_page(self.st.start_page.back());
             }
             VK_ESCAPE => {
                 match self.st.field {

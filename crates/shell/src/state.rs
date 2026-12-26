@@ -415,8 +415,9 @@ pub struct State {
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
-    /// Which of them, in search, in that list and in the switcher.
     pub start_page: smooth_core::start::Page,
+    pub start_drag: Option<smooth_core::start::Drag>,
+    /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
@@ -499,6 +500,7 @@ impl State {
             clips: vec![],
             sort: Sort::All,
             start_page: Default::default(),
+            start_drag: None,
             selected: 0,
             screen_day: 0,
             wifi_ask: None,

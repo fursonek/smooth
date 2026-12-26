@@ -2,7 +2,7 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
-use smooth_core::start::{Page as StartPage, Tile};
+use smooth_core::start::{Page as StartPage, Target, Tile};
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
@@ -48,19 +48,49 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
 
-pub fn draw(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
-    let mut top = a.cut_top(48.0);
-    if st.start_page != StartPage::Main && !searching(st) {
-        ui.icon_button(top.cut_left(46.0).center(36.0, 36.0), g::BACK, tr("Back"), Act::StartPage(StartPage::Main));
+pub fn header(width: f32) -> Rect {
+    rect(PAD, PAD, width - PAD * 2.0, 48.0)
+}
+
+fn draw_header(ui: &mut Ui, mut top: Rect) {
+    let st = ui.st;
+    if let Some(drag) = st.start_drag {
+        if matches!(st.start_page, StartPage::Folder(_)) {
+            let kind = if drag.to == Some(Target::Out) { Kind::Primary } else { Kind::Normal };
+            ui.button(top, Some(g::BACK), tr("Drop here to remove from folder"), kind, Act::StartPage(StartPage::Main));
+        } else {
+            let tiles = st.cfg.bar.start_tiles(pinned(st), &st.start_page);
+            let hint = match drag.to {
+                Some(Target::Into(i)) if matches!(tiles.get(i), Some(Tile::Folder(_))) => tr("Drop in folder"),
+                Some(Target::Into(_)) => tr("Drop on an app to create a folder"),
+                _ => tr("Drop at an edge to reorder"),
+            };
+            ui.center(hint, top, 14.0, 600, ui.c.accent);
+        }
+        return;
     }
-    if matches!(st.start_page, StartPage::Move(_)) {
-        ui.icon_button(top.cut_right(46.0).center(36.0, 36.0), g::CHECK, tr("Move to folder"), Act::Submit(Field::Folder));
+    if st.start_page != StartPage::Main && !searching(st) {
+        ui.icon_button(top.cut_left(46.0).center(36.0, 36.0), g::BACK, tr("Back"), Act::StartPage(st.start_page.back()));
+        if let StartPage::Folder(name) = &st.start_page {
+            let label = tr("Rename folder");
+            ui.icon_button(top.cut_right(46.0).center(36.0, 36.0), g::EDIT, label, Act::StartPage(StartPage::Rename(name.clone()))).tip = Some(label.into());
+        }
+    }
+    if st.start_page.editing() {
+        let label = if matches!(st.start_page, StartPage::Rename(_)) { tr("Rename folder") } else { tr("Move to folder") };
+        ui.icon_button(top.cut_right(46.0).center(36.0, 36.0), g::CHECK, label, Act::Submit(Field::Folder));
         ui.field(top, Field::Folder, tr("New folder name"), Some(g::FOLDER), 15.0);
     } else {
         ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     }
+}
+
+pub fn draw(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let top = header(ui.p.area().w);
+    a.cut_top(top.h);
+    draw_header(ui, top);
     a.cut_top(12.0);
     if searching(st) {
         return results(ui, a);
@@ -99,10 +129,12 @@ fn recent(st: &State) -> usize {
     }
 }
 
-fn tile(ui: &mut Ui, r: Rect, id: &str) {
+fn tile(ui: &mut Ui, r: Rect, id: &str, pin: Option<usize>) {
     let name = ui.st.app_name(id);
     let q = r.inset(4.0, 3.0);
-    ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+    let spot = ui.spot(if pin.is_some() { r } else { q }, &name, 16.0, Act::Launch(id.into()));
+    spot.alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+    spot.pin = pin;
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
     ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
     ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
@@ -114,6 +146,14 @@ pub fn body(ui: &mut Ui) {
     let title = match &st.start_page {
         StartPage::Main => tr("Pinned").to_string(),
         StartPage::Folder(name) => name.clone(),
+        StartPage::Rename(old) => {
+            let new = st.draft(Field::Folder).trim();
+            if new != old && st.cfg.bar.start_folders.values().any(|s| s.trim() == new) {
+                tr("A folder with this name already exists").into()
+            } else {
+                tr("Rename folder").into()
+            }
+        }
         StartPage::Move(id) => tr("Choose a folder for {}").replace("{}", &st.app_name(id)),
     };
     ui.text(&title, a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
@@ -122,17 +162,37 @@ pub fn body(ui: &mut Ui) {
         let hint = if matches!(st.start_page, StartPage::Move(_)) { tr("Type a name and press Enter to create a folder") } else { tr("Right-click an app to pin it here") };
         ui.text(hint, a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
     }
-    for row in tiles.chunks(COLS) {
-        for (item, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+    for (row_index, row) in tiles.chunks(COLS).enumerate() {
+        for (col, (item, r)) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)).enumerate() {
+            let i = row_index * COLS + col;
+            let pin = (!st.start_page.editing()).then_some(i);
+            if let Some(drag) = st.start_drag {
+                if drag.from == i {
+                    ui.p.fill(r.inset(4.0, 3.0), 16.0, c.accent.alpha(0.14));
+                }
+                match drag.to {
+                    Some(Target::Into(k)) if k == i => ui.p.stroke(r.inset(3.0, 2.0), 16.0, 2.0, c.accent),
+                    Some(Target::Before(k) | Target::After(k)) if k == i => {
+                        let x = if drag.to == Some(Target::Before(i)) { r.x } else { r.right() - 3.0 };
+                        ui.p.fill(rect(x, r.y + 10.0, 3.0, r.h - 20.0), 1.5, c.accent);
+                    }
+                    _ => {}
+                }
+            }
             match *item {
-                Tile::App(id) => tile(ui, r, id),
+                Tile::App(id) => tile(ui, r, id, pin),
                 Tile::Folder(name) => {
                     let q = r.inset(4.0, 3.0);
                     let act = match &st.start_page {
                         StartPage::Move(id) => Act::MovePin(id.clone(), name.into()),
                         _ => Act::StartPage(StartPage::Folder(name.into())),
                     };
-                    ui.spot(q, &format!("{}: {name}", tr("Folder")), 16.0, act).tip = Some(name.into());
+                    let spot = ui.spot(r, &format!("{}: {name}", tr("Folder")), 16.0, act);
+                    spot.tip = Some(name.into());
+                    spot.pin = pin;
+                    if pin.is_some() {
+                        spot.alt = Act::StartPage(StartPage::Rename(name.into()));
+                    }
                     ui.p.icon(g::FOLDER, rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0), 32.0, c.accent);
                     ui.center(name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, c.text);
                 }
@@ -158,7 +218,7 @@ pub fn body(ui: &mut Ui) {
     }
     for row in listed(st).chunks(COLS) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, &app.id);
+            tile(ui, r, &app.id, None);
         }
     }
 }
