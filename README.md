@@ -54,7 +54,8 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 (every account you use in it), Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
-permission, and a click opens that thread. Off until you switch it on under *Notifications*.
+permission, and a click opens that thread. It does the same for GitHub Copilot, its app and its command line, and a click goes to the
+window the session works in. Both are off until you switch them on under *Notifications*.
 
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
@@ -152,7 +153,8 @@ else talks to the network only once you switch it on:
 
 Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
 a folder on your computer and nothing else. It can be switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the
-status line of Claude Code, which you can connect in the settings; Smooth never signs in anywhere for them. The pictures of
+status line of Claude Code, which you can connect in the settings; Smooth never signs in anywhere for them. What the agents of T3 Code and
+GitHub Copilot are doing comes from their files on your computer too, once you switch that on. The pictures of
 people in notifications come from the list of notifications Windows keeps.
 
 ## Limits from anywhere

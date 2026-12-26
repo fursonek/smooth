@@ -1,4 +1,5 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
+use crate::agents::Maker;
 use crate::color::Color;
 use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,7 @@ choice!(
     Detail { Rings, Numbers, Names }
 );
 choice!(
-    /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
+    /// Which news of the agents in a program the pill tells: none, only when one cannot go on alone, or also when one is done.
     Agents { Off, Needed, All }
 );
 choice!(
@@ -249,7 +250,10 @@ pub struct Alerts {
     pub in_pill: bool,
     pub codes: bool,
     pub seconds: u32,
+    /// Those of T3 Code.
     pub agents: Agents,
+    /// The sessions of GitHub Copilot.
+    pub copilot: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
@@ -284,6 +288,15 @@ pub struct Ai {
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
+}
+
+impl Alerts {
+    pub fn of(&self, by: Maker) -> Agents {
+        match by {
+            Maker::T3 => self.agents,
+            Maker::Copilot => self.copilot,
+        }
+    }
 }
 
 impl Default for General {
@@ -360,7 +373,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, copilot: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {

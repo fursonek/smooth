@@ -9,7 +9,7 @@ use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
@@ -98,6 +98,8 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
+/// How often to look for sessions of GitHub Copilot that are new or whose program is gone.
+const SESSIONS: Duration = Duration::from_secs(15);
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -160,8 +162,11 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
-    /// When T3 Code last wrote something.
-    agents_at: Option<(u64, std::time::SystemTime)>,
+    /// When T3 Code last wrote something, and GitHub Copilot to each of its files.
+    agents_at: (Option<(u64, std::time::SystemTime)>, smooth_platform::copilot::Stamp),
+    copilot_files: Vec<std::path::PathBuf>,
+    /// The last look for new sessions of GitHub Copilot, and for those that have ended without a word.
+    copilot_look: Option<Instant>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -272,7 +277,9 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
-            agents_at: None,
+            agents_at: Default::default(),
+            copilot_files: vec![],
+            copilot_look: None,
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -629,16 +636,21 @@ impl App {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
-            Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
-                let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
-                if now != self.agents_at {
+            Tick::Agents if self.st.cfg.alerts.agents != Agents::Off || self.st.cfg.alerts.copilot != Agents::Off => {
+                let (t3, copilot) = (self.st.cfg.alerts.agents != Agents::Off, self.st.cfg.alerts.copilot != Agents::Off);
+                let db = smooth_platform::agents::root().filter(|_| t3).and_then(|r| smooth_platform::agents::stamp(&r));
+                let now = (db, if copilot { smooth_platform::copilot::stamp(&self.copilot_files) } else { vec![] });
+                let due = copilot && self.copilot_look.is_none_or(|t| t.elapsed() > SESSIONS);
+                if now != self.agents_at || due {
                     self.agents_at = now;
-                    jobs::agents(&self.link);
+                    self.copilot_look = copilot.then(Instant::now);
+                    jobs::agents(&self.link, t3, copilot);
                 }
                 self.after(Tick::Agents, 2000);
             }
             Tick::Agents => {
-                (self.agents_at, self.st.agents) = (None, None);
+                (self.agents_at, self.copilot_look, self.st.agents) = (Default::default(), None, None);
+                self.copilot_files.clear();
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
@@ -1043,7 +1055,8 @@ impl App {
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
             }
-            Msg::Agents(now) => {
+            Msg::Agents(now, files) => {
+                self.copilot_files = files;
                 if now != st.agents {
                     self.agents(now);
                 }
@@ -1676,8 +1689,9 @@ impl App {
         if again || self.told_by_shot(&n.aumid) {
             return;
         }
-        // The agents of T3 Code are told about by `agents`, which knows the thread.
-        if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
+        // Agents are told about by `agents`, which knows the thread.
+        let theirs = |app: Option<&smooth_platform::apps::App>| app.is_some_and(|a| a.id == self.st.sender(&n));
+        if self.st.cfg.alerts.agents != Agents::Off && theirs(self.st.t3()) || self.st.cfg.alerts.copilot != Agents::Off && theirs(self.st.copilot()) {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
@@ -1812,23 +1826,26 @@ impl App {
             }
         }
     }
-    /// Agents have moved on. What matters most is told, unless the user is looking at T3 Code anyway.
+    /// Agents have moved on. What matters most is told, unless the user is looking at it anyway.
     fn agents(&mut self, now: Option<Vec<Agent>>) {
         let was = std::mem::replace(&mut self.st.agents, now);
         self.dirty |= topic::APPS | topic::PILL;
         let (Some(was), Some(now)) = (was, &self.st.agents) else { return };
         let mut news = smooth_core::agents::news(&was, now);
-        news.retain(|a| a.phase.wanted(self.st.cfg.alerts.agents));
+        news.retain(|a| a.phase.wanted(self.st.cfg.alerts.of(a.by)));
         let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
-        let app = self.st.t3().map_or(String::new(), |a| a.id.clone());
-        let looking = !app.is_empty() && self.st.owner.get(&self.st.active) == Some(&app);
+        let app = self.st.program(&a).map_or(String::new(), |a| a.id.clone());
+        let looking = match a.by {
+            Maker::T3 => !app.is_empty() && self.st.owner.get(&self.st.active) == Some(&app),
+            Maker::Copilot => self.st.wins.iter().any(|w| w.hwnd == self.st.active && a.within.contains(&w.pid)),
+        };
         if looking || self.quiet() {
             return;
         }
         let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
         self.say(&a.title, &body);
         if let Some(t) = &mut self.st.toast {
-            (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
+            (t.note.app, t.note.aumid, t.to) = (maker(a.by).into(), app, To::Thread(a.id));
         }
     }
     // New versions.
@@ -1975,7 +1992,7 @@ impl App {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
         }
-        if was.alerts.agents != now.alerts.agents {
+        if (was.alerts.agents, was.alerts.copilot) != (now.alerts.agents, now.alerts.copilot) {
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {
