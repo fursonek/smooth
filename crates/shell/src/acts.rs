@@ -35,14 +35,19 @@ impl App {
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
-            self.close_menu();
+            self.dismiss_menu();
         }
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
+                    let before = self.before;
                     self.close(false);
+                    if m == Menu::Typing {
+                        // The keyboard goes back there.
+                        self.before = before;
+                    }
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
             }
@@ -129,6 +134,10 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::TypeIn(l) => {
+                self.type_in = Some((l, Instant::now()));
+                self.later(Tick::TypeIn, 0);
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
@@ -264,6 +273,7 @@ impl App {
                 match s {
                     Session::Lock => util::session::lock(),
                     Session::Sleep => util::session::sleep(),
+                    Session::Hibernate => util::session::hibernate(),
                     Session::SignOut => util::session::sign_out(),
                     Session::Restart => util::session::restart(),
                     Session::ShutDown => util::session::shut_down(),

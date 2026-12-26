@@ -43,6 +43,8 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// How loud an app is, above its button.
+    Loudness(String),
     Settings(Page),
     Welcome(u8),
 }
@@ -68,6 +70,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// The languages to type in.
+    Typing,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -132,6 +136,7 @@ pub enum Slide {
 pub enum Session {
     Lock,
     Sleep,
+    Hibernate,
     SignOut,
     Restart,
     ShutDown,
@@ -172,6 +177,8 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    /// Type in this language.
+    TypeIn(os::typing::Language),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -320,6 +327,23 @@ pub struct Code {
     pub until: Instant,
 }
 
+/// The language the keyboard types in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Typing {
+    pub now: os::typing::Language,
+    /// Those there are to choose from.
+    pub all: Vec<os::typing::Language>,
+    /// What each of them calls itself.
+    pub names: Vec<String>,
+}
+impl Typing {
+    /// Its name, if there is a choice at all.
+    pub fn name(&self) -> Option<&str> {
+        let at = self.all.iter().position(|l| *l == self.now).filter(|_| self.all.len() > 1)?;
+        self.names.get(at).map(String::as_str).filter(|n| !n.is_empty())
+    }
+}
+
 /// A screenshot the pill has on offer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shot {
@@ -396,6 +420,9 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// The app whose volume was changed last, and how loud it is now.
+    pub turned: Option<os::audio::Turned>,
+    pub typing: Typing,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -433,6 +460,8 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub claude_ready: bool,
+    /// Windows offers to hibernate.
+    pub hibernates: bool,
     pub autostart: bool,
 }
 
@@ -482,6 +511,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            turned: None,
+            typing: Default::default(),
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -513,6 +544,7 @@ impl State {
             monitor: 0,
             main: 0,
             claude_ready: false,
+            hibernates: false,
             autostart: false,
         }
     }
@@ -686,6 +718,16 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn the_language_is_named_only_where_there_is_a_choice() {
+        let mut t = Typing { now: 0x422, all: vec![0x422], names: vec!["українська".into()] };
+        assert_eq!(t.name(), None);
+        t.all.push(0x409);
+        t.names.push("English".into());
+        assert_eq!(t.name(), Some("українська"));
+        t.now = 0x415;
+        assert_eq!(t.name(), None, "not one of those that were known");
     }
     #[test]
     fn a_holiday_lasts_all_day() {

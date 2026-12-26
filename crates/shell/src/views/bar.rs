@@ -8,7 +8,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::i18n::{plural, short_language, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -83,6 +83,42 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+}
+
+/// How loud something is, as a line and in words.
+fn level(f: &mut Flow, v: f32) {
+    let c = f.c;
+    f.add(130.0, |ui, r| {
+        let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
+        ui.p.fill(b, 3.0, c.track);
+        ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+    });
+    f.gap(12.0);
+    f.sized(&percent(v), "100%", 13.0, 600, c.text);
+    f.gap(16.0);
+}
+
+pub fn loudness_size(st: &State, sh: &Shared, id: &str) -> (f32, f32) {
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H };
+    how_loud(&mut f, st, id);
+    (f.x.ceil(), H)
+}
+pub fn loudness(ui: &mut Ui, id: &str) {
+    let (st, c, h) = (ui.st, ui.c, ui.p.area().h);
+    let sh = ui.p.shared();
+    how_loud(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, id);
+}
+fn how_loud(f: &mut Flow, st: &State, id: &str) {
+    f.gap(9.0);
+    f.add(24.0, |ui, r| ui.picture(&IconRef::App(id.to_string()), r.center(24.0, 24.0)));
+    f.gap(11.0);
+    match st.turned.as_ref().filter(|t| t.id == id).and_then(|t| t.volume) {
+        Some(v) => level(f, v),
+        None => {
+            f.text(tr("Nothing is playing"), 13.0, 600, f.c.dim);
+            f.gap(16.0);
+        }
+    }
 }
 
 /// What an island says, in words.
@@ -288,6 +324,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+                });
+            }
+            if let Some(name) = st.typing.name().filter(|_| st.cfg.bar.input_language) {
+                chunk(f, tr("Input language"), name.into(), Act::Open(What::Menu(Menu::Typing)), &mut |f| {
+                    // As wide as the widest of them, so that nothing moves when it changes.
+                    let wide = |s: &String| f.sh.measure(s, 12.5, 600, None).0;
+                    let like = st.typing.names.iter().map(|n| short_language(n)).max_by(|a, b| wide(a).total_cmp(&wide(b))).unwrap_or_default();
+                    f.sized(&short_language(name), &like, 12.5, 600, c.text);
                 });
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
@@ -705,18 +749,10 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Volume => {
-            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
             f.gap(16.0);
             f.icon(volume_glyph(st), 16.0, c.text);
             f.gap(12.0);
-            f.add(130.0, |ui, r| {
-                let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
-                ui.p.fill(b, 3.0, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
-            });
-            f.gap(12.0);
-            f.sized(&percent(v), "100%", 13.0, 600, c.text);
-            f.gap(16.0);
+            level(f, if st.sound.muted { 0.0 } else { st.sound.volume });
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;

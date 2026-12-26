@@ -156,7 +156,7 @@ pub struct SystemLook {
 fn ui_language() -> String {
     language_name(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() })
 }
-fn language_name(id: u16) -> String {
+pub fn language_name(id: u16) -> String {
     let mut name = [0u16; 85];
     unsafe { windows::Win32::Globalization::LCIDToLocaleName(id as u32, Some(&mut name), 0) };
     text(&name)
@@ -328,7 +328,7 @@ pub fn user_name() -> String {
 }
 
 pub mod session {
-    //! Lock, sleep, sign out, restart, shut down.
+    //! Lock, sleep, hibernate, sign out, restart, shut down.
     use windows::core::*;
     use windows::Win32::Foundation::*;
     use windows::Win32::Security::*;
@@ -361,6 +361,14 @@ pub mod session {
     pub fn sleep() {
         let _ = allow();
         std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
+    }
+    /// Whether this computer can, and it is not switched off in Windows.
+    pub fn can_hibernate() -> bool {
+        unsafe { IsPwrHibernateAllowed() }
+    }
+    pub fn hibernate() {
+        let _ = allow();
+        std::thread::spawn(|| unsafe { SetSuspendState(true, false, false) });
     }
     pub fn restart() {
         let _ = allow();

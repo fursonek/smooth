@@ -46,6 +46,8 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    /// The volume of an app has been seen.
+    Seen,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -66,6 +68,10 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    /// Which language is typed now?
+    Typing,
+    /// Has the window the keyboard again that is to change its language?
+    TypeIn,
     Weather,
     Calendars,
     Github,
@@ -216,6 +222,8 @@ pub struct App {
     pub switch_all: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
+    /// The language that was chosen, and when.
+    pub type_in: Option<(os::typing::Language, Instant)>,
     pub flight: Option<crate::clips::Flight>,
     pub shots: smooth_core::stash::ShotOffers,
     /// What Windows shows the volume in, and whether the pill does it instead.
@@ -262,9 +270,10 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
+        st.hibernates = util::session::can_hibernate();
         st.autostart = crate::install::autostart();
         let to = Services {
-            audio: audio::start(link.post(Msg::Sound)),
+            audio: audio::start(link.post(Msg::Sound), link.post(Msg::Turned)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
@@ -320,6 +329,7 @@ impl App {
             starting: vec![],
             switch_all: vec![],
             pasting: None,
+            type_in: None,
             flight: None,
             shots: Default::default(),
             bubble: Default::default(),
@@ -610,8 +620,11 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
+            Tick::Typing => self.typing(),
+            Tick::TypeIn => self.go_on_typing_in(),
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::Seen => self.hide_loudness(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -822,6 +835,12 @@ impl App {
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
+        const LANGUAGE: u32 = 8;
+        if code == LANGUAGE {
+            // The window in front is told at the same time, and may not have changed yet.
+            self.after(Tick::Typing, 30);
+            return;
+        }
         if code == FLASH && self.pass_to(h) {
             return;
         }
@@ -957,6 +976,12 @@ impl App {
                     }
                 }
             }
+            Msg::Turned(t) => {
+                // A pinned app that is closed has nothing to say, one that is open says that it is silent.
+                if t.volume.is_some() || self.open_windows(&t.id) > 0 {
+                    self.show_loudness(t);
+                }
+            }
             Msg::Net(n) => {
                 if st.net != n {
                     st.net = n;
@@ -983,6 +1008,7 @@ impl App {
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
+                self.after(Tick::Typing, 30);
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);
@@ -1443,8 +1469,40 @@ impl App {
         }
     }
 
+    /// Windows says when the language changes, but not to everybody and not always, so this is asked now and then too.
+    fn typing(&mut self) {
+        if self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Typing)) {
+            // The keyboard is with the menu, which is about the window that had it before.
+            return;
+        }
+        let t = &mut self.st.typing;
+        let (now, all) = (os::typing::language().unwrap_or(t.now), os::typing::languages());
+        if (now, &all) != (t.now, &t.all) {
+            if all != t.all {
+                t.names = all.iter().map(|l| os::typing::name(*l)).collect();
+            }
+            (t.now, t.all) = (now, all);
+            self.dirty |= topic::TYPING;
+        }
+    }
+
+    /// Each window can have its own language, so the one that is meant has to have the keyboard first.
+    fn go_on_typing_in(&mut self) {
+        let Some((l, since)) = self.type_in else { return };
+        let front = wins::foreground();
+        let waiting = self.before != 0 && (front == 0 || self.screens.iter().any(|s| s.input == front));
+        // It needs a moment to give the keyboard to the field that had it.
+        if since.elapsed() < Duration::from_millis(40) || waiting && since.elapsed() < Duration::from_secs(1) {
+            return self.after(Tick::TypeIn, 15);
+        }
+        self.type_in = None;
+        os::typing::choose(l);
+        self.after(Tick::Typing, 60);
+    }
+
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
+        self.typing();
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
@@ -1791,11 +1849,24 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    /// Close the menu from within. The one of the languages is for whoever is writing, so the keyboard goes back.
+    pub fn dismiss_menu(&mut self) {
+        let back = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Typing));
+        self.close_menu();
+        let front = wins::foreground();
+        if back && self.shown.panel.is_none() && self.screens.iter().any(|s| s.input == front) && wins::exists(self.before) {
+            wins::activate(self.before);
+        }
+    }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
+        if what == What::Menu(Menu::Power) {
+            // It can be switched on and off at any time.
+            self.st.hibernates = util::session::can_hibernate();
+        }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {

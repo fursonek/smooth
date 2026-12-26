@@ -238,7 +238,7 @@ macro_rules! languages {
     };
 }
 // English first, then by name. A new language is added here and gets its file in `lang/`.
-languages!("en" "cs" "de" "es" "fr" "it" "hu" "pl" "pt" "vi" "tr" "ru" "ja" "zh-cn" "zh-tw" "ko");
+languages!("en" "cs" "de" "es" "fr" "it" "hu" "pl" "pt" "vi" "tr" "ru" "uk" "ja" "zh-cn" "zh-tw" "ko");
 
 pub fn locales() -> &'static [Locale] {
     &LOCALES
@@ -341,6 +341,10 @@ pub fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
 }
+/// A language in the space of a few letters, from what it calls itself: `українська` → `УКР`, as Windows writes it.
+pub fn short_language(name: &str) -> String {
+    name.chars().take(3).flat_map(char::to_uppercase).collect()
+}
 /// `Thursday, December 24` / `czwartek, 24 grudnia`.
 pub fn long_date(d: crate::date::Date) -> String {
     let month = name(|c| &c.months, (d.m.max(1) as usize - 1) % 12);
@@ -410,8 +414,18 @@ mod tests {
         assert_eq!(plural(3, "a thing", "things"), "3 things");
         assert_eq!((span(4 * 3600 + 13 * 60), exact(90)), ("4ч 13м".into(), "1м 30с".into()));
 
+        set_language("uk");
+        assert_eq!(tr("Settings"), "Налаштування");
+        assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "четвер, 24 грудня");
+        assert_eq!([f(1), f(2), f(5), f(11), f(21), f(22)], ["1 вікно", "2 вікна", "5 вікон", "11 вікон", "21 вікно", "22 вікна"].map(String::from));
+        assert_eq!((span(4 * 3600 + 13 * 60), exact(90)), ("4г 13хв".into(), "1хв 30с".into()));
+
         set_language("klingon");
         assert_eq!(language_code(), "en");
+    }
+    #[test]
+    fn short_names_of_languages() {
+        assert_eq!(["українська", "English", "русский", "日本語", "ไทย", ""].map(short_language), ["УКР", "ENG", "РУС", "日本語", "ไทย", ""]);
     }
     #[test]
     fn the_system_language_and_the_choice() {
@@ -431,6 +445,7 @@ mod tests {
             ("es-MX", "es"),
             ("de-AT", "de"),
             ("ja-JP", "ja"),
+            ("uk-UA", "uk"),
             ("sv-SE", "en"),
         ];
         for (name, code) in some {

@@ -2,15 +2,18 @@
 #![allow(non_snake_case)] // for `IPolicyConfig`, whose names are not ours
 use crate::util::{process_path, take};
 use crate::Post;
+use smooth_core::tasks::sounds_like;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
-use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Foundation::{CloseHandle, PROPERTYKEY};
 use windows::Win32::Media::Audio::Endpoints::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Diagnostics::ToolHelp::*;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Device {
@@ -45,8 +48,25 @@ pub enum Cmd {
     Device(String),
     Session(String, f32),
     SessionMute(String, bool),
+    /// Change the volume of one app by hundredths, wherever it plays. What came of it is answered as `Turned`.
+    App {
+        id: String,
+        /// The programs of its windows and the one behind its shortcut.
+        programs: Vec<String>,
+        /// The processes of its windows.
+        pids: Vec<u32>,
+        by: i32,
+    },
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
+}
+
+/// The volume of an app after `Cmd::App`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turned {
+    pub id: String,
+    /// `None` if it has not made a sound yet, so that there is nothing to change.
+    pub volume: Option<f32>,
 }
 
 #[interface("f8679f50-850a-41cf-9c72-430f290290c8")]
@@ -179,6 +199,57 @@ fn sessions(d: &IMMDevice) -> Vec<Session> {
     out
 }
 
+/// The part of Edge that shows the pages in other programs, and plays their sound.
+const WEB_VIEW: &str = "msedgewebview2.exe";
+/// Which process a web view works for: the first one above it that is none itself.
+fn host_of(pid: u32) -> Option<u32> {
+    let all = processes();
+    let mut at = all.get(&pid)?;
+    // The way up is short; a number that was used again must not lead in circles.
+    for _ in 0..8 {
+        let (parent, above) = (at.0, all.get(&at.0)?);
+        if !above.1.eq_ignore_ascii_case(WEB_VIEW) {
+            return Some(parent);
+        }
+        at = above;
+    }
+    None
+}
+/// Every process, with the one that started it and the name of its file.
+fn processes() -> HashMap<u32, (u32, String)> {
+    let mut out = HashMap::new();
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut p = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut p).is_ok();
+        while more {
+            out.insert(p.th32ProcessID, (p.th32ParentProcessID, crate::util::text(&p.szExeFile)));
+            more = Process32NextW(s, &mut p).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    out
+}
+/// Turn an app up or down on every output it plays on. Returns the new volume, or nothing if it has none.
+fn turn(e: &IMMDeviceEnumerator, programs: &[String], pids: &[u32], by: i32) -> Option<f32> {
+    unsafe {
+        let all = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).ok()?;
+        let on_all = (0..all.GetCount().ok()?).filter_map(|i| controls(&all.Item(i).ok()?).ok()).flatten();
+        let its: Vec<Control> =
+            on_all.filter(|(c, _, exe)| sounds_like(exe, programs) || exe.to_lowercase().ends_with(WEB_VIEW) && c.GetProcessId().ok().and_then(host_of).is_some_and(|h| pids.contains(&h))).collect();
+        // It can have several, on other outputs or for other parts of it. Each keeps its distance to the rest, and the
+        // loudest is the one to show.
+        its.iter()
+            .filter_map(|(_, v, _)| {
+                let x = (((v.GetMasterVolume().ok()? * 100.0).round() + by as f32) / 100.0).clamp(0.0, 1.0);
+                v.SetMasterVolume(x, std::ptr::null()).ok()?;
+                let _ = v.SetMute(false, std::ptr::null());
+                Some(x)
+            })
+            .reduce(f32::max)
+    }
+}
+
 /// Tracks which programs use a microphone.
 pub struct Ears {
     e: IMMDeviceEnumerator,
@@ -221,7 +292,7 @@ impl Ears {
 }
 
 /// Runs until the sender is dropped.
-pub fn start(post: Post<Sound>) -> Sender<Cmd> {
+pub fn start(post: Post<Sound>, turned: Post<Turned>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("sound", move || unsafe {
@@ -292,6 +363,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         }
                     }
                 }
+                Cmd::App { id, programs, pids, by } => turned(Turned { id: id.clone(), volume: turn(&e, programs, pids, *by) }),
                 Cmd::Watch(w) => watch = *w,
                 _ => {}
             }
@@ -317,11 +389,12 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             };
             // A dragged slider sends many values; only the latest matters.
             while let Ok(c) = rx.try_recv() {
-                match (&next, &c) {
+                match (&mut next, &c) {
+                    (Cmd::App { id, by, .. }, Cmd::App { id: b, by: more, .. }) if id == b => *by += more,
                     (_, Cmd::Refresh) => {}
                     (Cmd::Refresh, _) | (Cmd::Volume(_), Cmd::Volume(_)) => next = c,
                     (Cmd::Session(a, _), Cmd::Session(b, _)) if a == b => next = c,
-                    (Cmd::Step(a), Cmd::Step(b)) => next = Cmd::Step(a + b),
+                    (Cmd::Step(a), Cmd::Step(b)) => *a += b,
                     _ => {
                         kept = Some(c);
                         break;
