@@ -524,6 +524,25 @@ impl Overlay {
         let r = if st.cfg.bar.edge == Edge::Bottom { rect(r.x, r.y, r.w, self.ctx.h - r.y) } else { rect(r.x, 0.0, r.w, r.bottom()) };
         Some(px(r, self.scale).offset(self.m.x as f32, self.m.y as f32))
     }
+    /// Desktop-pixel area covering a hover-opened panel (and the path to its anchor) plus a small tolerance.
+    pub fn soft_zone(&self, st: &State, p: &Panel) -> Option<Rect> {
+        let pad = 10.0 * self.scale;
+        let to_desk = |r: Rect| px(r, self.scale).offset(self.m.x as f32, self.m.y as f32).inset(-pad, -pad);
+        if let Some(i) = grows_from(st, &p.what) {
+            let r = self.surface(Slot::Bar(i))?.rect;
+            let zone = if st.cfg.bar.edge == Edge::Top { rect(r.x, 0.0, r.w, r.bottom()) } else { rect(r.x, r.y, r.w, self.ctx.h - r.y) };
+            return Some(to_desk(zone));
+        }
+        let pop = self.pop.as_ref()?.rect;
+        let zone = pop_zone_rect(pop, p.from, st.cfg.bar.edge, self.ctx.h);
+        Some(to_desk(zone))
+    }
+    /// Desktop-pixel area covering the floating popover and the gap between it and the bar strip.
+    pub fn pop_bridge(&self, st: &State) -> Option<Rect> {
+        let pop = self.pop.as_ref()?.rect;
+        let r = pop_bridge_rect(pop, st.cfg.bar.edge, self.ctx.h, views::bar::PILL_H, layout::MARGIN);
+        Some(px(r, self.scale).offset(self.m.x as f32, self.m.y as f32))
+    }
     /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand.
     fn pictures(&mut self, motion: Motion) {
         let list = self.wanted_pictures();
@@ -881,6 +900,24 @@ impl Drop for Overlay {
     }
 }
 
+/// Union horizontally of `pop` and `from`, extended to the screen edge of the bar.
+pub(crate) fn pop_zone_rect(pop: Rect, from: Rect, edge: Edge, ctx_h: f32) -> Rect {
+    let (x0, x1) = if from.w > 0.0 { (pop.x.min(from.x), pop.right().max(from.right())) } else { (pop.x, pop.right()) };
+    let (y0, y1) = if edge == Edge::Bottom { (pop.y, ctx_h) } else { (0.0, pop.bottom()) };
+    rect(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+}
+
+/// Covers `pop` and the vertical gap between `pop` and the bar, excluding the bar's icon strip itself.
+pub(crate) fn pop_bridge_rect(pop: Rect, edge: Edge, ctx_h: f32, bar_h: f32, margin: f32) -> Rect {
+    if edge == Edge::Bottom {
+        let bar_top = (ctx_h - margin - bar_h).max(pop.bottom());
+        rect(pop.x, pop.y, pop.w, (bar_top - pop.y).max(pop.h))
+    } else {
+        let bar_bottom = (margin + bar_h).min(pop.y);
+        rect(pop.x, bar_bottom, pop.w, (pop.bottom() - bar_bottom).max(pop.h))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -907,5 +944,41 @@ mod tests {
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
+    }
+    #[test]
+    fn pop_zones_cover_preview_and_gap_without_bar_strip() {
+        let ctx_h = 1080.0;
+        let bar_h = 48.0;
+        let margin = 8.0;
+
+        // Edge::Bottom: bar is [1024..1072], pop is [844..1014], gap is [1014..1024]
+        let pop_b = rect(700.0, 844.0, 256.0, 170.0);
+        let from_b = rect(800.0, 1024.0, 48.0, 48.0);
+        let zone_b = pop_zone_rect(pop_b, from_b, Edge::Bottom, ctx_h);
+        assert!(zone_b.contains(820.0, 900.0)); // inside pop
+        assert!(zone_b.contains(820.0, 1020.0)); // in 10 px gap
+        assert!(zone_b.contains(820.0, 1050.0)); // on icon in bar
+        assert!(!zone_b.contains(650.0, 900.0)); // outside horizontally
+
+        let bridge_b = pop_bridge_rect(pop_b, Edge::Bottom, ctx_h, bar_h, margin);
+        assert!(bridge_b.contains(820.0, 900.0)); // inside pop
+        assert!(bridge_b.contains(820.0, 1020.0)); // in 10 px gap
+        assert!(!bridge_b.contains(820.0, 1030.0)); // on bar strip (excluded)
+        assert!(!bridge_b.contains(820.0, 830.0)); // above pop
+
+        // Edge::Top: bar is [8..56], gap is [56..66], pop is [66..236]
+        let pop_t = rect(700.0, 66.0, 256.0, 170.0);
+        let from_t = rect(800.0, 8.0, 48.0, 48.0);
+        let zone_t = pop_zone_rect(pop_t, from_t, Edge::Top, ctx_h);
+        assert!(zone_t.contains(820.0, 150.0)); // inside pop
+        assert!(zone_t.contains(820.0, 60.0)); // in 10 px gap
+        assert!(zone_t.contains(820.0, 20.0)); // on icon in bar
+        assert!(!zone_t.contains(1000.0, 150.0)); // outside horizontally
+
+        let bridge_t = pop_bridge_rect(pop_t, Edge::Top, ctx_h, bar_h, margin);
+        assert!(bridge_t.contains(820.0, 150.0)); // inside pop
+        assert!(bridge_t.contains(820.0, 60.0)); // in 10 px gap
+        assert!(!bridge_t.contains(820.0, 40.0)); // on bar strip (excluded)
+        assert!(!bridge_t.contains(820.0, 250.0)); // below pop
     }
 }

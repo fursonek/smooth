@@ -120,6 +120,9 @@ impl App {
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
+                if self.revealed.is_some() {
+                    self.after(Tick::Look, 60);
+                }
             }
             Act::CloseWindow(h) => {
                 wins::close(h);
