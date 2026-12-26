@@ -126,6 +126,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
+            Pill::Share => (tr("Send to {}").replace("{}", st.share.as_ref()?.to.as_ref().map_or("", |p| &p.name)), Act::Toggle(What::Share)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
@@ -693,6 +694,25 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
             });
             f.gap(20.0);
+        }
+        Pill::Share => {
+            let Some(s) = &st.share else { return };
+            f.gap(10.0);
+            f.add(28.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, super::share::part(s), c.accent, c.track);
+                ui.p.icon(super::share::glyph(s.to.as_ref().map_or(1, |p| p.kind)), r, 11.0, c.dim);
+            });
+            f.gap(10.0);
+            let name = super::share::headline(s);
+            let w = f.sh.measure(&name, 13.0, 600, None).0.clamp(20.0, 160.0).ceil() + 2.0;
+            f.add(w, |ui, r| ui.text(&name, r, 13.0, 600, c.text));
+            f.gap(9.0);
+            match &s.step {
+                Step::Asking(pin) => f.text(pin, 13.0, 600, c.accent),
+                Step::Sending(..) => f.sized(&percent(super::share::part(s)), "100%", 12.5, 400, c.dim),
+                _ => f.text(tr("Connecting…"), 12.5, 400, c.dim),
+            }
+            f.gap(18.0);
         }
         Pill::Code => {
             let Some(k) = &st.code else { return };

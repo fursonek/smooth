@@ -154,6 +154,24 @@ mouse from ours, or the bar would stand still for as long. Only copying is offer
 The picture on the pointer is ours: Windows draws one only over programs that ask for it, and none on the way there. It leans back from the way it
 goes, and a screenshot that nobody took flies back into the pill.
 
+## To a phone
+
+Smooth speaks the sending half of Quick Share. `core/share.rs` has the messages, `platform/share.rs` finds phones and talks to them, `platform/crypt.rs`
+has the keys and ciphers, all from Windows, and `shell/share.rs` ties it to the interface. Google publishes the
+[messages](https://github.com/google/nearby), but not how they follow each other; that is from the notes of [NearDrop](https://github.com/grishka/NearDrop).
+
+A phone announces itself in the network (mDNS) only after it has heard a certain call over Bluetooth, or when its owner has scanned the code. The
+code holds a public key made for that one time. A phone that has read it says so in its announcement, and is chosen without a click.
+We have only its word for that, as with every phone in the list: the four digits are what tells it from another one in the same network. Calling and looking
+happen only while the panel is open.
+
+Then the two agree on keys, both show the same four digits, and the phone asks its owner. What has been started goes on when the panel is
+closed, and the pill shows it. After the last byte we wait for the phone to hang up: it still has to put
+everything away, and gives up on it if we leave first. `SMOOTH_SHARE_LOG=file` writes down the kinds of messages that go back and forth.
+
+Only the way through the local network is there, not Bluetooth or Wi-Fi Direct, and only sending. Windows does not say when it is done with a
+question about the network, so a few hundred bytes are left behind for each.
+
 ## Taskbar
 
 1. `hide` writes the current state of the taskbar to `taskbar.txt`, then sets it to hide itself and hides its windows. While the file

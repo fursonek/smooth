@@ -6,6 +6,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::{Align, TextStyle};
 use smooth_core::i18n::{plural, tr};
+use smooth_core::share::Load;
 use smooth_core::stash::{Sort, StashItem, StashKind};
 use smooth_core::{rect, Rect};
 
@@ -222,6 +223,20 @@ pub fn title(i: &StashItem) -> String {
         StashKind::Code { code, .. } => super::bar::spaced(code),
     }
 }
+/// The same for something on its way to a phone.
+fn as_item(l: &Load) -> StashItem {
+    let kind = match l {
+        Load::Files(f) => StashKind::Files(f.clone()),
+        Load::Text(t) => StashKind::Text(t.clone()),
+    };
+    StashItem { id: 0, at: 0, pinned: false, kind, picture: None }
+}
+pub fn load_title(l: &Load) -> String {
+    title(&as_item(l))
+}
+pub fn load_tile(ui: &Ui, l: &Load, r: Rect, radius: f32) {
+    tile(ui, &as_item(l), r, radius);
+}
 /// A few words more.
 pub fn about(i: &StashItem) -> String {
     match &i.kind {
@@ -280,6 +295,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
         StashKind::Text(_) => more.extend(i.link().map(|l| (g::GLOBE, tr("Open link"), Act::Url(l.into())))),
         StashKind::Code { .. } => {}
     }
+    more.push((g::PHONE, tr("Send to a phone"), Act::Share(crate::share::load(&i.kind))));
     more.push(if i.pinned { (g::UNPIN, tr("Unpin"), Act::StashPin(i.id)) } else { (g::PIN, tr("Keep"), Act::StashPin(i.id)) });
     more.push((g::DELETE, tr("Delete"), Act::StashDelete(i.id)));
     for (glyph, label, act) in more.into_iter().rev() {
@@ -404,6 +420,7 @@ pub fn shot(ui: &mut Ui) {
         (keep.0, keep.1, Act::StashPin(i.id)),
         (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())),
         (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
+        (g::PHONE, tr("Send to a phone"), Act::Share(crate::share::load(&i.kind))),
     ] {
         ui.icon_button(foot.cut_right(36.0).center(34.0, 34.0), glyph, label, act);
     }

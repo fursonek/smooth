@@ -52,6 +52,13 @@ fn main() {
                     println!("{id}: {:?} {:?}", apps::icon(&id, 64), t.elapsed());
                 }
             }
+            "phones" => {
+                println!("bluetooth: {:?}", share::can_call());
+                let code = std::sync::Arc::new(share::Code::new().unwrap());
+                println!("{}", code.link);
+                let _f = share::find(Some(code), show("phone"));
+                wait(12_000);
+            }
             "audio" => {
                 let tx = audio::start(show("sound"));
                 let _ = tx.send(audio::Cmd::Watch(true));

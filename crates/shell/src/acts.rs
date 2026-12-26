@@ -173,6 +173,12 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),
+            Act::Share(l) => self.share(l, Some(at.monitor)),
+            Act::ShareFiles => jobs::choose_files(&self.link, at.monitor),
+            Act::ShareTo(id) => self.share_to(&id),
+            Act::ShareAgain => self.share_again(),
+            Act::ShareStop => self.share_stop(),
+            Act::DropToPhone => {}
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),

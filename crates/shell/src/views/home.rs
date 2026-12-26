@@ -47,8 +47,13 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if h.timer {
         y += 52.0 + 10.0;
     }
+    if h.phone {
+        y += 52.0 + 10.0;
+    }
     if tab(st).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
+    } else if h.phone && st.drag.is_some() {
+        y += LIST + 10.0;
     }
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
@@ -86,6 +91,14 @@ pub fn draw(ui: &mut Ui) {
         timer(ui, a.cut_top(52.0));
         a.cut_top(10.0);
     }
+    if h.phone {
+        phone(ui, a.cut_top(52.0));
+        a.cut_top(10.0);
+    }
+    if let (None, true, Some(on)) = (tab(st), h.phone, st.drag) {
+        landing(ui, a.cut_top(LIST), on);
+        a.cut_top(10.0);
+    }
     if let Some(on) = tab(st) {
         let items: Vec<_> = tabs(st)
             .into_iter()
@@ -101,6 +114,14 @@ pub fn draw(ui: &mut Ui) {
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
         let mut list = a.cut_top(LIST);
+        if let Some(phone) = st.drag.filter(|_| h.phone) {
+            landing(ui, list, phone);
+            a.cut_top(10.0);
+            if h.calendar {
+                calendar(ui, a);
+            }
+            return;
+        }
         a.cut_top(10.0);
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
@@ -139,6 +160,23 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
     let idx = smooth_core::tasks::match_app(source, source, &apps)?;
     Some(Act::Launch(st.apps[idx].id.clone()))
+}
+
+/// Something hangs on the pointer: where it can go.
+fn landing(ui: &mut Ui, r: Rect, phone: bool) {
+    let c = ui.c;
+    let mut places = vec![(phone, g::PHONE, tr("Send to a phone"), Act::DropToPhone)];
+    if ui.st.cfg.home.stash {
+        places.insert(0, (!phone, g::STASH, tr("Keep here"), Act::None));
+    }
+    for (r, (on, glyph, title, act)) in r.columns(places.len(), 10.0).into_iter().zip(places) {
+        ui.p.fill(r, 18.0, if on { c.accent.alpha(0.18) } else { c.card });
+        ui.p.stroke(r, 18.0, 1.5, if on { c.accent } else { c.line });
+        let a = r.center(r.w - 20.0, 66.0);
+        ui.p.icon(glyph, rect(a.x, a.y, a.w, 34.0), 28.0, if on { c.accent } else { c.dim });
+        ui.center(title, rect(a.x, a.y + 44.0, a.w, 20.0), 13.5, 600, if on { c.text } else { c.dim });
+        ui.spot(r, title, 18.0, act).glow = None;
+    }
 }
 
 fn media(ui: &mut Ui, r: Rect) {
@@ -252,6 +290,37 @@ fn timer(ui: &mut Ui, r: Rect) {
     ui.p.icon(g::TIMER, a.cut_left(20.0), 15.0, c.dim);
     a.cut_left(6.0);
     ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
+}
+
+/// Sending without looking for the thing first: files on the left, what was copied last on the right.
+fn phone(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    ui.card(r);
+    let mut a = r.inset(6.0, 6.0);
+    // Login codes are nothing to hand on by a slip.
+    if let Some(i) = st.stash.items.iter().filter(|i| !matches!(i.kind, StashKind::Code { .. })).max_by_key(|i| i.at) {
+        let load = crate::share::load(&i.kind);
+        let title = super::clips::load_title(&load);
+        let w = (ui.p.measure(&title, 12.5, 400) + 76.0).min(212.0);
+        let b = a.cut_right(w);
+        a.cut_right(6.0);
+        ui.p.fill(b, 11.0, c.track);
+        let mut q = b.inset(6.0, 6.0);
+        super::clips::tile(ui, i, q.cut_left(28.0), 7.0);
+        q.cut_left(8.0);
+        ui.p.icon(g::SEND, q.cut_right(24.0), 13.0, c.accent);
+        q.cut_right(2.0);
+        ui.text(&title, q, 12.5, 400, c.text);
+        let s = ui.spot(b, tr("Last copied"), 11.0, Act::Share(load));
+        (s.tip, s.detail) = (Some(tr("Last copied").into()), title);
+    }
+    ui.spot(a, tr("Choose files"), 11.0, Act::ShareFiles);
+    let i = a.cut_left(44.0).center(32.0, 32.0);
+    ui.p.fill(i, 16.0, c.accent.alpha(0.2));
+    ui.p.icon(g::PHONE, i, 15.0, c.accent);
+    a.cut_left(4.0);
+    ui.text("Quick Share", rect(a.x, a.y + 2.0, a.w, 19.0), 13.5, 600, c.text);
+    ui.text(tr("Choose files"), rect(a.x, a.y + 21.0, a.w, 16.0), 11.5, 400, c.dim);
 }
 
 fn rows(st: &State, t: Tab) -> usize {
