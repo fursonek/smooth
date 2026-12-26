@@ -9,6 +9,8 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Power::*;
+use windows::Win32::System::Registry::*;
+use windows::Win32::System::Threading::*;
 use windows::Win32::System::IO::DeviceIoControl;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +32,60 @@ pub fn battery() -> Option<Battery> {
         saver: s.SystemStatusFlag == 1,
         minutes: (s.BatteryLifeTime != u32::MAX).then_some(s.BatteryLifeTime / 60),
     })
+}
+
+/// Whether Windows has hibernation switched on and offers it: the firmware supports S4, the
+/// hibernation file is there, and neither HibernateEnabled nor the Hibernate box in Windows'
+/// power settings is off.
+pub fn can_hibernate() -> bool {
+    let mut caps = SYSTEM_POWER_CAPABILITIES::default();
+    if !unsafe { GetPwrCapabilities(&mut caps) } || !caps.SystemS4 || !caps.HiberFilePresent {
+        return false;
+    }
+    const POWER: &str = r"SYSTEM\CurrentControlSet\Control\Power";
+    const FLYOUT: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings";
+    // A value that is not there keeps Windows' default: hibernation on and offered in the menu.
+    crate::util::reg_u32(HKEY_LOCAL_MACHINE, POWER, "HibernateEnabled") != Some(0) && crate::util::reg_u32(HKEY_LOCAL_MACHINE, FLYOUT, "ShowHibernateOption") != Some(0)
+}
+
+/// Calls `post` when hibernation is switched on or off, or stops or starts being offered in
+/// Windows' power menu.
+pub fn watch_hibernate(post: Post<bool>) {
+    crate::util::thread("hibernate-watch", move || unsafe {
+        let mut keys: Vec<(HKEY, HANDLE)> = vec![];
+        for path in [r"SYSTEM\CurrentControlSet\Control\Power", r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings"] {
+            let mut key = HKEY::default();
+            if RegOpenKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(path), None, KEY_NOTIFY | KEY_READ, &mut key).is_err() {
+                continue;
+            }
+            match CreateEventW(None, false, false, None) {
+                Ok(event) => keys.push((key, event)),
+                Err(_) => {
+                    let _ = RegCloseKey(key);
+                }
+            }
+        }
+        let mut last: Option<bool> = None;
+        loop {
+            let mut armed: Vec<HANDLE> = vec![];
+            for (key, event) in &keys {
+                if RegNotifyChangeKeyValue(*key, false, REG_NOTIFY_CHANGE_LAST_SET, Some(*event), true).is_ok() {
+                    armed.push(*event);
+                }
+            }
+            let now = can_hibernate();
+            if last != Some(now) {
+                last = Some(now);
+                post(now);
+            }
+            // The registry speaks at once; the end of the wait is a slow net for keys that come and go.
+            if armed.is_empty() {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            } else {
+                WaitForMultipleObjects(&armed, false, 1000);
+            }
+        }
+    });
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

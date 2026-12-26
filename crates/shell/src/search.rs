@@ -141,6 +141,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         if name == "Weather" && st.weather.is_none() {
             continue;
         }
+        if name == "Hibernate" && !st.can_hibernate {
+            continue;
+        }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
@@ -186,6 +189,7 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
+        st.can_hibernate = true;
         st
     }
     #[test]
@@ -201,6 +205,15 @@ mod tests {
         assert_eq!(first("hiber"), "Hibernate");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn hibernate_is_only_offered_while_windows_has_it() {
+        let mut st = state();
+        let listed = |st: &State| results(st, "hiber").iter().any(|h| h.title == "Hibernate" && matches!(h.act, Act::Session(Session::Hibernate)));
+        assert!(listed(&st));
+        st.can_hibernate = false;
+        assert!(!listed(&st));
+        assert!(!results(&st, "hiber").iter().any(|h| matches!(h.act, Act::Session(Session::Hibernate))));
     }
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {
