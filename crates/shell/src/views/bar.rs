@@ -305,7 +305,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+            let layout = smooth_platform::util::keyboard_layout();
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+                f.text(&layout, 11.5, 600, c.dim);
+                f.gap(7.0);
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
@@ -468,7 +471,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
-            let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows", ["okno", "okna", "okien"])) };
+            let open = if t.windows.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", plural(t.windows.len() as u64, "window", "windows", ["okno", "okna", "okien"], ["окно", "окна", "окон"]))
+            };
             let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
@@ -569,8 +576,14 @@ fn pill(f: &mut Flow, st: &State) {
             let n = list.len() as u64;
             let title = match n {
                 1 => a.title.clone(),
-                _ if waits => plural(n, "agent waits for you", "agents wait for you", ["agent czeka na Ciebie", "agenci czekają na Ciebie", "agentów czeka na Ciebie"]),
-                _ => plural(n, "agent at work", "agents at work", ["agent pracuje", "agenci pracują", "agentów pracuje"]),
+                _ if waits => plural(
+                    n,
+                    "agent waits for you",
+                    "agents wait for you",
+                    ["agent czeka na Ciebie", "agenci czekają na Ciebie", "agentów czeka na Ciebie"],
+                    ["агент ждёт вас", "агента ждут вас", "агентов ждут вас"],
+                ),
+                _ => plural(n, "agent at work", "agents at work", ["agent pracuje", "agenci pracują", "agentów pracuje"], ["агент работает", "агента работают", "агентов работают"]),
             };
             let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
             f.add(w.clamp(60.0, 230.0), |ui, r| {

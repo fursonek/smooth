@@ -1072,9 +1072,14 @@ impl App {
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
         smooth_core::i18n::set_polish(match cfg.general.language {
-            Lang::Auto => sys.polish,
-            Lang::En => false,
+            Lang::Auto => sys.polish && !sys.russian,
             Lang::Pl => true,
+            Lang::En | Lang::Ru => false,
+        });
+        smooth_core::i18n::set_russian(match cfg.general.language {
+            Lang::Auto => sys.russian && !sys.polish,
+            Lang::Ru => true,
+            Lang::En | Lang::Pl => false,
         });
         let dark = match cfg.look.theme {
             Theme::Dark => true,

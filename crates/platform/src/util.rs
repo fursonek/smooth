@@ -135,6 +135,47 @@ pub fn short_path(p: &std::path::Path) -> String {
     }
 }
 
+/// Short name of the keyboard layout of the foreground window (`RU`, `EN`, …).
+pub fn keyboard_layout() -> String {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let tid = GetWindowThreadProcessId(hwnd, None);
+        let lang = GetKeyboardLayout(tid).0 as usize & 0xffff;
+        let short = match lang as u32 {
+            0x0419 => "RU",
+            0x0422 => "UK",
+            0x0423 => "BE",
+            0x0411 => "JA",
+            0x0412 => "KO",
+            0x0804 | 0x0404 | 0x0c04 | 0x1004 => "ZH",
+            0x0409 | 0x0809 | 0x0c09 | 0x1009 | 0x1409 | 0x1809 | 0x1c09 | 0x2009 | 0x2409 | 0x2809 | 0x2c09 | 0x3009 | 0x3409 => "EN",
+            0x0407 | 0x0807 | 0x0c07 | 0x1007 | 0x1407 => "DE",
+            0x040c | 0x080c | 0x0c0c | 0x100c | 0x140c | 0x180c => "FR",
+            0x0410 | 0x0810 => "IT",
+            0x040a | 0x080a | 0x0c0a | 0x100a | 0x140a | 0x180a | 0x1c0a | 0x200a | 0x240a | 0x280a | 0x2c0a | 0x300a | 0x340a | 0x380a | 0x3c0a | 0x400a | 0x440a | 0x480a | 0x4c0a | 0x500a
+            | 0x540a => "ES",
+            0x0415 => "PL",
+            0x041f => "TR",
+            0x042d => "EU",
+            0x0439 => "HI",
+            0x0426 => "LV",
+            0x0427 => "LT",
+            0x0425 => "ET",
+            0x0406 => "DA",
+            0x0413 | 0x0813 => "NL",
+            0x041d => "SV",
+            0x0405 => "CS",
+            0x040e => "HU",
+            0x041a => "HR",
+            0x0418 => "RO",
+            0x042f => "MK",
+            0x043f => "KK",
+            _ => return "??".into(),
+        };
+        short.into()
+    }
+}
+
 /// Choices the user made in Windows that the shell follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SystemLook {
@@ -143,6 +184,7 @@ pub struct SystemLook {
     pub animations: bool,
     pub h24: bool,
     pub polish: bool,
+    pub russian: bool,
     /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
     pub accent: Option<u32>,
 }
@@ -160,6 +202,7 @@ pub fn system_look() -> SystemLook {
             animations: anim.as_bool(),
             h24,
             polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            russian: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x19 || text(&lang).starts_with("ru"),
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
