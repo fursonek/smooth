@@ -910,6 +910,13 @@ impl App {
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
                     s.levels(&v, Duration::from_millis(60));
                 }
+                // Nobody says when the pointer goes to another screen, and we are awake now anyway.
+                if self.st.cfg.look.rest_elsewhere {
+                    let (x, y) = self.pointer();
+                    if self.st.presence.strayed(util::monitor_at(x, y)) {
+                        self.presence();
+                    }
+                }
             }
             Msg::Sound(s) => {
                 // While a slider is being dragged it knows better.
@@ -953,6 +960,7 @@ impl App {
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
+                self.presence();
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
@@ -1138,6 +1146,15 @@ impl App {
 
     // The desktop around.
 
+    /// On which screen somebody is now.
+    fn presence(&mut self) {
+        let front = wins::foreground();
+        let (x, y) = self.pointer();
+        if self.st.presence.look(wins::screen_of(front).map(|m| (front, m)), util::monitor_at(x, y)) && self.st.cfg.look.rest_elsewhere {
+            self.dirty |= topic::MEDIA;
+        }
+    }
+
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
@@ -1198,6 +1215,8 @@ impl App {
         }
     }
     fn build(&mut self) -> Result<()> {
+        // Screens may have gone or been given new numbers.
+        self.st.presence = Default::default();
         self.screens.clear();
         for m in self.monitors() {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
@@ -1405,6 +1424,7 @@ impl App {
     /// Step aside on screens where something covers everything; let go of the keys during games.
     pub fn look_around(&mut self) {
         let front = wins::foreground();
+        self.presence();
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {

@@ -248,6 +248,8 @@ pub struct Page {
     focus: Option<Frame>,
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
+    /// The shape of the bars does not change.
+    still: bool,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
@@ -257,6 +259,9 @@ pub struct Page {
     pub held: Option<String>,
     pub out: Out,
 }
+
+/// The bars of music that plays, at rest.
+const STILL: [f32; 5] = [0.3, 0.55, 0.75, 0.45, 0.2];
 
 impl Page {
     fn new(cx: &Cx, glass: &Glass) -> Result<Page> {
@@ -277,6 +282,7 @@ impl Page {
             focus: None,
             caret: None,
             wave: None,
+            still: false,
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
@@ -381,9 +387,11 @@ impl Page {
                 }
             }
         }
+        let was_still = std::mem::replace(&mut self.still, self.out.still);
         match self.out.wave {
             Some((r, c)) => {
                 let r = px(r, k);
+                let mut turned = was_still != self.still;
                 match &mut self.wave {
                     Some((at, col, w)) if *at == r => {
                         if *col != c {
@@ -397,8 +405,15 @@ impl Page {
                         }
                         let w = Wave::new(cx.gfx, r, c)?;
                         kids.InsertAtTop(&w.visual)?;
+                        if self.still {
+                            w.set(&STILL, Duration::from_millis(1))?;
+                        }
                         self.wave = Some((r, c, w));
+                        turned = false;
                     }
+                }
+                if let Some((_, _, w)) = self.wave.as_ref().filter(|_| turned) {
+                    w.set(if self.still { &STILL } else { &[0.0; 5] }, Duration::from_millis(250))?;
                 }
             }
             None => {
@@ -610,12 +625,13 @@ impl Page {
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
-        if let Some(w) = &self.wave {
+        if let Some(w) = self.wave.as_ref().filter(|_| !self.still) {
             let _ = w.2.set(v, time);
         }
     }
+    /// Whether there are bars that follow the music.
     pub fn has_wave(&self) -> bool {
-        self.wave.is_some()
+        self.wave.is_some() && !self.still
     }
 
     /// What is at a point of the page. Later spots lie on top of earlier ones.

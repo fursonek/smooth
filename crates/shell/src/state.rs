@@ -363,6 +363,8 @@ pub struct State {
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
+    /// On which screen somebody is.
+    pub presence: smooth_core::presence::Presence,
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
@@ -453,6 +455,7 @@ impl State {
             players: vec![],
             cover: None,
             levels: Default::default(),
+            presence: Default::default(),
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
@@ -580,6 +583,10 @@ impl State {
             own
         }
     }
+    /// Nobody works on that screen, so nothing there should catch the eye.
+    pub fn rests(&self, monitor: isize) -> bool {
+        self.cfg.look.rest_elsewhere && self.presence.on().is_some_and(|m| m != monitor)
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
@@ -653,6 +660,16 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_screens_without_work_rest() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        st.presence.look(None, 1);
+        assert!(!st.rests(1) && !st.rests(2), "not unless asked for");
+        st.cfg.look.rest_elsewhere = true;
+        assert!(!st.rests(1) && st.rests(2));
+        st.presence = Default::default();
+        assert!(!st.rests(1) && !st.rests(2), "nobody knows yet");
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
