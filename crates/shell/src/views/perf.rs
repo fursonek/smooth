@@ -81,7 +81,7 @@ pub fn compact_size(st: &State, sh: &Shared) -> (f32, f32) {
 
 pub fn detail_size(st: &State, ctx: Ctx) -> (f32, f32) {
     let gpu_rows = if st.stats.gpus.len() > 1 { st.stats.gpus.len() as f32 * 26.0 + 8.0 } else { 0.0 };
-    let h = PAD * 2.0 + 34.0 + 78.0 + 10.0 + 82.0 + 10.0 + gpu_rows + 92.0;
+    let h = PAD * 2.0 + 28.0 + 8.0 + 32.0 + 10.0 + 78.0 + 10.0 + 82.0 + 10.0 + gpu_rows + 92.0;
     (DETAIL_W.min((ctx.w - 24.0).max(200.0)), h.min((ctx.h - 110.0).max(200.0)))
 }
 
@@ -89,7 +89,7 @@ pub fn draw_compact(ui: &mut Ui) {
     let st = ui.st;
     let sh = ui.p.shared();
     let a = ui.p.area();
-    let s = ui.spot(a, tr("Performance"), a.h / 2.0, Act::PerfToggle);
+    let s = ui.spot(a, tr("Performance island"), a.h / 2.0, Act::PerfToggle);
     s.alt = Act::Open(What::Settings(Page::Bar));
     s.detail = format!(
         "{} {} · CPU {} · GPU {} · RAM {} · ↓ {} · ↑ {}",
@@ -105,7 +105,7 @@ pub fn draw_compact(ui: &mut Ui) {
 }
 
 fn compact_layout(f: &mut Flow, st: &State) {
-    let c = f.ui.as_ref().map_or_else(|| st.pal, |u| u.c);
+    let c = f.ui.as_ref().map_or(st.pal, |u| u.c);
     let cpu = Some(st.stats.cpu);
     let gpu = st.stats.gpu;
     let ram = ram_ratio(st);
@@ -157,19 +157,20 @@ pub fn draw_detail(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
 
-    // Header + compact mode selector
+    // Header
     let mut head = a.cut_top(28.0);
-    let seg_w = 186.0;
+    ui.icon_button(head.cut_right(26.0).center(24.0, 24.0), g::CLOSE, tr("Close"), Act::PerfToggle);
+    ui.text(tr("Performance island"), head, 15.0, 600, c.text);
+    a.cut_top(8.0);
+
+    // Full-width mode selector so English and Polish labels never truncate
     let modes = [
         (tr("Off").to_string(), st.cfg.perf.mode == PerfMode::Off, Act::PerfMode(PerfMode::Off)),
         (tr("Everywhere").to_string(), st.cfg.perf.mode == PerfMode::Everywhere, Act::PerfMode(PerfMode::Everywhere)),
         (tr("Full-screen").to_string(), st.cfg.perf.mode == PerfMode::Fullscreen, Act::PerfMode(PerfMode::Fullscreen)),
     ];
-    ui.icon_button(head.cut_right(26.0).center(24.0, 24.0), g::CLOSE, tr("Close"), Act::PerfToggle);
-    head.cut_right(6.0);
-    ui.segments(head.cut_right(seg_w), &modes);
-    ui.text(tr("Performance"), head, 15.0, 600, c.text);
-    a.cut_top(6.0);
+    ui.segments(a.cut_top(32.0), &modes);
+    a.cut_top(10.0);
 
     // FPS card
     let mut fps_card = a.cut_top(78.0);
@@ -228,7 +229,7 @@ pub fn draw_detail(ui: &mut Ui) {
     let net_card = a.cut_top(92.0);
     ui.card(net_card);
     let inner = net_card.inset(12.0, 10.0);
-    let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
+    let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).chain([st.stats.down as f32, st.stats.up as f32]).fold(64.0 * 1024.0, f32::max);
     let mut left_col = inner;
     let chart_r = left_col.cut_right(inner.w - 128.0).inset(6.0, 4.0);
     for (k, col) in [(0, c.accent), (1, c.good)] {

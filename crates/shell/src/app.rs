@@ -462,7 +462,7 @@ impl App {
     }
 
     /// Start and stop whatever costs something, depending on what is on show.
-    fn demand(&mut self) {
+    pub(crate) fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let perf = self.visible && self.shown.perf_monitor.is_some();
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -2203,6 +2203,9 @@ impl App {
         }
         if was.perf != now.perf {
             self.look_around();
+        }
+        if was.wallpaper != now.wallpaper {
+            self.sync_live_wallpaper();
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);

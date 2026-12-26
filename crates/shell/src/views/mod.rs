@@ -67,7 +67,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
-        What::Perf | What::PerfDetail => tr("Performance").into(),
+        What::Perf | What::PerfDetail => tr("Performance island").into(),
     }
 }
 

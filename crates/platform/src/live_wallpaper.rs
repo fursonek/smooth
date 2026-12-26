@@ -155,7 +155,7 @@ unsafe fn read_first_frame(path: &str, max_dim: u32) -> Option<Pixels> {
                 let d_off = y * row_bytes;
                 bgra[d_off..d_off + row_bytes].copy_from_slice(&src[s_off..s_off + row_bytes]);
                 // Ensure opaque alpha for Direct2D painting.
-                for px in bgra[d_off..d_off + row_bytes].chunks_exact_mut(4) {
+                for px in bgra[d_off..d_off + row_bytes].as_chunks_mut::<4>().0 {
                     px[3] = 255;
                 }
             }
@@ -382,7 +382,9 @@ impl Session {
             let z = self.layer.behind.unwrap_or(HWND_BOTTOM);
             let _ = SetWindowPos(self.host, Some(z), origin.x, origin.y, vw, vh, SWP_NOACTIVATE);
             let dst = RECT { left: 0, top: 0, right: vw, bottom: vh };
-            let _ = self.engine.UpdateVideoStream(None, Some(&dst), None);
+            if let Ok(ex) = self.engine.cast::<IMFMediaEngineEx>() {
+                let _ = ex.UpdateVideoStream(None, Some(&dst), None);
+            }
         }
     }
 

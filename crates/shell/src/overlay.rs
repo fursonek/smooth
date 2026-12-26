@@ -441,7 +441,7 @@ impl Overlay {
         let show = shown.perf_monitor == Some(self.m.id);
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let sh = self.gfx.shared.clone();
-        let want = show.then(|| if st.perf_open { What::PerfDetail } else { What::Perf });
+        let want = show.then_some(if st.perf_open { What::PerfDetail } else { What::Perf });
         match (self.perf.as_mut(), want) {
             (Some(s), Some(what)) => {
                 let sz = views::size(st, &sh, cx.ctx, &what);
@@ -469,10 +469,6 @@ impl Overlay {
             (None, None) => {}
         }
         Ok(())
-    }
-
-    pub fn has_perf(&self) -> bool {
-        self.perf.is_some()
     }
 
     /// The picture of a carried window, if any of it is on this screen.

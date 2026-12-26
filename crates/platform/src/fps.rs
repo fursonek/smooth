@@ -140,7 +140,7 @@ impl Drop for Monitor {
 
 fn props_buffer(session_name: &[u16]) -> (Vec<u8>, usize) {
     let header_size = size_of::<EVENT_TRACE_PROPERTIES>();
-    let name_bytes = (session_name.len()) * size_of::<u16>();
+    let name_bytes = std::mem::size_of_val(session_name);
     let total = header_size + name_bytes;
     let mut buf = vec![0u8; total];
     let p = buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES;
@@ -234,8 +234,7 @@ fn run_etw(shared: Arc<Shared>) {
     }
 
     let mut name_mut = name.clone();
-    let mut log = EVENT_TRACE_LOGFILEW::default();
-    log.LoggerName = windows::core::PWSTR(name_mut.as_mut_ptr());
+    let mut log = EVENT_TRACE_LOGFILEW { LoggerName: windows::core::PWSTR(name_mut.as_mut_ptr()), ..Default::default() };
     log.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
     log.Anonymous2.EventRecordCallback = Some(on_record);
     let consumer = unsafe { OpenTraceW(&mut log) };

@@ -216,7 +216,6 @@ pub enum Act {
     RestoreWallpaper,
     LivePauseToggle,
     LiveMuteToggle,
-    LiveAutoPauseToggle,
     ScreenDay(i64),
     Url(String),
     Reveal(String),

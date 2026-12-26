@@ -352,10 +352,6 @@ impl App {
                 self.set(|c| c.wallpaper.muted ^= true);
                 self.sync_live_wallpaper();
             }
-            Act::LiveAutoPauseToggle => {
-                self.set(|c| c.wallpaper.auto_pause ^= true);
-                self.sync_live_wallpaper();
-            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
