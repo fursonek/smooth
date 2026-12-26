@@ -20,6 +20,8 @@ pub enum Key {
     Search,
     /// Win+V: what was copied.
     Clips,
+    /// Ctrl+Win+V: sound mixer.
+    Sound,
     /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
     /// Alt released: go to the chosen window.
@@ -189,7 +191,12 @@ impl Machine {
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
         }
         if self.win {
-            if !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
+            let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
+                self.kept = true;
+                return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Sound) };
+            }
+            if !self.alt && !ctrl {
                 let k = match vk {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     _ if !on.win => None,
@@ -370,6 +377,27 @@ mod tests {
         // Nothing else is touched when only this is on.
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(LWIN, true), (0x33, true), (0x33, false), (LWIN, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn sound_shortcut() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        const V: u16 = 0x56;
+        // Ctrl then Win then V.
+        let v = run(&mut Machine::default(), &ALL, &[(CTRL, true), (LWIN, true), (V, true), (V, true), (V, false), (LWIN, false), (CTRL, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: false, key: Some(Key::Sound) });
+        assert_eq!((v[3].key, v[3].swallow, v[4].swallow), (None, true, true));
+        assert_eq!(v[5], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
+        // Win then Ctrl then V.
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (CTRL, true), (V, true), (V, false), (CTRL, false), (LWIN, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: false, key: Some(Key::Sound) });
+        assert!(v[3].swallow);
+        // Ctrl+Win+Shift+V and win: false stay with Windows.
+        for (on, keys) in [
+            (ALL, &[(CTRL, true), (LWIN, true), (VK_LSHIFT.0, true), (V, true), (V, false), (VK_LSHIFT.0, false), (LWIN, false), (CTRL, false)][..]),
+            (On { win: false, ..ALL }, &[(CTRL, true), (LWIN, true), (V, true), (V, false), (LWIN, false), (CTRL, false)][..]),
+        ] {
+            assert!(run(&mut Machine::default(), &on, keys).iter().all(|v| *v == Verdict::default()));
+        }
     }
     #[test]
     fn alt_tab() {
