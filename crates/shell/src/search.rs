@@ -115,7 +115,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
     for a in &st.apps {
-        if let Some(s) = search::score(q, &a.name) {
+        let by_name = search::score(q, &a.name);
+        let by_target = search::target_name(&a.target).and_then(|t| search::score(q, t)).map(|s| s - 35);
+        if let Some(s) = by_name.max(by_target) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             v.push(app_hit(st, &a.id, s + known));
@@ -258,5 +260,13 @@ mod tests {
         let after = refresh(&st, "notep", &prev);
         assert!(!after.iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "notepad")));
         assert!(after.iter().any(|h| matches!(&h.icon, IconRef::File(p) if p == r"C:\notes.txt")));
+    }
+    #[test]
+    fn finds_localized_app_by_executable_name_and_skips_wrappers() {
+        let mut st = state();
+        st.apps.push(smooth_platform::apps::App { id: "cmd".into(), name: "Komut İstemi".into(), target: r"C:\Windows\System32\cmd.exe".into(), ..Default::default() });
+        st.apps.push(smooth_platform::apps::App { id: "discord".into(), name: "Discord".into(), target: r"C:\Users\me\AppData\Local\Discord\Update.exe".into(), ..Default::default() });
+        assert_eq!(results(&st, "cmd")[0].title, "Komut İstemi");
+        assert!(!results(&st, "update").iter().any(|h| h.title == "Discord"));
     }
 }

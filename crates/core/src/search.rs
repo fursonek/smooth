@@ -78,6 +78,17 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
         .max()
 }
 
+/// Executable name behind a shortcut (`C:\Windows\System32\cmd.exe` → `"cmd"`), ignoring generic wrappers.
+pub fn target_name(path: &str) -> Option<&str> {
+    let file = path.rsplit(['\\', '/']).next().filter(|f| !f.is_empty())?;
+    let (stem, ext) = file.rsplit_once('.')?;
+    if stem.is_empty() || !matches!(ext.to_ascii_lowercase().as_str(), "exe" | "msc" | "cpl") {
+        return None;
+    }
+    const WRAPPERS: [&str; 10] = ["update", "launcher", "rundll32", "msiexec", "javaw", "java", "wscript", "cscript", "conhost", "cmdow"];
+    (!WRAPPERS.contains(&stem.to_ascii_lowercase().as_str())).then_some(stem)
+}
+
 /// `yt lofi` and friends. Returns the label and the address.
 pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     let (key, rest) = query.trim().split_once(' ')?;
@@ -142,5 +153,14 @@ mod tests {
         assert_eq!(as_url("hello world.com"), None);
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
         assert_eq!(encode("zażółć"), "za%C5%BC%C3%B3%C5%82%C4%87");
+    }
+    #[test]
+    fn target_names() {
+        assert_eq!(target_name(r"C:\Windows\System32\cmd.exe"), Some("cmd"));
+        assert_eq!(target_name(r"C:\Windows\System32\services.msc"), Some("services"));
+        assert_eq!(target_name(r"C:\Users\me\AppData\Local\Discord\Update.exe"), None);
+        assert_eq!(target_name(r"C:\Windows\System32\rundll32.exe"), None);
+        assert_eq!(target_name(r"C:\Docs\notes.txt"), None);
+        assert_eq!(target_name(""), None);
     }
 }

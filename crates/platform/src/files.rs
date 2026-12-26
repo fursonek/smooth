@@ -29,8 +29,16 @@ pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
     out
 }
 
-/// What programs keep for themselves, and shortcuts to apps, which are found as apps.
-const OF_NO_USE: [&str; 2] = [r"\AppData\", r"\Start Menu\"];
+/// What programs keep for themselves, shortcuts found as apps, and generated dependency/VCS trees.
+const OF_NO_USE: [&str; 5] = [r"\appdata\", r"\start menu\", r"\node_modules\", r"\.git\", r"\__pycache__\"];
+
+fn usable(path: &str) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    let low = path.to_ascii_lowercase();
+    !OF_NO_USE.iter().any(|p| low.contains(p))
+}
 
 fn home() -> Option<String> {
     std::env::var("USERPROFILE").ok().filter(|h| !h.is_empty())
@@ -49,10 +57,27 @@ fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
     sort.Clear()?;
     sort.Append(&SortEntry { PropertyName: h!("System.DateModified").clone(), AscendingOrder: false })?;
     let dir = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(dir))?.join()?;
-    let items = dir.CreateItemQueryWithOptions(&o)?.GetItemsAsync(0, max as u32)?.join()?;
+    // Ask for extra candidates so filtered noise folders do not starve real files.
+    let fetch = (max.saturating_mul(4)).clamp(max, 48);
+    let items = dir.CreateItemQueryWithOptions(&o)?.GetItemsAsync(0, fetch as u32)?.join()?;
     Ok(items
         .into_iter()
         .filter_map(|i| Some(Hit { name: i.Name().ok()?.to_string(), path: i.Path().ok()?.to_string(), folder: i.IsOfType(StorageItemTypes::Folder).unwrap_or(false) }))
-        .filter(|h| !h.path.is_empty() && !OF_NO_USE.iter().any(|p| h.path.contains(p)))
+        .filter(|h| usable(&h.path))
+        .take(max)
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn filters_machine_generated_paths() {
+        assert!(!usable(r"D:\Projects\app\node_modules\.bin\tsc.cmd"));
+        assert!(!usable(r"C:\Users\me\AppData\Local\Temp\x.txt"));
+        assert!(!usable(r"C:\code\repo\.git\HEAD"));
+        assert!(!usable(r"C:\code\py\__pycache__\a.pyc"));
+        assert!(usable(r"C:\Users\me\Desktop\cmd-notes.txt"));
+        assert!(usable(r"C:\Users\me\Documents\build\plan.pdf"));
+    }
 }
