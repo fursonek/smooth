@@ -129,6 +129,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::Resource(exe) => {
+            let question = format!("{} · {}?", tr("End task"), st.app_name(exe));
+            vec![Some(Item { glyph: QUESTION, label: question, act: Act::None, bad: false }), None, bad(g::STOP, tr("End task"), Act::EndProgram(exe.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![

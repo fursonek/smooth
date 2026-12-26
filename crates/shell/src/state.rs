@@ -71,6 +71,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// Processes contributing to one resource row, grouped by executable path.
+    Resource(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +172,7 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    EndProgram(String),
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),

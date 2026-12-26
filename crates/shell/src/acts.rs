@@ -124,6 +124,11 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::EndProgram(exe) => {
+                if !wins::end_program(&exe) {
+                    self.say(tr("Windows did not allow it"), &self.st.app_name(&exe));
+                }
+            }
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);

@@ -188,6 +188,8 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
         let mut r = a.cut_top(38.0);
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
+        let more = r.cut_right(26.0);
+        ui.icon_button(more, g::MORE, tr("End task"), Act::Open(What::Menu(Menu::Resource(p.exe.clone()))));
         ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);
         ui.text(&st.app_name(&p.exe), r, 13.0, 400, c.text);
     }
