@@ -35,6 +35,8 @@ pub enum Key {
     Mute,
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
+    /// A keyboard-layout shortcut (`Alt+Shift`, `Ctrl+Shift`, `Win+Space`) passed through to Windows.
+    LayoutChanged,
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
@@ -338,6 +340,17 @@ pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 
+/// Passive detection of Windows keyboard layout shortcuts (`Alt+Shift`, `Ctrl+Shift`, `Win+Space`).
+fn is_layout_chord(v: VIRTUAL_KEY, down: bool, h: Held) -> bool {
+    let shift = matches!(v, VK_LSHIFT | VK_RSHIFT | VK_SHIFT);
+    let alt = matches!(v, VK_LMENU | VK_RMENU | VK_MENU);
+    let ctrl = matches!(v, VK_LCONTROL | VK_RCONTROL | VK_CONTROL);
+    (down && v == VK_SPACE && h.win && !h.alt && !h.shift && !h.ctrl)
+        || (!down && shift && !h.win && (h.alt || h.ctrl))
+        || (!down && alt && !h.win && h.shift)
+        || (!down && ctrl && !h.win && !h.alt && h.shift)
+}
+
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 {
@@ -345,16 +358,18 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
+                let win_only = WIN_ONLY.load(Relaxed);
+                let win = WIN.load(Relaxed);
                 let on = On {
-                    win_only: WIN_ONLY.load(Relaxed),
-                    win: WIN.load(Relaxed),
+                    win_only,
+                    win,
                     alt_tab: ALT_TAB.load(Relaxed),
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
-                    deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
+                    deaf: (win_only || win) && down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
                 };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
@@ -362,7 +377,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
-                    m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) }, k.time);
+                    let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
+                    let layout_changed = !injected && is_layout_chord(v, down, Held { win: h.win || m.win, ..h });
+                    m.agree(k.vkCode as u16, h, k.time);
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
                         SWITCHING.store(false, Relaxed);
@@ -380,6 +397,11 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             SWITCHING.store(true, Relaxed);
                         }
                         p(key);
+                    }
+                    if layout_changed {
+                        if let Some(p) = post.as_ref() {
+                            p(Key::LayoutChanged);
+                        }
                     }
                     v
                 });
@@ -443,6 +465,19 @@ mod tests {
     const LWIN: u16 = VK_LWIN.0;
     const ALT: u16 = VK_LMENU.0;
     const TAB: u16 = VK_TAB.0;
+
+    #[test]
+    fn layout_switch_shortcuts_pass_through_and_notify() {
+        let none = Held { win: false, alt: false, shift: false, ctrl: false };
+        assert!(is_layout_chord(VK_SPACE, true, Held { win: true, ..none }));
+        assert!(!is_layout_chord(VK_SPACE, false, Held { win: true, ..none }));
+        assert!(is_layout_chord(VK_LSHIFT, false, Held { alt: true, ..none }));
+        assert!(is_layout_chord(VK_RSHIFT, false, Held { ctrl: true, ..none }));
+        assert!(is_layout_chord(VK_LMENU, false, Held { shift: true, ..none }));
+        assert!(is_layout_chord(VK_LCONTROL, false, Held { shift: true, ..none }));
+        assert!(!is_layout_chord(VK_LSHIFT, true, Held { alt: true, ..none }));
+        assert!(!is_layout_chord(VK_SPACE, true, Held { win: true, shift: true, ..none }));
+    }
 
     #[test]
     fn win_alone_opens_start_and_hides_it_from_windows() {

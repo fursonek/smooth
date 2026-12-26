@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Re-read the active window's keyboard layout after a switch shortcut.
+    Keyboard,
 }
 
 struct TrayMenu {
@@ -339,6 +341,7 @@ impl App {
         }
         a.look();
         a.windows();
+        a.update_keyboard();
         a.build()?;
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
@@ -714,6 +717,7 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::Keyboard => self.update_keyboard(),
         }
     }
 
@@ -984,6 +988,7 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
+                self.update_keyboard();
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -1319,10 +1324,18 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        if !self.run.hands_off || win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
+        }
+    }
+    pub fn update_keyboard(&mut self) {
+        let next =
+            if smooth_core::keyboard::has_multiple_layouts(&os::util::typed_languages()) { os::keyboard::foreground_locale().and_then(|l| smooth_core::keyboard::layout_code(&l)) } else { None };
+        if next != self.st.keyboard {
+            self.st.keyboard = next;
+            self.dirty |= topic::KEYBOARD;
         }
     }
     /// Hide the taskbar, take the keys: whatever the settings say.

@@ -9,6 +9,7 @@ pub mod edit;
 pub mod feeds;
 pub mod i18n;
 pub mod ics;
+pub mod keyboard;
 pub mod layout;
 pub mod looks;
 pub mod quickadd;
