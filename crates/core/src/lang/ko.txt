@@ -553,3 +553,7 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Copy the text in it = 이미지의 텍스트 복사
+Text copied = 텍스트를 복사했습니다
+No text in this picture = 이 이미지에 텍스트가 없습니다
+Windows could not read this picture = Windows에서 이 이미지를 읽지 못했습니다

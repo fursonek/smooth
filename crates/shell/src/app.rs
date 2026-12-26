@@ -936,6 +936,15 @@ impl App {
                 st.track = t;
                 self.dirty |= topic::MEDIA;
             }
+            Msg::Words(found) => match found {
+                Ok(t) if t.is_empty() => self.say(tr("No text in this picture"), ""),
+                Ok(t) => {
+                    if self.copy(&t) {
+                        self.say(tr("Text copied"), &t);
+                    }
+                }
+                Err(e) => self.say(tr("Windows could not read this picture"), &e),
+            },
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
                 let Some(v) = active_levels(self.listening.is_some(), playing, v) else { return };

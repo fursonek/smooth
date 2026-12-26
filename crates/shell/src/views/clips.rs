@@ -404,6 +404,7 @@ pub fn shot(ui: &mut Ui) {
         (keep.0, keep.1, Act::StashPin(i.id)),
         (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())),
         (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
+        (g::TEXT, tr("Copy the text in it"), Act::Words(p.into())),
     ] {
         ui.icon_button(foot.cut_right(36.0).center(34.0, 34.0), glyph, label, act);
     }

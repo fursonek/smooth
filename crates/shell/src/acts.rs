@@ -149,6 +149,10 @@ impl App {
                 }
                 let _ = self.to.media.send(c);
             }
+            Act::Words(path) => {
+                self.close(true);
+                jobs::words(&self.link, path);
+            }
             Act::Timer(s) => self.timer(s, false),
             Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
             Act::TimerPause => {

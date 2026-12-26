@@ -551,3 +551,7 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Copy the text in it = Скопировать текст с картинки
+Text copied = Текст скопирован
+No text in this picture = На этой картинке нет текста
+Windows could not read this picture = Windows не удалось прочитать эту картинку

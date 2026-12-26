@@ -552,3 +552,7 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Copy the text in it = A képen lévő szöveg másolása
+Text copied = Szöveg másolva
+No text in this picture = Nincs szöveg ezen a képen
+Windows could not read this picture = A Windows nem tudta beolvasni ezt a képet
