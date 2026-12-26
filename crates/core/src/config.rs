@@ -55,7 +55,18 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+choice!(Lang { Auto, En, Pl, Ru });
+
+impl Lang {
+    pub fn resolve(self, sys: crate::i18n::Locale) -> crate::i18n::Locale {
+        match self {
+            Lang::Auto => sys,
+            Lang::En => crate::i18n::Locale::En,
+            Lang::Pl => crate::i18n::Locale::Pl,
+            Lang::Ru => crate::i18n::Locale::Ru,
+        }
+    }
+}
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -522,5 +533,15 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn language_round_trip_and_resolve() {
+        use crate::i18n::Locale;
+        let c = Config::parse("[general]\nlanguage = \"ru\"\n");
+        assert_eq!(c.general.language, Lang::Ru);
+        assert_eq!(Lang::Auto.resolve(Locale::Ru), Locale::Ru);
+        assert_eq!(Lang::En.resolve(Locale::Ru), Locale::En);
+        assert_eq!(Lang::Pl.resolve(Locale::En), Locale::Pl);
+        assert_eq!(Lang::Ru.resolve(Locale::En), Locale::Ru);
     }
 }

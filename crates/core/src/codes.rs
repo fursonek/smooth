@@ -26,6 +26,14 @@ const HINTS: &[&str] = &[
     "codice",
     "bestätigung",
     "bestatigung",
+    "код",
+    "пароль",
+    "одноразов",
+    "подтвержд",
+    "вход",
+    "авториз",
+    "проверк",
+    "верифик",
 ];
 
 fn plausible(tok: &str) -> bool {
@@ -43,7 +51,7 @@ pub fn find(text: &str) -> Option<String> {
     if !HINTS.iter().any(|h| low.contains(h)) {
         return None;
     }
-    let hint_at = HINTS.iter().filter_map(|h| low.find(h)).min().unwrap_or(0);
+    let hint_at = HINTS.iter().filter_map(|h| low.find(h).map(|b| low[..b].chars().count())).min().unwrap_or(0);
     let bytes: Vec<char> = text.chars().collect();
     let mut toks: Vec<(usize, String, bool)> = Vec::new();
     let mut i = 0;
@@ -53,8 +61,8 @@ pub fn find(text: &str) -> Option<String> {
             while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
                 i += 1;
             }
-            let money = s > 0 && matches!(bytes[s - 1], '$' | '€' | '£' | '#' | '.' | ',' | ':' | '/' | '+' | '@')
-                || i < bytes.len() && matches!(bytes[i], ':' | '/' | '%' | '@')
+            let money = s > 0 && matches!(bytes[s - 1], '$' | '€' | '£' | '₽' | '#' | '.' | ',' | ':' | '/' | '+' | '@')
+                || i < bytes.len() && matches!(bytes[i], ':' | '/' | '%' | '@' | '₽')
                 || i + 1 < bytes.len() && matches!(bytes[i], '.' | ',') && bytes[i + 1].is_ascii_digit();
             let bad = money && !(s > 0 && bytes[s - 1] == ':' && (s < 2 || !bytes[s - 2].is_ascii_digit()));
             toks.push((s, bytes[s..i].iter().collect(), bad));
@@ -84,10 +92,20 @@ mod tests {
         assert_eq!(find("Verification code: 7KQ2XM").as_deref(), Some("7KQ2XM"));
         assert_eq!(find("Kod: 0042. Ważny 10 minut").as_deref(), Some("0042"));
         assert_eq!(find("G-123456 is your Google verification code").as_deref(), Some("123456"));
+        assert_eq!(find("Ваш код подтверждения: 482913").as_deref(), Some("482913"));
+        assert_eq!(find("482 913 — код для входа").as_deref(), Some("482913"));
     }
     #[test]
     fn ignores() {
-        for t in ["Meeting at 14:30 in room 204512", "Your code review is ready, 2026", "Kod rabatowy na zakupy za 199,99 zł", "Login from 192.168.1.10", "Order #123456 login to view"] {
+        for t in [
+            "Meeting at 14:30 in room 204512",
+            "Your code review is ready, 2026",
+            "Kod rabatowy na zakupy za 199,99 zł",
+            "Login from 192.168.1.10",
+            "Order #123456 login to view",
+            "Промокод на скидку 199,99 ₽ до 2026",
+            "Промокод на скидку 5000₽",
+        ] {
             assert_eq!(find(t), None, "{t}");
         }
     }

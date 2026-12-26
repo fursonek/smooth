@@ -142,10 +142,24 @@ pub struct SystemLook {
     pub transparency: bool,
     pub animations: bool,
     pub h24: bool,
-    pub polish: bool,
+    pub lang: smooth_core::i18n::Locale,
     /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
     pub accent: Option<u32>,
 }
+
+fn detect_locale(lang_id: u16, locale_name: &str) -> smooth_core::i18n::Locale {
+    use smooth_core::i18n::Locale;
+    match lang_id & 0x3ff {
+        0x15 => Locale::Pl,
+        0x19 => Locale::Ru,
+        _ => match locale_name.split('-').next().unwrap_or("") {
+            s if s.eq_ignore_ascii_case("pl") => Locale::Pl,
+            s if s.eq_ignore_ascii_case("ru") => Locale::Ru,
+            _ => Locale::En,
+        },
+    }
+}
+
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
@@ -159,7 +173,7 @@ pub fn system_look() -> SystemLook {
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            lang: detect_locale(windows::Win32::Globalization::GetUserDefaultUILanguage(), &text(&lang)),
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
@@ -365,5 +379,14 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn detects_locale() {
+        use smooth_core::i18n::Locale;
+        assert_eq!(super::detect_locale(0x0419, "en-US"), Locale::Ru);
+        assert_eq!(super::detect_locale(0x0415, "en-US"), Locale::Pl);
+        assert_eq!(super::detect_locale(0x0409, "ru-RU"), Locale::Ru);
+        assert_eq!(super::detect_locale(0x0409, "pl-PL"), Locale::Pl);
+        assert_eq!(super::detect_locale(0x0409, "en-US"), Locale::En);
     }
 }
