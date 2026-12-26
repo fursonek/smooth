@@ -53,6 +53,10 @@ choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
+choice!(
+    /// Speed of the Alt+Tab selection frame alone, on top of the global motion speed.
+    AltTabSpeed { Normal, Fast, Faster, Instant }
+);
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
@@ -66,6 +70,18 @@ impl Size {
             Size::Normal => 1.0,
             Size::Large => 1.14,
             Size::Larger => 1.3,
+        }
+    }
+}
+
+impl AltTabSpeed {
+    /// Multiplier on the selection frame spring; `None` means no animation.
+    pub fn factor(self) -> Option<f32> {
+        match self {
+            AltTabSpeed::Normal => Some(1.0),
+            AltTabSpeed::Fast => Some(1.6),
+            AltTabSpeed::Faster => Some(2.4),
+            AltTabSpeed::Instant => None,
         }
     }
 }
@@ -162,6 +178,7 @@ pub struct Look {
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub alt_tab_speed: AltTabSpeed,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -314,6 +331,7 @@ impl Default for Look {
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            alt_tab_speed: AltTabSpeed::Normal,
             marquee: true,
             album_colour: true,
         }
@@ -522,5 +540,14 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+
+    #[test]
+    fn alt_tab_speed_defaults_to_normal_and_round_trips() {
+        assert_eq!(Config::default().look.alt_tab_speed, AltTabSpeed::Normal);
+        assert_eq!(AltTabSpeed::Normal.factor(), Some(1.0));
+        assert_eq!(AltTabSpeed::Instant.factor(), None);
+        let c = Config::parse("[look]\nalt_tab_speed = \"faster\"");
+        assert_eq!(c.look.alt_tab_speed, AltTabSpeed::Faster);
     }
 }
