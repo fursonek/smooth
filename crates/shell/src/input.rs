@@ -237,7 +237,7 @@ impl App {
                     self.screens[k].lift(&self.st, i, false, self.motion);
                 }
                 if slot == Slot::Bar(Island::Apps) {
-                    self.screens[k].magnify(None, self.motion);
+                    self.screens[k].magnify(None, self.motion, self.st.cfg.bar.zoom);
                 }
             }
         }
@@ -247,7 +247,7 @@ impl App {
                 self.screens[n].lift(&self.st, i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at.map(|a| a.0), self.motion);
+                self.screens[n].magnify(at.map(|a| a.0), self.motion, self.st.cfg.bar.zoom);
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -528,10 +528,14 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Slide::Brightness(m) => {
+                self.later(Tick::SliderSettled, 500);
                 for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
                     x.level = v;
                 }
                 let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
+                if self.st.cfg.look.brightness_popup {
+                    self.show_indicator(Indicator::Brightness((v.clamp(0., 1.) * 100.).round() as u8));
+                }
                 self.dirty |= topic::SOUND;
             }
             Slide::Seek => {
@@ -627,7 +631,16 @@ impl App {
         self.volume_shown();
     }
     fn volume_shown(&mut self) {
-        self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
+        self.show_indicator(Indicator::Volume);
+    }
+    pub fn show_indicator(&mut self, kind: Indicator) {
+        if !self.run.trial && !matches!(kind, Indicator::Volume) {
+            if matches!(kind, Indicator::Brightness(_)) {
+                wins::begin_osd(false);
+            }
+            self.later(Tick::Osd(0), 16);
+        }
+        self.st.indicator = Some((kind, Instant::now() + Duration::from_millis(1500)));
         self.dirty |= topic::SOUND | topic::PILL;
     }
 
@@ -712,6 +725,7 @@ impl App {
     /// The text of a field is different now.
     pub fn edited(&mut self, f: Field) {
         match f {
+            Field::Note(i) if !self.st.draft(f).is_empty() => self.st.tools.deleted[i] = None,
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.later(Tick::Files, 120);
@@ -773,12 +787,21 @@ impl App {
                 } else if let Some(f) = self.st.field {
                     self.submit(f);
                 } else if let Some(What::Welcome(n)) = self.panel() {
-                    let next = if *n < 2 { Act::Open(What::Welcome(n + 1)) } else { Act::Close };
+                    let next = if *n < crate::views::welcome::LAST { Act::Open(What::Welcome(n + 1)) } else { Act::Close };
                     self.act(next, self.keyboard());
                 }
                 return;
             }
-            VK_RETURN | VK_SPACE if self.focus.is_some() => return self.press_focus(false),
+            VK_SPACE if self.focus.is_some() => {
+                if let Some((w, slot, p)) = self.focus {
+                    let action = self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|(s, _)| s.act.clone());
+                    if let Some(Act::Reveal(path)) = action {
+                        return self.act(Act::Open(What::Preview(path)), self.keyboard());
+                    }
+                }
+                return self.press_focus(false);
+            }
+            VK_RETURN if self.focus.is_some() => return self.press_focus(false),
             VK_APPS | VK_F10 if (k == VK_APPS || shift) && !menu => return self.press_focus(true),
             _ => {}
         }
@@ -987,6 +1010,20 @@ impl App {
                 let at = At { monitor: self.st.main, ..self.keyboard() };
                 if let Some(id) = self.st.tasks_on(at.monitor).get(n).map(|t| t.id.clone()) {
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
+                }
+            }
+            Key::CapsLock | Key::NumLock => {
+                // The hook runs before Windows updates the toggle bit.
+                if self.visible && !self.game && self.st.cfg.look.lock_popup {
+                    if !self.run.trial {
+                        wins::begin_osd(true);
+                    }
+                    self.later(Tick::LockKey(k == Key::CapsLock), 35);
+                }
+            }
+            Key::Brightness(up) => {
+                if self.visible && !self.game && self.st.panel_available {
+                    let _ = self.to.light.send(smooth_platform::power::Cmd::StepPanel(up, self.link.post(crate::jobs::Msg::PanelResult)));
                 }
             }
             Key::VolumeUp => self.volume(2),

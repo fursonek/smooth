@@ -492,3 +492,29 @@ impl App {
         self.aside();
     }
 }
+
+impl App {
+    pub fn expire_clips(&mut self) {
+        let now = util::now();
+        let hours = i64::from(self.st.cfg.feeds.retention);
+        let ids: Vec<_> = self
+            .st
+            .stash
+            .items
+            .iter()
+            .filter(|i| {
+                let age = now.saturating_sub(i.at);
+                if matches!(i.kind, StashKind::Code { .. }) {
+                    age >= 300
+                } else {
+                    !i.pinned && hours > 0 && age >= 3600 * hours
+                }
+            })
+            .map(|i| i.id)
+            .collect();
+        if !ids.is_empty() {
+            let gone = ids.into_iter().flat_map(|id| self.st.stash.remove(id)).collect();
+            self.forget_pictures(gone);
+        }
+    }
+}

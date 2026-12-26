@@ -19,6 +19,9 @@ const ROW_RADIUS: f32 = 14.0;
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
+        Page::Downloads => (g::DOWNLOAD, "Downloads"),
+        Page::Productivity => (g::FOLDER, "Productivity"),
+        Page::Library => (g::BRUSH, "Themes & widgets"),
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
@@ -43,8 +46,9 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
+    let step = (nav.h / Page::ALL.len() as f32).min(34.0);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(step).inset(0.0, 1.5);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
@@ -180,6 +184,8 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
+        Island::Notes => "Quick notes",
+        Island::Power => "Power",
         Island::Wallpaper => tr("Wallpaper"),
     }
 }
@@ -188,19 +194,82 @@ fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     match p {
+        Page::Productivity => {
+            use crate::productivity::Action;
+
+            l.section("Workspaces");
+            l.toggle("Dock shortcut", "Open folders and saved layouts", cfg.bar.tools, |c| c.bar.tools ^= true);
+            l.note("Save visible windows, then restore their positions from the dock folder. Minimized windows are skipped. Missing apps reopen where possible.");
+            for n in 0..3 {
+                let count = cfg.bar.profiles[n].len();
+                if let Some(q) = l.row(&cfg.bar.profile_names[n], &format!("{count} windows"), 260.) {
+                    let mut area = rect(q.right() - 260., q.cy() - 16., 260., 32.);
+                    if count > 0 {
+                        l.ui.button(area.cut_right(64.).inset(2., 0.), None, "Clear", Kind::Normal, Act::Tool(Action::Remove(n)));
+                        l.ui.button(area.cut_right(92.).inset(2., 0.), None, "Restore", Kind::Normal, Act::Tool(Action::Restore(n)));
+                    }
+                    l.ui.button(area.cut_right(100.).inset(2., 0.), None, if count > 0 { "Replace" } else { "Save" }, Kind::Normal, Act::Tool(Action::Capture(n)));
+                }
+            }
+            l.section("Window snapping");
+            l.note("Right-click a running app on the dock and choose Snap window. The front window of that app moves on its current display.");
+            l.pick("Left / right", "Also applies to quarters", picks!(cfg.bar.split,bar.split;"40/60"=>40,"50/50"=>50,"60/40"=>60,"70/30"=>70));
+            l.pick("Gap", "Pixels between windows", picks!(cfg.bar.gap,bar.gap;"None"=>0,"6"=>6,"12"=>12,"20"=>20));
+            l.section("Smart folders");
+            l.note("Right-click an app in Start or on the dock and select Smart folders to add or remove it. Each folder holds up to ten apps.");
+            for (n, folder) in cfg.bar.folders.iter().enumerate() {
+                l.field(&format!("Folder {}", n + 1), "", Field::FolderName(n), "Name");
+                for id in folder {
+                    l.button(&st.app_name(id), "", "Remove", Act::Tool(Action::Assign(id.clone(), n)));
+                }
+            }
+            l.section("Workspace names");
+            for n in 0..3 {
+                l.field(&format!("Workspace {}", n + 1), "", Field::ProfileName(n), "Name");
+            }
+        }
+        Page::Downloads => {
+            use crate::productivity::Action;
+            let tools = &st.tools;
+            l.section("Downloads");
+            l.field("Direct link", "HTTPS only · one at a time", Field::Download, "https://…");
+            if tools.cancel.is_some() {
+                l.button("Transfer", &tools.status, "Cancel", Act::Tool(Action::Cancel));
+            } else {
+                l.button("Save to Downloads", &tools.status, "Download", Act::Tool(Action::Download));
+            }
+            if let Some(dir) = &tools.dir {
+                l.button("Downloads folder", "Files are never launched automatically", "Open", Act::Url(dir.clone()));
+            }
+            l.button("Recent files", "Latest 12 items, including browser downloads", "Refresh", Act::Tool(Action::Refresh));
+            for (name, size, path) in &tools.recent {
+                if let Some(q) = l.row(name, size, 172.) {
+                    let mut r = rect(q.right() - 172., q.cy() - 16., 172., 32.);
+                    l.ui.button(r.cut_left(96.).inset(2., 0.), None, "Preview", Kind::Normal, Act::Open(What::Preview(path.clone())));
+                    l.ui.button(r.inset(2., 0.), None, "Show", Kind::Normal, Act::Reveal(path.clone()));
+                }
+            }
+        }
+        Page::Library => library(l),
         Page::General => {
             l.section(tr("Basics"));
+            l.button("Welcome tour", "Choose a theme, widgets and privacy settings", "Replay", Act::Open(What::Welcome(0)));
             l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+            l.section("Configuration");
+            l.button("Back up settings", "Replaces the local snapshot, including private feed URLs", "Save", Act::Backup);
+            l.button("Restore settings", "Loads config.backup.toml from the Smooth data folder", "Restore", Act::Restore(false));
+            l.button("Previous settings", "Swap with the settings from before your last restore", "Undo", Act::Restore(true));
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
+            l.button("Theme gallery", "Nine palettes and shareable packs", "Browse", Act::Open(What::Settings(Page::Library)));
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
@@ -212,7 +281,20 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            l.pick("Live blur", "Extra softness on live glass", picks!(cfg.look.blur,look.blur;"Native"=>0,"Soft"=>6,"Frost"=>16));
+            l.pick("Edge reflection", "Light along the glass rim", picks!(cfg.look.shine,look.shine;"Off"=>0,"Subtle"=>60,"Normal"=>100,"Bright"=>180));
             accent(l);
+            l.field("Custom accent", "Enter a six-digit hex colour", Field::Accent, "#68A7FF");
+            l.section("Pill");
+            l.pick(
+                "Visualizer",
+                "Live audio bands",
+                picks!(cfg.look.visualizer,look.visualizer;"Off"=>Visualizer::Off,"Wave"=>Visualizer::Wave,"Bars"=>Visualizer::Spectrum,"Mirror"=>Visualizer::Mirror),
+            );
+            l.toggle("Brightness indicator", "Show the level in the pill", cfg.look.brightness_popup, |c| c.look.brightness_popup ^= true);
+            l.toggle("Lock key notifications", "Caps Lock and Num Lock on or off", cfg.look.lock_popup, |c| c.look.lock_popup ^= true);
+            l.toggle("Charging animation", "When power connects", cfg.look.charge_popup, |c| c.look.charge_popup ^= true);
+            l.toggle("Bluetooth popups", "Battery shown when available", cfg.look.bluetooth_popup, |c| c.look.bluetooth_popup ^= true);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
@@ -264,6 +346,11 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
+            l.pick("Icon spacing", "", picks!(cfg.bar.slot,bar.slot;"Tight"=>38,"Normal"=>42,"Wide"=>50));
+            l.pick("Island corners", "", picks!(cfg.bar.corners,bar.corners;"Square"=>5,"Soft"=>13,"Round"=>32));
+            if cfg.bar.magnify {
+                l.pick("Hover zoom", "", picks!(cfg.bar.zoom,bar.zoom;"Low"=>35,"Medium"=>65,"Full"=>100));
             }
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
@@ -324,6 +411,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
+            l.pick("Brightness", "Win + Ctrl with these keys adjusts brightness by 5%", picks!(cfg.general.brightness_keys,general.brightness_keys;"Off"=>0,"Up / Down"=>1,"PgUp / PgDn"=>2));
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(
                 "Win+V",
@@ -441,6 +529,14 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
+            if st.tools.locked {
+                l.note("Saved history could not be opened. The original file is preserved. New items stay in memory.");
+            }
+            l.note("Windows protects the saved history index for your account. Captured images are separate PNG files. Login codes stay in memory for up to five minutes.");
+            l.toggle("Save copied images", "Turn off to skip new pictures and screenshots", cfg.feeds.pictures, |c| c.feeds.pictures ^= true);
+            l.field("Excluded apps", "Comma-separated executable names", Field::Exclude, "example.exe");
+            l.pick("Expire unpinned items", "Old items are removed each minute", picks!(cfg.feeds.retention,feeds.retention;"Never"=>0,"1 h"=>1,"1 day"=>24,"7 days"=>168));
+            l.button("Clear unpinned history", "Includes saved images", "Clear", Act::StashClear);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
@@ -505,4 +601,60 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+fn library(l: &mut List) {
+    use crate::library::Action;
+    let st = l.ui.st;
+    let lib = &st.library;
+    l.section("Themes");
+    let r = l.a.cut_top(180.);
+    if !l.dry {
+        super::welcome::themes(l.ui, r);
+    }
+    l.section("Dock layouts");
+    let r = l.a.cut_top(228.);
+    if !l.dry {
+        super::welcome::layouts(l.ui, r);
+    }
+    if lib.previous.is_some() {
+        l.button("Previous look and layout", "Restore the last selection", "Undo", Act::Library(Action::Undo));
+    }
+    l.section("Widget gallery");
+    l.note("Switch widgets on or off, then drag them along the dock to reorder them.");
+    for (i, detail) in [
+        (Island::Notes, "Open your quick notes"),
+        (Island::Power, "Battery level and power controls"),
+        (Island::Cpu, "Processor load"),
+        (Island::Memory, "Memory usage"),
+        (Island::Disk, "Free space or activity"),
+        (Island::Network, "Live upload and download speeds"),
+        (Island::ScreenTime, "Today’s app activity"),
+        (Island::Wallpaper, "Wallpaper picker"),
+        (Island::Github, "Contribution history"),
+        (Island::Ai, "Plan usage and reset times"),
+    ] {
+        let on = st.cfg.bar.order.contains(&i);
+        l.switch(island_name(i), detail, on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+    }
+    l.button("Home widgets", "Music, focus timer, calendar and lists", "Customize", Act::Open(What::Settings(Page::Home)));
+    l.section("Save and share");
+    l.note("Save a .smooth.json file in Packs. Share it with a friend or copy a pack into this folder and refresh. Only appearance and widget settings travel with a pack.");
+    l.field("Pack name", "Up to 36 characters", Field::PackName, "My desktop");
+    let row = l.a.cut_top(48.);
+    if !l.dry {
+        for ((name, s, w), r) in [("Save theme", true, false), ("Save widgets", false, true), ("Save both", true, true)].into_iter().zip(row.columns(3, 8.)) {
+            l.ui.button(r.inset(0., 5.), None, name, Kind::Normal, Act::Library(Action::Save(s, w)));
+        }
+    }
+    l.button("Packs folder", &lib.feedback, "Open folder", Act::Library(Action::Folder));
+    l.button("Local collection", "Up to 64 packs · 32 KB each", "Refresh", Act::Library(Action::Refresh));
+    for (i, p) in lib.items.iter().enumerate() {
+        let kind = match (p.style.is_some(), p.widgets.is_some()) {
+            (true, true) => "Theme and widgets",
+            (true, _) => "Theme",
+            _ => "Widgets",
+        };
+        l.button(&p.name, kind, "Apply", Act::Library(Action::Apply(i)));
+    }
 }

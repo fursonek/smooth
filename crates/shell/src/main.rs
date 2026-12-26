@@ -9,8 +9,11 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod library;
 mod overlay;
 mod pick;
+mod privacy;
+mod productivity;
 mod render;
 mod search;
 mod state;
@@ -54,9 +57,18 @@ fn main() {
         }
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    smooth_core::i18n::set_polish(util::system_look().polish);
+    if !matches!(first, "--startup" | "--guard" | "--watch") {
+        smooth_core::i18n::set_polish(util::system_look().polish);
+    }
     match first {
-        "" | "--try" => run(first == "--try"),
+        "--startup-on" | "--startup-off" => end(install::configure_startup(first == "--startup-on")),
+        "--startup" => {
+            if !install::autostart() {
+                return;
+            }
+            run(false, false, true);
+        }
+        "" | "--try" | "--welcome" => run(first == "--try", first == "--welcome", false),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -74,7 +86,7 @@ fn main() {
                 guard::ended(pid, Duration::from_secs(10));
             }
         }
-        "--install" => end(install::install()),
+        "--install" | "--install-only" => end(install::install(first == "--install")),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
@@ -86,9 +98,12 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+fn run(trial: bool, welcome: bool, startup: bool) {
     let since = Instant::now();
     while !guard::alone() {
+        if startup {
+            return;
+        }
         // The other copy may be about to end. Then this one takes its place.
         match win::call(win::Call::Show) {
             Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,
@@ -96,12 +111,15 @@ fn run(trial: bool) {
             _ => std::thread::sleep(Duration::from_millis(50)),
         }
     }
+    let preload = if startup { smooth_compose::Gfx::preload() } else { None };
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
+    let how = app::Run { startup, trial, welcome, hands_off: var("SMOOTH_TEST").is_some(), screens };
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
-        taskbar::give_back(PATIENCE);
+        if taskbar::hidden() {
+            taskbar::give_back(PATIENCE);
+        }
         guard::start();
     }
     let before = std::panic::take_hook();
@@ -110,7 +128,7 @@ fn run(trial: bool) {
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);
     }));
-    match std::panic::catch_unwind(|| app::start(how)) {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || app::start(how, preload))) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             taskbar::give_back(PATIENCE);

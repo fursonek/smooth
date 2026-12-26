@@ -83,6 +83,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "tools" => What::Menu(Menu::Tools),
+        "pad" | "pad-saved" | "pad-full" | "pad-undo" => {
+            let count = match name {
+                "pad-saved" => 2,
+                "pad-undo" => 1,
+                "pad-full" => 3,
+                _ => 0,
+            };
+            for (i, text) in ["# Weekend plans", "- Pick up the film prints on Saturday", "> Leave room for a little spontaneity"].iter().take(count).enumerate() {
+                st.drafts.insert(Field::Note(i), TextBox::new(text));
+            }
+            if name == "pad-undo" {
+                st.tools.deleted[1] = Some("Example".into());
+            }
+            st.field = crate::productivity::empty_note(st);
+            What::Pad
+        }
+        "snap" => What::Menu(Menu::Snap(0)),
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -203,6 +221,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
+        "welcome3" => What::Welcome(3),
+        "welcome4" => What::Welcome(4),
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
@@ -216,7 +236,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
-                    "volume" => st.volume_until = Some(soon),
+                    "volume" => st.indicator = Some((Indicator::Volume, soon)),
+                    "brightness" => st.indicator = Some((Indicator::Brightness(70), soon)),
+                    "caps" | "caps-off" => st.indicator = Some((Indicator::CapsLock(mode == "caps"), soon)),
+                    "num" | "num-off" => st.indicator = Some((Indicator::NumLock(mode == "num"), soon)),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
@@ -585,6 +608,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
     st.net = os::net::Net {
+        devices_ready: true,
         online: true,
         name: "Lighthouse".into(),
         wireless: true,

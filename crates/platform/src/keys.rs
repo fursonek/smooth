@@ -26,6 +26,9 @@ pub enum Key {
     SwitchDone,
     /// A key pressed while the switcher is open.
     SwitchKey(u16),
+    CapsLock,
+    NumLock,
+    Brightness(bool),
     VolumeUp,
     VolumeDown,
     Mute,
@@ -33,6 +36,7 @@ pub enum Key {
 
 pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
+pub static BRIGHTNESS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
@@ -78,6 +82,7 @@ struct On {
     win: bool,
     alt_tab: bool,
     volume: bool,
+    brightness: u8,
     clips: bool,
     switching: bool,
 }
@@ -163,11 +168,31 @@ impl Machine {
                 self.shift = down;
                 return out;
             }
+            VK_CAPITAL | VK_NUMLOCK => {
+                self.used |= self.win && down;
+                // Observe the first press, never consume a lock key or its release.
+                if down && !was && !on.switching {
+                    out.key = Some(if v == VK_CAPITAL { Key::CapsLock } else { Key::NumLock });
+                }
+                return out;
+            }
             VK_LCONTROL | VK_RCONTROL | VK_CONTROL => {
                 self.used |= self.win && down;
                 return out;
             }
             _ => {}
+        }
+        let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+        if self.win && ctrl && !self.alt && !self.shift && !on.switching {
+            let up = match (on.brightness, v) {
+                (1, VK_UP) | (2, VK_PRIOR) => Some(true),
+                (1, VK_DOWN) | (2, VK_NEXT) => Some(false),
+                _ => None,
+            };
+            if let Some(up) = up {
+                self.used = true;
+                return Verdict { swallow: true, mask: false, key: down.then_some(Key::Brightness(up)) };
+            }
         }
         if on.volume && !self.win {
             let k = match v {
@@ -246,7 +271,14 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-                let on = On { win: WIN.load(Relaxed), alt_tab: ALT_TAB.load(Relaxed), volume: VOLUME.load(Relaxed), clips: CLIPS.load(Relaxed), switching: SWITCHING.load(Relaxed) };
+                let on = On {
+                    win: WIN.load(Relaxed),
+                    alt_tab: ALT_TAB.load(Relaxed),
+                    volume: VOLUME.load(Relaxed),
+                    brightness: BRIGHTNESS.load(Relaxed),
+                    clips: CLIPS.load(Relaxed),
+                    switching: SWITCHING.load(Relaxed),
+                };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
@@ -321,12 +353,45 @@ pub fn stop() {
     }
 }
 
+/// Invoke Task View through the normal Windows shortcut.
+pub fn task_view() {
+    unsafe {
+        SendInput(&[press(VK_LWIN, false), press(VK_TAB, false), press(VK_TAB, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, switching: false };
+    #[test]
+    fn lock_keys_pass_through_once_per_press() {
+        let mut m = Machine::default();
+        for (vk, key) in [(VK_CAPITAL, Key::CapsLock), (VK_NUMLOCK, Key::NumLock)] {
+            for _ in 0..2 {
+                assert_eq!(m.step(vk.0, true, &ALL), Verdict { key: Some(key), ..Default::default() });
+                assert_eq!(m.step(vk.0, true, &ALL), Verdict::default());
+                assert_eq!(m.step(vk.0, false, &ALL), Verdict::default());
+            }
+        }
+    }
+    const ALL: On = On { win: true, alt_tab: true, volume: true, brightness: 1, clips: true, switching: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on)).collect()
+    }
+    #[test]
+    fn direct_brightness_only_claims_the_selected_combo() {
+        for (mode, key, expected) in [(1, VK_UP, Some(true)), (1, VK_DOWN, Some(false)), (2, VK_PRIOR, Some(true)), (2, VK_NEXT, Some(false)), (0, VK_UP, None), (2, VK_UP, None)] {
+            let v = run(
+                &mut Machine::default(),
+                &On { brightness: mode, ..ALL },
+                &[(LWIN, true), (VK_LCONTROL.0, true), (key.0, true), (key.0, true), (key.0, false), (VK_LCONTROL.0, false), (LWIN, false)],
+            );
+            for i in [2, 3] {
+                assert_eq!(v[i].key, expected.map(Key::Brightness));
+            }
+            assert_eq!(v[4].swallow, expected.is_some());
+            assert_eq!(v[6].key, None);
+        }
     }
     const LWIN: u16 = VK_LWIN.0;
     const ALT: u16 = VK_LMENU.0;
@@ -408,7 +473,7 @@ mod tests {
     }
     #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, switching: false };
+        let off = On { win: false, alt_tab: false, volume: false, brightness: 0, clips: false, switching: false };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }

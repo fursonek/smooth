@@ -13,9 +13,10 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
+
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
+const TOOLS: &str = "productivity:";
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -112,6 +113,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 (
                     format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
                     match &t.to {
+                        To::Bluetooth => Act::Open(What::Quick(Quick::Bluetooth)),
+                        To::Charge(_) => Act::Open(What::Quick(Quick::Main)),
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
@@ -122,6 +125,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
+            Pill::Indicator(Indicator::Brightness(p)) => (format!("Brightness {p}%"), Act::Toggle(What::Quick(Quick::Main))),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
@@ -134,6 +138,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
+        Island::Notes => Some(("Quick notes".into(), Act::Toggle(What::Pad))),
+        Island::Power => Some(("Power".into(), Act::Toggle(What::Quick(Quick::Main)))),
         Island::Wallpaper => w("Wallpaper"),
         Island::Status | Island::Apps | Island::Tray => None,
     }
@@ -422,6 +428,22 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
+        Island::Notes => {
+            f.icon(g::EDIT, 15., c.accent);
+            f.gap(7.);
+            f.text("Notes", 13., 600, c.text);
+        }
+        Island::Power => {
+            if let Some(b) = st.battery {
+                f.icon(battery_glyph(&b), 17., if b.charging { c.good } else { c.accent });
+                f.gap(7.);
+                f.text(&format!("{}%", b.percent), 13., 600, c.text);
+            } else {
+                f.icon(g::BOLT, 15., c.accent);
+                f.gap(7.);
+                f.text("Power", 13., 600, c.text);
+            }
+        }
         Island::Wallpaper => {
             f.x = 5.0;
             f.add(74.0, |ui, r| {
@@ -454,17 +476,26 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
+    f.add(st.cfg.bar.slot as f32, |ui, r| {
         let a = r.center(36.0, 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
+    if st.cfg.bar.tools {
+        f.add(st.cfg.bar.slot as f32, |ui, r| {
+            ui.out.sprites.push(Sprite { key: TOOLS.into(), r: r.center(icon, icon).offset(0.0, -1.0), draw: Drawn::Productivity(st.tools.cancel.is_some()), magnify: true });
+            let s = ui.spot(r.center(38., 34.), "Productivity", 11., Act::Open(What::Menu(Menu::Tools)));
+            s.pic = Some(TOOLS.into());
+            s.alt = Act::Open(What::Settings(Page::Productivity));
+            s.tip = Some("Folders, workspaces and downloads".into());
+        });
+    }
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        f.add(st.cfg.bar.slot as f32, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
@@ -501,7 +532,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(st.cfg.bar.slot as f32, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
@@ -609,7 +640,16 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            use smooth_core::config::Visualizer;
+            let (width, height) = match st.cfg.look.visualizer {
+                Visualizer::Off => (0.0, 0.0),
+                Visualizer::Wave => (26.0, 20.0),
+                Visualizer::Spectrum => (36.0, 26.0),
+                Visualizer::Mirror => (52.0, 26.0),
+            };
+            if width > 0.0 {
+                f.add(width, |ui, r| ui.out.wave = Some((r.center(width, height), music_color(st))));
+            }
             f.gap(16.0);
         }
         Pill::Timer => {
@@ -644,9 +684,16 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(8.0);
         }
         Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
+            let Some(Toast { note: n, to, .. }) = &st.toast else { return };
             f.gap(16.0);
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+                _ if matches!(to, To::Bluetooth) => ui.p.icon(g::BLUETOOTH, r, 24.0, c.accent),
+                _ if matches!(to, To::Charge(_)) => {
+                    if let To::Charge(frame) = to {
+                        let level = st.battery.map_or(0, |b| (b.percent as usize + 5) / 10);
+                        ui.p.icon(g::CHARGING[level * *frame as usize / 10], r, 26.0, c.good);
+                    }
+                }
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
                 Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
                 None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
@@ -698,10 +745,24 @@ fn pill(f: &mut Flow, st: &State) {
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
         }
-        Pill::Volume => {
-            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+        Pill::Indicator(kind @ (Indicator::CapsLock(on) | Indicator::NumLock(on))) => {
+            let caps = matches!(kind, Indicator::CapsLock(_));
+            f.gap(16.);
+            f.icon(if caps { g::KEYBOARD } else { g::CALC }, 16., if on { c.accent } else { c.dim });
+            f.gap(10.);
+            f.text(if caps { "Caps Lock" } else { "Num Lock" }, 13.5, 600, c.text);
+            f.gap(12.);
+            f.add(42., |ui, r| {
+                let badge = r.center(42., 24.);
+                ui.p.fill(badge, 12., if on { c.accent } else { c.track });
+                ui.center(if on { "On" } else { "Off" }, badge, 12., 600, if on { c.on_accent } else { c.dim });
+            });
+            f.gap(11.);
+        }
+        Pill::Indicator(kind) => {
+            let (icon, v) = if let Indicator::Brightness(p) = kind { (g::SUN, p as f32 / 100.) } else { (volume_glyph(st), if st.sound.muted { 0. } else { st.sound.volume }) };
             f.gap(16.0);
-            f.icon(volume_glyph(st), 16.0, c.text);
+            f.icon(icon, 16.0, c.text);
             f.gap(12.0);
             f.add(130.0, |ui, r| {
                 let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);

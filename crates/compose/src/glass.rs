@@ -31,7 +31,7 @@ pub fn span(d: Duration) -> TimeSpan {
 #[derive(Clone)]
 pub enum Backdrop {
     /// What is behind the window, blurred live by the compositor.
-    Live,
+    Live(f32),
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
     Solid,
@@ -204,11 +204,15 @@ impl Glass {
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
         match &s.backdrop {
-            Backdrop::Live => {
+            Backdrop::Live(sigma) => {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
                     // Raw blur washes colours out; put some life back.
                     let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                    let mut input = src.cast::<IGraphicsEffectSource>()?;
+                    if *sigma > 0.0 {
+                        input = Effect::blur(input, *sigma).cast()?;
+                    }
+                    let fx = Effect::saturation(input, if p.dark { 1.55 } else { 1.35 });
                     let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
                     brush.SetSourceParameter(h!("behind"), &behind)?;
                     self.backdrop.SetBrush(&brush)?;
@@ -220,7 +224,7 @@ impl Glass {
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
-            let live = matches!(s.backdrop, Backdrop::Live);
+            let live = matches!(s.backdrop, Backdrop::Live(_));
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
                 let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;

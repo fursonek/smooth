@@ -1,0 +1,34 @@
+{
+  "name": "Paper",
+  "version": 1,
+  "style": {
+    "finish": "linen",
+    "theme": "light",
+    "accent": "#904716",
+    "glass": "live",
+    "tint": 0.8,
+    "blur": 6,
+    "shine": 100,
+    "visualizer": "mirror",
+    "corners": 18,
+    "icon_size": 26,
+    "spacing": 42,
+    "zoom": 65,
+    "magnify": true
+  },
+  "widgets": {
+    "order": [
+      "screen-time",
+      "status",
+      "pill",
+      "apps",
+      "notes"
+    ],
+    "media": true,
+    "timer": true,
+    "stash": true,
+    "todo": true,
+    "notifications": true,
+    "calendar": true
+  }
+}

@@ -49,6 +49,8 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(Visualizer { Wave, Spectrum, Mirror, Off });
+choice!(Finish { Classic, Midnight, Nord, Mocha, Pastel, Neon, Lagoon, Ember, Linen });
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -104,12 +106,28 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    Notes,
+    Power,
     Tray,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Notes,
+        Island::Power,
+        Island::Tray,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -141,6 +159,7 @@ pub struct General {
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
+    pub brightness_keys: u8,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
@@ -154,6 +173,14 @@ pub struct General {
 #[serde(default)]
 pub struct Look {
     pub theme: Theme,
+    pub finish: Finish,
+    pub visualizer: Visualizer,
+    pub blur: u8,
+    pub shine: u8,
+    pub brightness_popup: bool,
+    pub lock_popup: bool,
+    pub charge_popup: bool,
+    pub bluetooth_popup: bool,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
@@ -182,6 +209,16 @@ pub struct Bar {
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    pub slot: u8,
+    pub tools: bool,
+    pub split: u8,
+    pub gap: u8,
+    pub folders: [Vec<String>; 3],
+    pub folder_names: [String; 3],
+    pub profiles: [Vec<Placement>; 3],
+    pub profile_names: [String; 3],
+    pub corners: u8,
+    pub zoom: u8,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -268,6 +305,9 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    pub pictures: bool,
+    pub exclude: String,
+    pub retention: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -296,6 +336,7 @@ impl Default for General {
             win_key: true,
             alt_tab: true,
             media_keys: true,
+            brightness_keys: 1,
             clips_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,
@@ -308,6 +349,14 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
+            finish: Finish::Classic,
+            visualizer: Visualizer::Wave,
+            blur: 0,
+            shine: 100,
+            brightness_popup: true,
+            lock_popup: true,
+            charge_popup: true,
+            bluetooth_popup: true,
             glass: Glass::Live,
             tint: 0.62,
             accent: String::new(),
@@ -332,6 +381,16 @@ impl Default for Bar {
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
+            slot: 42,
+            tools: true,
+            split: 50,
+            gap: 6,
+            folders: Default::default(),
+            folder_names: ["Work".into(), "Media".into(), "Tools".into()],
+            profiles: Default::default(),
+            profile_names: ["Work".into(), "Study".into(), "Play".into()],
+            corners: 32,
+            zoom: 100,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
@@ -370,7 +429,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, pictures: true, exclude: String::new(), retention: 0 }
     }
 }
 
@@ -424,6 +483,13 @@ impl Config {
         c
     }
     pub fn repair(&mut self) {
+        self.bar.split = self.bar.split.clamp(20, 80);
+        self.bar.gap = self.bar.gap.min(24);
+        self.bar.slot = self.bar.slot.clamp(38, 56);
+        self.bar.corners = self.bar.corners.clamp(4, 32);
+        self.bar.zoom = self.bar.zoom.clamp(25, 100);
+        self.look.blur = self.look.blur.min(24);
+        self.look.shine = self.look.shine.min(200);
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
@@ -438,6 +504,17 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+    }
+    pub fn restore(path: &Path) -> std::io::Result<Self> {
+        let text = std::fs::read_to_string(path)?;
+        let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid Smooth backup");
+        let table: toml::Table = toml::from_str(&text).map_err(|_| invalid())?;
+        if !["general", "bar", "look"].iter().all(|key| table.get(*key).is_some_and(|x| x.is_table())) {
+            return Err(invalid());
+        }
+        let mut cfg: Self = toml::from_str(&text).map_err(|_| invalid())?;
+        cfg.repair();
+        Ok(cfg)
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -456,6 +533,29 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn personalization_migrates_and_clamps() {
+        let c = Config::parse("[bar]\nicon_size=28.0\n[look]\naccent='#778899'");
+        assert_eq!(c.bar.slot, 42);
+        assert_eq!(c.bar.icon_size, 28.0);
+        assert_eq!(c.look.visualizer, Visualizer::Wave);
+        assert_eq!(c.look.accent, "#778899");
+        let c = Config::parse("[bar]\nslot=0\nzoom=255\n[look]\nblur=255");
+        assert_eq!((c.bar.slot, c.bar.zoom, c.look.blur), (38, 100, 24));
+    }
+    #[test]
+    fn backup_roundtrip_and_reject_invalid() {
+        let path = std::env::temp_dir().join(format!("smooth-test-{}-backup.toml", std::process::id()));
+        let mut c = Config::default();
+        c.look.finish = Finish::Mocha;
+        c.look.visualizer = Visualizer::Mirror;
+        c.bar.slot = 50;
+        c.save(&path).unwrap();
+        assert_eq!(Config::restore(&path).unwrap(), c);
+        std::fs::write(&path, "[look]\nblur='oops'").unwrap();
+        assert!(Config::restore(&path).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
@@ -523,4 +623,22 @@ mod tests {
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
+}
+
+/// Saved outer rectangle and application identity. Window titles are never stored.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Placement {
+    pub id: String,
+    pub bounds: [i32; 4],
+    pub maximized: bool,
+}
+
+#[test]
+fn profile_roundtrip() {
+    let mut cfg = Config::parse("[bar]\nslot=50");
+    assert_eq!(cfg.bar.slot, 50);
+    cfg.bar.profiles[1].push(Placement { id: "Example".into(), bounds: [-1080, 0, 0, 720], maximized: false });
+    cfg.bar.folders[2].push("Example".into());
+    cfg.feeds.exclude = "Example.exe".into();
+    assert_eq!(Config::parse(&toml::to_string(&cfg).unwrap()), cfg);
 }

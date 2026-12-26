@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
+    Pad,
+    Preview(String),
     Island(Island),
     Home,
     Start,
@@ -59,6 +61,10 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Tools,
+    Folder(usize),
+    Assign(String),
+    Snap(isize),
     App(String),
     StartApp(String),
     /// Asks first: many uninstallers do not.
@@ -73,6 +79,9 @@ pub enum Menu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Library,
+    Productivity,
+    Downloads,
     General,
     Look,
     Bar,
@@ -86,7 +95,22 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 14] = [
+        Page::General,
+        Page::Library,
+        Page::Productivity,
+        Page::Downloads,
+        Page::Look,
+        Page::Bar,
+        Page::Home,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,6 +123,12 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    PackName,
+    Note(usize),
+    Exclude,
+    FolderName(usize),
+    ProfileName(usize),
+    Download,
     Search,
     Todo,
     Agenda,
@@ -111,6 +141,7 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    Accent,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -141,6 +172,10 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Library(crate::library::Action),
+    Tool(crate::productivity::Action),
+    Backup,
+    Restore(bool),
     None,
     Open(What),
     Toggle(What),
@@ -264,6 +299,8 @@ pub struct Toast {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
+    Charge(u8),
+    Bluetooth,
     /// Whoever sent it.
     Sender,
     /// A thread of T3 Code.
@@ -322,7 +359,7 @@ pub struct Shot {
 pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
-    Volume,
+    Indicator(Indicator),
     Toast,
     Shot,
     Code,
@@ -332,8 +369,17 @@ pub enum Pill {
     Idle,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Indicator {
+    Volume,
+    Brightness(u8),
+    CapsLock(bool),
+    NumLock(bool),
+}
 pub struct State {
     pub cfg: Config,
+    pub tools: crate::productivity::Tools,
+    pub library: crate::library::Library,
     pub look: os::util::SystemLook,
     pub pal: Palette,
     /// Taken from the wallpaper.
@@ -382,7 +428,11 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
-    pub volume_until: Option<Instant>,
+    pub indicator: Option<(Indicator, Instant)>,
+    pub panel_available: bool,
+    pub brightness_native: bool,
+    pub brightness_baseline: Option<u8>,
+    pub started: Instant,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -428,6 +478,8 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
+            tools: Default::default(),
+            library: Default::default(),
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
@@ -468,7 +520,11 @@ impl State {
             toast: None,
             code: None,
             shot: None,
-            volume_until: None,
+            indicator: None,
+            panel_available: false,
+            brightness_native: false,
+            brightness_baseline: None,
+            started: Instant::now(),
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -582,8 +638,8 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
-            Pill::Volume
+        if let Some((kind, _)) = self.indicator.filter(|(_, end)| *end > now) {
+            Pill::Indicator(kind)
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
@@ -682,4 +738,24 @@ mod tests {
         }
         assert!(st.agenda(d.add(2)).is_empty());
     }
+}
+
+#[test]
+fn latest_indicator_expires_back_to_normal_pill() {
+    let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let mut st = State::new(Default::default(), look);
+    let base = st.pill();
+    let w = What::Island(smooth_core::config::Island::Pill);
+    let key = |st: &State| crate::views::key(st, &w);
+    let until = Instant::now() + std::time::Duration::from_secs(2);
+    st.indicator = Some((Indicator::Brightness(65), until));
+    let first = key(&st);
+    st.indicator = Some((Indicator::Brightness(70), until));
+    assert_eq!(crate::views::change(&first, &key(&st)), crate::views::Change::InPlace);
+    for kind in [Indicator::Brightness(70), Indicator::Volume, Indicator::CapsLock(true), Indicator::NumLock(false)] {
+        st.indicator = Some((kind, Instant::now() + std::time::Duration::from_secs(1)));
+        assert_eq!(st.pill(), Pill::Indicator(kind));
+    }
+    st.indicator = Some((Indicator::Volume, Instant::now()));
+    assert_eq!(st.pill(), base);
 }
