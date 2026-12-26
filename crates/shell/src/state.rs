@@ -31,6 +31,8 @@ pub enum What {
     Clips,
     /// The screenshot that was just taken.
     Shot,
+    /// A notification card when the bar is hidden.
+    Toast,
     /// A new version, and what is new in it.
     Update,
     Switcher,
@@ -184,6 +186,7 @@ pub enum Act {
     Agent(String),
     NoteDismiss(u32),
     NotesClear,
+    DoNotDisturb,
     CopyCode,
     Day(Date),
     Month,
@@ -557,7 +560,7 @@ impl State {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
     /// Whether the bar of a screen leaves out what is on the others.
-    fn own_only(&self, monitor: isize) -> bool {
+    pub fn own_only(&self, monitor: isize) -> bool {
         let b = &self.cfg.bar;
         b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
     }

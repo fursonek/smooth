@@ -49,7 +49,7 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
-choice!(Glass { Live, Wallpaper, Solid });
+choice!(Glass { Live, Liquid, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -171,6 +171,8 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// A separate layout for non-primary screens; absent means mirror the primary.
+    pub secondary_order: Option<Vec<Island>>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -325,6 +327,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            secondary_order: None,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -341,6 +344,25 @@ impl Default for Bar {
             start_pins: None,
             tray_pins: vec![],
         }
+    }
+}
+impl Bar {
+    pub fn islands(&self, primary: bool) -> &[Island] {
+        if !primary {
+            if let Some(order) = &self.secondary_order {
+                return order;
+            }
+        }
+        &self.order
+    }
+
+    pub fn islands_mut(&mut self, primary: bool) -> &mut Vec<Island> {
+        if !primary {
+            if let Some(order) = &mut self.secondary_order {
+                return order;
+            }
+        }
+        &mut self.order
     }
 }
 impl Default for Home {
@@ -420,6 +442,13 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
         };
+        if let Some(bar) = t.get("bar").and_then(toml::Value::as_table) {
+            if !bar.contains_key("apps_on") {
+                if let Some(local) = bar.get("secondary_local_apps").and_then(toml::Value::as_bool) {
+                    c.bar.apps_on = if local { AppsOn::MainAndOwn } else { AppsOn::Everywhere };
+                }
+            }
+        }
         c.repair();
         c
     }
@@ -430,6 +459,10 @@ impl Config {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
+        }
+        if let Some(order) = &mut self.bar.secondary_order {
+            seen.clear();
+            order.retain(|i| seen.insert(*i));
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -472,6 +505,7 @@ mod tests {
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
+        c.bar.secondary_order = Some(vec![Island::Cpu, Island::Apps]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
@@ -493,6 +527,25 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn secondary_order_leaves_primary_untouched() {
+        let primary = "[bar]\norder = [\"apps\", \"pill\", \"status\", \"cpu\"]\n";
+        let mirrored = Config::parse(primary);
+        assert_eq!(mirrored.bar.islands(false), mirrored.bar.islands(true));
+
+        let mut separate = Config::parse(&format!("{primary}secondary_order = [\"disk\", \"disk\", \"cpu\"]\n"));
+        assert_eq!(separate.bar.islands(false), &[Island::Disk, Island::Cpu]);
+        separate.bar.islands_mut(false).reverse();
+        assert_eq!(separate.bar.islands(false), &[Island::Cpu, Island::Disk]);
+        assert_eq!(separate.bar.islands(true), mirrored.bar.islands(true));
+        assert!(Config::parse(&format!("{primary}secondary_order = []\n")).bar.islands(false).is_empty());
+    }
+    #[test]
+    fn legacy_secondary_app_filter_uses_the_current_setting() {
+        assert_eq!(Config::parse("[bar]\nsecondary_local_apps = true").bar.apps_on, AppsOn::MainAndOwn);
+        assert_eq!(Config::parse("[bar]\nsecondary_local_apps = false").bar.apps_on, AppsOn::Everywhere);
+        assert_eq!(Config::parse("[bar]\napps_on = \"own\"\nsecondary_local_apps = true").bar.apps_on, AppsOn::Own);
     }
     #[test]
     fn one_bad_value_costs_one_value() {

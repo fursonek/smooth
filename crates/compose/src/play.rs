@@ -24,6 +24,8 @@ pub struct Away {
 /// happens inside, so neither has to know about the other.
 pub struct Carrier {
     pub visual: ContainerVisual,
+    hover: ContainerVisual,
+    hover_scale: Cell<f32>,
     /// From when on nothing of it can be seen.
     gone: Cell<Option<Instant>>,
 }
@@ -31,9 +33,18 @@ pub struct Carrier {
 impl Carrier {
     pub fn new(gfx: &Gfx, glass: &Glass) -> Result<Carrier> {
         let visual = gfx.compositor.CreateContainerVisual()?;
-        visual.Children()?.InsertAtTop(&glass.root)?;
+        let hover = gfx.compositor.CreateContainerVisual()?;
+        visual.Children()?.InsertAtTop(&hover)?;
+        hover.Children()?.InsertAtTop(&glass.root)?;
         glass.rest(&visual.cast()?)?;
-        Ok(Carrier { visual, gone: Cell::new(None) })
+        glass.rest(&hover.cast()?)?;
+        Ok(Carrier { visual, hover, hover_scale: Cell::new(1.0), gone: Cell::new(None) })
+    }
+    pub fn hover(&self, zoom: f32, on: Option<Spring>) -> Result<()> {
+        if self.hover_scale.replace(zoom) == zoom {
+            return Ok(());
+        }
+        scale(&self.hover, None, zoom, on, Duration::ZERO)
     }
     /// Out of sight, at once.
     pub fn stow(&self) -> Result<()> {

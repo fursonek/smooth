@@ -11,6 +11,8 @@ use smooth_core::{rect, Rect};
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+const QUIET_ROW: f32 = 36.0;
+const QUIET_GAP: f32 = 8.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -47,8 +49,11 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if h.timer {
         y += 52.0 + 10.0;
     }
-    if tab(st).is_some() {
+    if let Some(on) = tab(st) {
         y += 36.0 + 10.0 + LIST + 10.0;
+        if on == Tab::Notes {
+            y += QUIET_ROW + QUIET_GAP;
+        }
     }
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
@@ -100,6 +105,17 @@ pub fn draw(ui: &mut Ui) {
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
+        if on == Tab::Notes {
+            let row = a.cut_top(QUIET_ROW);
+            ui.card(row);
+            let mut label = row.inset(12.0, 0.0);
+            ui.p.icon(g::MOON, label.cut_left(18.0), 14.0, c.dim);
+            label.cut_left(8.0);
+            label.cut_right(54.0);
+            ui.text(tr("Do not disturb"), label, 13.0, 600, c.text);
+            ui.toggle(row, 12.0, 16.0, st.cfg.alerts.do_not_disturb, tr("Do not disturb"), Act::DoNotDisturb);
+            a.cut_top(QUIET_GAP);
+        }
         let mut list = a.cut_top(LIST);
         a.cut_top(10.0);
         if on == Tab::Todo {
