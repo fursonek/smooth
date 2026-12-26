@@ -20,7 +20,8 @@ What is under a version here becomes the text of its GitHub release.
 ### Usability, switcher & localization
 
 - Restored a large `28×28` `×` close button on every `Alt+Tab` window tile so windows can be closed directly while holding `Alt` without dismissing the switcher.
-- Added inline `⏮` / `⏯` / `⏭` media controls underneath taskbar hover previews for any app with an active or background media session (Spotify, browsers, players).
+- Added a compact hover mini-player (`What::Media`) when hovering the media pill with a draggable seek bar, source switcher, and `⏮` / `⏯` / `⏭` controls (automatically showing `-10s` / `+10s` seek buttons for videos without prev/next tracks).
+- Added inline `⏮` / `⏯` / `⏭` media controls underneath taskbar hover previews for any app with an active or background media session (Spotify, browsers, players, with `-10s` / `+10s` fallback for seekable videos).
 - Added a multi-session media switcher pill and dropdown menu in the home panel to switch directly between active players (e.g. Spotify and browser video).
 - Fixed the 16 px inset hover highlight offset on toggle rows in *Settings* and *Welcome*.
 - Replaced the language segmented control with a dropdown menu using native names and added full translations, date formatting, decimal rules, and pluralization for `English`, `Français`, `Español`, `Deutsch`, `Português`, `Türkçe`, `Italiano`, and `Polski` with Windows UI language auto-detection.

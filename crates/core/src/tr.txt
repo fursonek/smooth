@@ -517,3 +517,4 @@ account with limits = limitli hesap
 accounts with limits = limitli hesap
 reset left to use = sıfırlama hakkı
 resets left to use = sıfırlama hakkı
+Media = Medya

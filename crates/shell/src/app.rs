@@ -478,7 +478,7 @@ impl App {
             self.cancel(Tick::Stats);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let home = self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Media));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -521,7 +521,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Media)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let top = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -853,6 +853,9 @@ impl App {
                     None => st.cover = None,
                 }
                 st.track = t;
+                if st.track.is_none() && self.panel() == Some(&What::Media) {
+                    self.close(false);
+                }
                 self.dirty |= topic::MEDIA;
             }
             Msg::Levels(v) => {
@@ -1361,8 +1364,8 @@ impl App {
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
-            // The card of a screenshot is the pill still, and the rest of the bar stays away.
-            let shot = panel.is_some() && self.panel() == Some(&What::Shot);
+            // The card of a screenshot or hover media player is the pill still, and the rest of the bar stays away.
+            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Media));
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {

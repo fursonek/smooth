@@ -108,6 +108,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "code" => What::Code,
+        "media" => What::Media,
+        "media-video" => {
+            if let Some(t) = &mut st.track {
+                t.title = "Video on X".into();
+                t.artist = "Creator".into();
+                t.can_prev = false;
+                t.can_next = false;
+                t.can_seek = true;
+            }
+            What::Media
+        }
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
             match name {

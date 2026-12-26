@@ -518,3 +518,4 @@ account with limits = konto z limitami
 accounts with limits = konta z limitami
 reset left to use = reset do wykorzystania
 resets left to use = resety do wykorzystania
+Media = Multimedia

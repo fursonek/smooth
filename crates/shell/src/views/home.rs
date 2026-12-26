@@ -192,6 +192,109 @@ fn media(ui: &mut Ui, r: Rect) {
     }
 }
 
+pub fn mini_size(st: &State) -> (f32, f32) {
+    let has_bar = st.track.as_ref().is_some_and(|t| t.duration > 0.0);
+    (340.0, if has_bar { 134.0 } else { 106.0 })
+}
+
+/// Compact hover mini-player for the media pill (works for music and videos).
+pub fn mini(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(t) = &st.track else { return };
+    let tint = music_color(st);
+    let full = ui.p.area();
+    ui.p.fill_gradient(full, 24.0, &[(0.0, tint.alpha(0.24)), (1.0, tint.alpha(0.06))], true);
+    let mut a = full.inset(14.0, 12.0);
+    let mut head = a.cut_top(46.0);
+    let open_w = if t.sources > 1 {
+        let app_label = st.app_name(&t.app);
+        let pill_w = (ui.p.measure(&app_label, 11.5, 600) + 30.0).clamp(56.0, 126.0);
+        let b = head.cut_right(pill_w);
+        let pr = rect(b.x, b.y + 11.0, pill_w, 24.0);
+        ui.p.fill(pr, 12.0, c.track);
+        let mut inner = pr.inset(8.0, 0.0);
+        ui.p.icon(g::DOWN, inner.cut_right(12.0), 9.0, c.dim);
+        ui.text(&app_label, inner, 11.5, 600, c.text);
+        ui.spot(pr, tr("Switch player"), 12.0, Act::Open(What::Menu(Menu::Media)));
+        head.cut_right(6.0);
+        head
+    } else {
+        head
+    };
+    let cover = head.cut_left(46.0);
+    match &st.cover {
+        Some(k) => ui.p.image(&k.1, cover, 10.0, 1.0),
+        None => {
+            ui.p.fill(cover, 10.0, c.track);
+            ui.picture(&IconRef::App(t.app.clone()), cover.center(24.0, 24.0));
+        }
+    }
+    head.cut_left(12.0);
+    ui.text(&t.title, rect(head.x, head.y + 5.0, head.w, 19.0), 13.5, 600, c.text);
+    ui.text(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, rect(head.x, head.y + 24.0, head.w, 17.0), 12.0, 400, c.dim);
+    ui.spot(open_w, tr("Home"), 12.0, Act::Open(What::Home)).glow = None;
+    let now = t.now();
+    if t.duration > 0.0 {
+        a.cut_top(6.0);
+        let mut row = a.cut_top(20.0);
+        ui.text(&countdown(now as i64), row.cut_left(40.0), 11.0, 400, c.dim);
+        ui.right(&countdown(t.duration as i64), row.cut_right(40.0), 11.0, 400, c.dim);
+        let line = row.inset(6.0, 0.0);
+        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+        let v = (now / t.duration) as f32;
+        ui.p.fill(bar, 2.0, c.track);
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+        if t.can_seek {
+            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
+            s.role = Role::Slider;
+            s.glow = None;
+            s.value = v;
+        }
+        a.cut_top(4.0);
+    } else {
+        a.cut_top(8.0);
+    }
+    let seek_back = !t.can_prev && t.can_seek && t.duration > 0.0;
+    let seek_fwd = !t.can_next && t.can_seek && t.duration > 0.0;
+    let keys = a.cut_top(34.0);
+    let side_w = if seek_back || seek_fwd { 60.0 } else { 36.0 };
+    let total = side_w * 2.0 + 16.0 + 34.0;
+    let m = keys.center(total, 34.0);
+    let left_r = rect(m.x, m.y, side_w, 34.0);
+    let play_r = rect(m.x + side_w + 8.0, m.y, 34.0, 34.0);
+    let right_r = rect(m.x + side_w + 8.0 + 34.0 + 8.0, m.y, side_w, 34.0);
+    use smooth_platform::media::Cmd;
+    if t.can_prev {
+        ui.icon_button(left_r.center(34.0, 34.0), g::PREV, tr("Previous"), Act::Media(Cmd::Prev));
+    } else if seek_back {
+        let p = left_r.center(60.0, 28.0);
+        ui.p.fill(p, 14.0, c.track);
+        let mut inner = p.inset(8.0, 0.0);
+        ui.p.icon(g::LEFT, inner.cut_left(12.0), 10.0, c.text);
+        ui.center("-10s", inner, 11.5, 600, c.text);
+        ui.spot(p, "-10 s", 14.0, Act::Media(Cmd::Seek((now - 10.0).max(0.0))));
+    } else {
+        ui.p.icon(g::PREV, left_r, 14.0, c.faint);
+    }
+    ui.p.circle(play_r.cx(), play_r.cy(), 17.0, c.text);
+    let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { smooth_core::color::Color::WHITE };
+    ui.p.icon(if t.playing { g::PAUSE } else { g::PLAY }, play_r, 14.0, ink);
+    ui.spot(play_r, if t.playing { tr("Pause") } else { tr("Play") }, 17.0, Act::Media(Cmd::Toggle));
+    if t.can_next {
+        ui.icon_button(right_r.center(34.0, 34.0), g::NEXT, tr("Next"), Act::Media(Cmd::Next));
+    } else if seek_fwd {
+        let p = right_r.center(60.0, 28.0);
+        ui.p.fill(p, 14.0, c.track);
+        let mut inner = p.inset(8.0, 0.0);
+        ui.p.icon(g::RIGHT, inner.cut_right(12.0), 10.0, c.text);
+        ui.center("+10s", inner, 11.5, 600, c.text);
+        ui.spot(p, "+10 s", 14.0, Act::Media(Cmd::Seek((now + 10.0).min(t.duration))));
+    } else {
+        ui.p.icon(g::NEXT, right_r, 14.0, c.faint);
+    }
+}
+
 fn timer(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(r);

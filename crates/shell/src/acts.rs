@@ -68,8 +68,9 @@ impl App {
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
             }
-            // It must not take the keyboard from whatever the screenshot is for.
+            // It must not take the keyboard from whatever the screenshot or media player is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
+            Act::Open(What::Media) => self.open_soft(What::Media, at.monitor, at.from),
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
@@ -178,6 +179,13 @@ impl App {
                             if let Some(p) = t.players.iter_mut().find(|p| p.id == *id) {
                                 p.playing = !p.playing;
                             }
+                            self.dirty |= topic::MEDIA;
+                        }
+                    }
+                    media::Cmd::Seek(pos) => {
+                        if let Some(t) = &mut self.st.track {
+                            let clamped = if t.duration > 0.0 { pos.clamp(0.0, t.duration) } else { pos.max(0.0) };
+                            (t.position, t.at) = (clamped, Instant::now());
                             self.dirty |= topic::MEDIA;
                         }
                     }

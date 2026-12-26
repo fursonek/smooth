@@ -533,8 +533,11 @@ fn app_windows(ui: &mut Ui, id: &str) {
                 Cmd::For(src_id.clone(), op)
             }
         };
+        let seek = current.then_some(st.track.as_ref()).flatten().filter(|t| t.can_seek && t.duration > 0.0);
         if can_prev {
             ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(cmd(Transport::Prev)));
+        } else if let Some(t) = seek {
+            ui.icon_button(p, g::LEFT, "-10 s", Act::Media(Cmd::Seek((t.now() - 10.0).max(0.0))));
         } else {
             ui.p.icon(g::PREV, p, 14.0, c.faint);
         }
@@ -544,6 +547,8 @@ fn app_windows(ui: &mut Ui, id: &str) {
         ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd(Transport::Toggle)));
         if can_next {
             ui.icon_button(n, g::NEXT, tr("Next"), Act::Media(cmd(Transport::Next)));
+        } else if let Some(t) = seek {
+            ui.icon_button(n, g::RIGHT, "+10 s", Act::Media(Cmd::Seek((t.now() + 10.0).min(t.duration))));
         } else {
             ui.p.icon(g::NEXT, n, 14.0, c.faint);
         }

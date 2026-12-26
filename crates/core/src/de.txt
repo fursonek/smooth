@@ -517,3 +517,4 @@ account with limits = Konto mit Limits
 accounts with limits = Konten mit Limits
 reset left to use = Reset verfügbar
 resets left to use = Resets verfügbar
+Media = Medien

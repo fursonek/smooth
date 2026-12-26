@@ -303,7 +303,9 @@ impl App {
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
-        } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
+        } else if self.shown.panel.is_none()
+            && (matches!(spot, Some((Act::Open(What::Shot), _))) || (matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && self.st.pill() == Pill::Media && self.st.track.is_some()))
+        {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
@@ -335,6 +337,9 @@ impl App {
         }
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
+        }
+        if slot == Slot::Bar(Island::Pill) && self.st.pill() == Pill::Media && self.st.track.is_some() && self.shown.panel.is_none() {
+            return self.open_soft(What::Media, mon, r);
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {

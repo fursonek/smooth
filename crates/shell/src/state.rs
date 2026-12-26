@@ -31,6 +31,8 @@ pub enum What {
     Clips,
     /// The screenshot that was just taken.
     Shot,
+    /// Compact hover player for the active media pill (music or video).
+    Media,
     /// A new version, and what is new in it.
     Update,
     Switcher,
