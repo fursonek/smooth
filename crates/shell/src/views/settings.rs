@@ -369,8 +369,28 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            let muse = crate::jobs::muse_file().to_string_lossy().into_owned();
+            if !cfg.ai.sources.contains(&muse) {
+                let path = muse.clone();
+                l.button(
+                    "Muse",
+                    tr("Reads a muse.json left in Smooth's folder"),
+                    tr("Add"),
+                    Act::Set(Rc::new(move |c| {
+                        if !c.ai.sources.contains(&path) {
+                            c.ai.sources.push(path.clone());
+                        }
+                    })),
+                );
+            }
             for (i, s) in cfg.ai.sources.iter().enumerate() {
-                let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
+                let name = if *s == muse {
+                    "Muse".to_string()
+                } else if s.starts_with("https://") {
+                    short_url(s)
+                } else {
+                    smooth_platform::util::file_stem(s)
+                };
                 let sub = match st.found.own.get(i) {
                     Some(0) => tr("No limits in there").to_string(),
                     Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]),

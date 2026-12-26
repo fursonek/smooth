@@ -354,6 +354,10 @@ pub fn github(link: &Link, user: &str) {
 pub fn claude_file() -> PathBuf {
     data_dir().join("claude.json")
 }
+/// Where a tool that knows the limits of Muse leaves them, for the Muse row of the settings.
+pub fn muse_file() -> PathBuf {
+    data_dir().join("muse.json")
+}
 fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
