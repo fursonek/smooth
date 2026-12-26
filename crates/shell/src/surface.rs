@@ -6,9 +6,8 @@ use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
-use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
+use smooth_compose::{Axis, Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
-use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
@@ -26,6 +25,13 @@ pub struct Cx<'a> {
     pub ctx: Ctx,
     pub scale: f32,
     pub lens: &'a Lens,
+}
+
+impl Cx<'_> {
+    /// Compositor properties along the bar and across it, respectively.
+    pub fn axes(&self) -> (Axis, Axis) {
+        self.st.cfg.bar.edge.axes(Axis::X, Axis::Y)
+    }
 }
 
 const TILE: f32 = 480.0;
@@ -309,6 +315,10 @@ impl Page {
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
             glass.pin(&self.above, p.w, p.h)?;
+            // Running indicators use page coordinates. New apps can lengthen either axis.
+            for dot in self.sprites.values().filter_map(|s| s.dot.as_ref()) {
+                dot.visual.SetSize(Vector2 { X: p.w, Y: p.h })?;
+            }
             // These are as large as the page.
             for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
@@ -455,11 +465,11 @@ impl Page {
             let was = old.remove(&s.key);
             let fresh = was.is_none();
             let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
-            let q = r.h / 2.0;
+            let q = r.w.min(r.h) / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
                     if live.dot.is_none() {
-                        let f = Frame::new(cx.gfx, (self.size.w * 4.0, self.size.h * 2.0), 0.0, *col)?;
+                        let f = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, *col)?;
                         kids.InsertAtBottom(&f.visual)?;
                         live.dot = Some(f);
                     }
@@ -470,7 +480,7 @@ impl Page {
                     d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
                 }
                 _ => {
-                    let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
+                    let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w || live.sprite.r.h != s.r.h;
                     if live.pic.is_none() {
                         let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
                         holder.Children()?.InsertAtTop(&l.visual)?;
@@ -489,16 +499,18 @@ impl Page {
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
-                    if fresh {
+                    if fresh || changed {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
-                        l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
-                    }
-                    if fresh && s.magnify {
-                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
-                        if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                        let (ax, ay) = cx.st.cfg.bar.edge.anchor();
+                        let ground = Vector3 { X: r.w * ax, Y: r.h * ay, Z: 0.0 };
+                        let centre = Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 };
+                        l.visual.SetCenterPoint(if s.draw == Drawn::Mark { centre } else { ground })?;
+                        if s.magnify {
+                            holder.SetCenterPoint(ground)?;
                         }
+                    }
+                    if fresh && s.magnify && cx.st.cfg.bar.magnify && !cx.motion.reduced {
+                        cx.lens.attach_on(&holder.cast()?, cx.axes().0, 92.0 * k, GROWTH)?;
                     }
                     if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
@@ -529,25 +541,20 @@ impl Page {
         Ok(())
     }
     /// Put a held sprite under the pointer.
-    pub fn carry(&self, key: &str, x: f32, k: f32) -> Result<()> {
+    pub fn carry(&self, cx: &Cx, key: &str, along: f32) -> Result<()> {
         if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
-            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (s.r.y * k).round(), None)?;
+            let edge = cx.st.cfg.bar.edge;
+            let r = edge.project(s.r);
+            let (x, y) = edge.axes(along - r.w / 2.0, r.y);
+            glide(&l.0, (x * cx.scale).round(), (y * cx.scale).round(), None)?;
         }
         Ok(())
     }
 
-    /// The side of a picture that is towards the edge of the screen.
-    fn ground(&self, cx: &Cx, h: f32) -> f32 {
-        if cx.st.cfg.bar.edge == Edge::Bottom {
-            h
-        } else {
-            0.0
-        }
-    }
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
         let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
-        let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
+        let inward = cx.st.cfg.bar.edge.inward() * cx.scale;
         let v: Visual = l.visual.cast()?;
         match p {
             _ if cx.motion.reduced => Ok(()),
@@ -555,19 +562,20 @@ impl Page {
             Poke::Up => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
             Poke::Hop(_) if cx.motion.hop().is_zero() => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
             // A smaller hop takes less time.
-            Poke::Hop(high) => play::hop(&v, high * up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
-            Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
+            Poke::Hop(high) => play::hop_on(&v, cx.axes().1, high * inward, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
+            Poke::Dip => play::dip_on(&v, cx.axes().1, -7.0 * inward, cx.motion.bounce()),
         }
     }
-    /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
-    pub fn emerge(&self, cx: &Cx, x: f32, after: Duration) -> Result<()> {
-        let down = if cx.st.cfg.bar.edge == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
+    /// The pictures come out one after another, starting at the pointer along the page.
+    pub fn emerge(&self, cx: &Cx, along: f32, after: Duration) -> Result<()> {
+        let edge = cx.st.cfg.bar.edge;
+        let down = -edge.inward() * 30.0 * cx.scale;
         for l in self.sprites.values().filter(|l| l.sprite.magnify) {
             let Some((_, p)) = &l.pic else { continue };
-            let far = (l.sprite.r.cx() - x).abs();
+            let far = (edge.project(l.sprite.r).cx() - along).abs();
             let after = after + cx.motion.wave(far * 2.2);
             let on = cx.motion.emerge((1.0 - far / 400.0).max(0.0));
-            go(&p.visual, h!("Offset.Y"), on.map(|_| down), 0.0, on, after)?;
+            go(&p.visual, cx.axes().1.offset(), on.map(|_| down), 0.0, on, after)?;
             scale(&p.visual, on.map(|_| 0.3), 1.0, on, after)?;
         }
         Ok(())
@@ -643,6 +651,18 @@ impl Page {
     /// Whether something in the scrolled part can be seen.
     pub fn in_view(&self, r: Rect) -> bool {
         self.body.as_ref().is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)
+    }
+    /// DWM thumbnails are outside the compositor clip. Only ask for complete pictures in view.
+    pub fn pictures(&self) -> impl Iterator<Item = (isize, Rect)> + '_ {
+        self.out.thumbs.iter().copied().chain(self.body.iter().flat_map(|b| {
+            b.out.thumbs.iter().filter_map(move |(win, r)| {
+                let r = r.offset(b.area.x, b.area.y - b.scroll);
+                (r.y >= b.area.y && r.bottom() <= b.area.bottom()).then_some((*win, r))
+            })
+        }))
+    }
+    pub fn picture_scroll(&self) -> Option<f32> {
+        self.body.as_ref().filter(|b| !b.out.thumbs.is_empty()).map(|b| b.scroll)
     }
     /// All places in reading order: what is above the scrolled part, the part itself, the rest.
     pub fn order(&self) -> Vec<Place> {
@@ -804,7 +824,7 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {

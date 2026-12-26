@@ -4,6 +4,7 @@
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
 use crate::gfx::Gfx;
+use crate::Axis;
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -102,7 +103,7 @@ pub struct Glass {
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
-    lifted: Cell<f32>,
+    lifted: Cell<(Axis, f32)>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -178,7 +179,7 @@ impl Glass {
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
-            lifted: Cell::new(0.0),
+            lifted: Cell::new((Axis::Y, 0.0)),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
@@ -352,10 +353,20 @@ impl Glass {
     }
     /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
     pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {
-        if self.lifted.replace(dy) == dy {
+        self.lift_on(Axis::Y, dy, on)
+    }
+    /// Lift along the chosen axis of this glass.
+    pub fn lift_on(&self, axis: Axis, by: f32, on: Option<Spring>) -> Result<()> {
+        let (was, amount) = self.lifted.get();
+        if (was, amount) == (axis, by) {
             return Ok(());
         }
-        go(&self.root, h!("Offset.Y"), None, dy, on, Duration::ZERO)
+        if was != axis && amount != 0.0 {
+            go(&self.root, was.offset(), None, 0.0, on, Duration::ZERO)?;
+        }
+        go(&self.root, axis.offset(), None, by, on, Duration::ZERO)?;
+        self.lifted.set((axis, by));
+        Ok(())
     }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {

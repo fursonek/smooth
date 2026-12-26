@@ -16,8 +16,12 @@ const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
+fn columns(width: f32, cell: f32, max: usize) -> usize {
+    ((width + 0.5) / cell).floor().clamp(1.0, max as f32) as usize
+}
+
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
-    let max = ctx.h - 90.0;
+    let max = ctx.work.h - if st.cfg.bar.edge.vertical() { 24.0 } else { 90.0 };
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
@@ -142,22 +146,33 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
         Island::Apps => {
-            let tasks = st.tasks_on(ui.ctx.monitor);
-            let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
-            for (n, t) in rest.iter().enumerate() {
-                let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
-                let name = st.app_name(&t.id);
-                let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
-                s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
-                ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
-                if !t.windows.is_empty() {
-                    let col = if st.alert(t) { c.warn } else { c.accent };
-                    ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
-                }
-            }
+            let a = ui.p.area().inset(12.0, 12.0);
+            let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
+            ui.out.body = Some((a, n.div_ceil(columns(a.w, 84.0, 5)) as f32 * 86.0));
         }
         _ => {}
+    }
+}
+
+fn more_apps(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let tasks = st.tasks_on(ui.ctx.monitor);
+    let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
+    let cols = columns(a.w, 84.0, 5);
+    for row in rest.chunks(cols) {
+        for (t, r) in row.iter().zip(a.cut_top(86.0).columns(cols, 0.0)) {
+            let r = r.inset(2.0, 2.0);
+            let name = st.app_name(&t.id);
+            let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
+            s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+            s.tip = Some(name.clone());
+            ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
+            ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
+            if !t.windows.is_empty() {
+                let col = if st.alert(t) { c.warn } else { c.accent };
+                ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
+            }
+        }
     }
 }
 
@@ -464,8 +479,7 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
 
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
-    let (st, c) = (ui.st, ui.c);
-    let list = st.windows_on(id, ui.ctx.monitor);
+    let st = ui.st;
     let mut area = ui.p.area();
     let player = preview_player(st, id);
     if let Some(p) = player {
@@ -474,16 +488,30 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
-    let rows = list.len().div_ceil(4).max(1);
-    let step = ((area.h - 20.0) / rows as f32).min(176.0);
-    for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
-        let on = w.hwnd == st.active;
-        if on {
-            ui.p.fill(r, 15.0, c.accent.alpha(0.18));
+    let a = area.inset(10.0, 10.0);
+    let list = st.windows_on(id, ui.ctx.monitor);
+    let rows = list.len().div_ceil(columns(a.w, 180.0, 4)).max(1);
+    if a.h < rows as f32 * 88.0 {
+        // Keep every title, close button and drag target reachable on a short screen.
+        ui.out.body = Some((a, rows as f32 * 132.0));
+    } else {
+        preview_grid(ui, a, &list, player);
+    }
+}
+
+fn preview_grid(ui: &mut Ui, mut a: Rect, list: &[&Win], player: Option<&Player>) {
+    let cols = columns(a.w, 180.0, 4);
+    let step = (a.h / list.len().div_ceil(cols).max(1) as f32).min(176.0);
+    for row in list.chunks(cols) {
+        for (w, r) in row.iter().zip(a.cut_top(step).columns(cols, 0.0)) {
+            let r = r.inset(3.0, 3.0);
+            let on = w.hwnd == ui.st.active;
+            if on {
+                ui.p.fill(r, 15.0, ui.c.accent.alpha(0.18));
+            }
+            ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
+            preview(ui, w, r, true, player);
         }
-        ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
-        preview(ui, w, r, true, player);
     }
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.
@@ -518,6 +546,13 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Apps) {
+        return more_apps(ui, a);
+    }
+    if let What::Windows(id) = w {
+        let list = st.windows_on(id, ui.ctx.monitor);
+        return preview_grid(ui, a, &list, preview_player(st, id));
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
@@ -597,15 +632,25 @@ mod tests {
     }
 
     #[test]
+    fn overflow_and_previews_reflow_on_narrow_displays() {
+        assert_eq!(columns(420.0, 84.0, 5), 5);
+        assert_eq!(columns(304.0, 84.0, 5), 3);
+        assert_eq!(columns(944.0, 180.0, 4), 4);
+        assert_eq!(columns(454.0, 180.0, 4), 2);
+        assert_eq!(columns(170.0, 180.0, 4), 1);
+    }
+
+    #[test]
     fn preview_reserves_one_row_per_app_and_respects_screen_height() {
         let mut st = example();
-        let mut ctx = Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
+        let mut ctx = Ctx::new(1, 1366.0, 768.0, 1);
         let what = What::Windows("Player".into());
         let height = size(&st, ctx, &what).1;
         st.cfg.home.media = false;
         assert_eq!(height, size(&st, ctx, &what).1 + TRANSPORT);
         st.cfg.home.media = true;
         ctx.h = 300.0;
+        ctx.work.h = ctx.h;
         assert_eq!(size(&st, ctx, &what).1, 210.0);
     }
 }

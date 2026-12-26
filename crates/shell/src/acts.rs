@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::{Edge, Island};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -23,6 +24,40 @@ pub struct At {
     pub from: Rect,
     pub x: f32,
     pub y: f32,
+}
+
+impl At {
+    /// The owner places its menu at the click, but also needs the actual bounds of the icon.
+    fn tray_position(self, edge: Edge, screen: Rect, origin: (i32, i32), scale: f32) -> ((i32, i32), RECT) {
+        let point = |x: f32, y: f32| (origin.0 + (x * scale).round() as i32, origin.1 + (y * scale).round() as i32);
+        let r = self.from;
+        let (x, y) = if edge.vertical() && matches!(self.slot, Slot::Bar(Island::Tray)) { edge.dock(screen, r.cy(), 0.0, crate::layout::STRIP + 4.0, 0.0).center_point() } else { (self.x, self.y) };
+        let ((left, top), (right, bottom)) = (point(r.x, r.y), point(r.right(), r.bottom()));
+        (point(x, y), RECT { left, top, right, bottom })
+    }
+}
+
+#[test]
+fn tray_clicks_keep_the_icon_bounds_on_the_owning_monitor() {
+    let screen = smooth_core::rect(0.0, 0.0, 1280.0, 720.0);
+    for &edge in Edge::ALL {
+        let from = edge.dock(screen, 120.0, 32.0, 12.0, 32.0);
+        // Mouse click and keyboard activation use different points on the same icon.
+        for (x, y) in [(from.x + 2.0, from.y + 3.0), from.center_point()] {
+            let at = At { monitor: 1, slot: Slot::Bar(Island::Tray), from, x, y };
+            let position = |at: At| at.tray_position(edge, screen, (-1920, -240), 1.5);
+            let (click, r) = position(at);
+            assert_eq!((r.left, r.top), (-1920 + (from.x * 1.5) as i32, -240 + (from.y * 1.5) as i32));
+            assert_eq!((r.right - r.left, r.bottom - r.top), (48, 48));
+            let original = (-1920 + (x * 1.5).round() as i32, -240 + (y * 1.5).round() as i32);
+            assert_eq!(position(At { slot: Slot::Pop, ..at }).0, original);
+            match edge {
+                Edge::Left => assert_eq!(click, (-1920 + 93, -240 + 204)),
+                Edge::Right => assert_eq!(click, (-93, -240 + 204)),
+                _ => assert_eq!(click, original),
+            }
+        }
+    }
 }
 
 impl App {
@@ -496,14 +531,12 @@ impl App {
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
-            let point = |x: f32, y: f32| (screen.m.x + (x * screen.scale).round() as i32, screen.m.y + (y * screen.scale).round() as i32);
-            let (x, y) = point(at.x, at.y);
-            let ((left, top), (right, bottom)) = (point(at.from.x, at.from.y), point(at.from.right(), at.from.bottom()));
+            let ((x, y), bounds) = at.tray_position(self.st.cfg.bar.edge, screen.ctx.screen(), (screen.m.x, screen.m.y), screen.scale);
             // Some programs open their menu with the left button too.
             if c == tray::Click::Right || self.shown.panel.is_none() {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
-            tray::click(&t, c, x, y, RECT { left, top, right, bottom });
+            tray::click(&t, c, x, y, bounds);
         }
     }
     pub fn copy(&self, t: &str) -> bool {

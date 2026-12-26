@@ -188,6 +188,20 @@ pub struct Ctx {
     pub monitor: isize,
     pub w: f32,
     pub h: f32,
+    /// Available desktop in local units. A side bar can share the screen with a system taskbar.
+    pub work: Rect,
+    /// Keep a notification in the column while another surface needs the room beside it.
+    pub compact_toast: bool,
+}
+
+impl Ctx {
+    pub fn new(monitor: isize, w: f32, h: f32, apps: usize) -> Self {
+        Self { monitor, w, h, apps, work: rect(0.0, 0.0, w, h), compact_toast: false }
+    }
+
+    pub fn screen(self) -> Rect {
+        rect(0.0, 0.0, self.w, self.h)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -404,7 +418,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
-        Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Dot(col) => p.fill(r, r.w.min(r.h) / 2.0, *col),
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

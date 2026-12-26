@@ -54,6 +54,11 @@ pub fn draw(ui: &mut Ui) {
     ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
     if searching(st) {
+        let total = size(st, ui.ctx).1 - 2.0 * PAD - 60.0;
+        if total > a.h + 0.5 {
+            ui.out.body = Some((a, total));
+            return;
+        }
         return results(ui, a);
     }
     let mut foot = a.cut_bottom(40.0);
@@ -64,7 +69,7 @@ pub fn draw(ui: &mut Ui) {
         + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
     ui.out.body = Some((a, list));
 
-    let me = foot.cut_left(260.0);
+    let me = foot.cut_left((foot.w - 120.0).clamp(40.0, 260.0));
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
     ui.p.fill(pic, 15.0, c.accent);
     let name = if st.user.is_empty() { &st.cfg.general.name } else { &st.user };
@@ -102,6 +107,9 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    if searching(st) {
+        return results(ui, a);
+    }
     ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     let pins = pinned(st);
     if pins.is_empty() {

@@ -15,7 +15,7 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(Edge { Bottom, Top, Left, Right });
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -405,6 +405,11 @@ impl Ai {
     }
 }
 impl Config {
+    /// Only a permanently visible replacement reserves part of the desktop.
+    pub fn reserves_bar(&self, trial: bool) -> bool {
+        self.bar.reserve_space && self.bar.hide == Hide::Never && self.general.replace_taskbar && !trial
+    }
+
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
         let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
@@ -480,6 +485,40 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_and_new_edges_keep_the_rest_of_the_settings() {
+        let old = "[general]\nname = 'Ola'\n[bar]\nall_screens = false\nfloating_panels = true\npins = ['editor', 'mail']\n";
+        let mut expected = Config::parse(old);
+        assert_eq!(expected.bar.edge, Edge::Bottom);
+        assert_eq!(Config::parse(&format!("{old}edge = 'unknown'")), expected);
+        for (edge, value) in [(Edge::Bottom, "bottom"), (Edge::Top, "top"), (Edge::Left, "left"), (Edge::Right, "right")] {
+            expected.bar.edge = edge;
+            let c = Config::parse(&format!("{old}edge = '{value}'"));
+            assert_eq!(c, expected);
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), expected);
+        }
+    }
+
+    #[test]
+    fn space_is_kept_only_while_replacing_the_taskbar_without_hiding() {
+        for &edge in Edge::ALL {
+            let mut c = Config::default();
+            c.bar.edge = edge;
+            assert!(c.reserves_bar(false));
+            assert!(!c.reserves_bar(true));
+            for &hide in Hide::ALL {
+                c.bar.hide = hide;
+                assert_eq!(c.reserves_bar(false), hide == Hide::Never);
+            }
+            c.bar.hide = Hide::Never;
+            c.general.replace_taskbar = false;
+            assert!(!c.reserves_bar(false));
+            c.general.replace_taskbar = true;
+            c.bar.reserve_space = false;
+            assert!(!c.reserves_bar(false));
+        }
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

@@ -36,6 +36,11 @@ One pair per screen, however many islands there are, is what makes a pill able t
 resized. With *Floating panels* enabled, the same pair draws the panel separately and leaves the islands in place.
 Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
 
+`Edge` in `core/layout.rs` gives the row one axis along the screen edge and another across it. Order runs left to right or
+top to bottom on both sides. The same row, growth, overflow and drop calculations work on either axis. Only the boxes
+are mapped back to screen coordinates. Views paint upright inside them. A side bar uses the height of the monitor's
+work area and measures its inset from the physical edge, so its own reserved strip is counted once.
+
 Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`).
 
 ## Glass
@@ -167,7 +172,7 @@ goes, and a screenshot that nobody took flies back into the pill.
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
 
-The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
+The bar reserves its strip as an ordinary app bar, so maximised windows stop at its inside edge. A bar that hides by itself reserves nothing.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 
@@ -177,12 +182,12 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
-- The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
+- The islands form one row or column centred along the chosen edge. A pill that comes out alone takes the middle itself, and slides to its place
   if the rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
-  from there. It leaves once the pointer is 80 units away.
-- What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about
+  from there. It leaves once the pointer is 80 units away and clear of the pill.
+- What is full screen has the edge to itself, without the thread. A video has buttons there, and in many games the pointer wanders about
   unseen while the mouse turns the view.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
