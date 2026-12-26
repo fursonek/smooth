@@ -208,6 +208,7 @@ fn rows(l: &mut List, p: Page) {
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
+            l.toggle(tr("Show seconds"), "", cfg.general.clock_seconds, |c| c.general.clock_seconds ^= true);
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
@@ -249,6 +250,7 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
+            l.toggle(tr("Unified bar"), "", cfg.bar.unified, |c| c.bar.unified ^= true);
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the screen edge to bring it back"),
@@ -317,6 +319,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
+            l.toggle(tr("Keyboard layout"), "", cfg.alerts.kbd_pill, |c| c.alerts.kbd_pill ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.section("T3 Code");
             l.pick(
@@ -338,6 +341,9 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
+            if cfg.general.alt_tab {
+                l.toggle(tr("Alt+Tab on every screen"), "", cfg.general.alt_tab_all_screens, |c| c.general.alt_tab_all_screens ^= true);
+            }
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(
                 "Win+V",

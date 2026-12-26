@@ -154,10 +154,12 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
+    pub alt_tab_all_screens: bool,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
+    pub clock_seconds: bool,
     pub week_starts_monday: bool,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
@@ -190,6 +192,8 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    /// Draw one continuous glass dock behind all islands.
+    pub unified: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -266,6 +270,7 @@ pub struct Alerts {
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
+    pub kbd_pill: bool,
     pub muted: Vec<String>,
 }
 
@@ -311,9 +316,11 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
+            alt_tab_all_screens: true,
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
+            clock_seconds: false,
             week_starts_monday: true,
             welcomed: false,
             updates: true,
@@ -344,6 +351,7 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            unified: false,
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
@@ -376,7 +384,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, kbd_pill: true, muted: vec![] }
     }
 }
 impl Default for Games {

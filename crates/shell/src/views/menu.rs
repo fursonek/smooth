@@ -102,6 +102,25 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::WinX => vec![
+            i(g::APPS, tr("Installed apps"), Act::Url("ms-settings:appsfeatures".into())),
+            i(g::BOLT, tr("Power and sleep"), Act::Url("ms-settings:powersleep".into())),
+            i(g::INFO, tr("About this PC"), Act::Url("ms-settings:about".into())),
+            i(g::SETTINGS, tr("Device Manager"), Act::Url("devmgmt.msc".into())),
+            i(g::NETWORK, tr("Network and internet"), Act::Url("ms-settings:network".into())),
+            i(g::DISK, tr("Disk Management"), Act::Url("diskmgmt.msc".into())),
+            None,
+            i(g::CODE, tr("Terminal"), Act::Url("wt.exe".into())),
+            i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
+            i(g::SETTINGS, tr("Settings"), Act::Url("ms-settings:".into())),
+            i(g::FOLDER, tr("File Explorer"), Act::Url("explorer.exe".into())),
+            None,
+            i(g::SCREEN, tr("Show desktop"), Act::ShowDesktop),
+            None,
+            i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
+            i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
+            bad(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
+        ],
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {

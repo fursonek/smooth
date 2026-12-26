@@ -4,6 +4,7 @@ use crate::Post;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME, LOCALE_SLOCALIZEDDISPLAYNAME};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -16,6 +17,9 @@ pub enum Key {
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
     Quick,
+    WinX,
+    /// Keyboard layout was switched (Win+Space or Alt+Shift).
+    LangSwitch,
     /// Win+N: the notifications in the home panel.
     Notifications,
     Tray,
@@ -44,6 +48,7 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+pub static KBD: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -114,6 +119,7 @@ struct On {
     volume: bool,
     clips: bool,
     notes: bool,
+    kbd: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -276,10 +282,12 @@ impl Machine {
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
+                    0x58 if !self.shift => Some(Key::WinX),
                     0x42 if !self.shift => Some(Key::Tray),
                     0x4E if on.notes && !self.shift => Some(Key::Notifications),
                     // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
+                    0x20 if on.kbd && !self.shift => Some(Key::LangSwitch),
                     _ => None,
                 };
                 if let Some(k) = k {
@@ -333,6 +341,100 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KbdLayout {
+    pub hkl: isize,
+    pub code: String,
+    pub name: String,
+}
+
+fn locale_str(lcid: u32, kind: u32) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetLocaleInfoW(lcid, kind, Some(&mut buf)) };
+    if n <= 1 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(&buf[..n as usize - 1])
+    }
+}
+
+/// All installed keyboard layouts, with short uppercase code and clean display name.
+pub fn keyboard_layouts() -> Vec<KbdLayout> {
+    unsafe {
+        let count = GetKeyboardLayoutList(None);
+        if count <= 1 {
+            return vec![];
+        }
+        let mut hkls = vec![HKL::default(); count as usize];
+        let got = GetKeyboardLayoutList(Some(&mut hkls)) as usize;
+        hkls.truncate(got);
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for hkl in hkls {
+            let lcid = (hkl.0 as usize & 0xFFFF) as u32;
+            if !seen.insert(lcid as isize) {
+                continue;
+            }
+            let code = locale_str(lcid, LOCALE_SISO639LANGNAME).to_uppercase();
+            if code.is_empty() {
+                continue;
+            }
+            let full = locale_str(lcid, LOCALE_SLOCALIZEDDISPLAYNAME);
+            let name = if full.is_empty() { code.clone() } else { full };
+            out.push(KbdLayout { hkl: hkl.0 as isize, code, name });
+        }
+        // Only keep the region suffix (e.g. "English (United States)") when two layouts share the same short code.
+        let mut counts = std::collections::HashMap::<String, usize>::new();
+        for l in &out {
+            *counts.entry(l.code.clone()).or_default() += 1;
+        }
+        for l in &mut out {
+            if counts.get(&l.code).copied().unwrap_or(0) <= 1 {
+                l.name = l.name.split(" (").next().unwrap_or(&l.name).trim().to_string();
+            }
+        }
+        out
+    }
+}
+
+/// Active keyboard layout handle for the foreground window.
+pub fn active_hkl() -> isize {
+    unsafe {
+        let fg = GetForegroundWindow();
+        let tid = if fg.0.is_null() { 0 } else { GetWindowThreadProcessId(fg, None) };
+        GetKeyboardLayout(tid).0 as isize
+    }
+}
+
+/// Ask the foreground window to switch to a specific keyboard layout handle.
+pub fn set_keyboard_layout(hkl: isize) {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            let _ = PostMessageW(Some(fg), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(hkl));
+        }
+    }
+}
+
+/// Two-letter code and short display name of the foreground window's keyboard layout when more than one layout is installed.
+pub fn keyboard_lang() -> Option<String> {
+    if unsafe { GetKeyboardLayoutList(None) } <= 1 {
+        return None;
+    }
+    let lcid = (active_hkl() as usize & 0xFFFF) as u32;
+    let code = locale_str(lcid, LOCALE_SISO639LANGNAME).to_uppercase();
+    (!code.is_empty()).then_some(code)
+}
+/// Ask the foreground window to switch to the next installed keyboard layout.
+pub fn next_keyboard_lang() {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            const INPUTLANGCHANGE_FORWARD: usize = 0x0002;
+            let _ = PostMessageW(Some(fg), WM_INPUTLANGCHANGEREQUEST, WPARAM(INPUTLANGCHANGE_FORWARD), LPARAM(0));
+        }
+    }
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
@@ -352,6 +454,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    kbd: KBD.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
@@ -436,7 +539,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, kbd: false, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -459,7 +562,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, kbd: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -508,7 +611,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, kbd: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -730,6 +833,13 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()));
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(CTRL, true), (ESC, true), (ESC, false), (CTRL, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn win_space_switches_keyboard_when_enabled() {
+        let on = On { kbd: true, ..ALL };
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_SPACE.0, true), (VK_SPACE.0, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::LangSwitch) });
+        assert!(v[2].swallow && v[3].mask && v[3].key.is_none());
     }
     #[test]
     fn everything_off_changes_nothing() {

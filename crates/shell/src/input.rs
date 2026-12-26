@@ -1046,6 +1046,54 @@ impl App {
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
+            Key::WinX => {
+                let mon = self.here();
+                let (x, y) = self
+                    .screens
+                    .iter()
+                    .find(|s| s.m.id == mon)
+                    .and_then(|s| {
+                        let r = s
+                            .bar
+                            .iter()
+                            .map(|b| b.1.rect)
+                            .reduce(|a, b| smooth_core::rect(a.x.min(b.x), a.y.min(b.y), a.right().max(b.right()) - a.x.min(b.x), a.bottom().max(b.bottom()) - a.y.min(b.y)))?;
+                        let y = if self.st.cfg.bar.edge == smooth_core::config::Edge::Bottom { r.y - 8.0 } else { r.bottom() + 8.0 };
+                        Some((r.x, y))
+                    })
+                    .unwrap_or((16.0, 16.0));
+                self.open_menu(What::Menu(Menu::WinX), mon, x, y);
+            }
+            Key::LangSwitch => {
+                let now = Instant::now();
+                let open = self.st.kbd_until.is_some_and(|t| t > now);
+                if self.st.kbd_layouts.len() < 2 {
+                    self.st.kbd_layouts = keys::keyboard_layouts();
+                }
+                let n = self.st.kbd_layouts.len();
+                if n > 1 {
+                    let next_i = if open {
+                        (self.st.kbd_selected + 1) % n
+                    } else {
+                        let cur = keys::active_hkl();
+                        self.st.kbd_layouts.iter().position(|l| l.hkl == cur).map_or(0, |i| (i + 1) % n)
+                    };
+                    self.st.kbd_selected = next_i;
+                    let chosen = &self.st.kbd_layouts[next_i];
+                    keys::set_keyboard_layout(chosen.hkl);
+                    self.st.kbd_lang = Some(chosen.code.clone());
+                    self.st.kbd_until = Some(now + Duration::from_millis(1600));
+                    self.dirty |= topic::PILL;
+                    if !open {
+                        for s in &self.screens {
+                            s.land(Island::Pill, self.motion);
+                        }
+                    }
+                } else {
+                    keys::next_keyboard_lang();
+                    self.after(Tick::Windows, 60);
+                }
+            }
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
                     self.set_field(None);
@@ -1078,7 +1126,8 @@ impl App {
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
-                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    let mon = (!self.st.cfg.general.alt_tab_all_screens).then(|| self.here());
+                    self.switch_all = self.st.wins.iter().filter(|w| mon.is_none_or(|m| w.monitor == m)).map(|w| w.hwnd).collect();
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);

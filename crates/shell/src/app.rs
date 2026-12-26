@@ -516,12 +516,12 @@ impl App {
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if home && playing || self.visible && !self.game && self.st.cfg.general.clock_seconds {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.kbd_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -556,7 +556,11 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                if self.st.cfg.general.clock_seconds {
+                    self.st.now = util::local_now();
+                }
+                self.dirty |=
+                    topic::TIMER | if self.st.cfg.general.clock_seconds { topic::CLOCK } else { 0 } | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -587,6 +591,9 @@ impl App {
                         self.close(false);
                     }
                 }
+                if self.st.kbd_until.is_some_and(|t| t <= now) {
+                    self.st.kbd_until = None;
+                }
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
             }
@@ -595,6 +602,7 @@ impl App {
             Tick::Level => self.level(),
             Tick::Windows => {
                 self.windows();
+                self.refresh_kbd();
                 self.look_around();
             }
             Tick::Passing => {
@@ -983,6 +991,7 @@ impl App {
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
+                self.refresh_kbd();
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);
@@ -1002,6 +1011,15 @@ impl App {
                 }
             }
             Msg::Stats(s, top) => {
+                let kbd = smooth_platform::keys::keyboard_lang();
+                if st.kbd_lang != kbd {
+                    let changed = st.kbd_lang.is_some() && kbd.is_some();
+                    st.kbd_lang = kbd;
+                    if changed && st.cfg.alerts.kbd_pill {
+                        st.kbd_until = Some(Instant::now() + Duration::from_millis(1200));
+                        self.dirty |= topic::PILL;
+                    }
+                }
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
@@ -1319,6 +1337,7 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
+        keys::KBD.store(on && self.st.cfg.alerts.kbd_pill, Relaxed);
         if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
@@ -1543,7 +1562,8 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        let kbd = st.kbd_until.is_some_and(|t| t > now);
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || kbd || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1908,6 +1928,27 @@ impl App {
         self.cancel(Tick::TrayMenu);
     }
 
+    fn refresh_kbd(&mut self) {
+        let now = smooth_platform::keys::keyboard_lang();
+        if self.st.kbd_lang != now {
+            let changed = self.st.kbd_lang.is_some() && now.is_some();
+            self.st.kbd_lang = now;
+            if changed && self.st.cfg.alerts.kbd_pill {
+                if self.st.kbd_layouts.is_empty() {
+                    self.st.kbd_layouts = smooth_platform::keys::keyboard_layouts();
+                }
+                let cur = smooth_platform::keys::active_hkl();
+                if let Some(i) = self.st.kbd_layouts.iter().position(|l| l.hkl == cur) {
+                    self.st.kbd_selected = i;
+                }
+                self.st.kbd_until = Some(Instant::now() + Duration::from_millis(1600));
+                self.dirty |= topic::PILL;
+                for s in &self.screens {
+                    s.land(Island::Pill, self.motion);
+                }
+            }
+        }
+    }
     fn tray_foreground(&mut self, settled: bool) {
         let Some(menu) = &mut self.tray_menu else { return };
         let front = wins::foreground();

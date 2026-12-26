@@ -310,11 +310,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+            let (shown, sample) = if st.cfg.general.clock_seconds {
+                let sample = if st.h24() { "88:88:88".to_string() } else { "12:88:88 PM".to_string() };
+                (st.clock_hms(st.now), sample)
+            } else {
+                (st.clock(minutes(st.now)), st.clock(20 * 60))
+            };
+            let now = smooth_core::i18n::long_date(day) + ", " + &shown;
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+                f.sized(&shown, &sample, 13.5, 600, c.text);
             });
             f.gap(6.0);
             return;
@@ -703,6 +709,38 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(10.0);
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
+        }
+        Pill::Keyboard => {
+            let active = st.kbd_lang.as_deref().unwrap_or("");
+            f.gap(10.0);
+            f.icon(g::KEYBOARD, 15.0, c.dim);
+            f.gap(8.0);
+            if st.kbd_layouts.len() > 1 {
+                for (idx, l) in st.kbd_layouts.iter().enumerate() {
+                    if idx > 0 {
+                        f.gap(4.0);
+                    }
+                    let on = idx == st.kbd_selected;
+                    let text = format!("{}  {}", l.code, l.name);
+                    let w = f.sh.measure(&text, 12.5, if on { 600 } else { 400 }, None).0.ceil() + 20.0;
+                    f.add(w, |ui, r| {
+                        let chip = rect(r.x, r.cy() - 14.0, r.w, 28.0);
+                        if on {
+                            ui.p.fill(chip, 10.0, c.accent.alpha(0.24));
+                            ui.p.stroke(chip, 10.0, 1.0, c.accent.alpha(0.55));
+                        }
+                        ui.center(&text, chip, 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+                    });
+                }
+            } else {
+                let w = f.sh.measure(active, 12.5, 700, None).0.ceil() + 18.0;
+                f.add(w, |ui, r| {
+                    let chip = rect(r.x, r.cy() - 13.0, r.w, 26.0);
+                    ui.p.fill(chip, 9.0, c.accent.alpha(0.24));
+                    ui.center(active, chip, 12.5, 700, c.accent);
+                });
+            }
+            f.gap(10.0);
         }
         Pill::Volume => {
             let v = if st.sound.muted { 0.0 } else { st.sound.volume };

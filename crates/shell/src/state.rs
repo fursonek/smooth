@@ -65,6 +65,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    WinX,
     Power,
     /// The languages to choose from.
     Language,
@@ -338,6 +339,7 @@ pub enum Pill {
     Toast,
     Shot,
     Code,
+    Keyboard,
     Timer,
     Media,
     /// When it starts, and its title.
@@ -396,6 +398,10 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub kbd_lang: Option<String>,
+    pub kbd_layouts: Vec<os::keys::KbdLayout>,
+    pub kbd_selected: usize,
+    pub kbd_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -482,6 +488,10 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            kbd_lang: None,
+            kbd_layouts: vec![],
+            kbd_selected: 0,
+            kbd_until: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -529,6 +539,14 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    pub fn clock_hms(&self, t: i64) -> String {
+        let base = self.clock(t.rem_euclid(86_400) / 60);
+        let sec = t.rem_euclid(60);
+        match base.split_once(' ') {
+            Some((hm, suf)) => format!("{hm}:{sec:02} {suf}"),
+            None => format!("{base}:{sec:02}"),
+        }
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
@@ -597,6 +615,8 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.kbd_until.is_some_and(|t| t > now) && self.kbd_lang.is_some() {
+            Pill::Keyboard
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
