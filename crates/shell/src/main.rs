@@ -85,15 +85,21 @@ fn main() {
     }
 }
 
+fn claim_instance(mut alone: impl FnMut() -> bool, mut show: impl FnMut() -> Option<u32>, mut sleep: impl FnMut(), mut timed_out: impl FnMut() -> bool) -> bool {
+    while !alone() {
+        // If a running copy answered Show, leave it in charge instead of waiting and taking its place.
+        if show().is_some() || timed_out() {
+            return false;
+        }
+        sleep();
+    }
+    true
+}
+
 fn run(trial: bool) {
     let since = Instant::now();
-    while !guard::alone() {
-        // The other copy may be about to end. Then this one takes its place.
-        match win::call(win::Call::Show) {
-            Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,
-            _ if since.elapsed() > Duration::from_secs(5) => return,
-            _ => std::thread::sleep(Duration::from_millis(50)),
-        }
+    if !claim_instance(guard::alone, || win::call(win::Call::Show), || std::thread::sleep(Duration::from_millis(50)), || since.elapsed() > Duration::from_secs(5)) {
+        return;
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
@@ -120,5 +126,53 @@ fn run(trial: bool) {
             taskbar::give_back(PATIENCE);
             std::process::exit(guard::PANIC as i32);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn showing_an_existing_copy_never_starts_a_new_one() {
+        let mut checks = 0;
+        let mut sleeps = 0;
+        // Even if the other copy would exit right after Show, this invocation must exit immediately.
+        let started = claim_instance(
+            || {
+                checks += 1;
+                checks > 1
+            },
+            || Some(42),
+            || sleeps += 1,
+            || false,
+        );
+        assert!(!started);
+        assert_eq!((checks, sleeps), (1, 0));
+    }
+
+    #[test]
+    fn takes_over_only_when_the_old_copy_has_no_window_left() {
+        let mut checks = 0;
+        let mut sleeps = 0;
+        let started = claim_instance(
+            || {
+                checks += 1;
+                checks >= 3
+            },
+            || None,
+            || sleeps += 1,
+            || false,
+        );
+        assert!(started);
+        assert_eq!((checks, sleeps), (3, 2));
+    }
+
+    #[test]
+    fn gives_up_after_the_timeout() {
+        let sleeps = std::cell::Cell::new(0);
+        let started = claim_instance(|| false, || None, || sleeps.set(sleeps.get() + 1), || sleeps.get() >= 3);
+        assert!(!started);
+        assert_eq!(sleeps.get(), 3);
     }
 }
