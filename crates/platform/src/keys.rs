@@ -1,6 +1,7 @@
 //! The keys the shell answers instead of Windows. The hook has a thread to itself: whatever the
 //! rest of the program does, typing stays immediate.
 use crate::Post;
+use smooth_core::touchpad;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
@@ -26,6 +27,8 @@ pub enum Key {
     Sound,
     /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
+    /// Fingers on the touchpad do the same as Alt+Tab; true goes backwards.
+    Swipe(bool),
     /// Alt released: go to the chosen window.
     SwitchDone,
     /// A key pressed while the switcher is open.
@@ -46,6 +49,10 @@ pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
+/// It is open because of a swipe, so nobody holds Alt.
+pub static SWIPING: AtomicBool = AtomicBool::new(false);
+/// Windows presses keys for some gestures, see `touchpad`.
+pub static GESTURES: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
@@ -312,6 +319,17 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
     }
 }
 
+/// What a gesture asks for, by the key Windows presses for it.
+fn gesture(vk: u32) -> Option<Key> {
+    Some(match vk as u16 {
+        touchpad::SEARCH => Key::Search,
+        touchpad::NOTES => Key::Notifications,
+        touchpad::BACK => Key::Swipe(true),
+        touchpad::NEXT => Key::Swipe(false),
+        _ => return None,
+    })
+}
+
 thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
 }
@@ -345,6 +363,20 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
+                if let Some(key) = gesture(k.vkCode).filter(|_| injected && GESTURES.load(Relaxed)) {
+                    if down {
+                        if matches!(key, Key::Swipe(_)) {
+                            SWIPING.store(true, Relaxed);
+                            SWITCHING.store(true, Relaxed);
+                        }
+                        STATE.with_borrow(|(_, post)| {
+                            if let Some(p) = post {
+                                p(key);
+                            }
+                        });
+                    }
+                    return LRESULT(1);
+                }
                 let on = On {
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),
@@ -363,7 +395,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
                     m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) }, k.time);
-                    if on.switching && !m.alt && !held(VK_MENU) {
+                    if on.switching && !SWIPING.load(Relaxed) && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
                         SWITCHING.store(false, Relaxed);
                         if let Some(p) = post.as_ref() {
@@ -430,6 +462,7 @@ pub fn stop() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         SWITCHING.store(false, Relaxed);
+        SWIPING.store(false, Relaxed);
     }
 }
 

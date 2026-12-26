@@ -127,6 +127,22 @@ Not everything that changes the volume is a key. A gesture on the touchpad goes 
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
 somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
 
+## Gestures on the touchpad
+
+Windows recognises gestures itself and tells nobody, except a program that is in front. But it can press a key for one. So the gestures that have a
+counterpart here (`core/touchpad.rs`) are set to F21 to F24, and the keyboard hook waits for those. That is a setting of the user, so `touchpad.json` says
+what was there before, and like the taskbar it is put back at the end, by the guard, or at the next start. What the user chooses in the settings of
+Windows in the meantime counts, and stays. There the gestures say *Custom shortcut* while Smooth runs.
+
+A gesture goes with the shortcut for the same thing: notifications with Win+N, search with Win+S, switching apps with Alt+Tab. Everything else, such as
+Task View, desktops and sound, stays with Windows.
+
+Explorer has to be told about a change, in a way Microsoft does not document. So it is asked first whether it counts the settings the way we do, and
+afterwards whether it holds the new ones. If not, everything is put back and the gestures stay with Windows. A number that Explorer does not know makes it
+crash, so only those its own settings offer are ever written.
+
+The key says that a swipe has begun, but not how it goes on. Only while the switcher is open because of one does Smooth listen to the touchpad itself.
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,
@@ -272,6 +288,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
+| `touchpad.json` | there only while gestures of the touchpad are ours: what they did before |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |
