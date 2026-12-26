@@ -146,6 +146,8 @@ pub struct Sprite {
     pub key: String,
     pub r: Rect,
     pub draw: Drawn,
+    /// A small picture in its lower right corner.
+    pub badge: Option<Rc<Bitmap>>,
     /// Grows when the pointer comes near.
     pub magnify: bool,
 }
@@ -463,23 +465,34 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
-pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
-    match d {
+impl Sprite {
+    pub fn looks_like(&self, o: &Sprite) -> bool {
+        self.draw == o.draw && self.badge.as_ref().map(Rc::as_ptr) == o.badge.as_ref().map(Rc::as_ptr)
+    }
+}
+
+pub fn draw_sprite(p: &Painter, c: &Palette, s: &Sprite, r: Rect) {
+    match &s.draw {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         // Four drops around a point, or four squares.
         Drawn::Mark | Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                let (round, colour) = match d {
+                let side = r.h * 0.285;
+                let q = rect(r.cx() + if dx < 0.0 { -side - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -side - 1.0 } else { 1.0 }, side, side);
+                let (round, colour) = match &s.draw {
                     Drawn::Squares => (0.0, c.text),
-                    _ => (s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) }),
+                    _ => (side * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) }),
                 };
                 p.fill(q, round, colour);
             }
         }
+    }
+    if let Some(b) = &s.badge {
+        // Large enough to read a number, small enough to leave the icon recognisable.
+        let n = (r.w * 0.6).round();
+        p.image_fit(b, rect(r.right() - n, r.bottom() - n, n, n), 1.0);
     }
 }
 

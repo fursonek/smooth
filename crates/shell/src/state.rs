@@ -486,6 +486,8 @@ pub struct State {
     pub names: HashMap<String, String>,
     pub active: isize,
     pub attention: HashSet<isize>,
+    /// What programs put on their taskbar buttons, by window.
+    pub badges: HashMap<isize, Rc<Bitmap>>,
     pub tasks: Vec<Task>,
     /// What the app whose menu is open offers in it.
     pub jumps: Vec<Group>,
@@ -657,6 +659,7 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
+            badges: Default::default(),
             agents: None,
             tasks: vec![],
             jumps: vec![],
@@ -986,6 +989,10 @@ impl State {
             waiting
         }
     }
+    /// The badge of an app is that of its first window that has one.
+    pub fn badge(&self, t: &Task) -> Option<Rc<Bitmap>> {
+        t.windows.iter().find_map(|w| self.badges.get(w)).cloned()
+    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
@@ -1239,6 +1246,16 @@ pub mod tests {
         assert!(st.pill_away());
         st.volume_until = Some(Instant::now() + Duration::from_secs(60));
         assert!(!st.pill_away());
+    }
+    #[test]
+    fn an_app_wears_the_badge_of_one_of_its_windows() {
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let task = |windows: &[isize]| Task { id: "a".into(), windows: windows.to_vec(), pinned: true };
+        let b = Bitmap::new(1, 1, vec![255; 4]);
+        st.badges.insert(11, b.clone());
+        assert!(st.badge(&task(&[10, 11])).is_some_and(|x| Rc::ptr_eq(&x, &b)));
+        assert!(st.badge(&task(&[10])).is_none() && st.badge(&task(&[])).is_none());
     }
     #[test]
     fn a_holiday_lasts_all_day() {

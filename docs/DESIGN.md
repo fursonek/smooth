@@ -317,6 +317,12 @@ than five times, so all of this comes to an end. A change to an icon we never he
 Menus of Windows stay on top by themselves, but what a program draws instead often does not. While such a window of a tray icon is in front, ours on
 that screen go right below it. A window the taskbar would show does not have that effect, or the bar would be gone for as long as it is in front.
 
+The number on the button of a chat program comes another way. `ITaskbarList` asks the first `Shell_TrayWnd` for the window that keeps the list of
+tasks, in the property `TaskbandHWND`, and sends its requests there. Ours names a window of our own, which keeps the small picture of
+`SetOverlayIcon` and passes every request on to Explorer's. A program asks for that window once and holds on to it until it is gone. So one that
+was running before Smooth started may go on talking to Explorer directly, and shows its badge here after its own next start. When
+Smooth ends, programs find Explorer's by themselves, and ours again with the next change of their badge.
+
 ## Search
 
 `core/search.rs` gives every name points for what was typed: the name itself, its beginning, the beginning of a word, first letters, letters
