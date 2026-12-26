@@ -360,7 +360,11 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
-            Act::Set(f) => self.set(|c| f(c)),
+            Act::Set(f) => {
+                self.st.lang_open = false;
+                self.set(|c| f(c));
+            }
+            Act::LangMenu => self.st.lang_open = !self.st.lang_open,
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());

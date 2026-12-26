@@ -212,6 +212,8 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    /// Open or close the language dropdown in the settings.
+    LangMenu,
     Autostart(bool),
     ClaudeSetup,
     /// Ask for a new version now.
@@ -420,6 +422,8 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub claude_ready: bool,
+    /// The language dropdown in the settings is open.
+    pub lang_open: bool,
     pub autostart: bool,
 }
 
@@ -500,6 +504,7 @@ impl State {
             monitor: 0,
             main: 0,
             claude_ready: false,
+            lang_open: false,
             autostart: false,
         }
     }

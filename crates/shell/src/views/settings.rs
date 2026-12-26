@@ -135,6 +135,41 @@ impl List<'_, '_, '_> {
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
+    /// A dropdown for choices too many for one row of segments: a button with the
+    /// current choice, opening a list under the row.
+    fn dropdown(&mut self, title: &str, items: &[Pick]) {
+        let open = self.ui.st.lang_open;
+        let current = items.iter().find(|i| i.1).map_or("", |i| i.0);
+        let w = 220.0;
+        if let Some(q) = self.row(title, "", w) {
+            let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
+            let c = self.ui.c;
+            self.ui.p.fill(r, 12.0, c.well);
+            self.ui.text(current, r.inset(14.0, 0.0), 13.0, 600, c.text);
+            self.ui.p.icon(if open { g::UP } else { g::DOWN }, rect(r.right() - 34.0, r.y, 24.0, r.h), 13.0, c.dim);
+            self.ui.spot(r, title, 12.0, Act::LangMenu).detail = current.into();
+        }
+        if open {
+            let h = items.len() as f32 * 38.0 + 12.0;
+            let r = self.a.cut_top(h).inset(0.0, 3.0);
+            if !self.dry {
+                let c = self.ui.c;
+                self.ui.p.fill(r, ROW_RADIUS, c.card);
+                let mut q = r.inset(ROW_PAD, 6.0);
+                for (label, on, f) in items {
+                    let row = q.cut_top(38.0);
+                    if *on {
+                        self.ui.p.fill(row, 10.0, c.well);
+                        self.ui.p.icon(g::CHECK, rect(row.right() - 38.0, row.y, 24.0, row.h), 14.0, c.accent);
+                    }
+                    self.ui.text(label, row.inset(14.0, 0.0), 13.0, if *on { 600 } else { 400 }, c.text);
+                    let s = self.ui.spot(row, label, 10.0, Act::Set(f.clone()));
+                    s.role = Role::Radio(*on);
+                    s.detail = title.into();
+                }
+            }
+        }
+    }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
         if let Some(q) = self.row(title, sub, w) {
@@ -190,7 +225,7 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             l.section(tr("Basics"));
-            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl, "Magyar" => Lang::Hu, "Deutsch" => Lang::De, "Español" => Lang::Es, "Français" => Lang::Fr, "Português" => Lang::Pt, "Italiano" => Lang::It, "Русский" => Lang::Ru, "中文" => Lang::Zh, "日本語" => Lang::Ja, "한국어" => Lang::Ko));
+            l.dropdown(tr("Language"), picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl, "Magyar" => Lang::Hu, "Deutsch" => Lang::De, "Español" => Lang::Es, "Français" => Lang::Fr, "Português" => Lang::Pt, "Italiano" => Lang::It, "Русский" => Lang::Ru, "中文" => Lang::Zh, "日本語" => Lang::Ja, "한국어" => Lang::Ko));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
