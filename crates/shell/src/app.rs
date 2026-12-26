@@ -68,6 +68,7 @@ pub enum Tick {
     Rescan,
     Weather,
     Calendars,
+    Google,
     Github,
     Limits,
     Agents,
@@ -348,7 +349,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Google, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -663,6 +664,12 @@ impl App {
                     self.after(Tick::Calendars, 30 * 60_000);
                 }
             }
+            Tick::Google => {
+                if self.st.google_connected && !self.st.cfg.feeds.google_client_id.trim().is_empty() {
+                    jobs::google_sync(&self.link, self.st.cfg.feeds.google_client_id.clone(), self.st.cfg.feeds.google_client_secret.clone());
+                    self.after(Tick::Google, 15 * 60_000);
+                }
+            }
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
@@ -770,7 +777,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
+                for t in [Tick::Weather, Tick::Calendars, Tick::Google, Tick::Github] {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
@@ -1103,6 +1110,23 @@ impl App {
             Msg::Events(v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
+            }
+            Msg::GoogleAuth(res) => match res {
+                Ok(()) => {
+                    st.google_connected = true;
+                    self.say("Google", tr("Connected"));
+                    self.later(Tick::Google, 0);
+                    self.dirty |= topic::VIEW | topic::AGENDA | topic::LISTS;
+                }
+                Err(e) => self.say(tr("That did not work"), &e),
+            },
+            Msg::GoogleSync(res) => {
+                if let Ok((events, lists, tasks)) = res {
+                    st.google_events = events;
+                    st.google_lists = lists;
+                    st.google_tasks = tasks;
+                    self.dirty |= topic::AGENDA | topic::LISTS | topic::PILL;
+                }
             }
             Msg::Github(v) => {
                 st.github = v;
@@ -1733,7 +1757,13 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [
+                    (Field::Name, &c.general.name),
+                    (Field::Font, &c.look.font),
+                    (Field::Github, &c.feeds.github),
+                    (Field::GoogleClientId, &c.feeds.google_client_id),
+                    (Field::GoogleClientSecret, &c.feeds.google_client_secret),
+                ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();

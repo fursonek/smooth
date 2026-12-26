@@ -11,7 +11,7 @@ const PLACE: usize = 1000;
 const STEPS: u32 = 2_000_000;
 const ZONE_STEPS: u32 = 400_000;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Event {
     pub title: String,
     pub place: String,
@@ -19,6 +19,9 @@ pub struct Event {
     pub start: i64,
     pub end: i64,
     pub all_day: bool,
+    pub color: Option<crate::color::Color>,
+    pub description: String,
+    pub link: String,
 }
 
 #[derive(Default, Clone)]
@@ -255,7 +258,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
                 if out.len() == EVENTS {
                     break;
                 }
-                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day });
+                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day, ..Default::default() });
             }
         }
     }

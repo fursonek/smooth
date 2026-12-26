@@ -282,6 +282,10 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub google_client_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub google_client_secret: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -386,7 +390,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, google_client_id: String::new(), google_client_secret: String::new() }
     }
 }
 
