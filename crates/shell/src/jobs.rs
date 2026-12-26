@@ -283,6 +283,15 @@ pub fn files(link: &Link, query: String) {
         const MAX: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
+        if let Some(hits) = os::files::everything(&query, MAX) {
+            if current() {
+                link.send(Msg::Files(query, hits));
+            }
+            return;
+        }
+        if !current() {
+            return;
+        }
         let mut hits = os::files::search(&query, MAX).unwrap_or_default();
         if current() {
             link.send(Msg::Files(query.clone(), hits.clone()));

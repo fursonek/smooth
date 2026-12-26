@@ -105,6 +105,10 @@ fn main() {
             "files" => {
                 for q in ["smooth", "zdj", "pdf"] {
                     let t = Instant::now();
+                    if let Some(hits) = files::everything(q, 8) {
+                        println!("{q}: Everything: {} in {:?}", hits.len(), t.elapsed());
+                        continue;
+                    }
                     let r = files::search(q, 8);
                     println!("{q}: {:?} in {:?}", r.map(|v| v.len()), t.elapsed());
                     let t = Instant::now();
