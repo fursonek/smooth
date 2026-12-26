@@ -249,7 +249,7 @@ pub fn ago(st: &State, utc: i64) -> String {
         0..=59 => tr("now").into(),
         60..=3599 => format!("{} min", s / 60),
         3600..=86399 => format!("{} h", s / 3600),
-        _ => smooth_core::i18n::plural((s / 86400) as u64, "day", "days", ["dzień", "dni", "dni"]),
+        _ => smooth_core::i18n::plural((s / 86400) as u64, "day", "days", ["dzień", "dni", "dni"], "天"),
     }
 }
 
@@ -337,7 +337,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = format!("{} {}", month(st.day.m), st.day.y);
+    let title = if smooth_core::i18n::chinese() { format!("{}年{}", st.day.y, month(st.day.m)) } else { format!("{} {}", month(st.day.m), st.day.y) };
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
     ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
