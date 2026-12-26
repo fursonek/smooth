@@ -100,6 +100,14 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::InputLayouts(target, layouts, active) => layouts
+            .iter()
+            .map(|layout| {
+                let current = *active == Some(layout.id);
+                let label = if current { format!("{} ({})", layout.name, tr("Current layout")) } else { layout.name.clone() };
+                i(if current { g::CHECK } else { g::KEYBOARD }, &label, Act::InputLayout(*target, layout.id))
+            })
+            .collect(),
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),

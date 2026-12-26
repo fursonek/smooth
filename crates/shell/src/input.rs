@@ -967,6 +967,7 @@ impl App {
             }
         };
         match k {
+            Key::InputLayoutHint => self.input_language_hint(),
             Key::Win => {
                 if self.shown.panel.is_some() && !self.soft && self.panel() != Some(&What::Start) {
                     self.close(true)

@@ -65,6 +65,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    InputLayouts(os::keys::InputTarget, Vec<os::keys::InputLayout>, Option<isize>),
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -145,6 +146,8 @@ pub enum Act {
     Open(What),
     Toggle(What),
     Close,
+    InputLayouts,
+    InputLayout(os::keys::InputTarget, isize),
     App(String),
     Windows(String),
     Launch(String),
@@ -348,6 +351,9 @@ pub struct State {
     pub owner: HashMap<isize, String>,
     pub names: HashMap<String, String>,
     pub active: isize,
+    /// Short input language label of the foreground thread, shared by every bar.
+    pub input_layout: String,
+    pub input_lang: Option<u16>,
     pub attention: HashSet<isize>,
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
@@ -439,6 +445,8 @@ impl State {
             owner: Default::default(),
             names: Default::default(),
             active: 0,
+            input_layout: String::new(),
+            input_lang: None,
             attention: Default::default(),
             agents: None,
             tasks: vec![],
@@ -650,7 +658,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: smooth_core::config::Lang::En, accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
@@ -673,7 +681,7 @@ mod tests {
     }
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: smooth_core::config::Lang::En, accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {
