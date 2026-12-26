@@ -86,8 +86,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
-    /// Resume backdrop sampling once the tray popup has faded out.
-    TrayGlass,
+    /// Resume the backdrop of one bar after a flyout finishes animating.
+    ResumeGlass(isize),
 }
 
 struct TrayMenu {
@@ -173,6 +173,7 @@ pub struct App {
     pub unsaved: Unsaved,
     /// How often `Tick::Fresh` is still to come.
     fresh: u8,
+    last_toast: Option<Instant>,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
@@ -298,6 +299,7 @@ impl App {
             timers: vec![],
             unsaved: Unsaved::default(),
             fresh: 0,
+            last_toast: None,
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
@@ -457,6 +459,18 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
+        // A replacement in the same Windows banner, or a Smooth-only alert,
+        // can resize the clock without a new window event.
+        let toast = self.st.toast.as_ref().map(|t| t.until);
+        if self.last_toast != toast {
+            self.last_toast = toast;
+            for n in 0..self.screens.len() {
+                let screen = &self.screens[n];
+                if screen.hold_glass(&self.st) {
+                    self.later(Tick::ResumeGlass(screen.input), 700);
+                }
+            }
+        }
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -749,10 +763,15 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
-            Tick::TrayGlass => {
-                for screen in &self.screens {
-                    // A second click may already have opened another popup.
-                    if !self.tray_menu.as_ref().is_some_and(|m| m.held_glass && m.input == screen.input) {
+            Tick::ResumeGlass(input) => {
+                // A notification can overlap a tray popup that still needs the same colours.
+                if self.tray_menu.as_ref().is_some_and(|m| m.held_glass && m.input == input) {
+                    return;
+                }
+                if let Some(screen) = self.screens.iter_mut().find(|s| s.input == input) {
+                    if screen.banner_visible() {
+                        self.after(Tick::ResumeGlass(input), 500);
+                    } else {
                         screen.resume_glass(&self.st);
                     }
                 }
@@ -1036,6 +1055,15 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Banner { monitor, window }) => {
+                // The notification history arrives too late to protect the first frames.
+                if let Some(screen) = self.screens.iter_mut().find(|s| s.m.id == monitor) {
+                    let input = screen.input;
+                    if screen.banner(st, window) {
+                        self.later(Tick::ResumeGlass(input), 700);
+                    }
+                }
+            }
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
                 if self.bubble.1.window(Instant::now()) {
@@ -1967,9 +1995,10 @@ impl App {
         self.tray_menu.as_ref().is_some_and(|m| matches!(m.focus, MenuFocus::Waiting) || wins::menu_of(m.pid, |h| self.st.wins.iter().any(|w| w.hwnd == h)))
     }
     fn clear_tray_menu(&mut self) {
-        if self.tray_menu.take().is_some_and(|m| m.held_glass) {
+        if let Some(menu) = self.tray_menu.take().filter(|m| m.held_glass) {
             // Focus leaves before the final frames of the flyout animation.
-            self.later(Tick::TrayGlass, 350);
+            let resume = Tick::ResumeGlass(menu.input);
+            self.later(resume, if self.waiting(resume) { 700 } else { 350 });
         }
         self.cancel(Tick::TrayMenu);
     }

@@ -138,6 +138,7 @@ pub struct Overlay {
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
     band: Band,
+    banners: Vec<isize>,
     nudge: win::Nudge,
     /// The islands, and what opens above them.
     bars: ContainerVisual,
@@ -213,6 +214,7 @@ impl Overlay {
             gfx: gfx.clone(),
             _target: target,
             band,
+            banners: vec![],
             nudge: win::Nudge::new(),
             bars,
             panels,
@@ -294,10 +296,23 @@ impl Overlay {
     }
     /// Clear what windows that are gone have left in the blur.
     pub fn freshen(&self, st: &State) {
-        if self.side == Side::Here && st.cfg.bar.blur && !matches!(self.style.backdrop, Backdrop::Solid) {
+        if self.side == Side::Here && st.cfg.bar.blur && !matches!(self.style.backdrop, Backdrop::Solid) && !self.band.held() {
             let r = self.behind(st);
             self.nudge.poke(self.m.x + r.x as i32, self.m.y + r.y as i32, r.w as i32, r.h as i32);
         }
+    }
+    pub fn banner(&mut self, st: &State, window: isize) -> bool {
+        if !self.hold_glass(st) {
+            return false;
+        }
+        if !self.banners.contains(&window) {
+            self.banners.push(window);
+        }
+        true
+    }
+    pub fn banner_visible(&mut self) -> bool {
+        self.banners.retain(|h| smooth_platform::wins::banner_visible(*h, self.m.id));
+        !self.banners.is_empty()
     }
     pub fn hold_glass(&self, st: &State) -> bool {
         if self.side != Side::Here || !st.cfg.bar.blur || matches!(self.style.backdrop, Backdrop::Solid) {
@@ -310,12 +325,22 @@ impl Overlay {
         let y = self.m.y + r.y as i32;
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         // Only the two exposed edges of the band, excluding its one-pixel divider.
-        let Some(rows) = win::bar_colours(self.m.x, self.m.w, y + i32::from(bottom), y + r.h as i32 - 1 - i32::from(!bottom)) else { return false };
+        let (first, last) = (i32::from(bottom), r.h as i32 - 1 - i32::from(!bottom));
+        let Some(mut rows) = win::bar_colours(self.m.x, self.m.w, y + first, y + last) else { return false };
+        let (top_row, bottom_row) = rows.bgra.split_at_mut(rows.w as usize * 4);
+        for (i, s) in &self.bar {
+            if *i == Island::ShowDesktop || !matches!(s.what, What::Island(_)) {
+                continue;
+            }
+            let control = px(s.rect, self.scale);
+            self.style.unshade(top_row, r.y + first as f32, control);
+            self.style.unshade(bottom_row, r.y + last as f32, control);
+        }
         self.band.hold(rows.w, &rows.bgra).is_ok()
     }
     pub fn resume_glass(&self, st: &State) {
         if self.band.held() {
-            let _ = self.band.resume();
+            let _ = self.band.resume(st.look.animations);
             self.freshen(st);
         }
     }

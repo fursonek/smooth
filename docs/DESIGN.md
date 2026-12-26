@@ -47,9 +47,11 @@ changes, because none of them has a size of its own.
 The see-through setting uses a translucent tint on the bar that becomes opaque as a panel grows.
 Wallpaper uses a blurred picture. Solid also applies when Windows transparency is off.
 
-A single `Band` holds the optional full-width host backdrop brush and the one-pixel divider. When Twinkle Tray
-opens, the bar holds the colours of the two exposed edges of the band behind its controls until the flyout closes.
-This avoids a flash as the compositor changes the backdrop. The controls themselves keep updating.
+A single `Band` holds the optional full-width host backdrop brush and the one-pixel divider. While a notification
+or Twinkle Tray animates, Windows can tint the previous frame repeatedly. The bar keeps the colours sampled from
+two exposed rows at the edges of the strip and accounts for the shadows already cast there by its controls.
+The controls continue updating. Since one window can show several alerts in succession, the bar checks that the
+last banner and tray popup have gone before fading back to the current backdrop.
 
 ## Movement
 

@@ -39,6 +39,7 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    shadow_strength: f32,
     scale: f32,
 }
 
@@ -54,8 +55,38 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, scale })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, shadow_strength: strength, scale })
     }
+
+    /// The captured edges already contain the shadows of the bar controls.
+    /// Remove that darkening before drawing the controls over them again.
+    pub fn unshade(&self, row: &mut [u8], y: f32, control: Rect) {
+        let reach = self.shadow_reach;
+        let corner = (22.0 * self.scale).round();
+        let opacity = if matches!(self.backdrop, Backdrop::Clear) { THIN_SHADOW } else { 1.0 };
+        let start = (control.x - reach).max(0.0) as usize;
+        let end = ((control.right() + reach) as usize).min(row.len() / 4);
+        let dy = y + 0.5 - control.cy() - (reach * 0.18).round();
+        for x in start..end {
+            let dx = x as f32 + 0.5 - control.cx();
+            let alpha = shadow_at(dx.abs() - control.w / 2.0, dy.abs() - control.h / 2.0, reach, corner, self.shadow_strength);
+            let transmission = 1.0 - alpha * opacity;
+            for c in &mut row[x * 4..x * 4 + 3] {
+                *c = (*c as f32 / transmission.max(0.5)).round() as u8;
+            }
+        }
+    }
+}
+
+const THIN_SHADOW: f32 = 0.4;
+
+fn shadow_at(x: f32, y: f32, reach: f32, corner: f32, strength: f32) -> f32 {
+    let (qx, qy) = (x + corner, y + corner);
+    let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
+    // A wide soft fall-off plus a tight contact shadow.
+    let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
+    let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
+    ((soft + tight) * strength).clamp(0.0, 1.0)
 }
 
 fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
@@ -65,12 +96,7 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
     for y in 0..n {
         for x in 0..n {
             let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
-            let (qx, qy) = (px - edge + corner, py - edge + corner);
-            let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
-            // A wide soft fall-off plus a tight contact shadow.
-            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
-            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
-            let a = ((soft + tight) * strength).clamp(0.0, 1.0);
+            let a = shadow_at(px - edge, py - edge, reach, corner, strength);
             out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
         }
     }
@@ -201,7 +227,7 @@ impl Glass {
         // As high as a bar it is thin; it fills up while it grows into a panel. The shadow lies under it and would
         // show through as black, so it is thin there too.
         let thin = matches!(s.backdrop, Backdrop::Clear) && !self.dense.get();
-        for (v, least) in [(&self.backdrop, if p.dark { 0.2 } else { 0.6 }), (&self.shadow, 0.4)] {
+        for (v, least) in [(&self.backdrop, if p.dark { 0.2 } else { 0.6 }), (&self.shadow, THIN_SHADOW)] {
             if thin {
                 v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("Lerp({least}, 1, Clamp(g.h / {} - 1, 0, 1))", 60.0 * s.scale)))?)?;
             } else {
@@ -413,6 +439,7 @@ pub struct Band {
     blur: SpriteVisual,
     tint: SpriteVisual,
     still: SpriteVisual,
+    held: Cell<bool>,
     divider: SpriteVisual,
 }
 
@@ -439,19 +466,26 @@ impl Band {
         back.Children()?.InsertAtTop(&divider)?;
         sheet.SetBrush(&c.CreateBackdropBrush()?)?;
         sheet.SetOpacity(0.004)?;
-        Ok(Band { gfx: gfx.clone(), back, sheet, blur, tint, still, divider })
+        Ok(Band { gfx: gfx.clone(), back, sheet, blur, tint, still, held: Cell::new(false), divider })
     }
     pub fn held(&self) -> bool {
-        self.still.Brush().is_ok()
+        self.held.get()
     }
     /// Stretch the two already-tinted edge colours behind the controls.
     pub fn hold(&self, width: u32, rows: &[u8]) -> Result<()> {
         let layer = self.gfx.layer()?;
         layer.paint(width as f32, 2.0, 1.0, |p| p.raw(width, 2, rows))?;
         layer.stretch()?;
-        self.still.SetBrush(layer.brush())
+        self.still.SetBrush(layer.brush())?;
+        fade(&self.still, None, 1.0, Duration::ZERO, Duration::ZERO)?;
+        self.held.set(true);
+        Ok(())
     }
-    pub fn resume(&self) -> Result<()> {
+    pub fn resume(&self, animate: bool) -> Result<()> {
+        self.held.set(false);
+        if animate && fade(&self.still, Some(1.0), 0.0, Duration::from_millis(180), Duration::ZERO).is_ok() {
+            return Ok(());
+        }
         self.still.SetBrush(None)
     }
     pub fn place(&self, r: Rect, docked_top: bool) -> Result<()> {
@@ -464,7 +498,7 @@ impl Band {
         self.divider.SetOffset(Vector3 { X: 0.0, Y: if docked_top { r.h - 1.0 } else { 0.0 }, Z: 0.0 })
     }
     pub fn style(&self, s: &GlassStyle, p: &Palette, blur: bool) -> Result<()> {
-        self.resume()?;
+        self.resume(false)?;
         let c = &self.gfx.compositor;
         match (&s.backdrop, c.CreateHostBackdropBrush()) {
             (Backdrop::Clear | Backdrop::Wallpaper(_), Ok(b)) => self.blur.SetBrush(&b)?,

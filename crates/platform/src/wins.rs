@@ -509,6 +509,53 @@ pub fn listed_game(exe: &str) -> bool {
     })
 }
 
+/// Windows can uncloak the toast host at zero height. App-drawn banners
+/// usually have a margin and can start partway through a slide from the edge.
+fn banner_at_edge(r: RECT, area: RECT, dpi: u32) -> bool {
+    let px = |n: i32| n * dpi.max(96) as i32 / 96;
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let near = |a: i32, b: i32| a.abs_diff(b) <= px(96) as u32;
+    (px(120)..=px(720)).contains(&w)
+        && w < area.right - area.left
+        && (0..=px(600)).contains(&h)
+        && h < area.bottom - area.top
+        && (near(r.right, area.right) || near(r.left, area.left))
+        && (near(r.bottom, area.bottom) || near(r.top, area.top))
+}
+
+fn banner_monitor(h: HWND, name: &str) -> Option<isize> {
+    let system = name == "Windows.UI.Core.CoreWindow";
+    unsafe {
+        if GetAncestor(h, GA_ROOT) != h {
+            return None;
+        }
+        if !system {
+            let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+            let style = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
+            if !ex.contains(WS_EX_TOPMOST) || !(ex.contains(WS_EX_NOACTIVATE) || ex.contains(WS_EX_TOOLWINDOW)) || !style.contains(WS_POPUP) || matches!(name, "tooltips_class32" | "#32768" | ISLAND) {
+                return None;
+            }
+        }
+        let mut r = RECT::default();
+        GetWindowRect(h, &mut r).ok()?;
+        let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(m, &mut info).as_bool() || !banner_at_edge(r, info.rcWork, GetDpiForWindow(h)) {
+            return None;
+        }
+        if system && !process_path(pid(h))?.rsplit('\\').next()?.eq_ignore_ascii_case("ShellExperienceHost.exe") {
+            return None;
+        }
+        Some(m.0 as isize)
+    }
+}
+
+/// One host can show a queue of different alerts without being uncloaked again.
+pub fn banner_visible(window: isize, monitor: isize) -> bool {
+    let h = hwnd(window);
+    unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && !cloaked(h) && banner_monitor(h, &class(h)) == Some(monitor) }
+}
+
 /// What Explorer puts its own surfaces in: the bubbles for volume and brightness, but also Alt+Tab and Task View.
 const ISLAND: &str = "XamlExplorerHostIslandWindow";
 /// Small enough for a bubble. The others cover the screen, or most of it.
@@ -545,6 +592,8 @@ pub enum Change {
     Moved,
     /// A taskbar window of Explorer was shown.
     Taskbar,
+    /// A notification window began appearing on this monitor.
+    Banner { window: isize, monitor: isize },
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
 }
@@ -574,6 +623,12 @@ pub fn watch(post: Post<Change>) {
             }
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
+            EVENT_OBJECT_UNCLOAKED => {
+                if let Some(monitor) = banner_monitor(h, &class(h)) {
+                    tell(Change::Banner { window: id(h), monitor });
+                }
+                Change::List
+            }
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
@@ -586,7 +641,12 @@ pub fn watch(post: Post<Change>) {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
-                    _ => return,
+                    name => {
+                        if let Some(monitor) = banner_monitor(h, name) {
+                            tell(Change::Banner { window: id(h), monitor });
+                        }
+                        return;
+                    }
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
                 let now = Instant::now();
@@ -710,6 +770,22 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen));
+    }
+    #[test]
+    fn a_banner_can_start_with_no_height_on_either_side() {
+        let area = RECT { left: -2560, top: 0, right: 0, bottom: 1382 };
+        let strip = RECT { left: -396, top: 1382, right: 0, bottom: 1382 };
+        let banner_at_edge = |r, area| super::banner_at_edge(r, area, 96);
+        assert!(banner_at_edge(strip, area));
+        assert!(banner_at_edge(RECT { left: -384, top: 1266, right: -12, bottom: 1370 }, area));
+        assert!(banner_at_edge(RECT { left: -330, top: 1266, right: 42, bottom: 1370 }, area));
+        assert!(!banner_at_edge(RECT { left: -2560, top: 0, right: -2559, bottom: 1 }, area));
+        assert!(banner_at_edge(RECT { top: 1230, ..strip }, area));
+        assert!(banner_at_edge(RECT { left: -2560, top: 0, right: -2164, bottom: 152 }, area));
+        assert!(!banner_at_edge(RECT { left: -1024, right: -628, ..strip }, area));
+        assert!(!banner_at_edge(RECT { top: 0, ..strip }, area));
+        assert!(!banner_at_edge(area, area));
+        assert!(!banner_at_edge(RECT::default(), area));
     }
     #[test]
     fn a_bubble_is_small() {
