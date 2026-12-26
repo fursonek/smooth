@@ -375,7 +375,7 @@ impl Overlay {
                         _ => motion.panel(),
                     };
                     let mut update = || -> Result<()> {
-                        // It goes to its place in any case: when painting is tried again, it is open already.
+                        // It is raised in any case: when painting is tried again, it counts as open already.
                         let painted = s.update(&cx, &what, *r, dirty, spring);
                         if opens || held {
                             s.glass.lift(0.0, motion.feedback())?;

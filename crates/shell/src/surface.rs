@@ -841,7 +841,10 @@ impl Surface {
             // Half a page must not stay behind.
             fill().inspect_err(|_| next.remove(&self.glass))?;
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
-            if !into.is_zero() {
+            let enter = || -> Result<()> {
+                if into.is_zero() {
+                    return Ok(());
+                }
                 let (ax, ay) = self.glass.anchor();
                 for v in [&next.root, &next.above] {
                     fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
@@ -849,10 +852,14 @@ impl Surface {
                     v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
                     zoom(v, Some(0.95), 1.0, into * 3)?;
                 }
-            }
+                Ok(())
+            };
+            // The pages change places even if they do not move: one of them would stay for good.
+            let entered = enter();
             let was = std::mem::replace(&mut self.page, next);
-            was.leave(out)?;
+            let left = was.leave(out);
             self.old.push((was, Instant::now() + out));
+            entered.and(left)?;
         } else if sized || other || dirty & views::topics(what) != 0 {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
@@ -868,7 +875,7 @@ impl Surface {
         let mut next = Page::new(cx, &self.glass)?;
         next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
-            b.resume(cx, &self.what, old.scroll)?;
+            b.resume(cx, &self.what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;
         }
         std::mem::replace(&mut self.page, next).remove(&self.glass);
         Ok(())
