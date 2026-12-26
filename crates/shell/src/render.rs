@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [pl] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
+/// `what out.png [light] [pl|es] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
 /// picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -35,14 +35,20 @@ pub fn run(args: &[String]) -> Result<()> {
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_polish(has("pl"));
+        smooth_core::i18n::set_lang(if has("es") {
+            smooth_core::config::Lang::Es
+        } else if has("pl") {
+            smooth_core::config::Lang::Pl
+        } else {
+            smooth_core::config::Lang::En
+        });
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "pl" && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "pl" && *a != "es" && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -185,6 +191,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "wifi" => What::Quick(Quick::Wifi),
+        "wifi-forget" => {
+            st.ask_forget("Lighthouse");
+            What::Quick(Quick::Wifi)
+        }
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "mixer" | "mixer-empty" => {
             st.mixer = true;
@@ -484,7 +494,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
-    let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, polish: false, accent: None });
+    let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, lang: smooth_core::config::Lang::En, accent: None });
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
@@ -582,21 +592,28 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
-    let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
+    let wifi = |s: &str, signal, security, known, connected, profile: &str| os::net::Wifi { ssid: s.into(), signal, security, known, connected, profile: profile.into() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
         wireless: true,
-        bars: 3,
+        bars: 4,
         wifi: Some(true),
         bluetooth: Some(true),
-        networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
+        networks: vec![
+            wifi("Lighthouse", 90, smooth_core::net::Security::Wpa3, true, true, "Lighthouse"),
+            wifi("Harbour Guest", 70, smooth_core::net::Security::Open, false, false, ""),
+            wifi("Library", 40, smooth_core::net::Security::Wpa2, false, false, ""),
+        ],
         blocked: false,
+        scanning: false,
+        connecting: None,
         failed: Some("Harbour Guest".into()),
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
+        link: Some(os::net::Link { rx_mbps: 866, tx_mbps: 780, band: Some("5 GHz"), channel: Some(36), security: smooth_core::net::Security::Wpa3, signal: 90 }),
     };
-    st.wifi_ask = Some("Library".into());
+    st.ask_wifi("Library");
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.mode = Some(os::power::Mode::Balanced);

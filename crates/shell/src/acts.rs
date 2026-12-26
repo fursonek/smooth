@@ -269,17 +269,42 @@ impl App {
             }
             Act::Connect(ssid, ask) => {
                 if ask {
-                    self.st.drafts.insert(Field::WifiPassword, TextBox::default());
-                    self.st.wifi_ask = Some(ssid);
-                    self.set_field(Some(Field::WifiPassword));
-                    self.dirty |= topic::VIEW;
+                    self.commit_field();
+                    self.st.ask_wifi(&ssid);
+                    self.dirty |= topic::EDIT | topic::VIEW;
                 } else {
-                    self.st.wifi_ask = None;
+                    self.st.close_wifi_ask();
                     let _ = self.to.net.send(net::Cmd::Connect(ssid, None));
                 }
             }
+            Act::WifiShow => {
+                self.st.toggle_wifi_show();
+                self.dirty |= topic::EDIT | topic::VIEW;
+            }
+            Act::CancelWifi => {
+                self.commit_field();
+                self.st.close_wifi_ask();
+                self.dirty |= topic::VIEW;
+            }
             Act::Disconnect => {
+                self.st.cancel_forget();
                 let _ = self.to.net.send(net::Cmd::Disconnect);
+                self.dirty |= topic::NET | topic::VIEW;
+            }
+            Act::ForgetAsk(profile) => {
+                self.st.ask_forget(&profile);
+                self.dirty |= topic::VIEW;
+            }
+            Act::CancelForget => {
+                self.st.cancel_forget();
+                self.dirty |= topic::VIEW;
+            }
+            Act::Forget(profile) => {
+                if let Some(profile) = self.st.take_forget(&profile) {
+                    let _ = self.to.net.send(net::Cmd::Forget(profile));
+                    self.dirty |= topic::NET;
+                }
+                self.dirty |= topic::VIEW;
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
@@ -538,12 +563,10 @@ impl App {
                 }
             }
             Field::WifiPassword => {
-                if let Some(ssid) = self.st.wifi_ask.take() {
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(self.st.draft(f).to_string())));
+                if let Some((ssid, pw)) = self.st.take_wifi_password() {
+                    let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(pw)));
                 }
-                clear(self);
-                self.set_field(None);
-                self.dirty |= topic::VIEW;
+                self.dirty |= topic::EDIT | topic::VIEW;
             }
             Field::Town => {
                 if let Some(t) = self.st.towns.first().cloned() {

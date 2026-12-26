@@ -72,6 +72,7 @@ pub mod g {
     pub const CODE: char = '\u{E943}';
     pub const HOME: char = '\u{E80F}';
     pub const HIDE: char = '\u{ED1A}';
+    pub const VIEW: char = '\u{E890}';
     pub const WINDOW: char = '\u{E8A7}';
     pub const FOCUS: char = '\u{F272}';
     pub const TODO: char = '\u{E9D5}';
@@ -194,6 +195,7 @@ pub enum Kind {
     Primary,
     Normal,
     Quiet,
+    Danger,
 }
 
 impl<'a, 'p> Ui<'a, 'p> {
@@ -203,13 +205,20 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
     }
+    /// Shrinks a line a little when it does not fit, before an ellipsis is needed.
+    fn fit(&self, s: &str, w: f32, size: f32, weight: u16) -> f32 {
+        fit(s, w, size, weight, |s, size, weight| self.p.measure(s, size, weight))
+    }
     pub fn text(&self, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
+        let size = self.fit(s, r.w, size, weight);
         self.p.text(s, r, Self::style(size, weight, color, Align::Left));
     }
     pub fn center(&self, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
+        let size = self.fit(s, r.w, size, weight);
         self.p.text(s, r, Self::style(size, weight, color, Align::Center));
     }
     pub fn right(&self, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
+        let size = self.fit(s, r.w, size, weight);
         self.p.text(s, r, Self::style(size, weight, color, Align::Right));
     }
     /// Wrapped text. Returns its height.
@@ -248,13 +257,14 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Primary => (self.c.accent, self.c.on_accent),
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
+            Kind::Danger => (self.c.bad, if self.c.bad.contrast(self.c.on_accent) >= self.c.bad.contrast(Color::WHITE) { self.c.on_accent } else { Color::WHITE }),
         };
         let q = (r.h / 2.0).min(14.0);
         self.p.fill(r, q, bg);
         match glyph {
             Some(gl) if label.is_empty() => self.p.icon(gl, r, 14.0, fg),
             Some(gl) => {
-                let w = self.p.measure(label, 13.0, 600) + 22.0;
+                let w = self.p.measure(label, 13.0, 600) + 24.0;
                 let mut row = r.center(w.min(r.w - 12.0), r.h);
                 self.p.icon(gl, row.cut_left(16.0), 14.0, fg);
                 row.cut_left(6.0);
@@ -320,7 +330,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = f == Field::WifiPassword && !self.st.wifi_show;
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(t.text.clone());
         if shown.is_empty() {
@@ -403,6 +413,20 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     }
 }
 
+/// A size that fits `s` in `w`, down to 85 % of the wanted size.
+fn fit(s: &str, w: f32, size: f32, weight: u16, measure: impl Fn(&str, f32, u16) -> f32) -> f32 {
+    let full = measure(s, size, weight);
+    if w <= 1.0 || full + 0.5 <= w {
+        return size;
+    }
+    let min = size * 0.85;
+    let mut at = (size * (w - 0.5) / full.max(1.0)).clamp(min, size);
+    while at > min && measure(s, at, weight) > w - 0.5 {
+        at = (at - 0.1).max(min);
+    }
+    at
+}
+
 /// `1,5 GB` style, short.
 pub fn bytes(n: u64) -> String {
     let n = n as f64;
@@ -413,5 +437,23 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {u}", if smooth_core::i18n::polish() { s.replace('.', ",") } else { s })
+    format!("{} {u}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit;
+
+    #[test]
+    fn text_shrinks_only_when_it_does_not_fit() {
+        // A fake font: every character is 0.6 of the size wide.
+        let measure = |s: &str, size: f32, _: u16| s.chars().count() as f32 * size * 0.6;
+        assert_eq!(fit("Short", 100.0, 13.0, 400, measure), 13.0);
+        let fitted = fit("Captura", 40.0, 10.8, 400, measure);
+        assert!((10.8 * 0.85..10.8).contains(&fitted));
+        assert!(measure("Captura", fitted, 400) <= 40.0);
+        // A very long line stops at the floor; an ellipsis still handles the rest.
+        let long = "x".repeat(200);
+        assert_eq!(fit(&long, 40.0, 13.0, 400, measure), 13.0 * 0.85);
+    }
 }

@@ -16,6 +16,11 @@ use windows_numerics::{Matrix3x2, Vector2};
 const ICONS: &str = "Segoe Fluent Icons";
 const ICONS_FALLBACK: &str = "Segoe MDL2 Assets";
 
+/// How far single-line text must rise so that its cap height, not its line box, is centred.
+fn lift(baseline: f32, height: f32, cap: f32, size: f32) -> f32 {
+    (baseline - height / 2.0 - cap / 2.0).clamp(-size * 0.2, size * 0.2)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Align {
     #[default]
@@ -45,6 +50,8 @@ pub struct Shared {
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
     widths: RefCell<Widths>,
+    /// Cap height of a font, as a share of its size.
+    caps: RefCell<HashMap<(bool, u16), f32>>,
 }
 
 /// The size of a line of text, by its text, size and weight.
@@ -61,6 +68,7 @@ impl Shared {
                 dwrite,
                 tabular,
                 widths: Default::default(),
+                caps: Default::default(),
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
@@ -73,6 +81,7 @@ impl Shared {
         *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
+        self.caps.borrow_mut().clear();
     }
     pub fn has_family(&self, name: &str) -> bool {
         unsafe {
@@ -81,20 +90,67 @@ impl Shared {
             self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
         }
     }
+    fn family_name(&self, size: f32, icon: bool) -> HSTRING {
+        if icon {
+            HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
+        } else {
+            let fam = self.family.borrow();
+            if size >= 18.0 {
+                fam.1.clone()
+            } else {
+                fam.0.clone()
+            }
+        }
+    }
+    /// Cap height of the font used at this size, from the font's own metrics.
+    fn cap_ratio(&self, size: f32, weight: u16) -> f32 {
+        let key = (size >= 18.0, weight);
+        if let Some(v) = self.caps.borrow().get(&key) {
+            return *v;
+        }
+        let name = self.family_name(size, false);
+        let mut ratio = 0.70;
+        unsafe {
+            let (mut c, mut i, mut ok) = (None, 0, BOOL(0));
+            let found =
+                self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.as_ref().is_some_and(|c: &IDWriteFontCollection| c.FindFamilyName(&name, &mut i, &mut ok).is_ok()) && ok.as_bool();
+            if found {
+                if let Some(c) = c {
+                    if let Ok(fam) = c.GetFontFamily(i) {
+                        if let Ok(font) = fam.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL) {
+                            let mut m = DWRITE_FONT_METRICS::default();
+                            font.GetMetrics(&mut m);
+                            if m.designUnitsPerEm > 0 && m.capHeight > 0 {
+                                ratio = m.capHeight as f32 / m.designUnitsPerEm as f32;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.caps.borrow_mut().insert(key, ratio);
+        ratio
+    }
+    /// Single-line text sits in a line box that leaves room for descenders. Lift it by the
+    /// difference between that box and the cap height, so that it looks centred.
+    fn optical_shift(&self, l: &IDWriteTextLayout, size: f32, weight: u16) -> f32 {
+        unsafe {
+            let mut m = [DWRITE_LINE_METRICS::default()];
+            let mut n = 0;
+            if l.GetLineMetrics(Some(&mut m), &mut n).is_err() || n != 1 {
+                return 0.0;
+            }
+            let cap = self.cap_ratio(size, weight) * size;
+            lift(m[0].baseline, m[0].height, cap, size)
+        }
+    }
     fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> Result<IDWriteTextFormat> {
         let key = ((size * 100.0) as u32, weight, align, wrap, icon);
         if let Some(f) = self.formats.borrow().get(&key) {
             return Ok(f.clone());
         }
         unsafe {
-            let fam = self.family.borrow();
-            let name = if icon {
-                HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
-            } else if size >= 18.0 {
-                fam.1.clone()
-            } else {
-                fam.0.clone()
-            };
+            let name = self.family_name(size, icon);
             let f = self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
             f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -116,7 +172,16 @@ impl Shared {
             let f = self.format(size, weight, Align::Left, wrap.is_some(), false)?;
             let l = self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, wrap.unwrap_or(1e5), 1e5)?;
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
+            self.kern(&l);
             Ok(l)
+        }
+    }
+    /// Pair kerning keeps letter pairs at an even distance. Measuring and drawing must agree.
+    fn kern(&self, l: &IDWriteTextLayout) {
+        unsafe {
+            if let Ok(l1) = l.cast::<IDWriteTextLayout1>() {
+                let _ = l1.SetPairKerning(true, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX });
+            }
         }
     }
     /// Width and height of one line, or of a wrapped paragraph.
@@ -331,19 +396,30 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
         }
     }
+    /// A box on the pixel grid. Glyphs placed at whole device pixels stay sharp; a fractional
+    /// origin lets DirectWrite spread them over extra pixels.
+    fn on_grid(&self, a: Rect) -> Rect {
+        let s = self.scale;
+        let snap = |v: f32| (v * s).round() / s;
+        let (x, y, right, bottom) = (snap(a.x), snap(a.y), snap(a.right()), snap(a.bottom()));
+        rect(x, y, (right - x).max(1.0 / s), (bottom - y).max(1.0 / s))
+    }
     /// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
     pub fn text(&self, s: &str, a: Rect, t: TextStyle) {
         if s.is_empty() || a.w <= 0.0 || !self.sees(a) {
             return;
         }
         let Some(b) = self.brush(t.color) else { return };
+        let a = self.on_grid(a);
         unsafe {
             let sh = &self.gfx.shared;
             let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
-            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            sh.kern(&l);
+            let dy = if t.wrap { 0.0 } else { sh.optical_shift(&l, t.size, t.weight) };
+            self.dc.DrawTextLayout(v2(a.x, a.y - dy), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
@@ -362,7 +438,7 @@ impl<'a> Painter<'a> {
         unsafe {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
             let mut buf = [0u16; 2];
-            let grow = a.inset(-size, -size);
+            let grow = self.on_grid(a.inset(-size, -size));
             self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
@@ -454,5 +530,20 @@ impl Drop for Painter<'_> {
         while !self.clips.is_empty() {
             self.unclip();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lift;
+
+    #[test]
+    fn text_rises_to_its_cap_height() {
+        // A typical 13 px line: the cap centre is below the line box centre.
+        let dy = lift(13.0, 16.0, 9.0, 13.0);
+        assert!((dy - 0.5).abs() < 0.01);
+        // Nonsense values cannot move text far.
+        assert!(lift(100.0, 1.0, 0.0, 13.0) <= 13.0 * 0.2);
+        assert!(lift(-100.0, 1.0, 0.0, 13.0) >= -13.0 * 0.2);
     }
 }
