@@ -12,6 +12,8 @@ use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::Pointer::GetPointerType;
+use windows::Win32::UI::Shell::{FrameworkInputPane, IFrameworkInputPane, IFrameworkInputPaneHandler, IFrameworkInputPaneHandler_Impl};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +21,15 @@ pub enum Button {
     Left,
     Right,
     Middle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touch {
+    Down,
+    Move,
+    Up,
+    /// Windows took the finger away, for a gesture of its own or because of the palm next to it.
+    Lost,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +52,10 @@ pub enum Ev {
     /// The mouse was taken away in the middle of a drag.
     Lost,
     Wheel(isize, i32, i32, i32),
+    /// The first finger on a touch screen.
+    Touch(isize, Touch, i32, i32),
+    /// The keyboard on the screen came up over this part of the desktop (`left, top, right, bottom`), or went away.
+    Keyboard(isize, Option<(i32, i32, i32, i32)>),
     Key(u16),
     Char(char),
     Ime(Ime),
@@ -82,6 +97,8 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    /// Who tells us about the keyboard on the screen, for each window that has asked for it.
+    static PANES: RefCell<Vec<(isize, IFrameworkInputPane, u32)>> = const { RefCell::new(Vec::new()) };
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -91,6 +108,11 @@ pub const STRIP: u32 = WM_APP + 2;
 pub fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
         if let (Ev::Move(a, ..), Some(Ev::Move(b, ..))) = (&e, q.back()) {
+            if a == b {
+                q.pop_back();
+            }
+        }
+        if let (Ev::Touch(a, Touch::Move, ..), Some(Ev::Touch(b, Touch::Move, ..))) = (&e, q.back()) {
             if a == b {
                 q.pop_back();
             }
@@ -111,6 +133,11 @@ pub fn next() -> Option<Ev> {
         CALLED.set(false);
     }
     e
+}
+/// Is this message about a finger? Pens and mice arrive as the mouse.
+fn finger(w: WPARAM) -> bool {
+    let mut t = POINTER_INPUT_TYPE::default();
+    unsafe { GetPointerType((w.0 & 0xffff) as u32, &mut t).is_ok() && t == PT_TOUCH }
 }
 /// The pointer over text: a text cursor.
 pub fn text_cursor(on: bool) {
@@ -186,6 +213,23 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 return LRESULT(1);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            // Answered here, a finger does not come back as a mouse that stays where it was lifted.
+            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP if finger(w) => {
+                let flags = (w.0 >> 16) as u32;
+                // Any other finger only rests there.
+                if flags & POINTER_MESSAGE_FLAG_PRIMARY != 0 {
+                    let what = match m {
+                        _ if flags & POINTER_MESSAGE_FLAG_CANCELED != 0 => Touch::Lost,
+                        WM_POINTERDOWN => Touch::Down,
+                        WM_POINTERUP => Touch::Up,
+                        _ => Touch::Move,
+                    };
+                    // These are desktop pixels already.
+                    push(Ev::Touch(me, what, x, y));
+                }
+            }
+            WM_POINTERCAPTURECHANGED if finger(w) => push(Ev::Touch(me, Touch::Lost, 0, 0)),
+            WM_POINTERACTIVATE => return LRESULT(PA_NOACTIVATE as isize),
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
                 if w.0 as u16 != VK_PROCESSKEY.0 {
@@ -373,7 +417,11 @@ pub fn raise(h: isize) {
     }
 }
 pub fn destroy(h: isize) {
+    let gone: Vec<_> = PANES.with_borrow_mut(|all| all.extract_if(.., |p| p.0 == h).collect());
     unsafe {
+        for (_, pane, cookie) in gone {
+            let _ = pane.Unadvise(cookie);
+        }
         let _ = DestroyWindow(hwnd(h));
     }
 }
@@ -418,6 +466,49 @@ pub fn focus(h: isize) {
     unsafe {
         smooth_platform::util::foreground(hwnd(h));
         let _ = SetFocus(Some(hwnd(h)));
+    }
+}
+#[implement(IFrameworkInputPaneHandler)]
+struct Pane(isize);
+impl IFrameworkInputPaneHandler_Impl for Pane_Impl {
+    fn Showing(&self, r: *const RECT, _: BOOL) -> Result<()> {
+        let at = unsafe { r.as_ref() }.map(|r| (r.left, r.top, r.right, r.bottom));
+        push(Ev::Keyboard(self.0, at));
+        Ok(())
+    }
+    fn Hiding(&self, _: BOOL) -> Result<()> {
+        push(Ev::Keyboard(self.0, None));
+        Ok(())
+    }
+}
+fn listen(h: isize) -> Result<()> {
+    use windows::Win32::System::Com::*;
+    PANES.with_borrow_mut(|all| {
+        if all.iter().any(|p| p.0 == h) {
+            return Ok(());
+        }
+        unsafe {
+            let pane: IFrameworkInputPane = CoCreateInstance(&FrameworkInputPane, None, CLSCTX_INPROC_SERVER)?;
+            let who: IFrameworkInputPaneHandler = Pane(h).into();
+            let cookie = pane.AdviseWithHWND(hwnd(h), &who)?;
+            all.push((h, pane, cookie));
+        }
+        Ok(())
+    })
+}
+/// Show or hide the keyboard on the screen. Windows only shows it when there is no other.
+pub fn keyboard(h: isize, on: bool) -> Result<bool> {
+    use windows::Win32::System::WinRT::IInputPaneInterop;
+    use windows::UI::ViewManagement::InputPane;
+    if on {
+        // Without this it still comes, but we do not get out of its way.
+        let _ = listen(h);
+    }
+    let pane: InputPane = unsafe { factory::<InputPane, IInputPaneInterop>()?.GetForWindow(hwnd(h))? };
+    if on {
+        pane.TryShow()
+    } else {
+        pane.TryHide()
     }
 }
 pub fn held(k: VIRTUAL_KEY) -> bool {
