@@ -1,4 +1,7 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
+pub use smooth_core::stats::Process;
+use smooth_core::stats::{top, Sample};
+use std::collections::HashSet;
 use std::time::Instant;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -31,21 +34,15 @@ pub struct Stats {
     pub down: f64,
     pub up: f64,
 }
-#[derive(Clone, Debug, PartialEq)]
-pub struct Process {
-    pub exe: String,
-    pub cpu: f32,
-    pub memory: u64,
-}
-
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
     net: Option<(u64, u64, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: std::collections::HashMap<u32, (i64, i64)>,
-    per_process: std::collections::HashMap<u32, u64>,
+    per_process: std::collections::HashMap<u32, (u64, u64)>,
     process_total: u64,
+    windows: crate::wins::Lister,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -95,14 +92,15 @@ impl Sampler {
         self.drives = seen;
     }
 
-    /// The hungriest programs, processes of one program added together.
+    /// The hungriest apps, including the work done by their helper processes.
     pub fn top(&mut self, n: usize, by_memory: bool) -> Vec<Process> {
-        let mut out: Vec<Process> = vec![];
+        let mut samples = vec![];
         let mut seen = std::collections::HashMap::new();
+        let windows: HashSet<_> = self.windows.list().into_iter().map(|w| w.pid).collect();
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
         unsafe {
-            let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+            let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return vec![] };
             let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
             let mut more = Process32FirstW(s, &mut e).is_ok();
             while more {
@@ -115,17 +113,12 @@ impl Sampler {
                     let (mut buf, mut len) = ([0u16; 1024], 1024u32);
                     let exe = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).map(|_| String::from_utf16_lossy(&buf[..len as usize])).unwrap_or_default();
                     let _ = CloseHandle(p);
+                    let started = ft(a);
                     let used = ft(k) + ft(u);
-                    let cpu = self.per_process.get(&pid).map_or(0.0, |old| used.saturating_sub(*old) as f32 / dt as f32);
-                    seen.insert(pid, used);
+                    let cpu = self.per_process.get(&pid).filter(|(created, _)| started != 0 && *created == started).map_or(0.0, |(_, old)| used.saturating_sub(*old) as f32 / dt as f32);
+                    seen.insert(pid, (started, used));
                     if !exe.is_empty() {
-                        match out.iter_mut().find(|o| o.exe == exe) {
-                            Some(o) => {
-                                o.cpu += cpu;
-                                o.memory += c.PrivateUsage as u64;
-                            }
-                            None => out.push(Process { exe, cpu, memory: c.PrivateUsage as u64 }),
-                        }
+                        samples.push(Sample { pid, parent: e.th32ParentProcessID, started, window: windows.contains(&pid), process: Process { exe, cpu, memory: c.PrivateUsage as u64 } });
                     }
                 }
                 more = Process32NextW(s, &mut e).is_ok();
@@ -134,13 +127,7 @@ impl Sampler {
         }
         self.per_process = seen;
         self.process_total = total;
-        if by_memory {
-            out.sort_by_key(|p| std::cmp::Reverse(p.memory));
-        } else {
-            out.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
-        }
-        out.truncate(n);
-        out
+        top(&samples, n, by_memory)
     }
 }
 
