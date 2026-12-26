@@ -716,6 +716,20 @@ fn pill(f: &mut Flow, st: &State) {
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }
+        Pill::Layout => {
+            f.gap(10.0);
+            for k in &st.keyboards {
+                let (on, w) = (k.id == st.layout_choice.unwrap_or(st.keyboard), f.sh.measure(&k.short, 13.0, 600, None).0.ceil() + 24.0);
+                f.add(w, |ui, r| {
+                    let chip = r.center(r.w, 28.0);
+                    if on {
+                        ui.p.fill(chip, 14.0, c.accent);
+                    }
+                    ui.center(&k.short, chip, 13.0, 600, if on { c.on_accent } else { c.dim });
+                });
+            }
+            f.gap(10.0);
+        }
         Pill::Next(i) => {
             let e = &st.events[i];
             let min = (e.start - st.now + 59) / 60;

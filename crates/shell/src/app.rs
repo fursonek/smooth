@@ -493,7 +493,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.layout_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -668,7 +668,7 @@ impl App {
         }
     }
     /// Look again at the languages of the keyboard, and at the one in use.
-    fn keyboard_language(&mut self) {
+    pub fn keyboard_language(&mut self) {
         // While a menu is open the keyboard is ours, and it is about the window behind.
         if self.shown.menu.is_some() {
             return;
@@ -678,6 +678,7 @@ impl App {
             (self.st.keyboards, self.st.keyboard) = (all, now);
             self.dirty |= topic::KEYBOARD;
         }
+        self.layout_keys();
     }
 
     // What the system says.
@@ -1200,6 +1201,12 @@ impl App {
         self.look_around();
     }
 
+    /// Win+Space and Alt+Shift are ours when the Windows key is, and when there is something to choose between.
+    fn layout_keys(&self) {
+        let on = !self.run.trial && self.st.cfg.general.win_key && self.st.keyboards.len() > 1;
+        keys::LAYOUT.store(on, Relaxed);
+        keys::ALT_SHIFT.store(on && layouts::alt_shift(), Relaxed);
+    }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
         let g = &self.st.cfg.general;
@@ -1210,6 +1217,7 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
+        self.layout_keys();
         if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
@@ -1412,7 +1420,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || st.layout_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {

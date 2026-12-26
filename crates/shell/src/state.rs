@@ -326,6 +326,8 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    /// The languages of the keyboard, while one is being chosen.
+    Layout,
     Toast,
     Shot,
     Code,
@@ -389,6 +391,9 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub layout_until: Option<Instant>,
+    /// What Win+Space has come to while Win is still down.
+    pub layout_choice: Option<isize>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -477,6 +482,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            layout_until: None,
+            layout_choice: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -590,7 +597,9 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
+        if self.layout_until.is_some_and(|t| t > now) {
+            Pill::Layout
+        } else if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.

@@ -4,7 +4,8 @@ use windows::core::{HSTRING, PCWSTR};
 use windows::Globalization::Language;
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::*;
-use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -65,6 +66,19 @@ pub fn list() -> Vec<Layout> {
         .collect()
 }
 
+/// Is Alt+Shift what changes the language? It is, unless the user chose something else in Windows.
+pub fn alt_shift() -> bool {
+    let read = |v| reg_text(HKEY_CURRENT_USER, r"Keyboard Layout\Toggle", v);
+    read("Language Hotkey").or_else(|| read("Hotkey")).is_none_or(|v| v == "1")
+}
+
+/// The one a step forwards or backwards from `from` leads to.
+pub fn after(all: &[Layout], from: isize, back: bool) -> Option<isize> {
+    let n = all.len();
+    let at = all.iter().position(|l| l.id == from).unwrap_or(0);
+    (n > 0).then(|| all[(at + if back { n - 1 } else { 1 }) % n].id)
+}
+
 /// The part of a window that has the keyboard. Apps from the Store leave it to another thread than that of their frame.
 fn focused(h: isize) -> HWND {
     let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
@@ -83,6 +97,11 @@ pub fn of(h: isize) -> Option<isize> {
 /// Ask a window to use this one.
 pub fn choose(h: isize, id: isize) {
     unsafe {
+        // Our own windows are not asked but told.
+        if GetWindowThreadProcessId(hwnd(h), None) == GetCurrentThreadId() {
+            let _ = ActivateKeyboardLayout(HKL(id as *mut _), ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0));
+            return;
+        }
         let _ = PostMessageW(Some(focused(h)), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(id));
     }
 }
@@ -90,6 +109,12 @@ pub fn choose(h: isize, id: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn goes_round() {
+        let all: Vec<Layout> = [10, 20, 30].map(|id| Layout { id, short: String::new(), name: String::new() }).into();
+        assert_eq!([after(&all, 10, false), after(&all, 30, false), after(&all, 10, true), after(&all, 20, true)], [Some(20), Some(10), Some(30), Some(10)]);
+        assert_eq!(after(&[], 10, false), None);
+    }
     #[test]
     fn names_of_languages_and_keyboards() {
         assert_eq!(short(0x040C).as_deref(), Some("FRA"));
