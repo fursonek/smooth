@@ -170,6 +170,8 @@ pub struct Look {
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    /// Apps in the middle of the screen, the clock at the right edge, the rest on the left.
+    pub windows_layout: bool,
     pub order: Vec<Island>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
@@ -324,6 +326,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            windows_layout: true,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,

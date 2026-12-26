@@ -53,6 +53,51 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     out
 }
 
+/// Like the Windows taskbar: `centre` in the true middle of the screen, `start` at the left edge, `end` at the
+/// right one, and `before` next to the centre on its left. The centre leaves the middle only when a side needs the room.
+pub fn split<K: Copy>(start: &[Item<K>], before: &[Item<K>], centre: &[Item<K>], end: &[Item<K>], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    // What a group takes, with the gap that follows it.
+    let room = |g: &[Item<K>]| g.iter().map(|i| i.w + gap).sum::<f32>();
+    let w = room(centre) - gap;
+    let (lo, hi) = (margin + room(start) + room(before), width - margin - room(end) - w);
+    let middle = ((width - w) / 2.0).round().min(hi).max(lo);
+    let mut out = vec![];
+    for (group, mut x) in [(start, margin), (before, middle - room(before)), (centre, middle), (end, width - margin - room(end) + gap)] {
+        for i in group {
+            out.push(Placed { kind: i.kind, x, w: i.w });
+            x += i.w + gap;
+        }
+    }
+    out
+}
+
+/// Like `grow`, for a row with space between its groups: others move only if the one that grows would cover them.
+pub fn grow_apart<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
+    let (old, last) = (row[at], (width - margin - w).max(margin));
+    let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old };
+    let mut out = vec![new];
+    let mut limit = new.x - gap;
+    for p in row[..at].iter().rev() {
+        let x = p.x.min(limit - p.w);
+        if x < margin {
+            break;
+        }
+        out.insert(0, Placed { x, ..*p });
+        limit = x - gap;
+    }
+    let mut limit = new.x + new.w + gap;
+    for p in &row[at + 1..] {
+        let x = p.x.max(limit);
+        if x + p.w > width - margin {
+            break;
+        }
+        out.push(Placed { x, ..*p });
+        limit = x + p.w + gap;
+    }
+    out
+}
+
 /// How many apps fit. With overflow one slot goes to the "more" button.
 pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     let slots = ((room - pad) / slot).floor().max(1.0) as usize;
@@ -134,6 +179,19 @@ mod tests {
         assert_eq!(p[0], Placed { kind: 's', x: 8.0, w: 400.0 });
         assert!(even(&p) && p.last().unwrap().x + p.last().unwrap().w <= 992.0);
         assert_eq!(p.iter().map(|p| p.kind).collect::<String>(), "spa", "the outermost gives way");
+    }
+    #[test]
+    fn like_the_windows_taskbar() {
+        let p = split(&[it('w', 100.0)], &[it('p', 200.0)], &[it('a', 300.0)], &[it('s', 150.0)], 1000.0, 8.0, 8.0);
+        assert_eq!(p.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>(), [('w', 8.0), ('p', 142.0), ('a', 350.0), ('s', 842.0)]);
+        // A wide left side pushes the centre over.
+        let q = split(&[it('w', 200.0)], &[it('p', 200.0)], &[it('a', 300.0)], &[it('s', 150.0)], 1000.0, 8.0, 8.0);
+        assert_eq!(q[2].x, 424.0);
+        // The pill grows: what is in its way moves or goes, the right side stays.
+        let g = grow_apart(&p, 'p', 400.0, 0.5, 1000.0, 8.0, 8.0);
+        assert_eq!(g.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>(), [('p', 42.0), ('a', 450.0), ('s', 842.0)]);
+        let g = grow_apart(&p, 's', 300.0, 1.0, 1000.0, 8.0, 8.0);
+        assert_eq!((g[0], g[1], g[2], g[3].x), (p[0], p[1], p[2], 692.0));
     }
     #[test]
     fn overflow_keeps_room_for_more() {

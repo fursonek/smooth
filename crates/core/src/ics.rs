@@ -26,8 +26,24 @@ struct Raw<'a> {
     cancelled: bool,
 }
 
+/// In one pass: in `\\n` the second backslash is a letter of its own, not the start of a line break.
 fn unescape(s: &str) -> String {
-    s.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\").trim().to_string()
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n' | 'N') => out.push(' '),
+            Some(c @ (',' | ';' | '\\')) => out.push(c),
+            // Not an escape: both stay.
+            Some(c) => out.extend(['\\', c]),
+            None => out.push('\\'),
+        }
+    }
+    out.trim().to_string()
 }
 
 /// A line as name, parameters and value. A colon in quotes belongs to a parameter.
@@ -232,7 +248,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
 /// The times are by the clocks the rule goes by, and `to_local` turns UTC seconds into those.
 fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i64, push: &mut dyn FnMut(i64)) {
     let get = |k: &str| rule.split(';').find_map(|p| p.split_once('=').filter(|x| x.0 == k).map(|x| x.1));
-    let step = get("INTERVAL").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1).max(1);
+    let step = get("INTERVAL").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1).clamp(1, 10_000);
     let mut left = get("COUNT").and_then(|v| v.parse::<i64>().ok()).unwrap_or(i64::MAX);
     let until = get("UNTIL").and_then(|v| stamp(v, to_local)).map(|(t, day)| if day { t + DAY - 1 } else { t }).unwrap_or(i64::MAX);
     let (d0, tod) = (Date::of(start), start.rem_euclid(DAY));
@@ -479,5 +495,16 @@ mod tests {
     fn garbage_is_harmless() {
         assert!(events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", Date::new(2026, 1, 1), Date::new(2026, 2, 1), &|x| x)
             .is_empty());
+    }
+    #[test]
+    fn an_escaped_backslash_stays_one() {
+        assert_eq!(unescape(r"C:\\new\, a\nb"), r"C:\new, a b");
+    }
+    #[test]
+    fn an_absurd_interval_does_not_overflow() {
+        for freq in ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] {
+            let t = format!("BEGIN:VEVENT\nDTSTART:20261224T100000\nRRULE:FREQ={freq};INTERVAL=9223372036854775807\nEND:VEVENT");
+            assert_eq!(events(&t, Date::new(2026, 12, 24), Date::new(2026, 12, 25), &|u| u).len(), 1, "{freq}");
+        }
     }
 }

@@ -143,7 +143,8 @@ pub fn split(line: &str, exists: impl Fn(&str) -> bool) -> (String, String) {
 }
 /// Windows Installer writes down how to change a program. This is how to remove it.
 pub fn msi(line: &str) -> String {
-    let low = line.to_lowercase();
+    // Only ASCII is changed, so a place found in `low` is the same place in `line`.
+    let low = line.to_ascii_lowercase();
     match low.find("msiexec").and(low.find("/i{")) {
         Some(i) => format!("{}/X{}", &line[..i], &line[i + 2..]),
         None => line.to_string(),
@@ -228,5 +229,9 @@ mod tests {
     fn the_question_names_what_goes() {
         assert_eq!(title("Dock", &e("Dock version 3.1", "", "", "")), "Dock");
         assert_eq!(title("7-Zip Help", &e("7-Zip 24.08", "", "", "")), "7-Zip 24.08");
+    }
+    #[test]
+    fn msi_after_a_letter_that_grows_in_lower_case() {
+        assert_eq!(msi(r"C:\İ\MsiExec.exe /I{A}"), r"C:\İ\MsiExec.exe /X{A}");
     }
 }

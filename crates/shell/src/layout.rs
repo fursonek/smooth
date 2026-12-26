@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, grow_apart, row, split, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -38,16 +38,34 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
-    let mut placed = row(&items, ctx.w, GAP);
+    let windows = st.cfg.bar.windows_layout;
+    let mut placed = if windows {
+        let group = |is: fn(Island) -> bool| items.iter().copied().filter(|i| is(i.kind)).collect::<Vec<_>>();
+        // Within a group the user's order holds.
+        let start = group(|k| !matches!(k, Island::Pill | Island::Apps | Island::Tray | Island::Status));
+        let (pill, apps) = (group(|k| k == Island::Pill), group(|k| k == Island::Apps));
+        let end = group(|k| matches!(k, Island::Tray | Island::Status));
+        split(&start, &pill, &apps, &end, ctx.w, GAP, MARGIN)
+    } else {
+        row(&items, ctx.w, GAP)
+    };
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
-        let hold = match at.cmp(&mid) {
+        let side = match i {
+            // Here the kind of an island says where it is, not its place in the list.
+            Island::Status | Island::Tray if windows => Ordering::Less,
+            Island::Pill | Island::Apps if windows => Ordering::Equal,
+            _ if windows => Ordering::Greater,
+            _ => at.cmp(&mid),
+        };
+        let hold = match side {
             Ordering::Less => 1.0,
             Ordering::Equal => 0.5,
             Ordering::Greater => 0.0,
         };
-        placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
+        let make_room = if windows { grow_apart } else { grow };
+        placed = make_room(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
@@ -191,6 +209,8 @@ mod tests {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
         st.cfg.bar.order = Island::ALL.to_vec();
+        // This one is about the centred row.
+        st.cfg.bar.windows_layout = false;
         for w in [1920.0, 1366.0, 1080.0, 800.0] {
             let mut ctx = screen(w, 900.0).0;
             let v = islands(&st, &sh, &mut ctx, None);
@@ -199,6 +219,18 @@ mod tests {
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
+        }
+    }
+    #[test]
+    fn apps_in_the_middle_and_the_clock_on_the_right() {
+        let sh = shared();
+        for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0)] {
+            let (mut ctx, st) = screen(w, h);
+            let v = islands(&st, &sh, &mut ctx, None);
+            let of = |i: Island| v.iter().find(|x| x.0 == i).unwrap().1;
+            assert!((of(Island::Apps).cx() - w / 2.0).abs() <= 0.5);
+            assert!((of(Island::Status).right() - (w - MARGIN)).abs() < 0.01);
+            assert!(of(Island::Pill).right() < of(Island::Apps).x);
         }
     }
     #[test]

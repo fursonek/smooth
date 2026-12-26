@@ -43,7 +43,8 @@ pub fn find(text: &str) -> Option<String> {
     if !HINTS.iter().any(|h| low.contains(h)) {
         return None;
     }
-    let hint_at = HINTS.iter().filter_map(|h| low.find(h)).min().unwrap_or(0);
+    // Counted in characters, like the places of the codes below. `find` counts bytes.
+    let hint_at = HINTS.iter().filter_map(|h| low.find(h)).min().map_or(0, |i| low[..i].chars().count());
     let bytes: Vec<char> = text.chars().collect();
     let mut toks: Vec<(usize, String, bool)> = Vec::new();
     let mut i = 0;
@@ -90,5 +91,10 @@ mod tests {
         for t in ["Meeting at 14:30 in room 204512", "Your code review is ready, 2026", "Kod rabatowy na zakupy za 199,99 zł", "Login from 192.168.1.10", "Order #123456 login to view"] {
             assert_eq!(find(t), None, "{t}");
         }
+    }
+    #[test]
+    fn distance_is_counted_in_characters() {
+        let text = format!("{} 1111 kod to jest twoj 2222", "ą".repeat(20));
+        assert_eq!(find(&text).as_deref(), Some("1111"));
     }
 }
