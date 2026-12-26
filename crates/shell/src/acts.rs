@@ -121,6 +121,12 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::ShowDesktop => {
+                self.close(false);
+                if !taskbar::toggle_desktop() {
+                    self.say(tr("Could not show the desktop"), tr("Windows Explorer did not receive the command"));
+                }
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.after(Tick::Windows, 200);
