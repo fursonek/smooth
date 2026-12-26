@@ -50,6 +50,8 @@ pub enum Msg {
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
+    /// The phone Phone Link is linked to, read for the Start panel.
+    Phone(os::phone::Phone),
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
@@ -288,6 +290,12 @@ pub fn describe(link: &Link, exe: String) {
 pub fn recent(link: &Link) {
     let link = link.clone();
     thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
+}
+/// Read Phone Link's companion card away from the interface. Only asked for
+/// when Start opens, so nothing runs while the panel is away.
+pub fn phone(link: &Link) {
+    let link = link.clone();
+    thread("phone", move || link.send(Msg::Phone(os::phone::read())));
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();

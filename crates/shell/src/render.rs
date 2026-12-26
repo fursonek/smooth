@@ -99,6 +99,52 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-phone" => {
+            st.phone = PhoneState {
+                device_name: "Galaxy S23 FE".into(),
+                connected: true,
+                battery: Some(73),
+                bluetooth: true,
+                screen_url: Some("ms-phone:remoting".into()),
+                screen_thumb: None,
+                calls_url: "ms-phone:calling".into(),
+                messages_url: "ms-phone:messages".into(),
+                photos_url: "ms-phone:photos".into(),
+                files_url: "ms-phone:filetransfer".into(),
+                open_url: "ms-phone:".into(),
+                settings_url: "ms-phone:settings?target=StartMenu".into(),
+                recent: vec![
+                    PhoneRecent {
+                        kind: smooth_core::phone::RecentKind::Message,
+                        title: "Mum".into(),
+                        sub: "See you at six".into(),
+                        tip: String::new(),
+                        url: "ms-phone:messages".into(),
+                        round: true,
+                        thumb: None,
+                    },
+                    PhoneRecent {
+                        kind: smooth_core::phone::RecentKind::Call,
+                        title: "Ola".into(),
+                        sub: "Mobile · 12:40".into(),
+                        tip: String::new(),
+                        url: "ms-phone:calling".into(),
+                        round: true,
+                        thumb: None,
+                    },
+                    PhoneRecent {
+                        kind: smooth_core::phone::RecentKind::Photo,
+                        title: "IMG_2041.jpg".into(),
+                        sub: "Today".into(),
+                        tip: String::new(),
+                        url: "ms-phone:photos".into(),
+                        round: false,
+                        thumb: None,
+                    },
+                ],
+            };
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
