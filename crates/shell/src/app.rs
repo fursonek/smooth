@@ -1937,6 +1937,10 @@ impl App {
                 if self.st.kbd_layouts.is_empty() {
                     self.st.kbd_layouts = smooth_platform::keys::keyboard_layouts();
                 }
+                let cur = smooth_platform::keys::active_hkl();
+                if let Some(i) = self.st.kbd_layouts.iter().position(|l| l.hkl == cur) {
+                    self.st.kbd_selected = i;
+                }
                 self.st.kbd_until = Some(Instant::now() + Duration::from_millis(1600));
                 self.dirty |= topic::PILL;
                 for s in &self.screens {

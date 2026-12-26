@@ -720,7 +720,7 @@ fn pill(f: &mut Flow, st: &State) {
                     if idx > 0 {
                         f.gap(4.0);
                     }
-                    let on = l.code == active;
+                    let on = idx == st.kbd_selected;
                     let text = format!("{}  {}", l.code, l.name);
                     let w = f.sh.measure(&text, 12.5, if on { 600 } else { 400 }, None).0.ceil() + 20.0;
                     f.add(w, |ui, r| {

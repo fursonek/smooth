@@ -380,9 +380,18 @@ pub fn keyboard_layouts() -> Vec<KbdLayout> {
                 continue;
             }
             let full = locale_str(lcid, LOCALE_SLOCALIZEDDISPLAYNAME);
-            let name = full.split(" (").next().unwrap_or(&full).trim().to_string();
-            let name = if name.is_empty() { code.clone() } else { name };
+            let name = if full.is_empty() { code.clone() } else { full };
             out.push(KbdLayout { hkl: hkl.0 as isize, code, name });
+        }
+        // Only keep the region suffix (e.g. "English (United States)") when two layouts share the same short code.
+        let mut counts = std::collections::HashMap::<String, usize>::new();
+        for l in &out {
+            *counts.entry(l.code.clone()).or_default() += 1;
+        }
+        for l in &mut out {
+            if counts.get(&l.code).copied().unwrap_or(0) <= 1 {
+                l.name = l.name.split(" (").next().unwrap_or(&l.name).trim().to_string();
+            }
         }
         out
     }
