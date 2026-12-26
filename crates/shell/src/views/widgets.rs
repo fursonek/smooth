@@ -13,6 +13,18 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+const DRIVES_PER_ROW: usize = 5;
+const DISK_ROW: f32 = 72.0;
+const PICKER_ROW: f32 = 40.0;
+
+fn disk_picker(st: &State) -> bool {
+    match &st.stats.disks[..] {
+        [] => false,
+        [d] => st.cfg.bar.disk_letter.is_some_and(|l| l != d.letter),
+        _ => true,
+    }
+}
+
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -29,7 +41,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Disk => {
+                let n = st.stats.disks.len();
+                let picker = if disk_picker(st) { n.div_ceil(DRIVES_PER_ROW) as f32 * PICKER_ROW } else { 0.0 };
+                (330.0, (PAD * 2.0 + 34.0 + picker + n.max(1) as f32 * DISK_ROW + 40.0).min(max))
+            }
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -111,24 +127,42 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         Island::Disk => {
-            title(ui, &mut a, tr("Disks"), "");
-            a.cut_top(4.0);
-            for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
-                ui.card(r);
-                let mut q = r.inset(14.0, 11.0);
-                let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
-                let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} {} · {} {}", percent(d.busy), tr("active"), bytes(d.free), tr("free")), t.cut_right(180.0), 12.0, 400, c.dim);
-                ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
-                let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
-                ui.p.fill(b, 3.5, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+            let disks = &st.stats.disks;
+            let shown = st.bar_disk().map(|d| d.letter);
+            let missing = st.cfg.bar.disk_letter.filter(|l| Some(*l) != shown);
+            let note = missing.map_or_else(String::new, |l| format!("{l}: {}", tr("unavailable")));
+            title(ui, &mut a, tr("Disks"), &note);
+            if disk_picker(st) {
+                let label = tr("Show on the bar");
+                let cols = disks.len().min(DRIVES_PER_ROW);
+                for (i, drives) in disks.chunks(DRIVES_PER_ROW).enumerate() {
+                    let mut row = a.cut_top(PICKER_ROW).inset(0.0, 3.0);
+                    let caption = row.cut_left(109.0);
+                    if i == 0 {
+                        ui.text(label, caption, 13.0, 400, c.dim);
+                    }
+                    for (d, r) in drives.iter().zip(row.columns(cols, 5.0)) {
+                        let letter = d.letter;
+                        let on = shown == Some(letter);
+                        let set = Act::Set(std::rc::Rc::new(move |c| c.bar.disk_letter = Some(letter)));
+                        let spot = ui.button(r, None, &format!("{letter}:"), if on { Kind::Primary } else { Kind::Normal }, set);
+                        spot.role = Role::Radio(on);
+                        spot.detail = label.into();
+                    }
+                }
             }
-            a.cut_top(6.0);
-            ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            a.cut_top(4.0);
+            let foot = a.cut_bottom(34.0);
+            a.cut_bottom(6.0);
+            let height = disks.len() as f32 * DISK_ROW;
+            if disks.is_empty() {
+                ui.center(tr("No drives available"), a, 13.0, 400, c.dim);
+            } else if height > a.h {
+                ui.out.body = Some((a, height));
+            } else {
+                disk_rows(ui, a);
+            }
+            ui.button(foot, None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
@@ -523,9 +557,36 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     }
 }
 
+fn disk_rows(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
+    let c = ui.c;
+    let selected = st.bar_disk().filter(|_| disk_picker(st)).map(|d| d.letter);
+    for d in &st.stats.disks {
+        let r = a.cut_top(DISK_ROW).inset(0.0, 4.0);
+        ui.card(r);
+        if selected == Some(d.letter) {
+            ui.p.stroke(r.inset(0.75, 0.75), 15.25, 1.5, c.accent);
+        }
+        let mut q = r.inset(14.0, 11.0);
+        let label = if d.label.is_empty() { tr("Local Disk") } else { &d.label };
+        let name = format!("{}:  {label}", d.letter);
+        let mut t = q.cut_top(20.0);
+        ui.right(&format!("{} {} · {} {}", percent(d.busy), tr("active"), bytes(d.free), tr("free")), t.cut_right(160.0), 12.0, 400, c.dim);
+        ui.text(&name, t, 13.0, 600, c.text);
+        let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
+        let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
+        ui.p.fill(b, 3.5, c.track);
+        ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
+        ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+    }
+}
+
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Disk) {
+        return disk_rows(ui, a);
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
@@ -562,6 +623,18 @@ mod tests {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
         st
+    }
+
+    #[test]
+    fn disk_picker_also_allows_replacing_a_drive_that_is_missing() {
+        let mut st = example();
+        assert!(!disk_picker(&st));
+        st.stats.disks.push(smooth_platform::stats::Disk { letter: 'C', ..Default::default() });
+        assert!(!disk_picker(&st));
+        st.cfg.bar.disk_letter = Some('D');
+        assert!(disk_picker(&st));
+        st.stats.disks.push(smooth_platform::stats::Disk { letter: 'D', ..Default::default() });
+        assert!(disk_picker(&st));
     }
 
     #[test]

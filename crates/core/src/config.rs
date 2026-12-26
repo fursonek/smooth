@@ -185,6 +185,8 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    /// None follows the first available drive, as before.
+    pub disk_letter: Option<char>,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -195,6 +197,11 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// A missing drive may come back. Use the first one in the meantime, without changing the choice.
+    pub fn shown_disk<'a, T>(&self, disks: &'a [T], letter: impl Fn(&T) -> char) -> Option<&'a T> {
+        self.disk_letter.and_then(|wanted| disks.iter().find(|d| letter(d) == wanted)).or_else(|| disks.first())
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -335,6 +342,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
+            disk_letter: None,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -426,6 +434,7 @@ impl Config {
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.disk_letter = self.bar.disk_letter.filter(char::is_ascii_alphabetic).map(|l| l.to_ascii_uppercase());
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -475,6 +484,26 @@ mod tests {
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn disk_choice_follows_the_letter_and_survives_a_missing_drive() {
+        let mut c = Config::parse("[bar]\ndisk = 'activity'");
+        let shown = |bar: &Bar, drives: &[char]| bar.shown_disk(drives, |d| *d).copied();
+        assert_eq!(shown(&c.bar, &['A', 'C']), Some('A'));
+        c.bar.disk_letter = Some('D');
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved.bar.disk, DiskShows::Activity);
+        assert_eq!(shown(&saved.bar, &['A', 'C', 'D']), Some('D'));
+        assert_eq!(shown(&saved.bar, &['C']), Some('C'));
+        assert_eq!(shown(&saved.bar, &[]), None);
+        assert_eq!(shown(&saved.bar, &['C', 'D']), Some('D'));
+    }
+
+    #[test]
+    fn disk_letters_are_uppercase_or_unset() {
+        assert_eq!(Config::parse("[bar]\ndisk_letter = 'd'").bar.disk_letter, Some('D'));
+        assert_eq!(Config::parse("[bar]\ndisk_letter = '?'").bar.disk_letter, None);
     }
 
     #[test]
