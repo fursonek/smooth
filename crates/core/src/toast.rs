@@ -47,6 +47,63 @@ pub struct Face {
     pub round: bool,
 }
 
+/// An action button declared inside a Windows toast notification XML.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteAction {
+    pub label: String,
+    pub link: Option<String>,
+    pub dismiss: bool,
+}
+
+/// First inline or hero image in the notification (other than `appLogoOverride`), if it is a local file.
+pub fn picture(xml: &str) -> Option<String> {
+    let mut rest = &xml[..xml.find("</visual").unwrap_or(xml.len())];
+    while let Some(i) = rest.find("<image") {
+        rest = &rest[i + 6..];
+        let end = end_of_tag(rest)?;
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        if attr(tag, "placement").is_some_and(|p| p.eq_ignore_ascii_case("appLogoOverride")) {
+            continue;
+        }
+        if let Some(path) = attr(tag, "src").and_then(|s| file(&s)) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Action buttons declared in `<actions>` of a Windows toast notification XML.
+pub fn actions(xml: &str) -> Vec<NoteAction> {
+    let Some(start) = xml.find("<actions") else { return vec![] };
+    let mut rest = &xml[start..];
+    if let Some(end) = rest.find("</actions") {
+        rest = &rest[..end];
+    }
+    let mut out = vec![];
+    while let Some(i) = rest.find("<action") {
+        rest = &rest[i + 7..];
+        let Some(end) = end_of_tag(rest) else { break };
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        if !tag.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let Some(label) = attr(tag, "content").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let act_type = attr(tag, "activationType").unwrap_or_default();
+        let args = attr(tag, "arguments").unwrap_or_default();
+        let dismiss = act_type.eq_ignore_ascii_case("system") && args.eq_ignore_ascii_case("dismiss");
+        let link = (act_type.eq_ignore_ascii_case("protocol") && is_link(&args)).then_some(args);
+        out.push(NoteAction { label, link, dismiss });
+        if out.len() >= 3 {
+            break;
+        }
+    }
+    out
+}
+
 /// The picture that stands in for the app's icon, if it is a file on this PC.
 pub fn face(xml: &str) -> Option<Face> {
     let mut rest = xml;

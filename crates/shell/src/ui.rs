@@ -372,6 +372,19 @@ impl<'a, 'p> Ui<'a, 'p> {
             },
         }
     }
+    /// Draw an app or file picture clipped to a rounded rectangle.
+    pub fn picture_rounded(&self, i: &IconRef, r: Rect, radius: f32) {
+        if !self.p.sees(r) {
+            return;
+        }
+        match i {
+            IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
+            IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
+                Some(b) => self.p.image(&b, r, radius, 1.0),
+                None => letter(self.p, &self.c, &self.st.app_name(k), r),
+            },
+        }
+    }
     /// Who a notification is from: their picture with the app in the corner, or just the app.
     pub fn sender(&self, n: &smooth_platform::notify::Note, r: Rect) {
         let app = if n.aumid.is_empty() { IconRef::Glyph(g::BELL) } else { IconRef::App(self.st.sender(n)) };

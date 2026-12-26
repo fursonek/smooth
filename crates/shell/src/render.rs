@@ -629,6 +629,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         body: body.into(),
         at: utc - ago,
         face: None,
+        picture: None,
+        actions: vec![],
         link: None,
     };
     st.notes = vec![

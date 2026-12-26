@@ -2,6 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::painter::Shared;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
@@ -16,7 +17,38 @@ const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
-pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
+fn note_has_sub_title(n: &smooth_platform::notify::Note) -> bool {
+    !n.app.is_empty() && !n.title.is_empty() && !n.app.eq_ignore_ascii_case(&n.title)
+}
+
+fn note_stamp(st: &State, utc_at: i64) -> String {
+    let local = utc_at + (st.now - utc(st));
+    let d = Date::of(local);
+    let time = st.clock(smooth_core::date::minutes(local));
+    if d == st.today() {
+        format!("{} · {time}", super::home::ago(st, utc_at))
+    } else {
+        format!("{} {} · {time}", smooth_core::i18n::month(d.m).chars().take(3).collect::<String>(), d.d)
+    }
+}
+
+fn note_card_height(sh: &Shared, n: &smooth_platform::notify::Note, expanded: bool, w: f32) -> f32 {
+    let inner_w = (w - 24.0).max(160.0);
+    let has_title = note_has_sub_title(n);
+    if !expanded {
+        let title_h = if has_title { 21.0 } else { 0.0 };
+        let body_h = if !n.body.is_empty() || !has_title { 32.0 } else { 0.0 };
+        let pic_h = if n.picture.is_some() { 128.0 } else { 0.0 };
+        return 24.0 + 5.0 + title_h + body_h + pic_h + 18.0 + 6.0;
+    }
+    let title_h = if has_title { sh.measure(&n.title, 13.5, 600, Some(inner_w)).1.clamp(20.0, 44.0) + 4.0 } else { 0.0 };
+    let body = if n.body.is_empty() { n.app.as_str() } else { n.body.as_str() };
+    let bh = sh.measure(body, 12.5, 400, Some(inner_w)).1.clamp(20.0, 160.0);
+    let pic_h = if n.picture.is_some() { 174.0 } else { 0.0 };
+    (10.0 + 24.0 + 6.0 + title_h + bh + pic_h + 10.0 + 30.0 + 12.0).ceil() + 6.0
+}
+
+pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, 376.0),
@@ -27,6 +59,14 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
+            Island::Notifications => {
+                let inner_w = 408.0 - PAD * 2.0;
+                let max_h = (ctx.h - 24.0).max(260.0);
+                let max_body = (max_h - PAD * 2.0 - 38.0).max(160.0);
+                let total: f32 = st.notes.iter().map(|n| note_card_height(sh, n, st.selected_note == Some(n.id), inner_w)).sum();
+                let body_h = if st.notes.is_empty() { 148.0 } else { total.clamp(110.0, max_body) };
+                (408.0, (PAD * 2.0 + 38.0 + body_h).min(max_h))
+            }
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
@@ -68,6 +108,39 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
+        Island::Notifications => {
+            let mut head = a.cut_top(30.0);
+            a.cut_top(8.0);
+            let set = head.cut_right(30.0).center(28.0, 28.0);
+            ui.icon_button(set, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Alerts))).tip = Some(tr("Settings").into());
+            if !st.notes.is_empty() {
+                head.cut_right(4.0);
+                let clr_lbl = tr("Clear everything");
+                let cw = (ui.p.measure(clr_lbl, 13.0, 600) + 24.0).clamp(84.0, 160.0);
+                ui.button(head.cut_right(cw).inset(0.0, 2.0), None, clr_lbl, Kind::Quiet, Act::NotesClear);
+            }
+            let title_str = tr("Notifications");
+            let tw = ui.p.measure(title_str, 16.0, 600) + 6.0;
+            ui.text(title_str, head.cut_left(tw), 16.0, 600, c.text);
+            if !st.notes.is_empty() {
+                head.cut_left(6.0);
+                let cnt = st.notes.len().to_string();
+                let cw = (ui.p.measure(&cnt, 11.0, 600) + 14.0).max(24.0);
+                let cr = head.cut_left(cw).center(cw, 20.0);
+                ui.p.fill(cr, 10.0, c.accent.alpha(0.18));
+                ui.center(&cnt, cr, 11.0, 600, c.accent);
+            }
+            if st.notes_denied {
+                ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
+                let b = rect(a.cx() - 80.0, a.bottom() - 38.0, 160.0, 32.0);
+                ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
+            } else if st.notes.is_empty() {
+                ui.empty(a, g::BELL, tr("No notifications"), tr("Enjoy the quiet"));
+            } else {
+                let total: f32 = st.notes.iter().map(|n| note_card_height(ui.p.shared(), n, st.selected_note == Some(n.id), a.w)).sum();
+                ui.out.body = Some((a, total));
+            }
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
@@ -516,8 +589,104 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 }
 
 pub fn body(ui: &mut Ui, w: &What) {
-    let st = ui.st;
+    let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Notifications) {
+        let sh = ui.p.shared();
+        for n in &st.notes {
+            let expanded = st.selected_note == Some(n.id);
+            let has_title = note_has_sub_title(n);
+            let h = note_card_height(sh, n, expanded, a.w);
+            let card = a.cut_top(h).inset(0.0, 3.0);
+            ui.p.fill(card, 14.0, if expanded { c.raised } else { c.card });
+
+            let mut inner = card.inset(12.0, 9.0);
+            let mut meta = inner.cut_top(24.0);
+            let mark_r = meta.cut_right(26.0).center(24.0, 24.0);
+            meta.cut_right(4.0);
+            let stamp = note_stamp(st, n.at);
+            let sw = (ui.p.measure(&stamp, 11.0, 400) + 6.0).min(132.0);
+            let stamp_r = meta.cut_right(sw);
+            meta.cut_right(6.0);
+
+            ui.spot(card, &format!("{}: {}. {}", n.app, n.title, n.body), 14.0, Act::NoteSelect(if expanded { None } else { Some(n.id) }));
+            ui.icon_button(mark_r, g::CHECK, tr("Mark as read"), Act::NoteDismiss(n.id)).tip = Some(tr("Mark as read").into());
+            ui.right(&stamp, stamp_r, 11.0, 400, c.faint);
+
+            ui.sender(n, meta.cut_left(22.0).center(20.0, 20.0));
+            meta.cut_left(8.0);
+            let head_txt = if has_title { n.app.as_str() } else { n.title.as_str() };
+            ui.text(head_txt, meta, if has_title { 11.5 } else { 13.0 }, if has_title { 500 } else { 600 }, if has_title { c.dim } else { c.text });
+
+            inner.cut_top(5.0);
+            if !expanded {
+                if has_title {
+                    ui.text(&n.title, inner.cut_top(20.0), 13.5, 600, c.text);
+                    inner.cut_top(1.0);
+                }
+                if !n.body.is_empty() || !has_title {
+                    let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
+                    ui.p.text(&body, inner.cut_top(32.0), smooth_compose::TextStyle { size: 12.2, weight: 400, align: smooth_compose::Align::Left, color: c.dim, wrap: true });
+                }
+                if let Some(pic) = &n.picture {
+                    inner.cut_top(8.0);
+                    let pr = inner.cut_top(120.0);
+                    let key = format!("{}{pic}", crate::icons::BIG);
+                    match st.icon(&key) {
+                        Some(b) => ui.p.image(&b, pr, 10.0, 1.0),
+                        None => ui.p.fill(pr, 10.0, c.track),
+                    }
+                }
+                continue;
+            }
+
+            if has_title {
+                let th = sh.measure(&n.title, 13.5, 600, Some(inner.w)).1.clamp(20.0, 44.0);
+                ui.p.text(&n.title, inner.cut_top(th), smooth_compose::TextStyle { size: 13.5, weight: 600, align: smooth_compose::Align::Left, color: c.text, wrap: true });
+                inner.cut_top(4.0);
+            }
+            let body = if n.body.is_empty() { n.app.as_str() } else { n.body.as_str() };
+            let bh = sh.measure(body, 12.5, 400, Some(inner.w)).1.clamp(20.0, 160.0);
+            ui.p.text(body, inner.cut_top(bh), smooth_compose::TextStyle { size: 12.5, weight: 400, align: smooth_compose::Align::Left, color: c.text, wrap: true });
+
+            if let Some(pic) = &n.picture {
+                inner.cut_top(8.0);
+                let pr = inner.cut_top(166.0);
+                let key = format!("{}{pic}", crate::icons::BIG);
+                match st.icon(&key) {
+                    Some(b) => ui.p.image(&b, pr, 10.0, 1.0),
+                    None => ui.p.fill(pr, 10.0, c.track),
+                }
+            }
+
+            inner.cut_top(10.0);
+            let mut acts = inner.cut_top(28.0);
+            if n.link.is_some() || !n.aumid.is_empty() {
+                let lbl = tr("Open");
+                let bw = (ui.p.measure(lbl, 13.0, 600) + 40.0).clamp(78.0, 120.0).min(acts.w);
+                if bw >= 56.0 {
+                    ui.button(acts.cut_left(bw), Some(g::WINDOW), lbl, Kind::Primary, Act::NoteOpen(n.id));
+                    acts.cut_left(6.0);
+                }
+            }
+            for a_btn in n.actions.iter().filter(|b| !b.dismiss).take(2) {
+                let bw = (ui.p.measure(&a_btn.label, 12.5, 600) + 24.0).clamp(64.0, 140.0).min(acts.w);
+                if bw < 48.0 {
+                    break;
+                }
+                let act = if let Some(l) = &a_btn.link { Act::Url(l.clone()) } else { Act::NoteOpen(n.id) };
+                ui.button(acts.cut_left(bw), None, &a_btn.label, Kind::Normal, act);
+                acts.cut_left(6.0);
+            }
+            let copy_lbl = tr("Copy");
+            let cw = (ui.p.measure(copy_lbl, 13.0, 600) + 38.0).clamp(74.0, 112.0).min(acts.w);
+            if cw >= 54.0 {
+                let full_text = if n.body.is_empty() { n.title.clone() } else { format!("{}\n{}", n.title, n.body) };
+                ui.button(acts.cut_left(cw), Some(g::COPY), copy_lbl, Kind::Normal, Act::Copy(full_text));
+            }
+        }
+        return;
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
@@ -599,13 +768,14 @@ mod tests {
     #[test]
     fn preview_reserves_one_row_per_app_and_respects_screen_height() {
         let mut st = example();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
         let mut ctx = Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
         let what = What::Windows("Player".into());
-        let height = size(&st, ctx, &what).1;
+        let height = size(&st, &sh, ctx, &what).1;
         st.cfg.home.media = false;
-        assert_eq!(height, size(&st, ctx, &what).1 + TRANSPORT);
+        assert_eq!(height, size(&st, &sh, ctx, &what).1 + TRANSPORT);
         st.cfg.home.media = true;
         ctx.h = 300.0;
-        assert_eq!(size(&st, ctx, &what).1, 210.0);
+        assert_eq!(size(&st, &sh, ctx, &what).1, 210.0);
     }
 }

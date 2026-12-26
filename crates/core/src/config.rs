@@ -95,6 +95,7 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    Notifications,
     Memory,
     Cpu,
     Disk,
@@ -112,6 +113,7 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::Notifications,
         Island::Memory,
         Island::Cpu,
         Island::Disk,
@@ -340,7 +342,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Notifications, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -441,7 +443,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.bar.order.contains(&Island::Notifications)
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.

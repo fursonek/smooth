@@ -191,6 +191,7 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    NoteSelect(Option<u32>),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -390,6 +391,7 @@ pub struct State {
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
+    pub selected_note: Option<u32>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -478,6 +480,7 @@ impl State {
             top: vec![],
             notes: vec![],
             notes_denied: false,
+            selected_note: None,
             toast: None,
             code: None,
             shot: None,
@@ -591,9 +594,13 @@ impl State {
             own
         }
     }
+    /// True when the dedicated Notifications island is on the bar and showing a live toast banner.
+    pub fn toast_in_notifs(&self) -> bool {
+        self.cfg.bar.order.contains(&Island::Notifications) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now())
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.cfg.bar.order.contains(&Island::Notifications));
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
