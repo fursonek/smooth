@@ -136,6 +136,8 @@ pub struct Config {
 pub struct General {
     pub language: Lang,
     pub name: String,
+    /// Omit the account button in Start and the name in the greeting.
+    pub hide_profile: bool,
     pub size: Size,
     pub replace_taskbar: bool,
     pub win_key: bool,
@@ -286,11 +288,29 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+impl General {
+    /// An explicit name takes precedence over the Windows display name on both surfaces.
+    pub fn profile_name<'a>(&'a self, user: &'a str) -> Option<&'a str> {
+        if self.hide_profile {
+            None
+        } else if self.name.trim().is_empty() {
+            Some(user)
+        } else {
+            Some(self.name.trim())
+        }
+    }
+
+    pub fn greeting_name<'a>(&'a self, user: &'a str) -> &'a str {
+        self.profile_name(user.split_whitespace().next().unwrap_or("")).unwrap_or("")
+    }
+}
+
 impl Default for General {
     fn default() -> Self {
         Self {
             language: Lang::Auto,
             name: String::new(),
+            hide_profile: false,
             size: Size::Normal,
             replace_taskbar: true,
             win_key: true,
@@ -464,6 +484,26 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn profile_visibility_and_language_survive_reload() {
+        let mut c = Config::parse("[general]\nlanguage = \"ru\"");
+        let user = "Иван Петров";
+        assert_eq!(c.general.language, Lang::Ru);
+        assert_eq!(c.general.profile_name(user), Some(user));
+        assert_eq!(c.general.greeting_name(user), "Иван");
+        c.general.name = "Мой ник".into();
+        assert_eq!(c.general.profile_name(user), Some("Мой ник"));
+        assert_eq!(c.general.greeting_name(user), "Мой ник");
+        c.general.hide_profile = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved, c);
+        assert_eq!(saved.general.profile_name(user), None);
+        assert_eq!(saved.general.greeting_name(user), "");
+        c.general.name.clear();
+        assert_eq!(c.general.profile_name(user), None);
+        assert_eq!(c.general.greeting_name(user), "");
     }
 
     #[test]

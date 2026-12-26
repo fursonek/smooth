@@ -237,7 +237,9 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
-        st.user = util::user_name();
+        if !st.cfg.general.hide_profile {
+            st.user = util::user_name();
+        }
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
@@ -1928,6 +1930,12 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.general.hide_profile != now.general.hide_profile {
+            self.st.user = if now.general.hide_profile { String::new() } else { util::user_name() };
+            if now.general.hide_profile && self.st.field == Some(Field::Name) {
+                self.set_field(None);
+            }
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);

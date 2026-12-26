@@ -82,6 +82,8 @@ Try `таймер 10` in search or `Обед завтра в 13:00` in the calen
 Each of these can be handed back to Windows in the settings.
 
 In *Settings → General*, turn on *Start with Windows* to open Smooth when you sign in.
+*Hide my profile* removes the name and avatar from Start and leaves your name out of greetings.
+To show a nickname in both places, enter it under *What to call you* with the profile visible.
 
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.

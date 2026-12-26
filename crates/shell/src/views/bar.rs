@@ -527,7 +527,7 @@ pub fn greeting(st: &State) -> String {
         18..=22 => tr("Good evening"),
         _ => tr("Good night"),
     };
-    let name = if st.cfg.general.name.is_empty() { st.user.split(' ').next().unwrap_or("") } else { &st.cfg.general.name };
+    let name = st.cfg.general.greeting_name(&st.user);
     if name.is_empty() {
         hello.into()
     } else {
