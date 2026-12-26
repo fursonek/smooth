@@ -49,6 +49,16 @@ pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
 }
 
+/// Whether a Start shortcut already lists a game found in a Steam library.
+pub fn same_steam_game(id: &str, name: &str, game_id: &str, game_name: &str) -> bool {
+    // The shortcut and the manifest can differ in punctuation or trailing spaces.
+    if id.starts_with("steam://rungameid/") {
+        id == game_id
+    } else {
+        name == game_name
+    }
+}
+
 /// Finds the installed app a window belongs to. `apps` are `(id, program behind the shortcut)`.
 pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize> {
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
@@ -155,6 +165,22 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn steam_shortcuts_can_have_different_titles() {
+        let id = "steam://rungameid/10";
+        assert!(same_steam_game(id, "Game", id, "Game "));
+        assert!(same_steam_game(id, "Game Edition", id, "Game: Edition"));
+    }
+    #[test]
+    fn steam_games_can_share_a_title() {
+        assert!(!same_steam_game("steam://rungameid/10", "Game", "steam://rungameid/20", "Game"));
+    }
+    #[test]
+    fn shortcuts_without_a_steam_id_still_match_by_name() {
+        let id = "steam://rungameid/10";
+        assert!(same_steam_game("Shortcut", "Game", id, "Game"));
+        assert!(!same_steam_game("Shortcut", "Other", id, "Game"));
     }
     #[test]
     fn a_message_shows_the_window_in_use() {

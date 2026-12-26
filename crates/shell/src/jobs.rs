@@ -219,8 +219,12 @@ pub fn apps(link: &Link) {
         link.send(Msg::Pins(os::apps::taskbar_pins()));
         let mut v = os::apps::installed();
         for g in os::apps::steam() {
-            // Steam puts shortcuts of its own into the Start menu.
-            if !v.iter().any(|a| a.name == g.name) {
+            // Keep the Start shortcut and let the manifest supply the game folder.
+            if let Some(a) = v.iter_mut().find(|a| smooth_core::tasks::same_steam_game(&a.id, &a.name, &g.id, &g.name)) {
+                if a.id == g.id && a.place.is_empty() {
+                    a.place = g.place;
+                }
+            } else {
                 v.push(g);
             }
         }
