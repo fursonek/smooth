@@ -65,6 +65,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    Island(Island),
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -421,6 +422,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Which top screen corner the pointer is currently hovering.
+    pub corner_hover: Option<smooth_core::config::Corner>,
 }
 
 impl State {
@@ -501,6 +504,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            corner_hover: None,
         }
     }
     pub fn today(&self) -> Date {

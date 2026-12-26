@@ -82,10 +82,18 @@ impl App {
     // The mouse.
 
     /// The pointer moved on screen `n`; if the bar is away, see whether it is being called.
-    fn at_the_edge(&mut self, n: usize) {
+    fn at_the_edge(&mut self, n: usize, y: i32) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
         if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+            return;
+        }
+        // Only fire the bar-edge glow and reveal when the pointer is actually at the bar's edge.
+        // Detached corner widgets share this input window while the bar is hidden and must not
+        // trigger bottom-edge glow or reset hide_at.
+        let (mh, scale) = (self.screens[n].m.h, self.screens[n].scale);
+        let d = if self.st.cfg.bar.edge == smooth_core::config::Edge::Bottom { mh - y } else { y };
+        if (d as f32) > (8.0 * scale).max(6.0) {
             return;
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
@@ -103,7 +111,7 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
-        self.at_the_edge(n);
+        self.at_the_edge(n, y);
         let (x, y) = self.screens[n].point(x, y);
         match &self.grab {
             Grab::None => {
@@ -133,14 +141,14 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
                         self.grab = Grab::Island(i);
-                        self.drag_island(n, i, x);
+                        self.drag_island(n, i, x, y);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -169,7 +177,7 @@ impl App {
             Grab::App(..) => self.drag_app(n, x),
             Grab::Island(i) => {
                 let i = *i;
-                self.drag_island(n, i, x);
+                self.drag_island(n, i, x, y);
             }
             Grab::Window => {}
         }
@@ -580,9 +588,32 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
-    fn drag_island(&mut self, n: usize, i: Island, x: f32) {
+    fn drag_island(&mut self, n: usize, i: Island, x: f32, y: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
+        let sw = self.screens[n].ctx.w;
+        if i != Island::Apps && i != Island::Tray && y < 120.0 {
+            let corner = if x < sw * 0.35 {
+                Some(smooth_core::config::Corner::TopLeft)
+            } else if x > sw * 0.65 {
+                Some(smooth_core::config::Corner::TopRight)
+            } else {
+                None
+            };
+            if let Some(c) = corner {
+                if self.st.cfg.bar.corners.get(&i).copied() != Some(c) {
+                    self.set(|cfg| {
+                        cfg.bar.corners.insert(i, c);
+                    });
+                }
+                return;
+            }
+        }
+        if self.st.cfg.bar.corners.contains_key(&i) && y > 160.0 {
+            self.set(|cfg| {
+                cfg.bar.corners.remove(&i);
+            });
+        }
         // The first island to the right of the pointer comes after it.
         let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
@@ -1120,7 +1151,7 @@ impl App {
         let Some(n) = self.index(h) else { return };
         match at {
             Some((x, y)) => {
-                self.at_the_edge(n);
+                self.at_the_edge(n, y);
                 let (x, y) = self.screens[n].point(x, y);
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {

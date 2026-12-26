@@ -17,6 +17,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Monitor corner for detached floating widget islands.
+    Corner { TopLeft, TopRight, BottomLeft, BottomRight }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -110,9 +114,9 @@ pub enum Island {
 impl Island {
     pub const ALL: &'static [Island] =
         &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
-    /// The pill and the apps are the bar itself; the rest can be switched off.
+    /// Only the Apps island is strictly required so Start and open windows always stay reachable.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Apps)
     }
 }
 
@@ -192,6 +196,10 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Islands detached from the bar and floated in a screen corner.
+    pub corners: BTreeMap<Island, Corner>,
+    /// Auto-hide detached top corner widgets until hovered.
+    pub auto_hide_corners: bool,
 }
 
 impl Bar {
@@ -340,6 +348,8 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            corners: BTreeMap::new(),
+            auto_hide_corners: true,
         }
     }
 }
@@ -426,10 +436,8 @@ impl Config {
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
-        for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
-            if !self.bar.order.contains(&must) {
-                self.bar.order.insert(at.min(self.bar.order.len()), must);
-            }
+        if !self.bar.order.contains(&Island::Apps) {
+            self.bar.order.push(Island::Apps);
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -498,9 +506,8 @@ mod tests {
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
         assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", Size::Normal));
-        for must in [Island::Pill, Island::Apps, Island::Status] {
-            assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
-        }
+        assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Apps).count(), 1);
+        assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Cpu).count(), 1);
         assert_eq!(Config::parse("not toml ["), Config::default());
     }
     #[test]
