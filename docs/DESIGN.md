@@ -118,6 +118,10 @@ not return within the time Windows allows, it would be removed without notice, s
 its idea of the held keys with the real one, since key releases disappear behind the lock screen and administrator prompts. And a release always
 goes where its press went: if Windows saw Ctrl go down and not come up, it would stay down for every program.
 
+The Windows key is kept back until it is clear what it is for. Alone it opens our Start and Windows never hears of it. For a shortcut of Windows
+it is pressed again together with the other key. While some games are open, even minimized, `SendInput` refuses all keys, so neither this nor a
+masking key gets through. Then `platform/shortcuts.rs` does the common shortcuts itself, on its own thread and without made-up keys.
+
 Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
 somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
