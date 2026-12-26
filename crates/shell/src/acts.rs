@@ -270,6 +270,9 @@ impl App {
                 }
             }
 
+            Act::Hotspot(on) => {
+                let _ = self.to.net.send(net::Cmd::Hotspot(on));
+            }
             Act::Wifi(on) => {
                 self.st.net.wifi = Some(on);
                 let _ = self.to.net.send(net::Cmd::WifiPower(on));

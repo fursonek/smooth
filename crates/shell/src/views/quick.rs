@@ -230,6 +230,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
+    hotspot(ui, foot.cut_right(36.0));
     if let Some(b) = &st.battery {
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
         foot.cut_left(6.0);
@@ -240,6 +241,30 @@ fn main(ui: &mut Ui, mut a: Rect) {
         foot.cut_left(6.0);
         ui.text(&tr("{} is listening").replace("{}", &st.app_name(m)), foot, 12.5, 400, c.dim);
     }
+}
+
+fn hotspot(ui: &mut Ui, r: Rect) {
+    let label = tr("Mobile hotspot");
+    let settings = || Act::Url(smooth_platform::net::HOTSPOT_SETTINGS.into());
+    let Some(h) = &ui.st.net.hotspot else {
+        let spot = ui.icon_button(r, g::HOTSPOT, label, settings());
+        spot.alt = settings();
+        spot.tip = Some(label.into());
+        return;
+    };
+    if h.on {
+        ui.p.fill(r, 18.0, ui.c.accent);
+    }
+    ui.p.icon(g::HOTSPOT, r, 15.0, if h.on { ui.c.on_accent } else { ui.c.dim });
+    let spot = ui.spot(r, label, 18.0, Act::Hotspot(!h.on));
+    spot.role = Role::Toggle(h.on);
+    spot.alt = settings();
+    spot.tip = Some(if let Some(count) = h.clients {
+        spot.detail = format!("{}: {count}", tr("Connected devices"));
+        format!("{label} · {}", spot.detail)
+    } else {
+        label.into()
+    });
 }
 
 fn shortcuts(ui: &mut Ui, mut a: Rect) {

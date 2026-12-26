@@ -30,6 +30,7 @@ pub struct Bluetooth {
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
+    pub hotspot: Option<Hotspot>,
     pub online: bool,
     /// Name of the connection; the network's name on Wi-Fi.
     pub name: String,
@@ -55,12 +56,69 @@ pub enum Cmd {
     Scanned(Instant),
     /// List paired Bluetooth devices.
     Devices,
+    Hotspot(bool),
     WifiPower(bool),
     BluetoothPower(bool),
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
     Check(String, u8, bool),
     Disconnect,
+}
+
+pub const HOTSPOT_SETTINGS: &str = "ms-settings:network-mobilehotspot";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hotspot {
+    pub on: bool,
+    pub clients: Option<u32>,
+}
+
+mod hotspot {
+    use super::{Hotspot, NetworkInformation};
+    use windows::Networking::NetworkOperators::{NetworkOperatorTetheringManager as Manager, TetheringOperationStatus, TetheringOperationalState as State};
+
+    fn manager() -> Option<Manager> {
+        let profile = NetworkInformation::GetInternetConnectionProfile().ok()?;
+        Manager::CreateFromConnectionProfile(&profile).ok()
+    }
+
+    // Unknown and transitional states must not look like a hotspot that is off.
+    fn snapshot(state: State, clients: impl FnOnce() -> Option<u32>) -> Option<Hotspot> {
+        match state {
+            State::On => Some(Hotspot { on: true, clients: clients() }),
+            State::Off => Some(Hotspot { on: false, clients: None }),
+            _ => None,
+        }
+    }
+
+    pub fn read() -> Option<Hotspot> {
+        let m = manager()?;
+        snapshot(m.TetheringOperationalState().ok()?, || m.ClientCount().ok())
+    }
+
+    pub fn set(on: bool) -> Option<()> {
+        let m = manager()?;
+        let current = snapshot(m.TetheringOperationalState().ok()?, || None)?;
+        if current.on == on {
+            return Some(());
+        }
+        let op = if on { m.StartTetheringAsync() } else { m.StopTetheringAsync() };
+        let status = op.ok()?.join().ok()?.Status().ok()?;
+        (status == TetheringOperationStatus::Success).then_some(())
+    }
+
+    #[test]
+    fn only_a_running_hotspot_needs_a_client_count() {
+        assert_eq!(snapshot(State::On, || Some(0)), Some(Hotspot { on: true, clients: Some(0) }));
+        assert_eq!(snapshot(State::On, || None), Some(Hotspot { on: true, clients: None }));
+        assert_eq!(snapshot(State::Off, || unreachable!()), Some(Hotspot { on: false, clients: None }));
+    }
+
+    #[test]
+    fn uncertain_states_offer_settings_instead_of_a_toggle() {
+        assert_eq!(snapshot(State::Unknown, || unreachable!()), None);
+        assert_eq!(snapshot(State::InTransition, || unreachable!()), None);
+    }
 }
 
 fn radio(kind: RadioKind) -> Option<Radio> {
@@ -354,6 +412,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut last = None;
         let mut cmd = Cmd::Refresh;
         loop {
+            let refresh_hotspot = matches!(cmd, Cmd::Refresh | Cmd::Hotspot(_));
             let scan = matches!(cmd, Cmd::Scan);
             let devices = matches!(cmd, Cmd::Devices);
             match cmd {
@@ -361,6 +420,11 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                     // An answer can arrive just after its timeout, even during another scan.
                     if let Some(done) = pending.take_if(|s| s.notice.until == until) {
                         done.wlan.read(&mut net);
+                    }
+                }
+                Cmd::Hotspot(on) => {
+                    if hotspot::set(on).is_none() {
+                        crate::util::open(HOTSPOT_SETTINGS);
                     }
                 }
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
@@ -398,6 +462,9 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 _ => {}
             }
             status(&mut net);
+            if refresh_hotspot {
+                net.hotspot = hotspot::read();
+            }
             let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
             (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
             if net.wifi != Some(true) {
