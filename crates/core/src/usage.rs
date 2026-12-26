@@ -196,7 +196,13 @@ pub fn claude_report(jsonl: &str, seen: i64) -> Report {
         })
     };
     let limits = lines.iter().rev().find_map(|v| v.pointer("/usage_report/rate_limits/limits")?.as_array());
-    let windows: Vec<_> = limits.into_iter().flatten().filter_map(row).collect();
+    let mut windows: Vec<_> = limits.into_iter().flatten().filter_map(row).collect();
+    // A Claude Enterprise seat can have no limits over time, only an amount of money for the month. It does not say when that starts over.
+    if windows.is_empty() {
+        let spend = lines.iter().rev().find_map(|v| v.pointer("/usage_report/rate_limits/extra_usage"));
+        let used = spend.filter(|s| s.get("is_enabled").and_then(Value::as_bool) == Some(true)).and_then(|s| num(s, &["utilization"]));
+        windows.extend(used.map(|u| Window { label: String::new(), used: u.clamp(0.0, 100.0) as f32, resets_at: 0, length: 30 * DAY }));
+    }
     match windows.is_empty() {
         true => Report::Nothing,
         false => Report::Limits(Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 }),
@@ -336,6 +342,22 @@ mod tests {
         {
             assert_eq!(claude_report(t, 0), Report::Nothing, "{t}");
         }
+    }
+    #[test]
+    fn reads_the_monthly_spend_limit_of_a_seat_without_other_limits() {
+        let spend = |limits: &str, extra: &str| claude_report(&format!(r#"{{"usage_report":{{"rate_limits":{{"limits":[{limits}],"extra_usage":{extra}}}}}}}"#), 0);
+        let on = r#"{"is_enabled":true,"monthly_limit":100000,"used_credits":25000,"utilization":25.0,"currency":"USD"}"#;
+        let Report::Limits(p) = spend("", on) else { panic!() };
+        assert_eq!(p.windows, [win(25.0, 0, 30 * DAY)]);
+        let Report::Limits(p) = spend("", r#"{"is_enabled":true,"utilization":104.2}"#) else { panic!() };
+        assert_eq!(p.windows[0].used, 100.0);
+        // Off, or without a ceiling: there is nothing to show.
+        for extra in [r#"{"is_enabled":false,"utilization":25}"#, r#"{"is_enabled":true,"monthly_limit":null,"utilization":null}"#, "null"] {
+            assert_eq!(spend("", extra), Report::Nothing, "{extra}");
+        }
+        // Beside limits over time it is only what comes after them, and is left out.
+        let Report::Limits(p) = spend(r#"{"group":"session","percent":7}"#, on) else { panic!() };
+        assert_eq!(p.windows, [win(7.0, 0, 5 * 3600)]);
     }
     #[test]
     fn notices_when_asking_was_not_free() {
