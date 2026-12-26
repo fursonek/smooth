@@ -357,11 +357,23 @@ pub fn claude_file() -> PathBuf {
 fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
+/// Status of Antigravity CLI limit detection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AgyState {
+    #[default]
+    Unknown,
+    Missing,
+    Off,
+    Empty,
+    Ready(usize),
+}
 /// What the search for limits came upon.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// Status of Antigravity limits on this PC.
+    pub antigravity: AgyState,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -380,21 +392,30 @@ pub fn agents(link: &Link) {
         link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
     });
 }
+static LIMITS_GEN: AtomicU64 = AtomicU64::new(0);
+static AGY_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
 pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
+    let turn = LIMITS_GEN.fetch_add(1, SeqCst) + 1;
+    AGY_WANTED.store(cfg.antigravity, SeqCst);
     thread("limits", move || {
         let f = claude_file();
         let mut all: Vec<Plan> = std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)).into_iter().collect();
         if cfg.codex {
             all.extend(codex());
         }
+        let (agy_state, agy_plans) = antigravity(cfg.antigravity);
+        if cfg.antigravity {
+            all.extend(agy_plans);
+        }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { t3: files.map(|_| t3.len()), antigravity: agy_state, own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -407,15 +428,119 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(own);
         }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
+        // Claude, Codex and Antigravity first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
-            "claude" => 0,
-            "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "claude" => (0, 0),
+            "codex" => (1, 0),
+            "antigravity" => (2, 0),
+            _ if p.maker == "Antigravity" => (2, 1),
+            _ => (3, maker.iter().position(|m| *m == p.maker).unwrap_or(0)),
         });
-        link.send(Msg::Limits(all, found));
+        if LIMITS_GEN.load(SeqCst) == turn {
+            link.send(Msg::Limits(all, found));
+        }
     });
+}
+fn agy_exe() -> Option<PathBuf> {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths).filter(|d| !d.as_os_str().is_empty()) {
+            let p = dir.join("agy.exe");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let p = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"agy\bin\agy.exe");
+    p.is_file().then_some(p)
+}
+fn run_agy(exe: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    const MAX_OUT: u64 = 256 * 1024;
+    let mut child = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    let out = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = out.take(MAX_OUT).read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    if !ok {
+        return None;
+    }
+    let bytes = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?;
+    String::from_utf8(bytes).ok()
+}
+/// Queries `agy.exe usage --json` at most every 180 seconds, keeping the last good reading briefly on transient failure.
+fn antigravity(enabled: bool) -> (AgyState, Vec<Plan>) {
+    struct Cache {
+        tried: Option<Instant>,
+        last_ok: Option<Instant>,
+        plans: Vec<Plan>,
+        was_on: bool,
+    }
+    static CACHE: Mutex<Cache> = Mutex::new(Cache { tried: None, last_ok: None, plans: vec![], was_on: false });
+    static FETCH_LOCK: Mutex<()> = Mutex::new(());
+    let state_of = |plans: &[Plan]| if plans.is_empty() { AgyState::Empty } else { AgyState::Ready(plans.len()) };
+    let Some(exe) = agy_exe() else {
+        let mut c = CACHE.lock().unwrap();
+        c.was_on = enabled;
+        c.tried = None;
+        c.last_ok = None;
+        c.plans.clear();
+        return (AgyState::Missing, vec![]);
+    };
+    if !enabled {
+        CACHE.lock().unwrap().was_on = false;
+        return (AgyState::Off, vec![]);
+    }
+    {
+        let c = CACHE.lock().unwrap();
+        let fresh = c.was_on && c.tried.is_some_and(|t| t.elapsed() < Duration::from_secs(180));
+        if fresh {
+            return (state_of(&c.plans), c.plans.clone());
+        }
+    }
+    let _fetch = FETCH_LOCK.lock().unwrap();
+    if !AGY_WANTED.load(SeqCst) {
+        return (AgyState::Off, vec![]);
+    }
+    {
+        let mut c = CACHE.lock().unwrap();
+        let reenabled = !c.was_on;
+        c.was_on = true;
+        if !reenabled && c.tried.is_some_and(|t| t.elapsed() < Duration::from_secs(180)) {
+            return (state_of(&c.plans), c.plans.clone());
+        }
+    }
+    let fresh = run_agy(&exe).map(|json| usage::antigravity(&json, os::util::now())).filter(|v| !v.is_empty());
+    let mut c = CACHE.lock().unwrap();
+    let now = Instant::now();
+    c.tried = Some(now);
+    if let Some(plans) = fresh {
+        c.last_ok = Some(now);
+        c.plans = plans;
+    } else if c.last_ok.is_none_or(|t| t.elapsed() >= Duration::from_secs(600)) {
+        c.plans.clear();
+    }
+    (state_of(&c.plans), c.plans.clone())
 }
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {

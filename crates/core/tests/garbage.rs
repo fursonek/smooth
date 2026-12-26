@@ -106,6 +106,12 @@ fn plan_limits() {
         ],
         |t| drop(usage::codex(t, 0)),
     );
+    feed(
+        &[
+            r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.6986,"reset_time":"2026-12-30T18:16:51Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.8858,"reset_time":"2026-12-26T11:07:57Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0.95,"reset_time":"2027-01-01T17:50:20Z"},{"id":"3p-5h","window":"5h","remaining_fraction":1}]}]}}}"#,
+        ],
+        |t| usage::antigravity(t, 1_782_290_000).into_iter().for_each(look),
+    );
 }
 
 #[test]

@@ -306,7 +306,13 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
     // The program of that service lends its icon, if it is here.
-    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
+    let maker_low = p.maker.to_ascii_lowercase();
+    let app = st
+        .apps
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(&p.maker))
+        .or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)))
+        .or_else(|| (!maker_low.is_empty()).then(|| st.apps.iter().find(|a| a.name.to_ascii_lowercase().contains(&maker_low))).flatten());
     let icon = h.cut_left(22.0);
     match app {
         Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
