@@ -329,7 +329,16 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
         let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        let (figure, room) = match w.money {
+            Some((used, most)) => {
+                let part = if st.cfg.ai.count == Count::Left { (most - used).max(0.0) } else { used };
+                let figure = format!("${part:.0} {} ${most:.0}", tr("out of"));
+                let room = ui.p.measure(&figure, 13.0, 600) + 6.0;
+                (figure, room)
+            }
+            None => (percent(shown), 42.0),
+        };
+        ui.right(&figure, t.cut_right(room), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),

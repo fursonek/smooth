@@ -12,6 +12,8 @@ pub struct Window {
     /// Unix seconds; 0 when nobody said.
     pub resets_at: i64,
     pub length: i64,
+    /// Dollars used and the most there are, for a limit that is an amount of money.
+    pub money: Option<(f32, f32)>,
 }
 
 /// One account somewhere.
@@ -152,7 +154,7 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let limits = v.get("rate_limits")?;
     let win = |k: &str, length: i64| {
         let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length })
+        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length, money: None })
     };
     let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
@@ -193,6 +195,7 @@ pub fn claude_report(jsonl: &str, seen: i64) -> Report {
                 Some("weekly") => 7 * DAY,
                 _ => 0,
             },
+            money: None,
         })
     };
     let limits = lines.iter().rev().find_map(|v| v.pointer("/usage_report/rate_limits/limits")?.as_array());
@@ -219,7 +222,7 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
             let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t)))?;
-            windows.push(Window { label: String::new(), used: num(w, &["used_percent", "usedPercent"])? as f32, resets_at, length: long });
+            windows.push(Window { label: String::new(), used: num(w, &["used_percent", "usedPercent"])? as f32, resets_at, length: long, money: None });
         }
         (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
     })
@@ -244,6 +247,7 @@ pub fn t3(json: &str) -> Option<Plan> {
                 used: num(w, &["usedPercent"])? as f32,
                 resets_at: w.get("resetsAt").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["windowDurationMins"])),
+                money: None,
             })
         })
         .collect();
@@ -291,6 +295,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
                 used: (num(w, &["used"])? / of * 100.0).clamp(0.0, 100.0) as f32,
                 resets_at: w.get("resets_at").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["minutes"])),
+                money: None,
             })
         };
         let windows: Vec<_> = v.get("windows")?.as_array()?.iter().filter_map(one).collect();
@@ -304,7 +309,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
 mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
-        Window { label: String::new(), used, resets_at, length }
+        Window { label: String::new(), used, resets_at, length, money: None }
     }
     #[test]
     fn reads_claude() {
@@ -348,9 +353,12 @@ mod tests {
         let spend = |limits: &str, extra: &str| claude_report(&format!(r#"{{"usage_report":{{"rate_limits":{{"limits":[{limits}],"extra_usage":{extra}}}}}}}"#), 0);
         let on = r#"{"is_enabled":true,"monthly_limit":100000,"used_credits":25000,"utilization":25.0,"currency":"USD"}"#;
         let Report::Limits(p) = spend("", on) else { panic!() };
-        assert_eq!(p.windows, [Window { label: "Enterprise".into(), ..win(25.0, 0, 30 * DAY) }]);
+        assert_eq!(p.windows, [Window { label: "Enterprise".into(), money: Some((250.0, 1000.0)), ..win(25.0, 0, 30 * DAY) }]);
         let Report::Limits(p) = spend("", r#"{"is_enabled":true,"utilization":104.2}"#) else { panic!() };
-        assert_eq!(p.windows[0].used, 100.0);
+        // Without the amounts, or in another money, only the share is known.
+        assert_eq!((p.windows[0].used, p.windows[0].money), (100.0, None));
+        let Report::Limits(p) = spend("", &on.replace("USD", "EUR")) else { panic!() };
+        assert_eq!(p.windows[0].money, None);
         // Off, or without a ceiling: there is nothing to show.
         for extra in [r#"{"is_enabled":false,"utilization":25}"#, r#"{"is_enabled":true,"monthly_limit":null,"utilization":null}"#, "null"] {
             assert_eq!(spend("", extra), Report::Nothing, "{extra}");

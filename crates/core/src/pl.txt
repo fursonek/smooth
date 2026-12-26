@@ -134,6 +134,7 @@ Charging = Ładowanie
 Plugged in = Podłączony do prądu
 On battery = Na baterii
 left = pozostało
+out of = z
 Mode = Tryb
 Plan = Plan
 Power settings = Ustawienia zasilania

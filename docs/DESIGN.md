@@ -208,7 +208,8 @@ account T3 Code has not refreshed for a day longer than the others is a leftover
 The exception is Claude Code, once it is switched on. Its status line only exists in a terminal, so whoever uses it in VS Code would never see a number.
 `shell/ask.rs` starts the newest one on this computer with `-p /usage`, reads percentages and times from what it prints, and that is all: Claude Code signs in
 by itself, and Smooth never sees a token. A seat without limits over time, as in Claude Enterprise, has a monthly spend limit instead, and its share that is
-used is shown as "Enterprise". It answers that command without the model, so it costs nothing. Three things keep it that way:
+used is shown as "Enterprise", with the dollars
+beside it in the panel. It answers that command without the model, so it costs nothing. Three things keep it that way:
 
 - The arguments go to the program as they are, never through a shell. A `/usage` that arrives as something else would be a question to the model.
 - One of them is `--safe-mode`. Versions too old to have it refuse to start before anything is sent, and Smooth does not start them in the first place:
