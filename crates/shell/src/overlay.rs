@@ -148,6 +148,7 @@ pub struct Overlay {
     strip: Option<Strip>,
     strip_at: Option<Instant>,
     pub bar: Vec<(Island, Surface)>,
+    hidden: Vec<Island>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
@@ -215,6 +216,7 @@ impl Overlay {
             strip: None,
             strip_at: None,
             bar: vec![],
+            hidden: vec![],
             carriers: vec![],
             pop: None,
             sheet: None,
@@ -314,6 +316,17 @@ impl Overlay {
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
+        let overflow_changed = if grown.is_none() {
+            let hidden = layout::hidden_from(st, &sh, self.ctx, &places);
+            if hidden != self.hidden {
+                self.hidden = hidden;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
             let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
@@ -416,7 +429,8 @@ impl Overlay {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| s.what == p.what).or(motion.panel()) })?;
+                    let slot_dirty = sheet_dirty(&p.what, dirty, overflow_changed);
+                    s.update(&cx, &p.what, r, slot_dirty, if jump { None } else { motion.follow().filter(|_| s.what == p.what).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
@@ -881,9 +895,24 @@ impl Drop for Overlay {
     }
 }
 
+fn sheet_dirty(what: &What, dirty: u32, overflow_changed: bool) -> u32 {
+    if overflow_changed && matches!(what, What::Settings(Page::Bar | Page::Ai)) {
+        dirty | views::topic::VIEW
+    } else {
+        dirty
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overflow_changes_invalidate_bar_and_ai_settings_only() {
+        assert_eq!(sheet_dirty(&What::Settings(Page::Bar), views::topic::STATS, true), views::topic::STATS | views::topic::VIEW);
+        assert_eq!(sheet_dirty(&What::Settings(Page::Ai), views::topic::PILL, true), views::topic::PILL | views::topic::VIEW);
+        assert_eq!(sheet_dirty(&What::Settings(Page::Bar), views::topic::STATS, false), views::topic::STATS);
+        assert_eq!(sheet_dirty(&What::Settings(Page::Look), views::topic::STATS, true), views::topic::STATS);
+    }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };

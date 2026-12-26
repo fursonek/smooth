@@ -100,6 +100,9 @@ impl List<'_, '_, '_> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        self.card_with(title, sub, ctl, false)
+    }
+    fn card_with(&mut self, title: &str, sub: &str, ctl: f32, warn: bool) -> Option<Rect> {
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
@@ -112,7 +115,7 @@ impl List<'_, '_, '_> {
             self.ui.text(title, rect(q.x, q.y, w, q.h), 13.5, 400, c.text);
         } else {
             self.ui.text(title, rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text);
-            self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.faint);
+            self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, if warn { c.warn } else { c.faint });
         }
         Some(r)
     }
@@ -120,8 +123,16 @@ impl List<'_, '_, '_> {
         self.switch(title, sub, on, Act::Set(Rc::new(f)));
     }
     fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
-        if let Some(r) = self.card(title, sub, 44.0) {
+        self.switch_with(title, sub, on, false, act);
+    }
+    fn switch_with(&mut self, title: &str, sub: &str, on: bool, warn: bool, act: Act) {
+        if let Some(r) = self.card_with(title, sub, 44.0, warn) {
             self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
+            if !sub.is_empty() {
+                if let Some(s) = self.ui.out.spots.last_mut() {
+                    s.detail = sub.into();
+                }
+            }
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
@@ -136,8 +147,11 @@ impl List<'_, '_, '_> {
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
+        self.button_with(title, sub, false, label, act);
+    }
+    fn button_with(&mut self, title: &str, sub: &str, warn: bool, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
-        if let Some(q) = self.row(title, sub, w) {
+        if let Some(q) = self.card_with(title, sub, w, warn).map(|r| r.inset(ROW_PAD, 0.0)) {
             self.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act).detail =
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
@@ -247,10 +261,13 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+            let hidden = crate::layout::hidden_islands(st, l.ui.p.shared(), l.ui.ctx);
+            let tray_sub = island_notice(&hidden, Island::Tray);
+            l.button_with(tr("Tray icons"), tray_sub, !tray_sub.is_empty(), tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                let sub = island_notice(&hidden, i);
+                l.switch_with(island_name(i), sub, on, !sub.is_empty(), Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
@@ -404,7 +421,13 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
             let on = cfg.bar.order.contains(&Island::Ai);
-            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
+            let sub = if on {
+                let hidden = crate::layout::hidden_islands(st, l.ui.p.shared(), l.ui.ctx);
+                island_notice(&hidden, Island::Ai)
+            } else {
+                ""
+            };
+            l.switch_with(tr("Show this island"), sub, on, !sub.is_empty(), Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
@@ -505,4 +528,32 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+fn island_notice(hidden: &[Island], i: Island) -> &'static str {
+    if hidden.contains(&i) {
+        tr("Not enough room on this screen")
+    } else {
+        ""
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_compose::Gfx;
+
+    #[test]
+    fn overflowing_islands_get_a_notice() {
+        let sh = Gfx::fonts().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.bar.order = Island::ALL.to_vec();
+
+        let wide = crate::layout::hidden_islands(&st, &sh, Ctx { apps: 0, monitor: 0, w: 2560.0, h: 1080.0 });
+        assert!(Island::ALL.iter().all(|i| island_notice(&wide, *i).is_empty()));
+
+        let narrow = crate::layout::hidden_islands(&st, &sh, Ctx { apps: 0, monitor: 0, w: 800.0, h: 900.0 });
+        assert!(Island::ALL.iter().any(|i| island_notice(&narrow, *i) == tr("Not enough room on this screen")));
+    }
 }
