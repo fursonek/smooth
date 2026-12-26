@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Copy the text in it = 画像内のテキストをコピー
+Text copied = テキストをコピーしました
+No text in this picture = この画像にテキストはありません
+Windows could not read this picture = Windows はこの画像を読み取れませんでした

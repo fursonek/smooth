@@ -551,3 +551,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Copy the text in it = Kopiuj tekst z obrazu
+Text copied = Skopiowano tekst
+No text in this picture = Na tym obrazie nie ma tekstu
+Windows could not read this picture = Windows nie mógł odczytać tego obrazu

@@ -555,3 +555,7 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Copy the text in it = Sao chép văn bản trong ảnh
+Text copied = Đã sao chép văn bản
+No text in this picture = Không có văn bản trong ảnh này
+Windows could not read this picture = Windows không đọc được ảnh này

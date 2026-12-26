@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Copy the text in it = 复制图中的文字
+Text copied = 已复制文字
+No text in this picture = 这张图片中没有文字
+Windows could not read this picture = Windows 无法读取这张图片
