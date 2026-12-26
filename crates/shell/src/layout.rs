@@ -107,6 +107,38 @@ mod tests {
         Gfx::fonts().unwrap()
     }
     #[test]
+    fn hidden_system_icons_leave_no_gap() {
+        let sh = shared();
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        let width = |st: &State| bar::size(st, &sh, ctx, Island::Status).0;
+        let all = width(&st);
+        st.cfg.bar.volume_icon = false;
+        assert_eq!(all - width(&st), 25.0);
+        st.cfg.bar.network_icon = false;
+        let none = width(&st);
+        assert_eq!(all - none, 60.0);
+        st.in_use.microphone = vec![Default::default()];
+        assert_eq!(width(&st) - none, 33.0);
+        st.in_use.microphone.clear();
+        let battery = smooth_platform::power::Battery { percent: 50, charging: false, plugged: false, saver: false, minutes: None };
+        st.battery = Some(battery);
+        assert!(width(&st) > none);
+        st.cfg.bar.battery_icon = smooth_core::config::BatteryIcon::Low;
+        assert_eq!(width(&st), none);
+        st.battery.as_mut().unwrap().percent = 9;
+        assert!(width(&st) > none);
+        st.cfg.bar.battery_icon = smooth_core::config::BatteryIcon::Never;
+        assert_eq!(width(&st), none);
+        st.in_use.microphone = vec![Default::default()];
+        st.cfg.bar.microphone_icon = false;
+        assert_eq!(width(&st), none);
+        st.in_use.microphone.clear();
+        st.cfg.bar = Default::default();
+        let before = width(&st);
+        (st.in_use.microphone, st.in_use.camera) = (vec![Default::default()], vec![Default::default()]);
+        assert_eq!(width(&st) - before, 44.0);
+    }
+    #[test]
     fn tray_only_takes_space_for_visible_pins() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);

@@ -49,6 +49,9 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    BatteryIcon { Always, Low, Never }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -184,6 +187,11 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    pub network_icon: bool,
+    pub volume_icon: bool,
+    pub battery_icon: BatteryIcon,
+    pub microphone_icon: bool,
+    pub camera_icon: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -194,7 +202,32 @@ pub struct Bar {
     pub tray_pins: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemIcon {
+    Microphone,
+    Camera,
+    Network,
+    Volume,
+    Battery,
+}
+
 impl Bar {
+    pub fn system_icons(&self, battery: Option<bool>, microphone: bool, camera: bool) -> Vec<SystemIcon> {
+        use SystemIcon::*;
+        let power = battery.is_some_and(|low| match self.battery_icon {
+            BatteryIcon::Always => true,
+            BatteryIcon::Low => low,
+            BatteryIcon::Never => false,
+        });
+        let all = [(Microphone, microphone && self.microphone_icon), (Camera, camera && self.camera_icon), (Network, self.network_icon), (Volume, self.volume_icon), (Battery, power)];
+        all.into_iter().filter(|x| x.1).map(|x| x.0).collect()
+    }
+    pub fn no_system_icons(&self, battery: bool) -> bool {
+        self.system_icons(battery.then_some(false), false, false).is_empty()
+    }
+    pub fn battery_low(percent: u8, plugged: bool) -> bool {
+        percent <= Bar::BATTERY_LOW && !plugged
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -211,6 +244,7 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const BATTERY_LOW: u8 = 10;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -334,6 +368,11 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            network_icon: true,
+            volume_icon: true,
+            battery_icon: BatteryIcon::Always,
+            microphone_icon: true,
+            camera_icon: true,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -466,6 +505,56 @@ mod tests {
         assert!(!saved.bar.magnify);
     }
 
+    #[test]
+    fn system_icons_stay_until_switched_off() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert_eq!((c.bar.network_icon, c.bar.volume_icon, c.bar.battery_icon), (true, true, BatteryIcon::Always));
+        assert_eq!((c.bar.microphone_icon, c.bar.camera_icon), (true, true));
+        (c.bar.volume_icon, c.bar.battery_icon) = (false, BatteryIcon::Low);
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved, c);
+        assert_eq!((saved.bar.network_icon, saved.bar.volume_icon, saved.bar.battery_icon), (true, false, BatteryIcon::Low));
+        let c = Config::parse("[bar]\nbattery_icon = \"sometimes\"\nnetwork_icon = false\nmagnify = false");
+        assert_eq!((c.bar.battery_icon, c.bar.network_icon, c.bar.magnify), (BatteryIcon::Always, false, false));
+        assert_eq!(Config::parse("[bar]\nbattery_icon = \"never\"").bar.battery_icon, BatteryIcon::Never);
+    }
+    #[test]
+    fn the_status_island_shows_what_is_switched_on() {
+        use SystemIcon::*;
+        let mut b = Bar::default();
+        let (full, low) = (Some(false), Some(true));
+        assert_eq!(b.system_icons(full, false, false), [Network, Volume, Battery]);
+        assert_eq!(b.system_icons(None, false, false), [Network, Volume]);
+        assert_eq!(b.system_icons(low, true, true), [Microphone, Camera, Network, Volume, Battery]);
+        b.volume_icon = false;
+        assert_eq!(b.system_icons(full, false, false), [Network, Battery]);
+        (b.network_icon, b.battery_icon) = (false, BatteryIcon::Low);
+        assert!(b.system_icons(full, false, false).is_empty());
+        assert_eq!(b.system_icons(low, false, false), [Battery]);
+        b.battery_icon = BatteryIcon::Never;
+        assert!(b.system_icons(low, false, false).is_empty() && b.system_icons(None, false, false).is_empty());
+        assert_eq!(b.system_icons(full, true, false), [Microphone]);
+        assert_eq!(b.system_icons(None, false, true), [Camera]);
+        (b.microphone_icon, b.camera_icon) = (false, true);
+        assert_eq!(b.system_icons(full, true, true), [Camera]);
+        b.camera_icon = false;
+        assert!(b.system_icons(full, true, true).is_empty());
+    }
+    #[test]
+    fn a_battery_is_low_at_a_tenth_and_unplugged() {
+        assert_eq!([(11, false), (10, false), (0, false), (10, true), (3, true)].map(|(p, plugged)| Bar::battery_low(p, plugged)), [false, true, true, false, false]);
+    }
+    #[test]
+    fn what_comes_and_goes_does_not_count_as_shown() {
+        let mut b = Bar::default();
+        assert!(!b.no_system_icons(false) && !b.no_system_icons(true));
+        (b.network_icon, b.volume_icon) = (false, false);
+        assert!(b.no_system_icons(false) && !b.no_system_icons(true));
+        b.battery_icon = BatteryIcon::Low;
+        assert!(b.no_system_icons(true));
+        b.network_icon = true;
+        assert!(!b.no_system_icons(true));
+    }
     #[test]
     fn round_trip() {
         let mut c = Config::default();

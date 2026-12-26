@@ -89,6 +89,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
             }
+            if super::bar::no_system_icons(st) {
+                v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
+            }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
@@ -173,5 +176,30 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn quick_settings_stay_within_reach_of_the_mouse() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        let offered = |st: &State| items(st, 0, &Menu::Bar).iter().flatten().any(|i| matches!(&i.act, Act::Open(What::Quick(Quick::Main))));
+        assert!(!offered(&st));
+        st.cfg.bar.volume_icon = false;
+        assert!(!offered(&st));
+        st.cfg.bar.network_icon = false;
+        // The switch of the battery is on, but there is none.
+        assert!(offered(&st));
+        // A camera in use brings the spot back for a while; the menu does not come and go with it.
+        st.in_use.camera = vec![Default::default()];
+        assert!(offered(&st));
+        st.battery = Some(smooth_platform::power::Battery { percent: 5, charging: false, plugged: false, saver: false, minutes: None });
+        assert!(!offered(&st));
+        // Nor with a battery that only shows while it is nearly empty.
+        st.cfg.bar.battery_icon = smooth_core::config::BatteryIcon::Low;
+        assert!(offered(&st));
     }
 }

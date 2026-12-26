@@ -255,6 +255,19 @@ fn rows(l: &mut List, p: Page) {
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
+            l.section(tr("System icons"));
+            l.toggle(tr("Network icon"), "", cfg.bar.network_icon, |c| c.bar.network_icon ^= true);
+            l.toggle(tr("Volume icon"), "", cfg.bar.volume_icon, |c| c.bar.volume_icon ^= true);
+            if st.battery.is_some() {
+                l.pick(
+                    tr("Battery icon"),
+                    &tr("Low is {} or less, while it is not charging").replace("{}", &format!("{}%", Bar::BATTERY_LOW)),
+                    picks!(cfg.bar.battery_icon, bar.battery_icon; tr("Always") => BatteryIcon::Always, tr("When low") => BatteryIcon::Low, tr("Never") => BatteryIcon::Never),
+                );
+            }
+            l.toggle(tr("Microphone in use"), tr("Shown while a program is listening"), cfg.bar.microphone_icon, |c| c.bar.microphone_icon ^= true);
+            l.toggle(tr("Camera in use"), tr("Shown while a program is watching"), cfg.bar.camera_icon, |c| c.bar.camera_icon ^= true);
+            l.note(tr("With no network, volume or battery beside the clock, right-click the bar to open the quick settings."));
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
