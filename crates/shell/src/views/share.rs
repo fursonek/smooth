@@ -88,7 +88,7 @@ fn looking(ui: &mut Ui, s: &Share) {
     head.cut_left(12.0);
     ui.text(tr("Send to a phone"), rect(head.x, head.y + 1.0, head.w, 23.0), 16.0, 600, c.text);
     let sub = match &s.load {
-        Load::Files(f) if f.len() > 1 => plural(f.len() as u64, "item", "items", ["rzecz", "rzeczy", "rzeczy"]),
+        Load::Files(f) if f.len() > 1 => plural(f.len() as u64, "item", "items"),
         l => clips::load_title(l),
     };
     ui.text(&sub, rect(head.x, head.y + 24.0, head.w, 18.0), 12.5, 400, c.dim);
