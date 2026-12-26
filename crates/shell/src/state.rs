@@ -50,6 +50,9 @@ pub enum What {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
     Main,
+    /// Only the icons of programs in the background.
+    Background,
+    /// Which of them stay on the bar.
     Tray,
     Wifi,
     Bluetooth,
@@ -421,6 +424,8 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// The screen where the icons in the background are open.
+    pub tray_open: Option<isize>,
     pub claude_ready: bool,
     pub autostart: bool,
 }
@@ -501,6 +506,7 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            tray_open: None,
             claude_ready: false,
             autostart: false,
         }

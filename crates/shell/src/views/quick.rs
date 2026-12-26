@@ -1,4 +1,4 @@
-//! Quick settings: what the status island grows into.
+//! Quick settings: what the status island grows into. And the icons in the background, which float over their arrow.
 use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
@@ -10,8 +10,19 @@ use std::rc::Rc;
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+/// A panel of nothing but these icons: the room for one, and around all of them.
+const CELL: f32 = 40.0;
+const RIM: f32 = 7.0;
 
-fn tray(st: &State) -> Vec<usize> {
+/// How many of `n` stand next to each other there: one row, or a block that is wider than high with as few gaps as can be.
+fn across(n: usize) -> usize {
+    if n <= 5 {
+        return n.max(1);
+    }
+    (3..=6usize).filter(|c| (2..*c).contains(&n.div_ceil(*c))).min_by_key(|c| (n.next_multiple_of(*c) - n, n.div_ceil(*c))).unwrap_or(6)
+}
+
+pub fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
 }
 
@@ -40,6 +51,13 @@ fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
 }
 
 #[test]
+fn icons_in_the_background_make_no_more_room_than_they_need() {
+    let shape = |n: usize| (across(n), n.div_ceil(across(n)));
+    assert_eq!([0, 1, 2, 5].map(across), [1, 1, 2, 5], "one row, and no wider than it");
+    assert_eq!([6, 7, 9, 11, 12, 16, 19, 20, 40].map(shape), [(3, 2), (4, 2), (5, 2), (6, 2), (6, 2), (6, 3), (5, 4), (5, 4), (6, 7)]);
+    assert!((6..25).all(|n| n % across(n) != 1), "none is alone in the last row");
+}
+#[test]
 fn brightness_never_controls_a_different_screen() {
     let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
     let mut st = State::new(Default::default(), look);
@@ -52,6 +70,11 @@ fn brightness_never_controls_a_different_screen() {
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
+        Quick::Background => {
+            let n = tray(st).len().max(1);
+            let side = |k: usize| k as f32 * CELL + RIM * 2.0;
+            return (side(across(n)), side(n.div_ceil(across(n))).min(ctx.h - 90.0));
+        }
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
@@ -77,6 +100,15 @@ pub fn draw(ui: &mut Ui, q: Quick) {
                 ui.center(tr("No tray icons"), a, 13.0, 400, ui.c.dim);
             } else {
                 ui.out.body = Some((a, n as f32 * 46.0));
+            }
+        }
+        Quick::Background => {
+            let icons = tray(ui.st);
+            let (cols, mut a) = (across(icons.len()), ui.p.area().inset(RIM, RIM));
+            for row in icons.chunks(cols) {
+                for (i, r) in row.iter().zip(a.cut_top(CELL).columns(cols, 0.0)) {
+                    tray_icon(ui, *i, r.center(CELL, CELL));
+                }
             }
         }
         Quick::Wifi => wifi(ui, a),

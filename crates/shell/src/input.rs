@@ -331,7 +331,10 @@ impl App {
             if self.soft {
                 self.close(false);
             }
-            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
+            // Next to all of the icons in the background: next to one it would lie on others.
+            let around = self.screens[n].surface(slot).filter(|p| p.what == What::Quick(Quick::Background)).map(|p| p.rect);
+            let from = around.map_or(r, |a| rect(r.x, a.y, r.w, a.h));
+            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from });
             self.dirty |= topic::VIEW;
         }
     }
@@ -978,7 +981,7 @@ impl App {
         if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
             self.hover = None;
         }
-        if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
+        if std::mem::take(&mut self.focus_tray) && matches!(self.panel(), Some(What::Quick(Quick::Main | Quick::Background))) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
                 if let Some(p) = p {
@@ -1038,8 +1041,9 @@ impl App {
             Key::Clips => toggle(self, What::Clips, false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Tray => {
-                self.open(What::Quick(Quick::Main), Some(self.here()), None);
-                // The icons only have places once Quick settings has been painted.
+                let q = if crate::views::quick::tray(&self.st).is_empty() { Quick::Main } else { Quick::Background };
+                self.open(What::Quick(q), Some(self.here()), None);
+                // The icons only have places once the panel has been painted.
                 self.focus_tray = true;
             }
             Key::App(n, new) => {
