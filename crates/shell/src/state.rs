@@ -400,6 +400,7 @@ pub struct State {
     pub volume_until: Option<Instant>,
     pub kbd_lang: Option<String>,
     pub kbd_layouts: Vec<os::keys::KbdLayout>,
+    pub kbd_selected: usize,
     pub kbd_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
@@ -489,6 +490,7 @@ impl State {
             volume_until: None,
             kbd_lang: None,
             kbd_layouts: vec![],
+            kbd_selected: 0,
             kbd_until: None,
             tray: vec![],
             weather: None,
