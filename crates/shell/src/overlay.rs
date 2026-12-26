@@ -47,7 +47,7 @@ pub struct Cargo {
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Home | What::Code | What::Shot | What::Update => Some(Island::Pill),
         _ => None,
     }
 }
@@ -415,6 +415,14 @@ impl Overlay {
                 What::Quick(_) => {
                     let st_r = places.iter().find(|i| i.0 == Island::Status).map(|i| i.1);
                     let cx_px = st_r.map_or(self.m.w as f32 - s.0 * cx.scale / 2.0, |a| (a.x + a.w / 2.0) * bar_k);
+                    let x = (cx_px / cx.scale - s.0 / 2.0).clamp(layout::MARGIN, (cx.ctx.w - s.0 - layout::MARGIN).max(layout::MARGIN));
+                    let bar_h = (views::bar::H + layout::MARGIN + layout::GAP) * bar_k / cx.scale;
+                    let y = if bottom { cx.ctx.h - bar_h - s.1 } else { bar_h };
+                    rect(x.round(), y.round(), s.0, s.1)
+                }
+                What::Clips => {
+                    let pill_r = places.iter().find(|i| i.0 == Island::Pill).map(|i| i.1);
+                    let cx_px = pill_r.map_or(self.m.w as f32 / 2.0, |a| (a.x + a.w / 2.0) * bar_k);
                     let x = (cx_px / cx.scale - s.0 / 2.0).clamp(layout::MARGIN, (cx.ctx.w - s.0 - layout::MARGIN).max(layout::MARGIN));
                     let bar_h = (views::bar::H + layout::MARGIN + layout::GAP) * bar_k / cx.scale;
                     let y = if bottom { cx.ctx.h - bar_h - s.1 } else { bar_h };
