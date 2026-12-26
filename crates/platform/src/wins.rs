@@ -192,12 +192,35 @@ pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
 fn menu_class(class: &str) -> bool {
     matches!(class, "#32768" | "Xaml_WindowedPopupClass" | "Microsoft.UI.Content.PopupWindowSiteBridge")
 }
-/// The lowest visible menu, including submenus and windowed XAML flyouts. Placing an overlay
+fn menu_window(h: HWND, class: &str) -> bool {
+    if menu_class(class) {
+        return true;
+    }
+    unsafe {
+        // Custom menus often share a class with normal app windows. GPUI even sets WS_CAPTION
+        // instead of WS_POPUP. These are tool windows without normal window controls.
+        // Desktop, taskbar and input overlays share those styles too. In particular, another
+        // instance of Smooth must never become a menu anchor.
+        if matches!(class, "SmoothShell" | "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") || pid(h) == GetCurrentProcessId() {
+            return false;
+        }
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        let style = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
+        let controls = WS_CHILD | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+        if !ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_APPWINDOW) || click_through(ex) || style.0 & controls.0 != 0 {
+            return false;
+        }
+        let mut r = RECT::default();
+        // Explorer keeps visible zero-sized and one-pixel helper windows at the top as well.
+        GetWindowRect(h, &mut r).is_ok() && r.right - r.left > 1 && r.bottom - r.top > 1
+    }
+}
+/// The lowest visible menu, including custom tool windows, submenus and XAML flyouts. Placing an overlay
 /// behind it keeps every menu above both the drawing window and the window that takes clicks.
 pub fn menu() -> Option<isize> {
     unsafe extern "system" fn find(h: HWND, l: LPARAM) -> BOOL {
         unsafe {
-            if IsWindowVisible(h).as_bool() && menu_class(&class(h)) && !cloaked(h) {
+            if IsWindowVisible(h).as_bool() && menu_window(h, &class(h)) && !cloaked(h) {
                 *(l.0 as *mut Option<isize>) = Some(id(h));
             }
         }
@@ -597,12 +620,13 @@ pub fn watch(post: Post<Change>) {
             }
             EVENT_OBJECT_SHOW | EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY => {
                 let class = class(h);
+                let popup = menu_window(h, &class);
                 let menu = MENUS.with_borrow_mut(|menus| {
-                    if ev == EVENT_OBJECT_SHOW && menu_class(&class) {
+                    if ev == EVENT_OBJECT_SHOW && popup {
                         menus.insert(id(h));
                         true
                     } else {
-                        menus.remove(&id(h)) || menu_class(&class)
+                        menus.remove(&id(h)) || popup
                     }
                 });
                 if menu {

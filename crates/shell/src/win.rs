@@ -529,6 +529,35 @@ mod tests {
             let make = |name, ex| -> Result<Window> {
                 Ok(Window(CreateWindowExW(ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name, w!(""), WS_POPUP, -32000, -32000, 50, 50, None, None, Some(hi.into()), None)?))
             };
+            // Run a custom popup in another process, with GPUI's actual styles: its popup has
+            // WS_CAPTION rather than WS_POPUP, and shares its class with ordinary app windows.
+            if std::env::var_os("SMOOTH_MENU_FIXTURE").is_some() {
+                let topmost = if std::env::var("SMOOTH_MENU_FIXTURE").as_deref() == Ok("normal") { WINDOW_EX_STYLE::default() } else { WS_EX_TOPMOST };
+                let main = Window(CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, classes[0], w!(""), WS_OVERLAPPEDWINDOW, -32000, -32000, 100, 100, None, None, Some(hi.into()), None)?);
+                let popup = Window(CreateWindowExW(
+                    WS_EX_TOOLWINDOW | topmost | WS_EX_WINDOWEDGE | WS_EX_NOACTIVATE,
+                    classes[0],
+                    w!(""),
+                    WS_CAPTION | WS_CLIPSIBLINGS,
+                    -32000,
+                    -32000,
+                    50,
+                    50,
+                    None,
+                    None,
+                    Some(hi.into()),
+                    None,
+                )?);
+                let _ = ShowWindow(main.0, SW_SHOWNOACTIVATE);
+                let _ = ShowWindow(popup.0, SW_SHOWNOACTIVATE);
+                println!("fixture {} {}", id(main.0), id(popup.0));
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line).unwrap();
+                let _ = ShowWindow(popup.0, SW_HIDE);
+                println!("hidden");
+                std::io::stdin().read_line(&mut line).unwrap();
+                return Ok(());
+            }
             let show = make(classes[0], WS_EX_TOPMOST)?;
             let input = make(classes[0], WS_EX_TOPMOST)?;
             let menu = make(classes[1], WINDOW_EX_STYLE::default())?;
@@ -582,6 +611,52 @@ mod tests {
             restack();
             below(input.0, submenu.0);
             assert_ne!(GetWindowLongW(submenu.0, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0, 0);
+            let _ = ShowWindow(submenu.0, SW_HIDE);
+
+            use std::io::{BufRead, BufReader, Write};
+            use std::process::{Child, Command, Stdio};
+            struct Fixture(Child);
+            impl Drop for Fixture {
+                fn drop(&mut self) {
+                    let _ = self.0.kill();
+                    let _ = self.0.wait();
+                }
+            }
+            for mode in ["topmost", "normal"] {
+                let mut fixture = Fixture(
+                    Command::new(std::env::current_exe().unwrap())
+                        .args(["--exact", "win::tests::menus_stay_above_drawing_and_input_windows", "--nocapture"])
+                        .env("SMOOTH_MENU_FIXTURE", mode)
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .spawn()
+                        .unwrap(),
+                );
+                let mut output = BufReader::new(fixture.0.stdout.take().unwrap());
+                let mut line = String::new();
+                let handles = loop {
+                    line.clear();
+                    assert_ne!(output.read_line(&mut line).unwrap(), 0, "fixture exited before showing its popup");
+                    if let Some(handles) = line.strip_prefix("fixture ") {
+                        break handles.split_whitespace().map(|n| n.parse::<isize>().unwrap()).collect::<Vec<_>>();
+                    }
+                };
+                let [main, custom] = handles[..] else { panic!("fixture did not report both windows") };
+                assert_eq!(smooth_platform::wins::menu(), Some(custom), "a custom popup is a menu; its ordinary app window is not");
+                restack();
+                below(input.0, hwnd(custom));
+                fixture.0.stdin.as_mut().unwrap().write_all(b"hide\n").unwrap();
+                line.clear();
+                output.read_line(&mut line).unwrap();
+                assert_eq!(line.trim(), "hidden");
+                assert_ne!(smooth_platform::wins::menu(), Some(main), "the main app never keeps the bar below it");
+                restack();
+                for w in [show.0, input.0] {
+                    assert_ne!(GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0, 0);
+                }
+                drop(fixture.0.stdin.take());
+                assert!(fixture.0.wait().unwrap().success());
+            }
             Ok(())
         }
     }
