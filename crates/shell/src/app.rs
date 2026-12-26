@@ -1264,7 +1264,24 @@ impl App {
         let mut owner = HashMap::new();
         for w in &list {
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
-            let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
+            let app = || {
+                let app = &st.apps[smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps)?].id;
+                // Profiles of a browser stay apart without being pinned, if they say what they are.
+                if smooth_core::tasks::is_profile(&w.aumid, app) {
+                    if !st.profiles.contains_key(&w.aumid) {
+                        if let Some(mut p) = wins::profile(w.hwnd) {
+                            if !std::path::Path::new(&p.icon).is_file() {
+                                p.icon.clone_from(app);
+                            }
+                            st.profiles.insert(w.aumid.clone(), p);
+                        }
+                    }
+                    if st.profiles.contains_key(&w.aumid) {
+                        return Some(w.aumid.clone());
+                    }
+                }
+                Some(app.clone())
+            };
             let id = own.or_else(app).unwrap_or_else(|| {
                 // A pinned program that is not in the app list goes by its path.
                 if !w.exe.is_empty() {

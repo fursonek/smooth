@@ -1,6 +1,7 @@
 //! Open windows: which there are, whose they are, and what can be done with them.
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
+use smooth_core::config::Profile;
 use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
@@ -101,6 +102,20 @@ fn window_aumid(h: HWND) -> Option<String> {
         let v = s.GetValue(&PKEY_AppUserModel_ID).ok()?;
         let t = v.to_string();
         (!t.is_empty()).then_some(t)
+    }
+}
+/// What a window tells the taskbar about starting its like again. Browsers do this for each profile.
+pub fn profile(h: isize) -> Option<Profile> {
+    unsafe {
+        let s: IPropertyStore = SHGetPropertyStoreForWindow(hwnd(h)).ok()?;
+        let get = |k: &PROPERTYKEY| s.GetValue(k).map(|v| v.to_string()).unwrap_or_default();
+        let p = Profile {
+            name: get(&PKEY_AppUserModel_RelaunchDisplayNameResource),
+            icon: smooth_core::tasks::icon_file(&get(&PKEY_AppUserModel_RelaunchIconResource)).to_string(),
+            command: get(&PKEY_AppUserModel_RelaunchCommand),
+        };
+        // A name can also be a reference to a text in some file.
+        (!p.command.is_empty() && !p.name.is_empty() && !p.name.starts_with('@')).then_some(p)
     }
 }
 fn process_aumid(pid: u32) -> Option<String> {

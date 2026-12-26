@@ -189,6 +189,8 @@ pub struct Bar {
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
+    /// How to show and start the browser profiles among `pins` and `hidden_apps` while none of their windows is open.
+    pub profiles: BTreeMap<String, Profile>,
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
@@ -211,6 +213,17 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+}
+
+/// One profile of a browser, as its windows describe it to the taskbar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub name: String,
+    /// The file of the icon, or the id of the browser if there is none.
+    pub icon: String,
+    /// The command line that opens a window of this profile.
+    pub command: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -338,6 +351,7 @@ impl Default for Bar {
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
+            profiles: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
         }
@@ -470,6 +484,7 @@ mod tests {
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
+        c.bar.profiles.insert("Browser.Profile 2".into(), Profile { name: "Work".into(), icon: "C:\\2.ico".into(), command: "\"C:\\b.exe\" --profile-directory=\"Profile 2\"".into() });
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
