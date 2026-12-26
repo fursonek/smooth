@@ -235,6 +235,17 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
+/// Toggle the desktop through Windows' own shortcut. Preserve physical modifiers so a click
+/// with Ctrl, Alt or Shift held still means Show desktop, without leaving any key stuck.
+pub fn desktop() {
+    unsafe {
+        let held: Vec<_> = [VK_LCONTROL, VK_RCONTROL, VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN].into_iter().filter(|k| GetAsyncKeyState(k.0 as i32) < 0).collect();
+        let mut input: Vec<_> = held.iter().map(|k| press(*k, true)).collect();
+        input.extend([press(VK_LWIN, false), press(VK_D, false), press(VK_D, true), press(VK_LWIN, true)]);
+        input.extend(held.iter().map(|k| press(*k, false)));
+        SendInput(&input, size_of::<INPUT>() as i32);
+    }
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)

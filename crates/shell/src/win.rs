@@ -359,3 +359,107 @@ pub fn call(c: Call) -> Option<u32> {
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{App, Run};
+    use crate::overlay::{Shown, Side, Slot};
+    use smooth_core::config::Edge;
+    use smooth_platform::taskbar;
+    use std::time::{Duration, Instant};
+
+    unsafe extern "system" fn test_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(h, m, w, l) }
+    }
+
+    fn pump_for(time: Duration) {
+        let until = Instant::now() + time;
+        while Instant::now() < until {
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Opt in with an isolated SMOOTH_HOME, on an unlocked desktop with Explorer running.
+    #[test]
+    #[ignore = "temporarily shows the Windows desktop; run alone with an isolated SMOOTH_HOME"]
+    fn desktop_corner_shows_and_restores_windows() -> Result<()> {
+        assert!(std::env::var_os("SMOOTH_HOME").is_some(), "use an isolated config directory");
+        unsafe {
+            use windows::Win32::System::WinRT::*;
+            RoInitialize(RO_INIT_SINGLETHREADED)?;
+            let _queue =
+                CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
+            let mut app = App::new(Run { trial: true, hands_off: true, screens: 0 })?;
+            let hi = GetModuleHandleW(None)?;
+            let name = w!("SmoothDesktopTest");
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(test_proc), hInstance: hi.into(), lpszClassName: name, ..Default::default() });
+            let window = CreateWindowExW(WINDOW_EX_STYLE::default(), name, w!("Show desktop verification"), WS_OVERLAPPEDWINDOW, 100, 100, 400, 300, None, None, Some(hi.into()), None)?;
+            struct Cleanup(HWND);
+            impl Drop for Cleanup {
+                fn drop(&mut self) {
+                    unsafe {
+                        if IsIconic(self.0).as_bool() {
+                            taskbar::toggle_desktop();
+                            pump_for(Duration::from_millis(500));
+                        }
+                        let _ = DestroyWindow(self.0);
+                    }
+                }
+            }
+            let _cleanup = Cleanup(window);
+            let _ = ShowWindow(window, SW_SHOWNORMAL);
+            let _ = SetForegroundWindow(window);
+            pump_for(Duration::from_millis(500));
+            let wait = |iconic: bool| {
+                let until = Instant::now() + Duration::from_secs(3);
+                while IsIconic(window).as_bool() != iconic && Instant::now() < until {
+                    pump_for(Duration::from_millis(10));
+                }
+                assert_eq!(IsIconic(window).as_bool(), iconic, "visible: {}", IsWindowVisible(window).as_bool());
+                // Let Explorer finish the transition and consume the shortcut's key releases.
+                pump_for(Duration::from_millis(500));
+            };
+            for edge in [Edge::Bottom, Edge::Top] {
+                app.st.cfg.bar.edge = edge;
+                for s in &mut app.screens {
+                    s.refresh(&app.st, app.motion, &Shown::default(), crate::views::topic::ALL)?;
+                    s.keep_off(&app.st, false);
+                    s.step_aside(&app.st, app.motion, Side::Here, None);
+                }
+                let s = &app.screens[0];
+                let (h, x, y) = (s.input, s.m.w - 1, if edge == Edge::Top { 0 } else { s.m.h - 1 });
+                let (ux, uy) = s.point(x, y);
+                assert!(matches!(s.hit(&app.st, ux, uy), Some((Slot::Desktop, Some(_)))));
+                let rgn = CreateRectRgn(0, 0, 0, 0);
+                GetWindowRgn(hwnd(h), rgn);
+                assert!(PtInRegion(rgn, x, y).as_bool(), "the physical corner receives clicks");
+                let _ = DeleteObject(rgn.into());
+                for iconic in [true, false] {
+                    let at = LPARAM(((y as u32) << 16 | x as u32) as isize);
+                    SendMessageW(hwnd(h), WM_LBUTTONDOWN, Some(WPARAM(1)), Some(at));
+                    SendMessageW(hwnd(h), WM_LBUTTONUP, Some(WPARAM(0)), Some(at));
+                    while let Some(e) = next() {
+                        app.input(e);
+                    }
+                    wait(iconic);
+                }
+                let s = &mut app.screens[0];
+                s.keep_off(&app.st, true);
+                assert!(s.surface(Slot::Desktop).is_none());
+                assert!(!matches!(s.hit(&app.st, ux, uy), Some((Slot::Desktop, _))));
+                s.keep_off(&app.st, false);
+                s.step_aside(&app.st, app.motion, Side::Gone, None);
+                assert!(s.surface(Slot::Desktop).is_none());
+            }
+            Ok(())
+        }
+    }
+}
