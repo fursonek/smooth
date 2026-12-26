@@ -516,6 +516,9 @@ impl State {
             autostart: false,
         }
     }
+    pub fn bar_disk(&self) -> Option<&os::stats::Disk> {
+        self.cfg.bar.shown_disk(&self.stats.disks, |d| d.letter)
+    }
     pub fn today(&self) -> Date {
         Date::of(self.now)
     }

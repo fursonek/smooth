@@ -91,7 +91,7 @@ fn detail(st: &State, i: Island) -> String {
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
-        Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
+        Island::Disk => st.bar_disk().map_or_else(String::new, |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
@@ -347,21 +347,30 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
         }
         Island::Disk => {
-            let d = st.stats.disks.first().cloned().unwrap_or_default();
-            match st.cfg.bar.disk {
-                DiskShows::Free => {
-                    let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
-                    gauge(f, v, g::DISK);
-                    f.gap(8.0);
-                    f.text(&bytes(d.free), 13.0, 600, c.text);
+            if let Some(d) = st.bar_disk() {
+                let v = match st.cfg.bar.disk {
+                    DiskShows::Free if d.total > 0 => 1.0 - d.free as f32 / d.total as f32,
+                    DiskShows::Free => 0.0,
+                    DiskShows::Activity => d.busy,
+                };
+                gauge(f, v, g::DISK);
+                f.gap(8.0);
+                if st.stats.disks.len() > 1 || st.cfg.bar.disk_letter.is_some() {
+                    f.text(&format!("{}:", d.letter), 13.0, 600, c.text);
                     f.gap(5.0);
-                    f.text(tr("free"), 12.5, 400, c.dim);
                 }
-                DiskShows::Activity => {
-                    gauge(f, d.busy, g::DISK);
-                    f.gap(8.0);
-                    f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
+                match st.cfg.bar.disk {
+                    DiskShows::Free => {
+                        f.text(&bytes(d.free), 13.0, 600, c.text);
+                        f.gap(5.0);
+                        f.text(tr("free"), 12.5, 400, c.dim);
+                    }
+                    DiskShows::Activity => f.sized(&percent(d.busy), "88%", 13.0, 600, c.text),
                 }
+            } else {
+                f.icon(g::DISK, 15.0, c.dim);
+                f.gap(7.0);
+                f.text(tr("Disks"), 13.0, 600, c.text);
             }
         }
         Island::Network => {
@@ -777,6 +786,21 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn disk_details_follow_the_selected_letter_for_both_metrics() {
+        use super::*;
+        use smooth_platform::stats::Disk;
+        let cfg = smooth_core::config::Config::parse("[bar]\ndisk_letter = 'D'");
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(cfg, look);
+        st.stats.disks = vec![Disk { letter: 'A', ..Default::default() }, Disk { letter: 'D', free: 355 << 30, busy: 0.12, ..Default::default() }];
+        assert_eq!(detail(&st, Island::Disk), "D: 355 GB free");
+        st.cfg.bar.disk = DiskShows::Activity;
+        assert_eq!(detail(&st, Island::Disk), "D: 12% active");
+        st.stats.disks.clear();
+        assert!(detail(&st, Island::Disk).is_empty());
     }
 
     #[test]
