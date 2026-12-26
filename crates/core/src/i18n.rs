@@ -406,6 +406,7 @@ mod tests {
             ["0 окон", "1 окно", "2 окна", "5 окон", "11 окон", "12 окон", "14 окон", "21 окно", "22 окна", "101 окно", "111 окон"].map(String::from)
         );
         assert_eq!(plural(2, "agent at work", "agents at work"), "2 агента работают");
+        assert_eq!([f(112), f(114), f(121), f(122), f(125)], ["112 окон", "114 окон", "121 окно", "122 окна", "125 окон"].map(String::from));
         assert_eq!(plural(5, "account with limits", "accounts with limits"), "5 аккаунтов с лимитами");
         assert_eq!(plural(3, "a thing", "things"), "3 things");
         assert_eq!((span(4 * 3600 + 13 * 60), exact(90)), ("4ч 13м".into(), "1м 30с".into()));
