@@ -257,6 +257,11 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = Miejsce na ekranie
 Bottom = Dół
 Top = Góra
+Left = Lewa
+Thin line when hidden = Cienka linia po ukryciu
+Shows where the bar is, and maximised windows end beside it = Pokazuje, gdzie jest pasek, a zmaksymalizowane okna kończą się obok niej
+Right = Prawa
+At the side, panels always open beside the bar and icons keep their size. = Z boku panele zawsze otwierają się obok paska, a ikony zachowują rozmiar.
 On every screen = Na każdym ekranie
 Open apps = Otwarte aplikacje
 On the bar of each screen = Na pasku każdego ekranu

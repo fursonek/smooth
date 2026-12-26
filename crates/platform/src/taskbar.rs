@@ -194,10 +194,9 @@ impl Strip {
         });
         Strip { hwnd }
     }
-    pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
-        let (from, to) = if top { (m.y, m.y + height) } else { (m.y + m.h - height, m.y + m.h) };
-        let edge = if top { ABE_TOP } else { ABE_BOTTOM };
-        let strip = [self.hwnd as i64, edge as i64, m.x as i64, from as i64, (m.x + m.w) as i64, to as i64];
+    /// `edge`: 0 left, 1 top, 2 right, 3 bottom, as Windows counts them. `rc`: left, top, right, bottom.
+    pub fn set(&self, edge: u32, rc: (i32, i32, i32, i32)) {
+        let strip = [self.hwnd as i64, edge as i64, rc.0 as i64, rc.1 as i64, rc.2 as i64, rc.3 as i64];
         ask(move || send_out(strip));
     }
 }

@@ -116,6 +116,17 @@ impl Frame {
         }
         Ok(())
     }
+    /// Go dim and bright again for as long as it is `on`: something wants to be seen.
+    pub fn blink(&self, on: bool) -> Result<()> {
+        if !on {
+            return fade(&self.visual, None, 1.0, Duration::from_millis(200), Duration::ZERO);
+        }
+        let a = self.visual.Compositor()?.CreateScalarKeyFrameAnimation()?;
+        [(0.0, 1.0), (0.5, 0.2), (1.0, 1.0)].iter().try_for_each(|(t, o)| a.InsertKeyFrame(*t, *o))?;
+        a.SetDuration(span(Duration::from_millis(1100)))?;
+        a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        self.visual.StartAnimation(h!("Opacity"), &a)
+    }
 }
 
 /// Bars that dance to the music.

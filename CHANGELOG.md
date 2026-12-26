@@ -3,6 +3,15 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- The bar can stand at the left or right edge of the screen: Settings → Bar → Place on the screen. Its islands go one below another,
+  panels open beside it, and it hides over that edge. Icons are not magnified there, and the pill shows less text.
+- A bar that hides can leave a thin line at its edge: Settings → Bar → Thin line when hidden. Maximised windows end beside the line
+  instead of going under it. The line turns amber and blinks while an app wants you.
+
 ## 0.5.0
 
 ### New
