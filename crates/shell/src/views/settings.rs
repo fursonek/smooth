@@ -369,6 +369,21 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            match st.found.antigravity {
+                crate::jobs::AgyState::Missing => {
+                    l.row("Antigravity", tr("Not installed on this PC"), 0.0);
+                }
+                crate::jobs::AgyState::Ready(n) => {
+                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "model group", "model groups", ["grupa modeli", "grupy modeli", "grup modeli"]));
+                    l.toggle("Antigravity", &sub, cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+                }
+                crate::jobs::AgyState::Empty => {
+                    l.toggle("Antigravity", tr("No limits yet — sign in to Antigravity"), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+                }
+                crate::jobs::AgyState::Unknown | crate::jobs::AgyState::Off => {
+                    l.toggle("Antigravity", tr("Reads your limits from Antigravity"), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+                }
+            }
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {

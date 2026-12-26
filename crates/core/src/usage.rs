@@ -79,7 +79,7 @@ impl Plan {
         let from = from.into_iter().map(|w| w.current(now));
         match which {
             Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
-            Number::Session => from.min_by_key(|w| w.length),
+            Number::Session => from.min_by_key(|w| if w.length > 0 { w.length } else { i64::MAX }),
             Number::Week => from.min_by_key(|w| (w.length - 7 * DAY).abs()),
         }
     }
@@ -174,6 +174,86 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     })
 }
 
+fn slug(s: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() {
+            if dash && !out.is_empty() {
+                out.push('-');
+            }
+            out.push(c.to_ascii_lowercase());
+            dash = false;
+        } else {
+            dash = true;
+        }
+    }
+    out
+}
+
+/// Output of `agy usage --json`.
+pub fn antigravity(json: &str, seen: i64) -> Vec<Plan> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
+    let Some(groups) = v.pointer("/command/data/groups").and_then(Value::as_array) else { return vec![] };
+    let mut used_ids = std::collections::HashSet::new();
+    groups
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, g)| {
+            let mut windows: Vec<Window> = g
+                .get("buckets")?
+                .as_array()?
+                .iter()
+                .filter_map(|b| {
+                    let rem = num(b, &["remaining_fraction"]).filter(|x| x.is_finite())?;
+                    let used = ((1.0 - rem) * 100.0).clamp(0.0, 100.0) as f32;
+                    let win_str = b.get("window").and_then(Value::as_str).unwrap_or_default().trim();
+                    let length = match win_str.to_ascii_lowercase().as_str() {
+                        "5h" => 5 * 3600,
+                        "weekly" => 7 * DAY,
+                        _ => 0,
+                    };
+                    let label = if length == 0 {
+                        let fallback = b.get("id").and_then(Value::as_str).unwrap_or_default().trim();
+                        if !win_str.is_empty() {
+                            win_str.to_string()
+                        } else {
+                            fallback.to_string()
+                        }
+                    } else {
+                        String::new()
+                    };
+                    let resets_at = b.get("reset_time").and_then(moment).unwrap_or(0);
+                    Some(Window { label, used, resets_at, length })
+                })
+                .collect();
+            if windows.is_empty() {
+                return None;
+            }
+            windows.sort_by_key(|w| if w.length > 0 { w.length } else { i64::MAX });
+            let raw = g.get("name").and_then(Value::as_str).unwrap_or_default().trim();
+            let lower = raw.to_ascii_lowercase();
+            let (base_id, name) = if lower.contains("gemini") {
+                ("antigravity".to_string(), "Gemini".to_string())
+            } else if lower.contains("claude") && lower.contains("gpt") {
+                ("antigravity-claude-gpt".to_string(), "Claude / GPT".to_string())
+            } else {
+                let s = slug(raw);
+                let id = if s.is_empty() { format!("antigravity-group-{}", idx + 1) } else { format!("antigravity-{s}") };
+                let name = if raw.is_empty() { "Antigravity".to_string() } else { raw.to_string() };
+                (id, name)
+            };
+            let mut id = base_id.clone();
+            let mut n = 2usize;
+            while !used_ids.insert(id.clone()) {
+                id = format!("{base_id}-{n}");
+                n += 1;
+            }
+            Some(Plan { id, name, maker: "Antigravity".into(), windows, seen, spare: 0 })
+        })
+        .collect()
+}
+
 /// One of the files in which T3 Code keeps what it knows about a provider.
 pub fn t3(json: &str) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -266,6 +346,54 @@ mod tests {
     fn reads_the_last_codex_line() {
         let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits";
         assert_eq!(codex(f, 100).unwrap().windows, [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]);
+    }
+    #[test]
+    fn reads_antigravity() {
+        let j = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[
+                {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.7,"reset_time":"1970-01-03T01:00:00Z"},
+                {"id":"gemini-5h","window":"5h","remaining_fraction":0.885,"reset_time":"1970-01-02T00:00:10Z"}
+            ]},
+            {"name":"Claude and GPT models","buckets":[
+                {"id":"3p-weekly","window":"weekly","remaining_fraction":0.95,"reset_time":"1970-01-04T00:00:00Z"},
+                {"id":"3p-5h","window":"5h","remaining_fraction":1}
+            ]},
+            {"name":"Empty Group","buckets":[]},
+            {"name":"Custom Models v2","buckets":[
+                {"id":"c-other","window":"custom","remaining_fraction":1.5},
+                {"id":"c-bad","window":"5h","remaining_fraction":"NaN"},
+                {"id":"c-5h","window":"5h","remaining_fraction":-0.2}
+            ]}
+        ]}}}"#;
+        let plans = antigravity(j, 42);
+        assert_eq!(plans.len(), 3);
+        assert_eq!((plans[0].id.as_str(), plans[0].name.as_str(), plans[0].maker.as_str(), plans[0].seen), ("antigravity", "Gemini", "Antigravity", 42));
+        assert_eq!(plans[0].windows.len(), 2);
+        assert_eq!((plans[0].windows[0].length, plans[0].windows[0].resets_at), (5 * 3600, DAY + 10));
+        assert!((plans[0].windows[0].used - 11.5).abs() < 0.01);
+        assert_eq!((plans[0].windows[1].length, plans[0].windows[1].resets_at), (7 * DAY, 2 * DAY + 3600));
+        assert!((plans[0].windows[1].used - 30.0).abs() < 0.01);
+
+        assert_eq!((plans[1].id.as_str(), plans[1].name.as_str(), plans[1].maker.as_str()), ("antigravity-claude-gpt", "Claude / GPT", "Antigravity"));
+        assert_eq!(plans[1].windows[0], win(0.0, 0, 5 * 3600));
+        assert_eq!((plans[1].windows[1].length, plans[1].windows[1].resets_at), (7 * DAY, 3 * DAY));
+        assert!((plans[1].windows[1].used - 5.0).abs() < 0.01);
+
+        assert_eq!((plans[2].id.as_str(), plans[2].name.as_str(), plans[2].maker.as_str()), ("antigravity-custom-models-v2", "Custom Models v2", "Antigravity"));
+        assert_eq!(plans[2].windows, [win(100.0, 0, 5 * 3600), Window { label: "custom".into(), used: 0.0, resets_at: 0, length: 0 }]);
+        assert_eq!(plans[2].main(Number::Session, 0).unwrap().length, 5 * 3600);
+
+        let dup = r#"{"command":{"data":{"groups":[
+            {"name":"Gemini A","buckets":[{"window":"5h","remaining_fraction":0.5}]},
+            {"name":"Gemini B","buckets":[{"window":"5h","remaining_fraction":0.2}]}
+        ]}}}"#;
+        let dup_plans = antigravity(dup, 10);
+        assert_eq!(dup_plans.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["antigravity", "antigravity-2"]);
+        assert_eq!(merge(dup_plans).len(), 2);
+
+        for bad in ["", "{}", "[]", r#"{"command":{"data":{"groups":[]}}}"#, r#"{"status":"ERROR"}"#] {
+            assert!(antigravity(bad, 0).is_empty(), "{bad}");
+        }
     }
     const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
         {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},
