@@ -66,6 +66,7 @@ pub enum Menu {
     File(String),
     Bar,
     Island(Island),
+    Group(Island),
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.

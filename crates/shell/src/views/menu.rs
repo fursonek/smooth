@@ -94,8 +94,27 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                     &format!("{} ({name})", tr("Hide from the bar")),
                     Act::Set(std::rc::Rc::new(move |c| {
                         c.bar.order.retain(|x| *x != target);
+                        c.bar.groups.retain_mut(|grp| {
+                            grp.retain(|x| *x != target);
+                            grp.len() >= 2
+                        });
                     })),
                 ));
+                if target != smooth_core::config::Island::Tray {
+                    v.push(i(g::APPS, tr("Group with…"), Act::Open(What::Menu(Menu::Group(target)))));
+                    if st.cfg.bar.groups.iter().any(|grp| grp.contains(&target)) {
+                        v.push(i(
+                            g::RESTART,
+                            tr("Ungroup"),
+                            Act::Set(std::rc::Rc::new(move |c| {
+                                c.bar.groups.retain_mut(|grp| {
+                                    grp.retain(|x| *x != target);
+                                    grp.len() >= 2
+                                });
+                            })),
+                        ));
+                    }
+                }
                 if target == smooth_core::config::Island::Ai {
                     v.push(i(g::BOLT, tr("AI limits"), Act::Open(What::Settings(Page::Ai))));
                 }
@@ -110,6 +129,74 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            v
+        }
+        Menu::Group(target) => {
+            use smooth_core::config::Island;
+            let src = *target;
+            let mut v = vec![Some(Item { glyph: QUESTION, label: format!("{} {}", tr("Group"), super::settings::island_name(src)), act: Act::None, bad: false }), None];
+            for other in Island::ALL.iter().copied() {
+                if other == src || other == Island::Apps || other == Island::Tray || !st.cfg.bar.order.contains(&other) {
+                    continue;
+                }
+                let already = st.cfg.bar.groups.iter().any(|grp| grp.contains(&src) && grp.contains(&other));
+                let name = super::settings::island_name(other);
+                if already {
+                    v.push(i(
+                        g::CHECK,
+                        name,
+                        Act::Set(std::rc::Rc::new(move |c| {
+                            c.bar.groups.retain_mut(|grp| {
+                                if grp.contains(&src) {
+                                    grp.retain(|x| *x != other);
+                                }
+                                grp.len() >= 2
+                            });
+                        })),
+                    ));
+                } else {
+                    v.push(i(
+                        g::ADD,
+                        name,
+                        Act::Set(std::rc::Rc::new(move |c| {
+                            let other_group = c.bar.groups.iter().position(|g| g.contains(&other)).map(|idx| c.bar.groups.remove(idx));
+                            if let Some(grp) = c.bar.groups.iter_mut().find(|g| g.contains(&src)) {
+                                if let Some(og) = other_group {
+                                    for m in og {
+                                        if !grp.contains(&m) {
+                                            grp.push(m);
+                                        }
+                                    }
+                                } else if !grp.contains(&other) {
+                                    grp.push(other);
+                                }
+                            } else {
+                                let mut new_grp = vec![src];
+                                if let Some(og) = other_group {
+                                    for m in og {
+                                        if !new_grp.contains(&m) {
+                                            new_grp.push(m);
+                                        }
+                                    }
+                                } else {
+                                    new_grp.push(other);
+                                }
+                                c.bar.groups.push(new_grp);
+                            }
+                        })),
+                    ));
+                }
+            }
+            v.push(None);
+            if st.cfg.bar.groups.iter().any(|grp| grp.contains(&src)) {
+                v.push(i(
+                    g::RESTART,
+                    tr("Ungroup all"),
+                    Act::Set(std::rc::Rc::new(move |c| {
+                        c.bar.groups.retain(|grp| !grp.contains(&src));
+                    })),
+                ));
+            }
             v
         }
         Menu::Bar => {

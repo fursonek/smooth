@@ -192,6 +192,9 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// User-defined island groups: each inner Vec renders together in one glass pill
+    /// while keeping independent click, tooltip, and context menu targets.
+    pub groups: Vec<Vec<Island>>,
 }
 
 impl Bar {
@@ -340,6 +343,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            groups: vec![],
         }
     }
 }
@@ -426,6 +430,10 @@ impl Config {
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.groups.retain_mut(|g| {
+            g.retain(|i| *i != Island::Apps && *i != Island::Tray);
+            g.len() >= 2
+        });
         if !self.bar.order.contains(&Island::Apps) {
             self.bar.order.push(Island::Apps);
         }
