@@ -4,7 +4,7 @@ use crate::win::{call, Call};
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
-use smooth_platform::{apps, taskbar, util};
+use smooth_platform::{apps, startup, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -31,18 +31,33 @@ fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
 
-pub fn autostart() -> bool {
+/// In the list of programs Windows starts, and not switched off there.
+fn listed() -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
 }
+pub fn autostart() -> bool {
+    startup::active(APP) || listed()
+}
+/// By a task, ahead of the programs in that list. The list is for where tasks are not allowed.
 pub fn set_autostart(on: bool) -> Done {
+    start_with_windows(on.then(exe).as_deref())
+}
+fn start_with_windows(exe: Option<&Path>) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
-    if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
-    } else {
-        util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
-        Ok(())
+    match exe {
+        Some(e) if startup::add(APP, &e.to_string_lossy()).is_err() => return util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", e.display())),
+        Some(_) => {}
+        None => {
+            // Most often there is none.
+            let gone = startup::remove(APP);
+            if startup::active(APP) {
+                gone?;
+            }
+        }
     }
+    util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+    Ok(())
 }
 
 fn folder(var: &str, rest: &str) -> PathBuf {
@@ -95,8 +110,8 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+        if autostart() {
+            start_with_windows(Some(&to))?;
         }
         Command::new(&to).spawn().map_err(wrong)?;
     }
@@ -112,6 +127,10 @@ pub fn refresh() {
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
+    // Earlier versions were in the list only.
+    if listed() {
+        let _ = set_autostart(true);
+    }
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.

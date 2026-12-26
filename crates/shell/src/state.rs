@@ -362,6 +362,8 @@ pub struct State {
     pub names: HashMap<String, String>,
     pub active: isize,
     pub attention: HashSet<isize>,
+    /// What programs put on their taskbar buttons, by window.
+    pub badges: HashMap<isize, Rc<Bitmap>>,
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
@@ -453,6 +455,7 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
+            badges: Default::default(),
             agents: None,
             tasks: vec![],
             order: vec![],
@@ -632,6 +635,10 @@ impl State {
             waiting
         }
     }
+    /// The badge of an app is that of its first window that has one.
+    pub fn badge(&self, t: &Task) -> Option<Rc<Bitmap>> {
+        t.windows.iter().find_map(|w| self.badges.get(w)).cloned()
+    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
@@ -686,6 +693,16 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn an_app_wears_the_badge_of_one_of_its_windows() {
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let task = |windows: &[isize]| Task { id: "a".into(), windows: windows.to_vec(), pinned: true };
+        let b = Bitmap::new(1, 1, vec![255; 4]);
+        st.badges.insert(11, b.clone());
+        assert!(st.badge(&task(&[10, 11])).is_some_and(|x| Rc::ptr_eq(&x, &b)));
+        assert!(st.badge(&task(&[10])).is_none() && st.badge(&task(&[])).is_none());
     }
     #[test]
     fn a_holiday_lasts_all_day() {
