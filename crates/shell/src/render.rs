@@ -88,7 +88,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
-        "home" => What::Home,
+        "home" => {
+            st.apps.iter_mut().find(|a| a.id == "MSEdge").unwrap().target = r"C:\Apps\msedge.exe".into();
+            st.sound.sessions.push(os::audio::Session { exe: r"C:\Apps\msedge.exe".into(), volume: 0.65, muted: false, playing: true });
+            What::Home
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;

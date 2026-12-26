@@ -33,9 +33,12 @@ three speeds.
 **The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
 notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
 
-- player with seeking, timer and focus mode;
+- player with seeking, mute and per-app volume, plus a timer and focus mode;
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
 - to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
+
+Drag the volume slider or scroll over it to adjust the player. Click the speaker to mute it. If Smooth cannot match the
+player to a single app, the card offers a shortcut to the volume mixer.
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
