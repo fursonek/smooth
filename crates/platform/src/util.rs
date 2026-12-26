@@ -135,6 +135,11 @@ pub fn short_path(p: &std::path::Path) -> String {
     }
 }
 
+/// Whether decimals are written with a comma, as the region settings of Windows have it.
+pub fn decimal_comma() -> bool {
+    reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sDecimal").is_some_and(|d| d == ",")
+}
+
 /// Choices the user made in Windows that the shell follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SystemLook {
@@ -143,6 +148,8 @@ pub struct SystemLook {
     pub animations: bool,
     pub h24: bool,
     pub polish: bool,
+    /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
+    pub accent: Option<u32>,
 }
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -158,6 +165,8 @@ pub fn system_look() -> SystemLook {
             animations: anim.as_bool(),
             h24,
             polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            // Kept as 0xaabbggrr.
+            accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
     }
 }
