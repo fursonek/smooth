@@ -251,7 +251,33 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                let toggle = Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) }));
+                let title = island_name(i);
+                if on && matches!(i, Island::Cpu | Island::Gpu | Island::Memory) {
+                    let compact = cfg.bar.compact.contains(&i);
+                    let set = |short| {
+                        Act::Set(Rc::new(move |c| {
+                            c.bar.compact.retain(|x| *x != i);
+                            if short {
+                                c.bar.compact.push(i);
+                            }
+                        }))
+                    };
+                    let Some(row) = l.card(title, "", 260.0) else { continue };
+                    // Hit testing checks the last control first, so the segments take priority.
+                    l.ui.toggle(row, ROW_PAD, ROW_RADIUS, true, title, toggle);
+                    let picker = rect(row.right() - ROW_PAD - 254.0, row.cy() - 17.0, 200.0, 34.0);
+                    let from = l.ui.out.spots.len();
+                    l.ui.segments(picker, &[(tr("Compact").into(), compact, set(true)), (tr("Detailed").into(), !compact, set(false))]);
+                    // Include the gutters so a click between segments cannot disable the island.
+                    for (spot, cell) in l.ui.out.spots[from..].iter_mut().zip(picker.columns(2, 0.0)) {
+                        spot.r = cell;
+                        spot.hover_row = Some((row, ROW_RADIUS));
+                        spot.detail = title.into();
+                    }
+                } else {
+                    l.switch(title, "", on, toggle);
+                }
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));

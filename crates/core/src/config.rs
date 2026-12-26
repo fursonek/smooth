@@ -199,6 +199,8 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    /// Resource islands showing only their icon and percentage.
+    pub compact: Vec<Island>,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -349,6 +351,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
+            compact: Vec::new(),
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -478,6 +481,17 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn compact_islands_keep_independent_choices_when_hidden() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.compact.is_empty());
+        c.bar.compact = vec![Island::Gpu, Island::Memory];
+        c.bar.order.retain(|i| *i != Island::Memory);
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved.bar.compact, [Island::Gpu, Island::Memory]);
+        assert!(!saved.bar.order.contains(&Island::Memory));
     }
 
     #[test]
