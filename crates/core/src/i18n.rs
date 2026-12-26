@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(long_date(Date::new(2026, 12, 24)), "2026年12月24日 星期四");
         assert_eq!(date_time(Date::new(2026, 12, 24), "14:05"), "2026年12月24日 星期四 14:05");
         assert_eq!(month_year(2026, 12), "2026年12月");
-        assert_eq!((0..7).map(|d| weekday_short(d)).collect::<Vec<_>>(), ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]);
+        assert_eq!((0..7).map(weekday_short).collect::<Vec<_>>(), ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]);
         set_language(Lang::En);
     }
 }
