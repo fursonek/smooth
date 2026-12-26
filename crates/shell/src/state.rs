@@ -204,6 +204,7 @@ pub enum Act {
     Slide(Slide),
     Result(usize),
     Session(Session),
+    Hotspot(bool),
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
