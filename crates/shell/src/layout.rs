@@ -8,7 +8,6 @@ use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
-pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
@@ -17,6 +16,7 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let order = &st.cfg.bar.order;
+    let gap = if st.cfg.bar.compact_widgets { 6.0 } else { 8.0 };
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
@@ -24,8 +24,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
-        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
+        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
+        let (least, room) = (bar::app_controls_width(st, ctx.w), ctx.w - MARGIN * 2.0 - others);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -38,7 +38,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
-    let mut placed = row(&items, ctx.w, GAP);
+    let mut placed = row(&items, ctx.w, gap);
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
@@ -47,7 +47,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             Ordering::Equal => 0.5,
             Ordering::Greater => 0.0,
         };
-        placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
+        placed = grow(&placed, i, s.0, hold, ctx.w, gap, MARGIN);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
@@ -186,6 +186,54 @@ mod tests {
             assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);
         }
     }
+
+    #[test]
+    fn search_has_space_beside_start_even_on_a_narrow_bar() {
+        let sh = shared();
+        for (w, search) in [(1920.0, 148.0), (800.0, 100.0), (540.0, 36.0)] {
+            let (mut ctx, st) = screen(w, 900.0);
+            let row = islands(&st, &sh, &mut ctx, None);
+            let apps = row.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;
+            assert_eq!(apps.w, 10.0 + bar::SLOT + search);
+            assert!(row.iter().all(|(_, r)| r.x >= MARGIN && r.right() <= w - MARGIN));
+        }
+    }
+
+    #[test]
+    fn hiding_search_gives_its_space_back_to_apps() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(850.0, 900.0);
+        st.cfg.bar.order = vec![Island::Status, Island::Pill, Island::Apps];
+        st.tasks = (0..20).map(|i| smooth_core::tasks::Task { id: i.to_string(), ..Default::default() }).collect();
+        let shown = islands(&st, &sh, &mut ctx, None);
+        let shown_slots = ctx.apps;
+        st.cfg.bar.show_search = false;
+        let hidden = islands(&st, &sh, &mut ctx, None);
+        assert!(ctx.apps > shown_slots);
+        assert_eq!(bar::app_controls_width(&st, ctx.w), 10.0 + bar::SLOT);
+        assert_eq!(hidden.len(), shown.len());
+        assert!(hidden.iter().all(|(_, r)| r.x >= MARGIN && r.right() <= ctx.w - MARGIN));
+    }
+
+    #[test]
+    fn compact_widgets_use_less_width_without_changing_height() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let normal = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.compact_widgets = true;
+        let compact = islands(&st, &sh, &mut ctx, None);
+        assert_eq!(normal.len(), compact.len());
+        for ((i, a), (j, b)) in normal.iter().zip(&compact) {
+            assert_eq!((i, a.y, a.h), (j, b.y, b.h));
+            if matches!(i, Island::Apps | Island::Pill) {
+                assert_eq!(a.w, b.w, "{i:?}");
+            } else {
+                assert!(b.w < a.w, "{i:?}");
+            }
+        }
+        assert_eq!(compact[1].1.x - compact[0].1.right(), 6.0);
+    }
+
     #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {
         let sh = shared();
