@@ -146,6 +146,7 @@ pub struct Overlay {
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     strip: Option<Strip>,
+    strip_at: Option<Instant>,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
@@ -212,6 +213,7 @@ impl Overlay {
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             strip: None,
+            strip_at: None,
             bar: vec![],
             carriers: vec![],
             pop: None,
@@ -274,10 +276,23 @@ impl Overlay {
     pub fn reserve(&mut self, st: &State, on: bool) {
         if !on {
             self.strip = None;
+            self.strip_at = None;
             return;
         }
         let height = (layout::STRIP * self.scale).round() as i32;
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
+        self.strip_at = Some(Instant::now());
+    }
+    /// Re-apply the reserved strip if Explorer dropped it from this screen's work area.
+    pub fn check_strip(&mut self, st: &State) {
+        if self.strip.is_none() || self.strip_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        let height = (layout::STRIP * self.scale).round() as i32;
+        let top = st.cfg.bar.edge == Edge::Top;
+        if smooth_platform::taskbar::work_area(self.m.id).is_some_and(|w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height)) {
+            self.reserve(st, true);
+        }
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
@@ -289,6 +304,7 @@ impl Overlay {
     }
     pub fn forget_strip(&mut self) {
         self.strip = None;
+        self.strip_at = None;
     }
 
     /// Bring everything on this screen in line with the state.

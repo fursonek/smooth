@@ -44,6 +44,8 @@ pub enum Ev {
     Visible(bool),
     Power,
     Explorer,
+    /// Explorer reported that appbar positions changed (`ABN_POSCHANGED`).
+    Strip,
     /// The session ends; keep what must be kept.
     Ending,
     /// Another instance was started with this request.
@@ -204,7 +206,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 return DefWindowProcW(h, m, w, l);
             }
-            // ABN_FULLSCREENAPP and friends: look at the windows again.
+            // ABN_POSCHANGED (1): Explorer recalculated the work area; check our strip.
+            // ABN_FULLSCREENAPP (2) and friends: look at the windows again.
+            STRIP if w.0 == 1 => push(Ev::Strip),
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),

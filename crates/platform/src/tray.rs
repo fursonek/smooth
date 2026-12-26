@@ -4,11 +4,13 @@ use crate::image::{self, Pixels};
 use crate::util::{hwnd, id, text};
 use crate::Post;
 use std::cell::RefCell;
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use std::sync::OnceLock;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -179,6 +181,111 @@ fn forward(m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     LRESULT(out as isize)
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AppBarDataV2 {
+    size: u32,
+    hwnd: u32,
+    callback: u32,
+    edge: u32,
+    rect: RECT,
+    param: i64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AppBarMsg {
+    data: AppBarDataV2,
+    message: u32,
+    _pad0: u32,
+    shared: i64,
+    source_pid: u32,
+    _pad1: u32,
+}
+
+type FarProc = unsafe extern "system" fn() -> isize;
+type ShAllocSharedFn = unsafe extern "system" fn(*const c_void, u32, u32) -> *mut c_void;
+type ShLockSharedFn = unsafe extern "system" fn(*mut c_void, u32) -> *mut c_void;
+type ShUnlockSharedFn = unsafe extern "system" fn(*mut c_void) -> BOOL;
+type ShFreeSharedFn = unsafe extern "system" fn(*mut c_void, u32) -> BOOL;
+
+struct ShShared {
+    alloc: ShAllocSharedFn,
+    lock: ShLockSharedFn,
+    unlock: ShUnlockSharedFn,
+    free: ShFreeSharedFn,
+}
+
+fn sh_shared() -> Option<&'static ShShared> {
+    static API: OnceLock<Option<ShShared>> = OnceLock::new();
+    API.get_or_init(|| unsafe {
+        let m = LoadLibraryExW(w!("shlwapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        let alloc = std::mem::transmute::<FarProc, ShAllocSharedFn>(GetProcAddress(m, s!("SHAllocShared"))?);
+        let lock = std::mem::transmute::<FarProc, ShLockSharedFn>(GetProcAddress(m, s!("SHLockShared"))?);
+        let unlock = std::mem::transmute::<FarProc, ShUnlockSharedFn>(GetProcAddress(m, s!("SHUnlockShared"))?);
+        let free = std::mem::transmute::<FarProc, ShFreeSharedFn>(GetProcAddress(m, s!("SHFreeShared"))?);
+        Some(ShShared { alloc, lock, unlock, free })
+    })
+    .as_ref()
+}
+
+fn appbar_needs_remarshal(cb_data: u32, msg: &AppBarMsg) -> bool {
+    cb_data as usize == size_of::<AppBarMsg>() && msg.data.size as usize == size_of::<AppBarDataV2>() && msg.shared != 0 && msg.source_pid != 0
+}
+
+/// `SHAppBarMessage` allocates its shared `APPBARDATA` block for whichever process owns the
+/// topmost `Shell_TrayWnd` (us). Re-allocate it for Explorer's process before forwarding so
+/// in-process, elevated, and third-party AppBar calls (`ABM_QUERYPOS`, `ABM_SETPOS`, etc.) all
+/// succeed and receive Explorer's updated rectangle back.
+unsafe fn forward_appbar(w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
+    let raw = || forward(WM_COPYDATA, w, LPARAM(c as *const _ as isize));
+    if c.lpData.is_null() || c.cbData as usize != size_of::<AppBarMsg>() {
+        return raw();
+    }
+    let mut msg = unsafe { std::ptr::read_unaligned(c.lpData as *const AppBarMsg) };
+    if !appbar_needs_remarshal(c.cbData, &msg) {
+        return raw();
+    }
+    let (Some(eh), Some(sh)) = (explorer(), sh_shared()) else {
+        return raw();
+    };
+    let mut explorer_pid = 0u32;
+    unsafe { GetWindowThreadProcessId(eh, Some(&mut explorer_pid)) };
+    if explorer_pid == 0 {
+        return raw();
+    }
+    let old = unsafe { (sh.lock)(msg.shared as *mut c_void, msg.source_pid) };
+    if old.is_null() {
+        return raw();
+    }
+    let new_h = unsafe { (sh.alloc)(old, size_of::<AppBarDataV2>() as u32, explorer_pid) };
+    if new_h.is_null() {
+        unsafe {
+            let _ = (sh.unlock)(old);
+        }
+        return raw();
+    }
+    msg.shared = new_h as isize as i64;
+    msg.source_pid = explorer_pid;
+    let fwd = COPYDATASTRUCT { dwData: c.dwData, cbData: size_of::<AppBarMsg>() as u32, lpData: &mut msg as *mut _ as *mut c_void };
+    let mut out = 0usize;
+    let sent = unsafe { SendMessageTimeoutW(eh, WM_COPYDATA, w, LPARAM(&fwd as *const _ as isize), SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 1500, Some(&mut out)) };
+    if sent.0 != 0 {
+        let back = unsafe { (sh.lock)(new_h, explorer_pid) };
+        if !back.is_null() {
+            unsafe {
+                std::ptr::copy_nonoverlapping(back as *const u8, old as *mut u8, size_of::<AppBarDataV2>());
+                let _ = (sh.unlock)(back);
+            }
+        }
+    }
+    unsafe {
+        let _ = (sh.free)(new_h, explorer_pid);
+        let _ = (sh.unlock)(old);
+    }
+    LRESULT(out as isize)
+}
+
 /// Programs look on the first taskbar for the window that keeps the list of tasks. Without it `ITaskbarList` refuses to
 /// work at all, which some programs do not survive. Explorer still has one, and a new one whenever it starts again.
 unsafe fn lend_tasks(h: HWND) {
@@ -199,7 +306,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         match m {
             WM_COPYDATA => {
                 let c = &*(l.0 as *const COPYDATASTRUCT);
-                let through = forward(m, w, l);
+                let through = if c.dwData == 0 { forward_appbar(w, c) } else { forward(m, w, l) };
                 if c.dwData != 1 || c.lpData.is_null() {
                     return through;
                 }
@@ -417,5 +524,23 @@ mod tests {
         assert_eq!(parse(&[]), None);
         assert_eq!(parse(&[1; 40]), None);
         assert!(parse(&wire(ADD, 1, 0, "a")[..40]).is_some_and(|r| r.tip.is_empty()));
+    }
+    #[test]
+    fn appbar_wire_layout_matches_windows() {
+        assert_eq!(size_of::<AppBarDataV2>(), 40);
+        assert_eq!(size_of::<AppBarMsg>(), 64);
+        assert_eq!(std::mem::offset_of!(AppBarDataV2, rect), 16);
+        assert_eq!(std::mem::offset_of!(AppBarMsg, message), 40);
+        assert_eq!(std::mem::offset_of!(AppBarMsg, shared), 48);
+        assert_eq!(std::mem::offset_of!(AppBarMsg, source_pid), 56);
+        let mut msg =
+            AppBarMsg { data: AppBarDataV2 { size: 40, hwnd: 1, callback: 0, edge: 3, rect: RECT::default(), param: 0 }, message: ABM_SETPOS, _pad0: 0, shared: 0x1234, source_pid: 42, _pad1: 0 };
+        assert!(appbar_needs_remarshal(64, &msg));
+        assert!(!appbar_needs_remarshal(32, &msg));
+        msg.shared = 0;
+        assert!(!appbar_needs_remarshal(64, &msg));
+        msg.shared = 0x1234;
+        msg.data.size = 48;
+        assert!(!appbar_needs_remarshal(64, &msg));
     }
 }

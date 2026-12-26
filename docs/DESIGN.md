@@ -158,8 +158,8 @@ Whoever asks Explorer for something waits for its answer. That is what the threa
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
 
 The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
-A second copy of the program (`--strip`, gone at once) says where the strip is: Windows hands the rectangle over in shared memory, but only
-between two processes, and the first `Shell_TrayWnd` it finds is our own.
+When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
+copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 
 ## Hiding
 

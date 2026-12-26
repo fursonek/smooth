@@ -730,6 +730,11 @@ impl App {
                 self.reserve();
                 self.after(Tick::Cover, 1500);
             }
+            Ev::Strip => {
+                for s in &mut self.screens {
+                    s.check_strip(&self.st);
+                }
+            }
             Ev::Ending => {
                 self.screen_time();
                 self.save();
@@ -1154,6 +1159,9 @@ impl App {
         if same {
             if self.gfx.recover() {
                 self.restyle();
+            }
+            for s in &mut self.screens {
+                s.check_strip(&self.st);
             }
             return;
         }
