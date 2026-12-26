@@ -265,6 +265,15 @@ fn rows(l: &mut List, p: Page) {
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
+            if let Some(q) = l.row(tr("App icon corners"), "", 250.0) {
+                let rad = cfg.bar.icon_radius;
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                let range = Bar::ICON_RADIUS_MAX - Bar::ICON_RADIUS_MIN;
+                l.ui.slider(slider, (rad - Bar::ICON_RADIUS_MIN) / range, None, tr("App icon corners"), Slide::IconRadius);
+                let color = l.ui.c.text;
+                let pct = (rad * 100.0).round() as u32;
+                l.ui.right(&format!("{pct}%"), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {

@@ -134,7 +134,7 @@ pub struct Sprite {
 }
 #[derive(Clone)]
 pub enum Drawn {
-    Icon(Rc<Bitmap>, f32),
+    Icon(Rc<Bitmap>, f32, f32),
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
@@ -144,7 +144,7 @@ pub enum Drawn {
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
-            (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
+            (Drawn::Icon(a, x, r1), Drawn::Icon(b, y, r2)) => Rc::ptr_eq(a, b) && x == y && r1 == r2,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
@@ -353,7 +353,11 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         match i {
             IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
-            IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
+            IconRef::App(k) => match self.st.icon(k) {
+                Some(b) => self.p.image_fit_rounded(&b, r, self.st.cfg.bar.icon_radius_for(r.w.min(r.h)), 1.0),
+                None => letter(self.p, &self.c, &self.st.app_name(k), r),
+            },
+            IconRef::File(k) => match self.st.icon(k) {
                 Some(b) => self.p.image_fit(&b, r, 1.0),
                 None => letter(self.p, &self.c, &self.st.app_name(k), r),
             },
@@ -389,7 +393,7 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
 
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
-        Drawn::Icon(b, o) => p.image_fit(b, r, *o),
+        Drawn::Icon(b, o, rad) => p.image_fit_rounded(b, r, r.w.min(r.h) * *rad, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         // Four drops around a point.

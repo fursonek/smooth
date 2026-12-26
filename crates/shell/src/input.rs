@@ -542,6 +542,7 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::IconRadius => self.set(|c| c.bar.icon_radius = ((Bar::ICON_RADIUS_MIN + (Bar::ICON_RADIUS_MAX - Bar::ICON_RADIUS_MIN) * v) * 100.0).round() / 100.0),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
