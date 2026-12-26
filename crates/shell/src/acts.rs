@@ -32,6 +32,15 @@ impl App {
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::SetLevel(kind, percent) => {
+                use smooth_core::search::Level;
+                let slider = match kind {
+                    Level::Volume => Slide::Volume,
+                    Level::Brightness => Slide::Brightness(at.monitor),
+                };
+                self.slide_to(&slider, percent as f32 / 100.0);
+                self.close(true);
+            }
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {

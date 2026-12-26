@@ -323,6 +323,7 @@ impl App {
         a.refresh_apps();
         a.wallpaper();
         a.power();
+        let _ = a.to.light.send(power::Cmd::Refresh);
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
@@ -872,6 +873,10 @@ impl App {
                 if !mine && st.sound != s {
                     st.sound = s;
                     self.dirty |= topic::SOUND;
+                    if matches!(smooth_core::search::level(st.draft(Field::Search)), Some((smooth_core::search::Level::Volume, _))) {
+                        self.refresh_search();
+                        self.dirty |= topic::SEARCH;
+                    }
                 }
             }
             Msg::Net(n) => {
@@ -884,6 +889,10 @@ impl App {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
                     st.screens = v;
                     self.dirty |= topic::SOUND;
+                    if matches!(smooth_core::search::level(st.draft(Field::Search)), Some((smooth_core::search::Level::Brightness, _))) {
+                        self.refresh_search();
+                        self.dirty |= topic::SEARCH;
+                    }
                 }
             }
             Msg::InUse(v) => {

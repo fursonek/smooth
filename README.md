@@ -46,6 +46,13 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it.
 
+| Type in Start | What happens |
+|---|---|
+| `vol 50` | Set the output volume to 50%. |
+| `br 70` or `brightness 70` | Set brightness on the screen showing Start, if supported. |
+
+Use a whole number from 0 to 100 for volume and brightness. Enter or click Apply to change the level. Type just `vol` or `br` to see the current level.
+
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,

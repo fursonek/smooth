@@ -138,8 +138,21 @@ pub fn body(ui: &mut Ui) {
 
 fn results(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let selected = st.results.get(st.selected);
+    let action = match selected.map(|h| &h.act) {
+        Some(Act::SetLevel(..)) => tr("Apply"),
+        Some(Act::Copy(_)) => tr("Copy"),
+        Some(Act::None) => tr("Not available"),
+        _ => tr("Open"),
+    };
     let mut foot = a.cut_bottom(20.0);
-    for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
+    for (key, what) in [("Enter", action), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
+        if key == "Ctrl + Enter" && !selected.is_some_and(|h| h.more.iter().any(|m| matches!(m.2, Act::Admin(_)))) {
+            continue;
+        }
+        if key == "Enter" && matches!(selected.map(|h| &h.act), Some(Act::None)) {
+            continue;
+        }
         let w = ui.p.measure(key, 11.0, 600) + 12.0;
         let k = foot.cut_left(w);
         ui.p.fill(k, 6.0, c.track);
@@ -181,7 +194,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
             ui.text(&h.sub, rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim);
         }
     }
-    let Some(h) = st.results.get(st.selected) else { return };
+    let Some(h) = selected else { return };
     ui.card(side);
     side = side.inset(14.0, 16.0);
     let file = matches!(h.icon, IconRef::File(_));
@@ -194,7 +207,11 @@ fn results(ui: &mut Ui, mut a: Rect) {
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);
-    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
+    if matches!(h.act, Act::None) {
+        ui.center(action, side.cut_top(36.0), 13.0, 400, c.dim);
+    } else {
+        ui.button(side.cut_top(36.0), None, action, Kind::Primary, Act::Result(st.selected));
+    }
     for (gl, l, act) in &h.more {
         if side.h < LINE {
             break;
