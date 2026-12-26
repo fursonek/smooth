@@ -372,7 +372,7 @@ pub fn keyboard_layouts() -> Vec<KbdLayout> {
         let mut out = Vec::new();
         for hkl in hkls {
             let lcid = (hkl.0 as usize & 0xFFFF) as u32;
-            if !seen.insert(hkl.0 as isize) {
+            if !seen.insert(lcid as isize) {
                 continue;
             }
             let code = locale_str(lcid, LOCALE_SISO639LANGNAME).to_uppercase();
