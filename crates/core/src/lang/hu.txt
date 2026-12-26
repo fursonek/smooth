@@ -552,3 +552,4 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Hibernate = Hibernálás
