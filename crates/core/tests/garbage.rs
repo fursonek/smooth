@@ -81,6 +81,17 @@ fn releases() {
 }
 
 #[test]
+fn agents() {
+    let status = r#"{"complete":true,"serverTime":1000,"sessions":{"ses_a":{"status":"busy","lastUpdateAt":900,"turnStartedAt":800},"ses_b":{"status":"idle","lastUpdateAt":900},"parent":{"status":"idle"},"child":{"status":"idle"}},"pending":{"ses_b":{"permissions":[],"forms":[{"id":"f"}],"pages":[]},"global":{"permissions":[{"id":"p"}],"forms":[],"pages":[]}}}"#;
+    let sessions = r#"{"data":[{"id":"ses_a","title":"A","location":{"directory":"E:\\Project\\smooth"},"outcome":"succeeded","time":{"busy":200,"idle":100},"metadata":{"openchamber":{"goal":{"status":"active"}}}},{"id":"ses_b","title":"B","parentID":"ses_a","outcome":"failed","time":{"busy":100,"idle":200}}]}"#;
+    feed(&[status], |t| drop(agents::openchamber(t, sessions)));
+    feed(&[sessions], |t| drop(agents::openchamber(status, t)));
+    feed(&[r#"{"desktopLocalPort":57123}"#], |t| {
+        let _ = agents::openchamber_port(t);
+    });
+}
+
+#[test]
 fn plan_limits() {
     let look = |p: usage::Plan| {
         for w in &p.windows {

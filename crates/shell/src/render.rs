@@ -4,7 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::{Agent, Phase, Source};
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
@@ -213,8 +213,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
-                    "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
-                    "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
+                    "agent" => {
+                        st.agents.insert(Source::T3, Some(vec![agent("Dark theme for the settings", Phase::Question)]));
+                    }
+                    "agents" => {
+                        st.agents.insert(Source::T3, Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]));
+                    }
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
@@ -382,7 +386,7 @@ fn new_version(newer: bool) -> Update {
 }
 
 fn agent(title: &str, phase: Phase) -> Agent {
-    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
+    Agent { source: Source::T3, id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, helper: false }
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {

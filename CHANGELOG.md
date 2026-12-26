@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- The agents of OpenChamber can also speak up in the pill when they need an answer or are done, and a click opens their session.
+  It shares the same switch as T3 Code under Notifications.
+
+### Better
+
+- Other notifications from T3 Code and OpenChamber still appear while agents are on; only the one that repeats the agent news is dropped.
+
 ## 0.5.0
 
 ### New

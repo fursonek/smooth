@@ -1,5 +1,5 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
-use smooth_core::agents::Agent;
+use smooth_core::agents::{Agent, Source};
 use smooth_core::color::Color;
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
@@ -60,8 +60,8 @@ pub enum Msg {
     Fetched(f32),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
-    /// The threads of T3 Code, if they could be read.
-    Agents(Option<Vec<Agent>>),
+    /// The threads of one program, if they could be read, and which read this was.
+    Agents(Source, u64, Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
@@ -373,11 +373,14 @@ fn t3_files() -> Option<Vec<PathBuf>> {
     v.sort();
     Some(v)
 }
-pub fn agents(link: &Link) {
+pub fn agents(link: &Link, source: Source, epoch: u64) {
     let link = link.clone();
     thread("agents", move || {
-        let rows = os::agents::root().and_then(|r| os::agents::read(&r));
-        link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
+        let now = match source {
+            Source::T3 => os::agents::root().and_then(|r| os::agents::read(&r)).map(|r| smooth_core::agents::agents(&r)),
+            Source::OpenChamber => os::agents::openchamber(),
+        };
+        link.send(Msg::Agents(source, epoch, now));
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.

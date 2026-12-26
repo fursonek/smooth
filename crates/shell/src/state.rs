@@ -1,6 +1,6 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::{Agent, Phase, Source};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::Date;
@@ -180,8 +180,8 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
-    /// Show a thread of T3 Code.
-    Agent(String),
+    /// Show a thread of T3 Code or a session of OpenChamber.
+    Agent(Source, String),
     NoteDismiss(u32),
     NotesClear,
     CopyCode,
@@ -266,8 +266,8 @@ pub struct Toast {
 pub enum To {
     /// Whoever sent it.
     Sender,
-    /// A thread of T3 Code.
-    Thread(String),
+    /// A thread of T3 Code or a session of OpenChamber.
+    Thread(Source, String),
     Update,
 }
 
@@ -378,8 +378,8 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
-    /// The threads of T3 Code, once they are known.
-    pub agents: Option<Vec<Agent>>,
+    /// The threads of each program, once they are known; `None` while that program cannot be read.
+    pub agents: HashMap<Source, Option<Vec<Agent>>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
@@ -440,7 +440,7 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
-            agents: None,
+            agents: Default::default(),
             tasks: vec![],
             order: vec![],
             taskbar_pins: vec![],
@@ -609,9 +609,31 @@ impl State {
     pub fn t3(&self) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
     }
+    /// OpenChamber, if it is installed.
+    pub fn openchamber(&self) -> Option<&os::apps::App> {
+        self.apps.iter().find(|a| a.name.starts_with("OpenChamber"))
+    }
+    /// The installed app whose agents these are.
+    pub fn agent_app(&self, source: Source) -> Option<&os::apps::App> {
+        match source {
+            Source::T3 => self.t3(),
+            Source::OpenChamber => self.openchamber(),
+        }
+    }
+    /// Which program sent a notification, when it is one whose agents are read.
+    pub fn agent_sender(&self, n: &os::notify::Note) -> Option<Source> {
+        let id = self.sender(n);
+        if self.t3().is_some_and(|a| a.id == id) {
+            Some(Source::T3)
+        } else if self.openchamber().is_some_and(|a| a.id == id) || n.aumid.eq_ignore_ascii_case("dev.openchamber.desktop") {
+            Some(Source::OpenChamber)
+        } else {
+            None
+        }
+    }
     /// The agents that wait for the user, or else those at work, if that is of interest.
     pub fn busy_agents(&self) -> Vec<&Agent> {
-        let all = || self.agents.iter().flatten();
+        let all = || self.agents.values().flatten().flat_map(|v| v.iter());
         let waiting: Vec<_> = all().filter(|a| a.phase.waits()).collect();
         if waiting.is_empty() && self.cfg.alerts.agents == Agents::All {
             all().filter(|a| a.phase == Phase::Working).collect()
@@ -621,7 +643,8 @@ impl State {
     }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
-        t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
+        t.windows.iter().any(|w| self.attention.contains(w))
+            || !t.windows.is_empty() && self.agents.values().flatten().flatten().any(|a| a.phase.waits() && self.agent_app(a.source).is_some_and(|app| app.id == t.id))
     }
     /// An event starting within the hour.
     fn next_event(&self) -> Option<usize> {

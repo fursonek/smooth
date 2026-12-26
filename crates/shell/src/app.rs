@@ -9,7 +9,7 @@ use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::{Agent, Phase, Source};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
@@ -23,7 +23,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -131,6 +131,21 @@ pub struct Services {
     pub loader: Loader,
 }
 
+/// Which held notifications to show: one recent piece of agent news cancels at most one of them.
+fn settle_held(held: Vec<(notify::Note, Instant)>, news: &mut Vec<Instant>, allow_drop: bool, now: Instant) -> Vec<notify::Note> {
+    news.retain(|t| now.duration_since(*t) <= Duration::from_secs(5));
+    let mut show = Vec::new();
+    for (n, _) in held.into_iter().rev() {
+        if allow_drop && !news.is_empty() {
+            news.pop();
+        } else {
+            show.push(n);
+        }
+    }
+    show.reverse();
+    show
+}
+
 /// How it was started.
 #[derive(Clone, Copy, Default)]
 pub struct Run {
@@ -162,6 +177,20 @@ pub struct App {
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
+    /// Programs whose agents are being read right now: the read's number and when it began.
+    agents_busy: HashMap<Source, (u64, Instant)>,
+    /// The last read started for each program.
+    agents_epoch: HashMap<Source, u64>,
+    /// The last successful list for each program, kept across failed reads for comparison.
+    agents_last: HashMap<Source, Vec<Agent>>,
+    /// Notifications of agent programs, held until a read begun after them decides what to do.
+    held_agents: HashMap<Source, Vec<(notify::Note, Instant)>>,
+    /// The read number that was current when the latest held notification arrived.
+    held_after: HashMap<Source, u64>,
+    /// When agent news arrived, so a matching notification from the program itself can be dropped.
+    agent_news: HashMap<Source, Vec<Instant>>,
+    /// Helper-kept threads whose finish waits for one more read with the same run.
+    confirm_done: HashSet<(Source, String, String)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -273,6 +302,13 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
+            agents_busy: HashMap::new(),
+            agents_epoch: HashMap::new(),
+            agents_last: HashMap::new(),
+            held_agents: HashMap::new(),
+            held_after: HashMap::new(),
+            agent_news: HashMap::new(),
+            confirm_done: HashSet::new(),
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -630,15 +666,32 @@ impl App {
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
+                let stale: Vec<Source> = self.agents_busy.iter().filter(|(_, (_, at))| at.elapsed() > Duration::from_secs(10)).map(|(s, _)| *s).collect();
+                for s in stale {
+                    self.agents_busy.remove(&s);
+                }
+                let old: Vec<Source> = self.held_agents.iter().filter(|(_, v)| v.first().is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(5))).map(|(s, _)| *s).collect();
+                for s in old {
+                    self.release_held_now(s);
+                }
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
-                if now != self.agents_at {
+                if now != self.agents_at && !self.agents_busy.contains_key(&Source::T3) {
                     self.agents_at = now;
-                    jobs::agents(&self.link);
+                    self.start_agents(Source::T3);
+                }
+                if smooth_platform::agents::openchamber_installed() && !self.agents_busy.contains_key(&Source::OpenChamber) {
+                    self.start_agents(Source::OpenChamber);
                 }
                 self.after(Tick::Agents, 2000);
             }
             Tick::Agents => {
-                (self.agents_at, self.st.agents) = (None, None);
+                self.release_all_held();
+                self.agents_at = None;
+                self.agents_busy.clear();
+                self.agents_last.clear();
+                self.agent_news.clear();
+                self.confirm_done.clear();
+                self.st.agents.clear();
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
@@ -1038,9 +1091,29 @@ impl App {
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
             }
-            Msg::Agents(now) => {
-                if now != st.agents {
-                    self.agents(now);
+            Msg::Agents(source, epoch, now) => {
+                if self.agents_busy.get(&source).map(|x| x.0) == Some(epoch) {
+                    self.agents_busy.remove(&source);
+                    if self.st.cfg.alerts.agents != Agents::Off {
+                        let same = match (self.agents_last.get(&source), now.as_ref()) {
+                            (Some(was), Some(now)) => was == now,
+                            (None, None) => true,
+                            _ => false,
+                        };
+                        let held = self.held_agents.get(&source).is_some_and(|v| !v.is_empty());
+                        let qualifies = epoch > self.held_after.get(&source).copied().unwrap_or(0);
+                        if same {
+                            if held {
+                                if qualifies || now.is_none() {
+                                    self.release_held(source, true);
+                                } else {
+                                    self.start_agents(source);
+                                }
+                            }
+                        } else {
+                            self.agents(source, now, qualifies);
+                        }
+                    }
                 }
             }
             Msg::Wallpaper(small, accent, blurred) => {
@@ -1660,16 +1733,26 @@ impl App {
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
+        // The agent programs also send their own notifications. Hold them until the next read tells
+        // whether the agents already said the same thing themselves.
+        if self.st.cfg.alerts.agents != Agents::Off {
+            if let Some(source) = self.st.agent_sender(&n) {
+                let epoch = self.agents_epoch.get(&source).copied().unwrap_or(0);
+                self.held_agents.entry(source).or_default().push((n, Instant::now()));
+                self.held_after.insert(source, epoch);
+                self.start_agents(source);
+                return;
+            }
+        }
+        self.toast_now(n);
+    }
+    fn toast_now(&mut self, n: notify::Note) {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
         let text = format!("{}\n{}", n.title, n.body);
         let again = self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
         self.said = (text, Instant::now());
         if again || self.told_by_shot(&n.aumid) {
-            return;
-        }
-        // The agents of T3 Code are told about by `agents`, which knows the thread.
-        if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
@@ -1804,15 +1887,93 @@ impl App {
             }
         }
     }
-    /// Agents have moved on. What matters most is told, unless the user is looking at T3 Code anyway.
-    fn agents(&mut self, now: Option<Vec<Agent>>) {
-        let was = std::mem::replace(&mut self.st.agents, now);
+    fn start_agents(&mut self, source: Source) {
+        if !self.agents_busy.contains_key(&source) {
+            let epoch = self.agents_epoch.entry(source).or_insert(0);
+            *epoch += 1;
+            self.agents_busy.insert(source, (*epoch, Instant::now()));
+            jobs::agents(&self.link, source, *epoch);
+        }
+    }
+    fn release_held_now(&mut self, source: Source) {
+        let held = self.held_agents.remove(&source).unwrap_or_default();
+        self.held_after.remove(&source);
+        for (n, _) in held {
+            self.toast_now(n);
+        }
+    }
+    fn release_all_held(&mut self) {
+        let notes: Vec<_> = self.held_agents.drain().flat_map(|(_, v)| v.into_iter().map(|(n, _)| n)).collect();
+        self.held_after.clear();
+        for n in notes {
+            self.toast_now(n);
+        }
+    }
+    fn release_held(&mut self, source: Source, allow_drop: bool) {
+        let Some(held) = self.held_agents.remove(&source) else {
+            self.held_after.remove(&source);
+            return;
+        };
+        self.held_after.remove(&source);
+        let mut news = self.agent_news.remove(&source).unwrap_or_default();
+        for n in settle_held(held, &mut news, allow_drop, Instant::now()) {
+            self.toast_now(n);
+        }
+    }
+    /// Agents have moved on. What matters most is told, unless the user is looking at their program anyway.
+    fn agents(&mut self, source: Source, now: Option<Vec<Agent>>, qualifies: bool) {
+        let held = self.held_agents.get(&source).is_some_and(|v| !v.is_empty());
+        let Some(now) = now else {
+            self.st.agents.insert(source, None);
+            self.dirty |= topic::APPS | topic::PILL;
+            if held {
+                self.release_held(source, true);
+            }
+            return;
+        };
+        let prev = self.agents_last.get(&source).cloned();
+        let mut raw: Vec<Agent> = prev.as_ref().map(|was| smooth_core::agents::news(was, &now).into_iter().cloned().collect()).unwrap_or_default();
+        let count = raw.len();
+        if count > 0 {
+            let list = self.agent_news.entry(source).or_default();
+            let at = Instant::now();
+            list.extend(std::iter::repeat_n(at, count));
+            if list.len() > 20 {
+                let cut = list.len() - 20;
+                list.drain(..cut);
+            }
+        }
+        self.confirm_done.retain(|(s, id, run)| *s != source || now.iter().any(|a| a.id == *id && a.run == *run && a.phase == Phase::Done));
+        let mut compare = now.clone();
+        raw.retain(|a| {
+            if a.source == Source::OpenChamber && a.phase == Phase::Done {
+                let key = (a.source, a.id.clone(), a.run.clone());
+                let was_helper = prev.as_ref().and_then(|was| was.iter().find(|b| b.source == a.source && b.id == a.id)).is_some_and(|b| b.helper && b.phase == Phase::Working);
+                if was_helper && !self.confirm_done.contains(&key) {
+                    self.confirm_done.insert(key);
+                    if let Some(c) = compare.iter_mut().find(|c| c.source == a.source && c.id == a.id) {
+                        c.phase = Phase::Working;
+                    }
+                    return false;
+                }
+                self.confirm_done.remove(&key);
+            }
+            true
+        });
+        self.st.agents.insert(source, Some(now));
+        self.agents_last.insert(source, compare);
         self.dirty |= topic::APPS | topic::PILL;
-        let (Some(was), Some(now)) = (was, &self.st.agents) else { return };
-        let mut news = smooth_core::agents::news(&was, now);
+        if held {
+            if qualifies {
+                self.release_held(source, true);
+            } else {
+                self.start_agents(source);
+            }
+        }
+        let mut news = raw;
         news.retain(|a| a.phase.wanted(self.st.cfg.alerts.agents));
-        let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
-        let app = self.st.t3().map_or(String::new(), |a| a.id.clone());
+        let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)) else { return };
+        let app = self.st.agent_app(a.source).map_or(String::new(), |x| x.id.clone());
         let looking = !app.is_empty() && self.st.owner.get(&self.st.active) == Some(&app);
         if looking || self.quiet() {
             return;
@@ -1820,7 +1981,7 @@ impl App {
         let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
         self.say(&a.title, &body);
         if let Some(t) = &mut self.st.toast {
-            (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
+            (t.note.app, t.note.aumid, t.to) = (a.source.app().into(), app, To::Thread(a.source, a.id));
         }
     }
     // New versions.
@@ -2054,4 +2215,26 @@ pub fn start(run: Run) -> Result<()> {
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
     App::new(run)?.main_loop();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_notes_match_one_news_at_a_time() {
+        let note = |id| notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None };
+        let now = Instant::now();
+        let mut news = vec![now];
+        let held = vec![(note(1), now), (note(2), now)];
+        let show = settle_held(held, &mut news, true, now);
+        assert_eq!(show.iter().map(|n| n.id).collect::<Vec<_>>(), [1]);
+        assert!(news.is_empty());
+        let mut news = vec![now - Duration::from_secs(10)];
+        let show = settle_held(vec![(note(3), now)], &mut news, true, now);
+        assert_eq!(show[0].id, 3);
+        let mut news = vec![now];
+        let show = settle_held(vec![(note(4), now)], &mut news, false, now);
+        assert_eq!(show[0].id, 4);
+    }
 }

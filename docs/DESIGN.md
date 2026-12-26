@@ -210,6 +210,8 @@ database of 1.2 GB), because T3 Code replaces the file when it tidies up, and on
 titles and states, never for messages. `core/agents.rs` decides what they mean, by the rules T3 Code applies itself. A database this does not
 understand is the same as none.
 
+OpenChamber's agents come from its local API on 127.0.0.1, at the port in `~/.config/openchamber/settings.json` (or `OPENCHAMBER_DATA_DIR`). Smooth polls `/api/sessions/status` every two seconds while agents are on, reads titles and states from `/api/session/<id>` for sessions that are working, waiting or just finished, and ignores message text. Busy time newer than idle time means a new turn has started even when the old outcome still says it succeeded. A waiting or busy helper keeps its parent from ending and hands its question up; a parent kept at work only by a helper needs a second read of its finish before Smooth tells about it. A failed read hides the list but keeps the last good one for comparison. When OpenChamber is not running its agents disappear without an alert. The program's own notifications are held until a read begun after them decides: one piece of agent news drops at most one matching notification, and the rest are shown no later than five seconds. A click opens `openchamber://session/<id>?host=local`.
+
 Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
 `wpndatabase.db`; it is opened read-only, with the SQLite that comes with Windows, and only when there is a new notification. If that ever stops working, the icon of the app
 is shown instead.
