@@ -1,8 +1,11 @@
 //! Which programs are using the microphone or the camera right now.
 use crate::audio::Ears;
 use crate::Post;
+use std::sync::{Arc, Mutex};
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64};
 use windows::Win32::System::Threading::*;
@@ -55,6 +58,69 @@ fn using(what: &str) -> Vec<String> {
     out
 }
 
+/// The processes that get pictures from a camera.
+type Watched = Arc<Mutex<Vec<u32>>>;
+
+#[implement(IMFSensorActivitiesReportCallback)]
+struct Report {
+    seen: Watched,
+    changed: Box<dyn Fn()>,
+}
+impl IMFSensorActivitiesReportCallback_Impl for Report_Impl {
+    fn OnActivitiesReport(&self, r: Ref<IMFSensorActivitiesReport>) -> Result<()> {
+        let r = r.ok()?;
+        let mut users = vec![];
+        unsafe {
+            for camera in (0..r.GetCount()?).filter_map(|i| r.GetActivityReport(i).ok()) {
+                let all = (0..camera.GetProcessCount().unwrap_or(0)).filter_map(|p| camera.GetProcessActivity(p).ok());
+                users.extend(all.filter(|p| p.GetStreamingState().is_ok_and(|s| s.as_bool())).filter_map(|p| p.GetProcessId().ok()));
+            }
+        }
+        // Each report names every camera in use, so one that was unplugged is gone from it.
+        *self.seen.lock().unwrap() = users;
+        (self.changed)();
+        Ok(())
+    }
+}
+
+/// Tracks which programs use a camera.
+struct Eyes {
+    monitor: IMFSensorActivityMonitor,
+    seen: Watched,
+}
+impl Eyes {
+    /// `changed` is called on other threads and must return at once. After it, ask `watching` again.
+    fn new(changed: impl Fn() + 'static) -> Result<Eyes> {
+        type Startup = unsafe extern "system" fn(u32, u32) -> HRESULT;
+        type Create = unsafe extern "system" fn(*mut core::ffi::c_void, *mut *mut core::ffi::c_void) -> HRESULT;
+        let seen = Watched::default();
+        let report: IMFSensorActivitiesReportCallback = Report { seen: seen.clone(), changed: Box::new(changed) }.into();
+        unsafe {
+            // Not a part of every Windows, and Smooth has to start without it.
+            let find = |lib: PCWSTR, name: PCSTR| GetProcAddress(LoadLibraryExW(lib, None, LOAD_LIBRARY_SEARCH_SYSTEM32)?, name).ok_or_else(Error::from_thread);
+            let startup: Startup = std::mem::transmute(find(w!("mfplat.dll"), s!("MFStartup"))?);
+            let create: Create = std::mem::transmute(find(w!("mfsensorgroup.dll"), s!("MFCreateSensorActivityMonitor"))?);
+            startup(MF_VERSION, MFSTARTUP_LITE).ok()?;
+            let mut monitor = std::ptr::null_mut();
+            create(report.as_raw(), &mut monitor).ok()?;
+            let monitor = IMFSensorActivityMonitor::from_raw(monitor);
+            monitor.Start()?;
+            Ok(Eyes { monitor, seen })
+        }
+    }
+    fn watching(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.seen.lock().unwrap().iter().filter_map(|p| crate::util::process_path(*p)).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+impl Drop for Eyes {
+    fn drop(&mut self) {
+        let _ = unsafe { self.monitor.Stop() };
+    }
+}
+
 /// Reports now and on every change - sleeps in between.
 pub fn watch(post: Post<InUse>) {
     crate::util::thread("privacy", move || unsafe {
@@ -62,16 +128,17 @@ pub fn watch(post: Post<InUse>) {
         if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(STORE), None, KEY_NOTIFY | KEY_READ, &mut k).is_err() {
             return;
         }
-        let (Ok(e), Ok(mic)) = (CreateEventW(None, false, false, None), CreateEventW(None, false, false, None)) else { return };
-        // Not every version of Windows writes down who uses the microphone, so we check the sound system.
-        let mut ears = Ears::new(move || drop(SetEvent(mic))).ok();
+        let (Ok(e), Ok(told)) = (CreateEventW(None, false, false, None), CreateEventW(None, false, false, None)) else { return };
+        // Not every version of Windows writes down who uses the microphone or a camera, so we ask those who know.
+        let mut ears = Ears::new(move || drop(SetEvent(told))).ok();
+        let eyes = Eyes::new(move || drop(SetEvent(told))).ok();
         let mut last = InUse::default();
         let mut written = true;
         loop {
             if written && RegNotifyChangeKeyValue(k, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(e), true).is_err() {
                 return;
             }
-            let mut now = InUse { microphone: ears.as_mut().map(|e| e.recording()).unwrap_or_default(), camera: using("webcam") };
+            let mut now = InUse { microphone: ears.as_mut().map(|e| e.recording()).unwrap_or_default(), camera: eyes.as_ref().map_or_else(|| using("webcam"), |e| e.watching()) };
             // Windows' own parts are not worth an alert.
             for v in [&mut now.microphone, &mut now.camera] {
                 v.retain(|p| !p.to_lowercase().contains("\\windows\\system32\\"));
@@ -80,7 +147,7 @@ pub fn watch(post: Post<InUse>) {
                 last = now.clone();
                 post(now);
             }
-            let woke = WaitForMultipleObjects(&[e, mic], false, INFINITE);
+            let woke = WaitForMultipleObjects(&[e, told], false, INFINITE);
             if woke == WAIT_FAILED {
                 return;
             }
