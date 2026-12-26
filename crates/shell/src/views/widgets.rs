@@ -201,10 +201,15 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
 fn weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(w) = &st.weather else {
-        let mut mid = a.center(260.0, 96.0);
-        ui.center(tr("No town chosen"), mid.cut_top(30.0), 14.5, 600, c.text);
+        let mut mid = a.center(280.0, 110.0);
+        let msg = match &st.cfg.weather.town {
+            Some(t) => format!("{} — Open-Meteo…", t.name),
+            None => tr("No town chosen").to_string(),
+        };
+        ui.center(&msg, mid.cut_top(30.0), 14.0, 600, c.text);
         mid.cut_top(12.0);
-        ui.button(mid.center(180.0, 36.0), Some(g::GLOBE), tr("Choose a town"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
+        let btn = if st.cfg.weather.town.is_some() { tr("Change town") } else { tr("Choose a town") };
+        ui.button(mid.center(180.0, 36.0), Some(g::GLOBE), btn, Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
         return;
     };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());

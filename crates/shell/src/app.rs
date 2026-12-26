@@ -38,6 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Tick {
     Minute,
     Second,
+    Lang,
     Stats,
     /// Something the pill shows has run out.
     Pill,
@@ -324,7 +325,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Lang, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -522,12 +523,15 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
+                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+            }
+            Tick::Lang => {
                 let lang = util::keyboard_lang();
                 if lang != self.st.kbd_lang {
                     self.st.kbd_lang = lang;
                     self.dirty |= topic::CLOCK;
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.after(Tick::Lang, 250);
             }
             Tick::Stats => {
                 let top = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -998,7 +1002,7 @@ impl App {
                     self.dirty |= topic::WEATHER;
                 }
                 // Perhaps there is no network yet.
-                None => self.later(Tick::Weather, 60_000),
+                None => self.later(Tick::Weather, 15_000),
             },
             Msg::Towns(v) => {
                 st.towns = v;
