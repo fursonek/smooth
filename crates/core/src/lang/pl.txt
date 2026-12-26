@@ -27,6 +27,7 @@ day|days = dzień|dni|dni
 account with limits|accounts with limits = konto z limitami|konta z limitami|kont z limitami
 reset left to use|resets left to use = reset do wykorzystania|resety do wykorzystania|resetów do wykorzystania
 Windows did not allow it = Windows na to nie pozwolił
+Show desktop = Pokaż pulpit
 Copied = Skopiowano
 That did not work = Nie udało się
 Connected. The limits appear after its next answer. = Połączono. Limity pojawią się po jego następnej odpowiedzi.
