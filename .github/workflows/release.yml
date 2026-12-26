@@ -43,3 +43,10 @@ jobs:
           subject-path: target/release/smooth.exe
       # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
       - run: gh release create "$TAG" target/release/smooth.exe SHA256SUMS.txt --verify-tag --title "Smooth ${TAG#v}" --notes-file notes.md
+      # The version is out by now, so a Discord that does not answer must not make this look like a failure.
+      - name: Tell the Discord server
+        continue-on-error: true
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          PYTHONUTF8: 1
+        run: python .github/announce.py "$TAG" notes.md
