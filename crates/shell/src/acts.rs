@@ -44,7 +44,8 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
-                self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
+                let (x, y) = if m.selector() { (at.from.x, at.from.bottom()) } else { (at.x, at.y) };
+                self.open_menu(What::Menu(m), at.monitor, x, y)
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),

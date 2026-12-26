@@ -16,6 +16,31 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(NetworkMode { Auto, Manual });
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NetworkUnits {
+    #[serde(alias = "bits")]
+    Kbit,
+    Kibit,
+    Kb,
+    #[default]
+    #[serde(alias = "bytes")]
+    Kib,
+    Mbit,
+    Mibit,
+    Mb,
+    Mib,
+}
+impl NetworkUnits {
+    pub const ALL: &'static [Self] = &[Self::Kbit, Self::Kibit, Self::Kb, Self::Kib, Self::Mbit, Self::Mibit, Self::Mb, Self::Mib];
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NetworkSource {
+    Auto,
+    Manual(String),
+}
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -198,6 +223,11 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    pub network_mode: NetworkMode,
+    /// Windows interface GUID, not the potentially changing display name or index.
+    pub network_adapter: String,
+    pub network_units: NetworkUnits,
+    pub network_precision: u8,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -350,6 +380,10 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            network_mode: NetworkMode::Auto,
+            network_adapter: String::new(),
+            network_units: NetworkUnits::Kib,
+            network_precision: 1,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -357,6 +391,14 @@ impl Default for Bar {
             start_pins: None,
             tray_pins: vec![],
         }
+    }
+}
+impl Bar {
+    pub fn network_source(&self) -> Option<NetworkSource> {
+        self.order.contains(&Island::Network).then(|| match self.network_mode {
+            NetworkMode::Auto => NetworkSource::Auto,
+            NetworkMode::Manual => NetworkSource::Manual(self.network_adapter.clone()),
+        })
     }
 }
 impl Default for Home {
@@ -450,6 +492,7 @@ impl Config {
         }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.network_precision = self.bar.network_precision.min(3);
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -496,6 +539,10 @@ mod tests {
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
+        c.bar.network_mode = NetworkMode::Manual;
+        c.bar.network_adapter = "adapter-guid".into();
+        c.bar.network_units = NetworkUnits::Mbit;
+        c.bar.network_precision = 3;
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
@@ -519,6 +566,28 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn network_selection_is_opt_in_and_keeps_manual_choice() {
+        let mut c = Config::parse("[bar]");
+        assert_eq!(c.bar.network_source(), None);
+        assert_eq!(c.bar.network_units, NetworkUnits::Kib);
+        assert_eq!(c.bar.network_precision, 1);
+        assert_eq!(Config::parse("[bar]\nnetwork_precision = 99").bar.network_precision, 3);
+        assert_eq!(Config::parse("[bar]\nnetwork_precision = -1").bar.network_precision, 1);
+        assert_eq!(Config::parse("[bar]\nnetwork_units = \"bytes\"").bar.network_units, NetworkUnits::Kib);
+        assert_eq!(Config::parse("[bar]\nnetwork_units = \"bits\"").bar.network_units, NetworkUnits::Kbit);
+        c.bar.order.push(Island::Network);
+        assert_eq!(c.bar.network_source(), Some(NetworkSource::Auto));
+        c.bar.network_adapter = "adapter-guid".into();
+        c.bar.network_mode = NetworkMode::Manual;
+        assert_eq!(c.bar.network_source(), Some(NetworkSource::Manual("adapter-guid".into())));
+        c.bar.network_mode = NetworkMode::Auto;
+        assert_eq!(c.bar.network_adapter, "adapter-guid");
+        for units in NetworkUnits::ALL {
+            c.bar.network_units = *units;
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.network_units, *units);
+        }
     }
     #[test]
     fn languages_round_trip() {

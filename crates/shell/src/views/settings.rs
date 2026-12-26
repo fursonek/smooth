@@ -137,6 +137,20 @@ impl List<'_, '_, '_> {
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
+    /// One compact control, not a row of separate settings for every choice.
+    fn dropdown(&mut self, title: &str, sub: &str, label: &str, menu: Menu) {
+        let w = (self.ui.p.measure(label, 13.0, 600) + 52.0).clamp(128.0, ((self.a.w - 2.0 * ROW_PAD) * 0.62).max(128.0));
+        if let Some(q) = self.row(title, sub, w) {
+            let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
+            let c = self.ui.c;
+            self.ui.p.fill(r, 12.0, c.track);
+            let mut inside = r.inset(12.0, 0.0);
+            self.ui.p.icon(g::DOWN, inside.cut_right(16.0), 12.0, c.dim);
+            inside.cut_right(8.0);
+            self.ui.text(label, inside, 13.0, 600, c.text);
+            self.ui.spot(r, label, 12.0, Act::Open(What::Menu(menu))).detail = title.into();
+        }
+    }
     /// A choice among many, which opens as a menu under the pointer.
     fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
         let w = (widest + 52.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
@@ -268,6 +282,18 @@ fn rows(l: &mut List, p: Page) {
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            }
+            if cfg.bar.order.contains(&Island::Network) {
+                l.section(tr("Network"));
+                l.pick(tr("Network adapter"), "", picks!(cfg.bar.network_mode, bar.network_mode; tr("Automatic") => NetworkMode::Auto, tr("Manual") => NetworkMode::Manual));
+                if cfg.bar.network_mode == NetworkMode::Manual {
+                    let chosen = st.stats.adapters.iter().find(|a| a.id == cfg.bar.network_adapter);
+                    let label = chosen.map_or(tr("Select"), |a| a.name.as_str());
+                    let sub = if chosen.is_some_and(|a| a.up) || cfg.bar.network_adapter.is_empty() { "" } else { tr("Not connected") };
+                    l.dropdown(tr("Adapter"), sub, label, Menu::NetworkAdapters);
+                }
+                l.dropdown(tr("Speed units"), "", super::menu::network_units_label(cfg.bar.network_units), Menu::NetworkUnits);
+                l.pick(tr("Decimal places"), "", picks!(cfg.bar.network_precision, bar.network_precision; "0" => 0, "1" => 1, "2" => 2, "3" => 3));
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
