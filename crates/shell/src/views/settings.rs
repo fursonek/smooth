@@ -214,6 +214,12 @@ fn rows(l: &mut List, p: Page) {
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+            l.section(tr("Windows and apps"));
+            l.toggle(tr("Theme window bars and borders"), tr("Applies Smooth's colours to other apps, File Explorer and file pickers"), cfg.look.theme_windows, |c| c.look.theme_windows ^= true);
+            l.toggle(tr("Match Windows app theme"), tr("Syncs Light or Dark mode for File Explorer, file pickers and apps"), cfg.look.sync_windows_theme, |c| c.look.sync_windows_theme ^= true);
+            if cfg.look.sync_windows_theme && cfg.look.theme == Theme::Auto {
+                l.note(tr("Pick Dark or Light above to sync the Windows app theme."));
+            }
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));

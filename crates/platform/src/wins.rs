@@ -46,7 +46,7 @@ pub struct Lister {
     owners: RefCell<HashMap<isize, Owner>>,
 }
 
-fn class(h: HWND) -> String {
+pub(crate) fn class(h: HWND) -> String {
     let mut b = [0u16; 128];
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
@@ -466,8 +466,18 @@ pub fn watch(post: Post<Change>) {
                 MOVED.set(Some(now));
                 Change::Moved
             }
+            EVENT_OBJECT_UNCLOAKED => {
+                if crate::theme::active() && unsafe { GetAncestor(h, GA_ROOT) } == h {
+                    crate::theme::shown(id(h), class(h));
+                }
+                Change::List
+            }
             EVENT_OBJECT_SHOW => {
-                if !matches!(class(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                let c = class(h);
+                if !matches!(c.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                    if crate::theme::active() && unsafe { GetAncestor(h, GA_ROOT) } == h {
+                        crate::theme::shown(id(h), c);
+                    }
                     return;
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
