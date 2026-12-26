@@ -53,6 +53,7 @@ pub enum Msg {
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Antigravity(u64, Option<Vec<Plan>>),
+    Tripo(Result<u32, crate::tripo::Failure>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),

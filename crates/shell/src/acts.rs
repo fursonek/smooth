@@ -362,6 +362,7 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
+            Act::RefreshTripo => self.refresh_tripo(),
             Act::ClaudeSetup => {
                 match crate::install::claude_setup() {
                     Ok(()) => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
@@ -562,6 +563,13 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
+            Field::Subscription(_) => {
+                if !text.is_empty() && smooth_core::subscription::Expiry::parse(&text).is_none() {
+                    self.say(tr("Invalid date"), "YYYY-MM-DD  HH:MM");
+                    return;
+                }
+                self.set_field(None);
+            }
             Field::Name | Field::Font | Field::Github => self.set_field(None),
         }
     }
@@ -570,6 +578,23 @@ impl App {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();
         match f {
+            Field::Subscription(index) => {
+                let Some((id, _)) = self.st.subscriptions.get(index).cloned() else {
+                    return;
+                };
+                if t.is_empty() {
+                    self.set(|c| {
+                        c.ai.expires.remove(&id);
+                    });
+                } else if let Some(expiry) = smooth_core::subscription::Expiry::parse(&t) {
+                    self.set(|c| {
+                        c.ai.expires.insert(id, expiry.key());
+                    });
+                } else {
+                    self.say(tr("Invalid date"), tr("Previous date kept"));
+                }
+                self.st.restore_subscription(index);
+            }
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {

@@ -108,6 +108,7 @@ pub enum Field {
     Calendar,
     /// A file or address with limits.
     Limits,
+    Subscription(usize),
     Name,
     Font,
     Filter,
@@ -211,6 +212,7 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     ClaudeSetup,
+    RefreshTripo,
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -389,6 +391,9 @@ pub struct State {
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub agy: crate::agy::Poll,
+    pub tripo: crate::tripo::Studio,
+    /// Stable slots for the lifetime of the settings page, even across usage refreshes.
+    pub subscriptions: Vec<(String, String)>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
@@ -471,6 +476,8 @@ impl State {
             screen: Default::default(),
             accounts: vec![],
             agy: Default::default(),
+            tripo: Default::default(),
+            subscriptions: vec![],
             found: Default::default(),
             github: vec![],
             update: Update::default(),
@@ -493,6 +500,49 @@ impl State {
             monitor: 0,
             claude_ready: false,
             autostart: false,
+        }
+    }
+    /// Do not reassign a field while a background refresh is delivering accounts in a new order.
+    pub fn sync_subscriptions(&mut self, reset: bool) {
+        use smooth_core::subscription::{account, AGY, TRIPO};
+        if reset {
+            self.subscriptions.clear();
+            self.drafts.retain(|f, _| !matches!(f, Field::Subscription(_)));
+        }
+        let mut ensure = |key: &str, title: &str| {
+            if let Some(row) = self.subscriptions.iter_mut().find(|(id, _)| id == key) {
+                if row.1 != title {
+                    row.1 = title.into();
+                }
+                return;
+            }
+            let field = Field::Subscription(self.subscriptions.len());
+            let saved = self.cfg.ai.expires.get(key).map_or("", String::as_str);
+            self.drafts.insert(field, TextBox::new(saved));
+            self.subscriptions.push((key.into(), title.into()));
+        };
+        if self.cfg.ai.antigravity {
+            ensure(AGY, "Antigravity");
+        }
+        for p in &self.accounts {
+            let id = account(&p.id);
+            if id == AGY {
+                continue;
+            }
+            if p.name == p.maker || p.maker.is_empty() {
+                ensure(id, &p.name);
+            } else {
+                ensure(id, &format!("{} · {}", p.maker, p.name));
+            }
+        }
+        if self.cfg.ai.tripo != smooth_core::config::Seat::Hidden {
+            ensure(TRIPO, "Tripo Studio");
+        }
+    }
+    pub fn restore_subscription(&mut self, index: usize) {
+        if let Some((key, _)) = self.subscriptions.get(index) {
+            let saved = self.cfg.ai.expires.get(key).map_or("", String::as_str);
+            self.drafts.insert(Field::Subscription(index), TextBox::new(saved));
         }
     }
     pub fn today(&self) -> Date {
@@ -618,6 +668,23 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quota_refresh_cannot_reassign_an_edited_date() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false });
+        st.cfg.ai.antigravity = true;
+        st.cfg.ai.tripo = smooth_core::config::Seat::Bar;
+        st.accounts = ["agy-Gemini", "agy-Claude/GPT", "magpie-Codex-a", "magpie-Codex-b"].map(|id| Plan { id: id.into(), ..Default::default() }).into();
+        st.sync_subscriptions(true);
+        assert_eq!(st.subscriptions.len(), 4);
+        let f = Field::Subscription(1);
+        st.drafts.insert(f, TextBox::new("2028-02-29"));
+        st.accounts.reverse();
+        st.sync_subscriptions(false);
+        assert_eq!(st.draft(f), "2028-02-29");
+        assert_eq!(st.subscriptions[1].0, "magpie-Codex-a");
+        st.restore_subscription(1);
+        assert!(st.draft(f).is_empty());
+    }
     #[test]
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false });

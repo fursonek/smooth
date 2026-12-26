@@ -239,6 +239,11 @@ pub struct Ai {
     pub codex: bool,
     pub magpie: bool,
     pub antigravity: bool,
+    /// Studio credits are absolute values, independent of usage percentages.
+    pub tripo: Seat,
+    pub tripo_auto: bool,
+    /// Account ID -> local date, optionally with a clock time.
+    pub expires: BTreeMap<String, String>,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -333,7 +338,21 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, magpie: false, antigravity: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            codex: true,
+            magpie: false,
+            antigravity: false,
+            tripo: Seat::Hidden,
+            tripo_auto: false,
+            expires: BTreeMap::new(),
+            sources: vec![],
+            number: Number::Fullest,
+            count: Count::Left,
+            detail: Detail::Rings,
+            warn: true,
+            accounts: BTreeMap::new(),
+        }
     }
 }
 impl Ai {

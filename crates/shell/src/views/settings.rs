@@ -151,6 +151,32 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    fn expiry(&mut self, slot: usize, title: &str) {
+        let Some(mut q) = self.row(title, "", 310.0) else { return };
+        let field = Field::Subscription(slot);
+        let st = self.ui.st;
+        let value = st.draft(field).trim();
+        let c = self.ui.c;
+        let box_area = q.cut_right(193.0).center(193.0, 34.0);
+        self.ui.field(box_area, field, "YYYY-MM-DD", Some(g::CALENDAR), 13.0);
+        if let Some(s) = self.ui.out.spots.last_mut() {
+            s.detail = format!("{} · {title}", tr("Subscription expiry"));
+        }
+        q.cut_right(12.0);
+        let label = q.cut_right(105.0);
+        if let Some(date) = smooth_core::subscription::Expiry::parse(value) {
+            let color = if date.expired(st.now) {
+                c.warn
+            } else if date.days(st.now) <= 3 {
+                c.accent
+            } else {
+                c.dim
+            };
+            self.ui.right(&date.status(st.now), label, 12.0, 500, color);
+        } else if !value.is_empty() && value.chars().count() >= 10 {
+            self.ui.right(tr("Invalid date"), label, 12.0, 500, c.warn);
+        }
+    }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
@@ -331,6 +357,39 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
         }
         Page::Ai => {
+            use smooth_core::subscription::{AGY, TRIPO};
+            l.section(tr("Studio credits"));
+            l.pick(
+                "Tripo Studio",
+                tr("China site · Ego browser account"),
+                picks!(cfg.ai.tripo, ai.tripo; tr("On the bar") => Seat::Bar, tr("In the panel") => Seat::Panel, tr("Hidden") => Seat::Hidden),
+            );
+            if cfg.ai.tripo != Seat::Hidden {
+                let tripo = &st.tripo;
+                let label = if tripo.busy { tr("Refreshing…") } else { tr("Refresh credits") };
+                let title = if tripo.error.is_some() && tripo.reading.is_some() { format!("{} · {}", tripo.points(), tr("Last reading")) } else { tripo.points() };
+                l.button(&title, &tripo.status(st.now), label, if tripo.busy { Act::None } else { Act::RefreshTripo });
+                l.toggle(tr("Refresh hourly"), tr("Reads your Studio balance in Ego"), cfg.ai.tripo_auto, |c| c.ai.tripo_auto ^= true);
+            }
+            let mut first = true;
+            for (slot, (id, title)) in st.subscriptions.iter().enumerate() {
+                let visible = match id.as_str() {
+                    AGY => cfg.ai.antigravity,
+                    TRIPO => cfg.ai.tripo != Seat::Hidden,
+                    other => st.accounts.iter().any(|p| p.id == other) || st.field == Some(Field::Subscription(slot)),
+                };
+                if !visible {
+                    continue;
+                }
+                if first {
+                    l.section(tr("Subscription expiry"));
+                    first = false;
+                }
+                l.expiry(slot, title);
+            }
+            if !first {
+                l.note(tr("Add a time if needed. Enter saves, Esc cancels, clearing removes the date."));
+            }
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {

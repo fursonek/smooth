@@ -60,6 +60,22 @@ pub fn run(args: &[String]) -> Result<()> {
             st.cfg.ai.magpie = true;
             st.cfg.ai.detail = if has("numbers") { smooth_core::config::Detail::Numbers } else { smooth_core::config::Detail::Names };
         }
+        if has("subscriptions") {
+            use smooth_core::subscription::{account, TRIPO};
+            st.now = os::util::local_now();
+            st.cfg.ai.tripo = smooth_core::config::Seat::Bar;
+            st.cfg.ai.detail = smooth_core::config::Detail::Numbers;
+            st.tripo.reading = Some((12345, os::util::now() - 90));
+            if has("tripo-failed") {
+                st.tripo.error = Some(crate::tripo::Failure::Unavailable);
+            }
+            let day = st.today();
+            st.cfg.ai.expires.insert(TRIPO.into(), format!("{} 18:30", day.add(2).key()));
+            for (i, p) in st.accounts.iter().enumerate() {
+                st.cfg.ai.expires.insert(account(&p.id).into(), day.add(i as i64 * 8 - 1).key());
+            }
+        }
+        st.sync_subscriptions(true);
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));

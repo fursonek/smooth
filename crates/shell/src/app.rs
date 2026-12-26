@@ -69,6 +69,7 @@ pub enum Tick {
     Github,
     Limits,
     Antigravity,
+    Tripo,
     Agents,
     /// Is there a new version?
     Update,
@@ -221,6 +222,7 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        st.tripo.load();
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
@@ -303,7 +305,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Antigravity, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Antigravity, Tick::Tripo, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -595,6 +597,16 @@ impl App {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
                     self.after(Tick::Github, 60 * 60_000);
+                }
+            }
+            Tick::Tripo => {
+                if self.st.cfg.ai.tripo_auto && self.st.cfg.ai.tripo != Seat::Hidden {
+                    let wait = self.st.tripo.reading.map_or(0, |(_, at)| at + crate::tripo::INTERVAL - util::now());
+                    if wait > 0 {
+                        self.after(Tick::Tripo, wait as u64 * 1000);
+                    } else {
+                        self.refresh_tripo();
+                    }
                 }
             }
             Tick::Antigravity => {
@@ -957,6 +969,16 @@ impl App {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
+            Msg::Tripo(result) => {
+                st.tripo.finish(result, util::now());
+                if result.is_ok() && store::save(&file("tripo-cn.json"), &st.tripo.reading).is_err() {
+                    self.say(tr("Could not save Studio balance"), "");
+                }
+                self.dirty |= topic::LIMITS;
+                if self.st.cfg.ai.tripo_auto && self.st.cfg.ai.tripo != Seat::Hidden {
+                    self.later(Tick::Tripo, crate::tripo::INTERVAL as u64 * 1000);
+                }
+            }
             Msg::Antigravity(generation, result) => {
                 if st.cfg.ai.antigravity && st.agy.generation == generation {
                     let seconds = st.agy.finish(result, &mut st.accounts, util::now());
@@ -969,6 +991,9 @@ impl App {
                 let accounts = st.agy.combined(accounts);
                 if st.accounts != accounts || st.found != found {
                     (st.accounts, st.found) = (accounts, found);
+                    if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Settings(Page::Ai))) {
+                        st.sync_subscriptions(false);
+                    }
                     self.dirty |= topic::LIMITS;
                 }
                 self.limits();
@@ -1482,6 +1507,9 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
+                if *w == What::Settings(Page::Ai) {
+                    self.st.sync_subscriptions(true);
+                }
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
@@ -1624,6 +1652,14 @@ impl App {
                 }
             }
         }
+    }
+    pub fn refresh_tripo(&mut self) {
+        if self.st.cfg.ai.tripo == Seat::Hidden || self.st.tripo.busy {
+            return;
+        }
+        self.st.tripo.busy = true;
+        self.dirty |= topic::LIMITS;
+        crate::tripo::refresh(&self.link);
     }
     /// Say when a limit is nearly used up, and when it is back.
     fn limits(&mut self) {
@@ -1825,7 +1861,20 @@ impl App {
             }
             self.dirty |= topic::LIMITS;
         }
-        if was.ai != now.ai {
+        if was.ai.tripo != now.ai.tripo || was.ai.tripo_auto != now.ai.tripo_auto {
+            self.cancel(Tick::Tripo);
+            if now.ai.tripo != Seat::Hidden {
+                if was.ai.tripo == Seat::Hidden && self.st.tripo.reading.is_none() {
+                    self.refresh_tripo();
+                } else if now.ai.tripo_auto {
+                    self.after(Tick::Tripo, 0);
+                }
+            }
+        }
+        if (was.ai.antigravity != now.ai.antigravity || was.ai.tripo != now.ai.tripo) && self.panel() == Some(&What::Settings(Page::Ai)) {
+            self.st.sync_subscriptions(false);
+        }
+        if was.ai.t3 != now.ai.t3 || was.ai.codex != now.ai.codex || was.ai.magpie != now.ai.magpie || was.ai.sources != now.ai.sources {
             self.after(Tick::Limits, 0);
         }
         if now.general.updates && !was.general.updates {

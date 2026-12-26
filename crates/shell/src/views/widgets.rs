@@ -5,6 +5,7 @@ use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{span, Date, DAY};
 use smooth_core::i18n::{capital, plural, tr, weekday, weekday_short};
+use smooth_core::subscription::{self, Expiry};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::wins::Win;
@@ -27,7 +28,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() && agy_notice(st).is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
+            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans_height(st) == 0.0 { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(720.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -275,8 +276,11 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {} {}", window_name(w), tr("at this pace runs out in"), span(s)))
 }
-fn plan_height(p: &Plan, now: i64) -> f32 {
-    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
+fn separate_update(st: &State, p: &Plan) -> bool {
+    utc(st) - p.seen > 1800 && st.cfg.ai.expires.contains_key(subscription::account(&p.id))
+}
+fn plan_height(st: &State, p: &Plan) -> f32 {
+    let lines = trouble(p, utc(st)).is_some() as u8 + (p.spare > 0) as u8 + separate_update(st, p) as u8;
     26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
 }
 fn agy_notice(st: &State) -> Option<&'static str> {
@@ -293,7 +297,8 @@ fn agy_notice(st: &State) -> Option<&'static str> {
 const NOTICE: f32 = 58.0;
 fn plans_height(st: &State) -> f32 {
     let notice = if agy_notice(st).is_some() { NOTICE } else { 0.0 };
-    notice + plans(st).map(|p| plan_height(p, utc(st))).sum::<f32>()
+    let studio = if st.cfg.ai.tripo != Seat::Hidden { STUDIO_HEIGHT } else { 0.0 };
+    studio + notice + plans(st).map(|p| plan_height(st, p)).sum::<f32>()
 }
 
 fn limits(ui: &mut Ui, mut a: Rect) {
@@ -305,7 +310,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
-    if plans(st).next().is_none() && agy_notice(st).is_none() {
+    if plans_height(st) == 0.0 {
         let foot = a.cut_bottom(36.0);
         ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
@@ -313,6 +318,55 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     }
     ui.out.body = Some((a, plans_height(st)));
 }
+fn expiry_label(ui: &Ui, h: &mut Rect, id: &str) {
+    let st = ui.st;
+    let Some(expiry) = st.cfg.ai.expires.get(subscription::account(id)).and_then(|s| Expiry::parse(s)) else {
+        return;
+    };
+    let date = if expiry.day.y == st.today().y { format!("{}/{}", expiry.day.m, expiry.day.d) } else { expiry.day.key() };
+    let text = format!("{date} · {}", expiry.status(st.now));
+    let w = (ui.p.measure(&text, 11.5, 500) + 22.0).min(h.w * 0.66);
+    let mut r = h.cut_right(w);
+    let color = if expiry.expired(st.now) {
+        ui.c.warn
+    } else if expiry.days(st.now) <= 3 {
+        ui.c.accent
+    } else {
+        ui.c.dim
+    };
+    ui.p.icon(g::CALENDAR, r.cut_left(16.0), 11.0, color);
+    ui.right(&text, r, 11.5, 500, color);
+    h.cut_right(6.0);
+}
+
+const STUDIO_HEIGHT: f32 = 80.0;
+fn studio(ui: &mut Ui, r: Rect) {
+    let st = ui.st;
+    let studio = &st.tripo;
+    let c = ui.c;
+    ui.card(r);
+    let mut body = r.inset(15.0, 9.0);
+    let mut h = body.cut_top(24.0);
+    tripo_mark(ui, h.cut_left(22.0).center(22.0, 22.0));
+    h.cut_left(9.0);
+    let btn = h.cut_right(26.0).center(28.0, 28.0);
+    let action = if studio.busy { Act::None } else { Act::RefreshTripo };
+    let label = if studio.busy { tr("Refreshing…") } else { tr("Refresh credits") };
+    ui.icon_button(btn, if studio.busy { g::CLOCK } else { g::RESTART }, label, action).tip = Some(label.into());
+    h.cut_right(5.0);
+    expiry_label(ui, &mut h, subscription::TRIPO);
+    ui.text("Tripo Studio", h, 14.0, 600, c.text);
+    body.cut_top(3.0);
+    let stale = studio.stale(utc(st)) && studio.reading.is_some();
+    let mut points = studio.points();
+    if stale {
+        points = format!("{} · {points}", tr("Last reading"));
+    }
+    let width = (ui.p.measure(&points, 13.0, 600) + 6.0).min(body.w * 0.55);
+    ui.text(&points, body.cut_left(width), 13.0, 600, if stale { c.dim } else { c.text });
+    ui.right(&studio.status(st.now), body, 12.0, 400, if studio.error.is_some() { c.warn } else { c.dim });
+}
+
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     ui.card(r);
@@ -321,10 +375,12 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     h.h = 22.0;
     ui.provider(&p.maker, h.cut_left(22.0));
     h.cut_left(9.0);
+    expiry_label(ui, &mut h, &p.id);
     if now - p.seen > 1800 {
         let old = format!("{} {}", tr("Last seen"), span(now - p.seen));
-        let w = ui.p.measure(&old, 11.5, 400) + 4.0;
-        ui.right(&old, h.cut_right(w), 11.5, 400, c.faint);
+        // Leave the account name readable when both the expiry and the last update are shown.
+        let row = if separate_update(st, p) { q.cut_bottom(LINE) } else { h.cut_right(ui.p.measure(&old, 11.5, 400) + 4.0) };
+        ui.right(&old, row, 11.5, 400, c.faint);
     }
     let w = ui.p.measure(&p.name, 14.0, 600).min(h.w) + 7.0;
     ui.text(&p.name, h.cut_left(w), 14.0, 600, c.text);
@@ -508,6 +564,10 @@ pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
     if *w == What::Widget(Island::Ai) {
+        if st.cfg.ai.tripo != Seat::Hidden {
+            let r = a.cut_top(STUDIO_HEIGHT);
+            studio(ui, rect(r.x, r.y, r.w, r.h - 10.0));
+        }
         if let Some(message) = agy_notice(st) {
             let r = a.cut_top(NOTICE);
             let r = rect(r.x, r.y, r.w, r.h - 10.0);
@@ -520,7 +580,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         }
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
-            let r = a.cut_top(plan_height(p, utc(st)));
+            let r = a.cut_top(plan_height(st, p));
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
         }
         return;

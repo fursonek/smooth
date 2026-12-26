@@ -91,8 +91,11 @@ fn detail(st: &State, i: Island) -> String {
         Island::Disk => s.disks.first().map_or(String::new(), |d| format!("{}: {} {}", d.letter, bytes(d.free), tr("free"))),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
+            let mut all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
+            if st.cfg.ai.tripo == smooth_core::config::Seat::Bar {
+                all.push(format!("Tripo {}", st.tripo.points()));
+            }
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
@@ -337,7 +340,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let mut any = false;
             let cfg = &st.cfg.ai;
             let pending = agy_missing(st);
-            let branded = pending || on_bar(st).any(|(p, _)| crate::icons::provider(&p.maker, c.dark).is_some());
+            let show_tripo = cfg.tripo == smooth_core::config::Seat::Bar;
+            let branded = show_tripo || pending || on_bar(st).any(|(p, _)| crate::icons::provider(&p.maker, c.dark).is_some());
             if cfg.detail == Detail::Rings && !branded && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
@@ -381,6 +385,22 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(5.0);
                 }
                 f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+            }
+            if show_tripo {
+                f.gap(if any { 12.0 } else { 0.0 });
+                any = true;
+                f.add(22.0, |ui, r| tripo_mark(ui, r.center(20.0, 20.0)));
+                if cfg.detail != Detail::Rings {
+                    f.gap(5.0);
+                    if cfg.detail == Detail::Names {
+                        f.text("Tripo", 12.5, 400, c.dim);
+                        f.gap(5.0);
+                    }
+                    let color = if st.tripo.stale(utc(st)) { c.dim } else { c.text };
+                    f.sized(&st.tripo.balance(), "888", 13.0, 600, color);
+                    f.gap(3.0);
+                    f.text(tr("pts"), 11.5, 400, c.dim);
+                }
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);
@@ -427,6 +447,16 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     f.gap(14.0);
 }
 
+/// Absolute Studio credits have no fixed denominator. Don't suggest a percentage.
+pub(super) fn tripo_mark(ui: &Ui, r: Rect) {
+    let c = ui.c;
+    ui.p.fill(r, r.w * 0.32, c.accent.alpha(if c.dark { 0.22 } else { 0.14 }));
+    let width = r.w * 0.56;
+    let thick = r.w * 0.12;
+    let ink = if c.dark { c.text } else { c.accent };
+    ui.p.fill(rect(r.cx() - width / 2.0, r.y + r.h * 0.24, width, thick), thick * 0.42, ink);
+    ui.p.fill(rect(r.cx() - thick / 2.0, r.y + r.h * 0.28, thick, r.h * 0.5), thick * 0.42, ink);
+}
 /// Seconds since 1970 in UTC; the state keeps local time.
 pub fn utc(_: &State) -> i64 {
     smooth_platform::util::now()

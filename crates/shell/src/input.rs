@@ -728,6 +728,12 @@ impl App {
                         self.dirty |= topic::EDIT;
                         self.edited(f);
                     }
+                    Some(Field::Subscription(i)) => {
+                        self.st.restore_subscription(i);
+                        self.st.field = None;
+                        self.show_focus(None);
+                        self.dirty |= topic::EDIT;
+                    }
                     Some(Field::WifiPassword) => {
                         self.set_field(None);
                         self.forget_password();

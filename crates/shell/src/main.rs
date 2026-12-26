@@ -17,6 +17,7 @@ mod search;
 mod state;
 mod surface;
 mod take;
+mod tripo;
 mod ui;
 mod uia;
 mod update;
