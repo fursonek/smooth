@@ -80,7 +80,6 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -130,11 +129,25 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    ShowDesktop,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Tray,
+        Island::ShowDesktop,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -159,7 +172,8 @@ pub struct Config {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
-    pub language: Lang,
+    /// `auto`, or the code of one of the languages in `i18n`.
+    pub language: String,
     pub name: String,
     pub size: Size,
     pub replace_taskbar: bool,
@@ -305,6 +319,8 @@ pub struct Feeds {
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
+    /// Read what the Claude app and Claude Code tell.
+    pub claude: bool,
     pub codex: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
@@ -319,7 +335,7 @@ pub struct Ai {
 impl Default for General {
     fn default() -> Self {
         Self {
-            language: Lang::Auto,
+            language: crate::i18n::AUTO.into(),
             name: String::new(),
             size: Size::Normal,
             replace_taskbar: true,
@@ -418,7 +434,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -465,7 +481,15 @@ impl Config {
         c.repair();
         c
     }
+    /// Does anything need the notifications of other programs? If not, nobody reads them.
+    pub fn reads_notifications(&self) -> bool {
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+    }
     pub fn repair(&mut self) {
+        // A language this version does not have, from a newer one or a typo, follows the system.
+        if crate::i18n::find(&self.general.language).is_none() {
+            self.general.language = crate::i18n::AUTO.into();
+        }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         self.bar.network_precision = self.bar.network_precision.min(3);
@@ -521,6 +545,8 @@ mod tests {
         c.bar.network_precision = 3;
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        assert!(!c.bar.order.contains(&Island::ShowDesktop));
+        c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
@@ -562,6 +588,15 @@ mod tests {
             c.bar.network_units = *units;
             assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.network_units, *units);
         }
+    }
+    #[test]
+    fn languages_round_trip() {
+        for lang in ["auto", "en", "pl", "ru"] {
+            let c = Config::parse(&format!("[general]\nlanguage = \"{lang}\"\n"));
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+            assert_eq!(c.general.language, lang);
+        }
+        assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
     }
     #[test]
     fn one_bad_value_costs_one_value() {

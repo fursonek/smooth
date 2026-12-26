@@ -21,6 +21,8 @@ const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
+/// Leaves the place of the icon empty.
+const NONE: char = '\0';
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
@@ -127,6 +129,17 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             .copied()
             .map(|u| i(if st.cfg.bar.network_units == u { g::CHECK } else { '\0' }, network_units_label(u), Act::Set(Rc::new(move |c| c.bar.network_units = u))))
             .collect(),
+        Menu::Language => {
+            let now = st.cfg.general.language.as_str();
+            let line = |code: &str, label: &str| {
+                let chosen = code.to_string();
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.general.language = chosen.clone()));
+                i(if now == code { g::CHECK } else { NONE }, label, act)
+            };
+            let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
+            v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
+            v
+        }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
@@ -245,7 +258,7 @@ mod tests {
     use smooth_platform::stats::Adapter;
 
     fn state() -> State {
-        State::new(Config::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None })
+        State::new(Config::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
 
     #[test]
