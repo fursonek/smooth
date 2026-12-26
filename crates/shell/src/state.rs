@@ -116,6 +116,10 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Executable path or URI for a custom Phone Link app.
+    PhoneApp,
+    /// JSON file or local http(s) URL for live phone status.
+    PhoneStatus,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +150,18 @@ pub enum Claude {
     Off,
     App,
     Code,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NectarAct {
+    Ring,
+    Session(&'static str),
+    Camera(&'static str),
+    Toggle(&'static str),
+    CycleRinger,
+    SendFile,
+    SendClipboard,
+    OpenApp,
 }
 
 /// What happens when something is clicked.
@@ -195,6 +211,7 @@ pub enum Act {
     Agent(String),
     NoteDismiss(u32),
     NotesClear,
+    PhoneNotesClear,
     CopyCode,
     Day(Date),
     Month,
@@ -232,6 +249,7 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    Nectar(NectarAct),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -407,6 +425,8 @@ pub struct State {
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
+    pub phone: Option<smooth_core::config::PhoneStatus>,
+    pub nectar: Option<os::nectarlink::Snapshot>,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
@@ -492,6 +512,8 @@ impl State {
             screen: Default::default(),
             accounts: vec![],
             found: Default::default(),
+            phone: None,
+            nectar: None,
             github: vec![],
             update: Update::default(),
             wallpaper: None,

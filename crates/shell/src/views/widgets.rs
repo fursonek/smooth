@@ -34,6 +34,18 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Phone => {
+                if let Some(nl) = &st.nectar {
+                    let count = nl.feed.len() + phone_notes(st).len();
+                    let body = if count == 0 { 86.0 } else { count.min(4) as f32 * 64.0 };
+                    (424.0, (PAD * 2.0 + 30.0 + 54.0 + 42.0 + 128.0 + 44.0 + body).min(max))
+                } else {
+                    let n = phone_notes(st).len() + st.phone.as_ref().map_or(0, |p| p.messages.len());
+                    let status_h = if st.phone.is_some() { 54.0 } else { 0.0 };
+                    let body = if n == 0 { 100.0 } else { n.min(5) as f32 * 64.0 };
+                    (400.0, (PAD * 2.0 + 30.0 + status_h + 76.0 + body).min(max))
+                }
+            }
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -141,6 +153,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
+        Island::Phone => phone_panel(ui, a),
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);
             let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
@@ -518,6 +531,13 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Phone) {
+        let all = phone_notes(st);
+        let nl_feed = st.nectar.as_ref().map(|n| n.feed.as_slice()).unwrap_or(&[]);
+        let msgs = st.phone.as_ref().map(|p| p.messages.as_slice()).unwrap_or(&[]);
+        draw_phone_feed(ui, nl_feed, msgs, &all);
+        return;
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
@@ -539,6 +559,215 @@ pub fn body(ui: &mut Ui, w: &What) {
             let name = smooth_platform::util::file_stem(p);
             ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
         }
+    }
+}
+
+fn phone_tile(ui: &mut Ui, r: Rect, glyph: char, label: &str, active: bool, act: Act) {
+    let c = ui.c;
+    let bg = if active { c.accent } else { c.card };
+    let fg = if active { c.on_accent } else { c.text };
+    let icon_col = if active { c.on_accent } else { c.dim };
+    ui.p.fill(r, 13.0, bg);
+    ui.p.icon(glyph, rect(r.x, r.y + 8.0, r.w, 22.0), 16.0, icon_col);
+    ui.center(label, rect(r.x + 4.0, r.bottom() - 22.0, r.w - 8.0, 18.0), 11.5, if active { 600 } else { 400 }, fg);
+    ui.spot(r, label, 13.0, act);
+}
+
+fn phone_header(ui: &mut Ui, a: &mut Rect, right: &str, has_notes: bool) {
+    let mut head = a.cut_top(24.0);
+    a.cut_top(6.0);
+    if has_notes {
+        let w = ui.p.measure(tr("Clear everything"), 12.0, 600) + 18.0;
+        ui.button(head.cut_right(w), None, tr("Clear everything"), Kind::Quiet, Act::PhoneNotesClear);
+        head.cut_right(6.0);
+    } else if !right.is_empty() {
+        let w = ui.p.measure(right, 12.5, 400) + 4.0;
+        ui.right(right, head.cut_right(w), 12.5, 400, ui.c.dim);
+    }
+    ui.text(tr("Phone"), head, 15.0, 600, ui.c.text);
+}
+
+fn phone_panel(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let notes = phone_notes(st);
+    if let Some(nl) = &st.nectar {
+        let right = if nl.link.is_empty() { nl.device_name.clone() } else { format!("{} · {}", nl.device_name, nl.link.to_uppercase()) };
+        phone_header(ui, &mut a, &right, !notes.is_empty());
+        let mut card = a.cut_top(44.0);
+        a.cut_top(10.0);
+        ui.card(card);
+        card = card.inset(14.0, 0.0);
+        let dot_col = if nl.ringing {
+            c.warn
+        } else if nl.online {
+            c.good
+        } else {
+            c.faint
+        };
+        ui.p.circle(card.x + 5.0, card.cy(), 4.0, dot_col);
+        card.cut_left(16.0);
+        if let Some(pct) = nl.battery {
+            let bat = smooth_platform::power::Battery { percent: pct, plugged: nl.charging, charging: nl.charging, minutes: None, saver: false };
+            let r = card.cut_right(58.0);
+            ui.right(&format!("{pct}%"), r, 12.5, 600, if pct <= 15 && !nl.charging { c.bad } else { c.text });
+            ui.p.icon(battery_glyph(&bat), rect(r.x - 16.0, r.y, 18.0, r.h), 15.0, c.dim);
+        }
+        let state_text = if nl.ringing {
+            tr("Ringing")
+        } else if nl.online {
+            tr("Connected")
+        } else {
+            tr("Not connected")
+        };
+        ui.text(state_text, card, 13.0, if nl.ringing { 600 } else { 400 }, if nl.ringing { c.warn } else { c.text });
+
+        let toggles = a.cut_top(34.0).columns(3, 6.0);
+        a.cut_top(8.0);
+        let dnd_on = nl.dnd.unwrap_or(false);
+        let flash_on = nl.flashlight.unwrap_or(false);
+        let (ringer_glyph, ringer_label, ringer_on) = match nl.ringer.as_str() {
+            "silent" => (g::MUTE, tr("Silent"), true),
+            "vibrate" => (g::VOLUME[1], tr("Vibrate"), true),
+            _ => (g::VOLUME[3], tr("Ring"), false),
+        };
+        ui.button(toggles[0], Some(g::MOON), tr("DND"), if dnd_on { Kind::Primary } else { Kind::Normal }, Act::Nectar(NectarAct::Toggle("dnd")));
+        ui.button(toggles[1], Some(g::SUN), tr("Flashlight"), if flash_on { Kind::Primary } else { Kind::Normal }, Act::Nectar(NectarAct::Toggle("flashlight")));
+        ui.button(toggles[2], Some(ringer_glyph), ringer_label, if ringer_on { Kind::Primary } else { Kind::Normal }, Act::Nectar(NectarAct::CycleRinger));
+
+        let r1 = a.cut_top(56.0).columns(4, 6.0);
+        a.cut_top(6.0);
+        phone_tile(ui, r1[0], g::SCREEN, tr("Mirror"), nl.screen, Act::Nectar(NectarAct::Session("screen")));
+        phone_tile(ui, r1[1], g::BELL, tr("Find phone"), nl.ringing, Act::Nectar(NectarAct::Ring));
+        phone_tile(ui, r1[2], g::FILE, tr("Send file"), false, Act::Nectar(NectarAct::SendFile));
+        phone_tile(ui, r1[3], g::PASTE, tr("Clipboard"), false, Act::Nectar(NectarAct::SendClipboard));
+
+        let r2 = a.cut_top(56.0).columns(4, 6.0);
+        a.cut_top(10.0);
+        phone_tile(ui, r2[0], g::CAMERA, tr("Take photo"), false, Act::Nectar(NectarAct::Camera("photo")));
+        phone_tile(ui, r2[1], g::TEXT, tr("Scan"), false, Act::Nectar(NectarAct::Camera("scan")));
+        phone_tile(ui, r2[2], g::CAST, tr("Webcam"), nl.webcam, Act::Nectar(NectarAct::Session("webcam")));
+        phone_tile(ui, r2[3], g::SPEAKER, tr("PC audio"), nl.pc_audio, Act::Nectar(NectarAct::Session("pc_audio")));
+
+        let mut bar = a.cut_top(34.0);
+        a.cut_top(10.0);
+        ui.icon_button(bar.cut_right(34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Feeds)));
+        bar.cut_right(6.0);
+        let [open_nl, open_pl] = bar.columns(2, 6.0)[..] else { return };
+        ui.button(open_nl, Some(g::PHONE), "NectarLink", Kind::Normal, Act::Nectar(NectarAct::OpenApp));
+        ui.button(open_pl, Some(g::PHONE), "Phone Link", Kind::Normal, Act::Url("ms-phone:".into()));
+
+        let total = nl.feed.len() + notes.len();
+        if total == 0 {
+            ui.empty(a, g::PHONE, tr("No phone notifications"), if nl.private_allowed { "" } else { tr("Enable private API in NectarLink for notifications") });
+        } else {
+            ui.out.body = Some((a, total as f32 * 64.0));
+        }
+        return;
+    }
+
+    let custom = st.cfg.phone.app.trim();
+    let label = if let Some(p) = st.phone.as_ref().filter(|p| !p.device.is_empty()) {
+        p.device.clone()
+    } else if custom.is_empty() {
+        "NectarLink".to_string()
+    } else {
+        smooth_platform::util::file_stem(custom)
+    };
+    phone_header(ui, &mut a, &label, !notes.is_empty());
+    if let Some(p) = &st.phone {
+        let mut card = a.cut_top(44.0);
+        a.cut_top(10.0);
+        ui.card(card);
+        card = card.inset(14.0, 0.0);
+        let dot_col = if !p.call.is_empty() {
+            c.warn
+        } else if p.connected {
+            c.good
+        } else {
+            c.faint
+        };
+        ui.p.circle(card.x + 5.0, card.cy(), 4.0, dot_col);
+        card.cut_left(16.0);
+        if let Some(pct) = p.battery {
+            let bat = smooth_platform::power::Battery { percent: pct, plugged: p.charging, charging: p.charging, minutes: None, saver: false };
+            let r = card.cut_right(58.0);
+            ui.right(&format!("{pct}%"), r.inset(0.0, 0.0), 12.5, 600, if pct <= 15 && !p.charging { c.bad } else { c.text });
+            ui.p.icon(battery_glyph(&bat), rect(r.x - 16.0, r.y, 18.0, r.h), 15.0, c.dim);
+        }
+        let status_text = if !p.call.is_empty() {
+            p.call.as_str()
+        } else if p.connected {
+            tr("Connected")
+        } else {
+            tr("Not connected")
+        };
+        ui.text(status_text, card, 13.0, if !p.call.is_empty() { 600 } else { 400 }, if !p.call.is_empty() { c.warn } else { c.text });
+    }
+    a.cut_top(4.0);
+    let mut row = a.cut_top(36.0);
+    a.cut_top(6.0);
+    ui.icon_button(row.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Feeds)));
+    row.cut_right(6.0);
+    let [open_nl, open_pl] = row.columns(2, 8.0)[..] else { return };
+    ui.button(open_nl, Some(g::PHONE), "NectarLink", Kind::Primary, Act::Nectar(NectarAct::OpenApp));
+    ui.button(open_pl, Some(g::PHONE), "Phone Link", Kind::Normal, Act::Url("ms-phone:".into()));
+    let hint = a.cut_top(24.0);
+    ui.text(tr("Enable Local API in NectarLink Settings for live controls"), hint.inset(2.0, 0.0), 11.5, 400, c.faint);
+    a.cut_top(6.0);
+    let msgs = st.phone.as_ref().map_or(0, |p| p.messages.len());
+    let total = notes.len() + msgs;
+    if total == 0 {
+        ui.empty(a, g::PHONE, tr("No phone notifications"), "");
+    } else {
+        ui.out.body = Some((a, total as f32 * 64.0));
+    }
+}
+
+fn draw_phone_feed(ui: &mut Ui, nl_feed: &[smooth_platform::nectarlink::FeedItem], msgs: &[smooth_core::config::PhoneMessage], notes: &[&smooth_platform::notify::Note]) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    for item in nl_feed {
+        let mut r = a.cut_top(64.0);
+        r.cut_left(8.0);
+        ui.p.icon(g::PHONE, r.cut_left(30.0).center(28.0, 28.0), 16.0, if item.unread > 0 { c.accent } else { c.dim });
+        r.cut_left(10.0);
+        if item.timestamp > 0 {
+            ui.right(&super::home::ago(st, item.timestamp), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
+        }
+        let title = if item.unread > 0 {
+            format!("{} ({})", if item.title.is_empty() { &item.app } else { &item.title }, item.unread)
+        } else if item.title.is_empty() {
+            item.app.clone()
+        } else {
+            item.title.clone()
+        };
+        ui.text(&title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, if item.unread > 0 { c.accent } else { c.text });
+        let body = if item.body.is_empty() { &item.app } else { &item.body };
+        ui.p.text(body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: smooth_compose::Align::Left, color: c.dim, wrap: true });
+    }
+    for m in msgs {
+        let mut r = a.cut_top(64.0);
+        r.cut_left(8.0);
+        ui.p.icon(g::PHONE, r.cut_left(30.0).center(28.0, 28.0), 16.0, c.accent);
+        r.cut_left(10.0);
+        if !m.time.is_empty() {
+            ui.right(&m.time, rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
+        }
+        ui.text(&m.from, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
+        ui.p.text(&m.text, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: smooth_compose::Align::Left, color: c.dim, wrap: true });
+    }
+    for n in notes {
+        let mut r = a.cut_top(64.0);
+        let hit = rect(r.x, r.y + 1.0, r.w, 62.0);
+        ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
+        r.cut_left(8.0);
+        ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
+        r.cut_left(10.0);
+        ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+        ui.right(&super::home::ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
+        ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
+        let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
+        ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: smooth_compose::Align::Left, color: c.dim, wrap: true });
     }
 }
 
