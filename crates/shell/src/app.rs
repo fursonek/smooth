@@ -879,6 +879,11 @@ impl App {
                     st.net = n;
                     self.dirty |= topic::NET;
                 }
+                let stale = st.wifi_forget.as_deref().is_some_and(|p| !st.net.networks.iter().any(|w| w.connected && w.profile == p));
+                if stale {
+                    st.cancel_forget();
+                    self.dirty |= topic::VIEW;
+                }
             }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
@@ -1605,8 +1610,7 @@ impl App {
         self.before = 0;
     }
     pub fn forget_password(&mut self) {
-        self.st.wifi_ask = None;
-        self.st.drafts.remove(&Field::WifiPassword);
+        self.st.close_wifi_ask();
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {

@@ -72,6 +72,7 @@ pub mod g {
     pub const CODE: char = '\u{E943}';
     pub const HOME: char = '\u{E80F}';
     pub const HIDE: char = '\u{ED1A}';
+    pub const VIEW: char = '\u{E890}';
     pub const WINDOW: char = '\u{E8A7}';
     pub const FOCUS: char = '\u{F272}';
     pub const TODO: char = '\u{E9D5}';
@@ -194,6 +195,7 @@ pub enum Kind {
     Primary,
     Normal,
     Quiet,
+    Danger,
 }
 
 impl<'a, 'p> Ui<'a, 'p> {
@@ -248,6 +250,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Primary => (self.c.accent, self.c.on_accent),
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
+            Kind::Danger => (self.c.bad, if self.c.bad.contrast(self.c.on_accent) >= self.c.bad.contrast(Color::WHITE) { self.c.on_accent } else { Color::WHITE }),
         };
         let q = (r.h / 2.0).min(14.0);
         self.p.fill(r, q, bg);
@@ -320,7 +323,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = f == Field::WifiPassword && !self.st.wifi_show;
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(t.text.clone());
         if shown.is_empty() {

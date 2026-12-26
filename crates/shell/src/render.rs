@@ -191,6 +191,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "wifi" => What::Quick(Quick::Wifi),
+        "wifi-forget" => {
+            st.ask_forget("Lighthouse");
+            What::Quick(Quick::Wifi)
+        }
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "mixer" | "mixer-empty" => {
             st.mixer = true;
@@ -588,21 +592,28 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
-    let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
+    let wifi = |s: &str, signal, security, known, connected, profile: &str| os::net::Wifi { ssid: s.into(), signal, security, known, connected, profile: profile.into() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
         wireless: true,
-        bars: 3,
+        bars: 4,
         wifi: Some(true),
         bluetooth: Some(true),
-        networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
+        networks: vec![
+            wifi("Lighthouse", 90, smooth_core::net::Security::Wpa3, true, true, "Lighthouse"),
+            wifi("Harbour Guest", 70, smooth_core::net::Security::Open, false, false, ""),
+            wifi("Library", 40, smooth_core::net::Security::Wpa2, false, false, ""),
+        ],
         blocked: false,
+        scanning: false,
+        connecting: None,
         failed: Some("Harbour Guest".into()),
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
+        link: Some(os::net::Link { rx_mbps: 866, tx_mbps: 780, band: Some("5 GHz"), channel: Some(36), security: smooth_core::net::Security::Wpa3, signal: 90 }),
     };
-    st.wifi_ask = Some("Library".into());
+    st.ask_wifi("Library");
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.mode = Some(os::power::Mode::Balanced);

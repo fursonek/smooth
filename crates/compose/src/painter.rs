@@ -116,7 +116,16 @@ impl Shared {
             let f = self.format(size, weight, Align::Left, wrap.is_some(), false)?;
             let l = self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, wrap.unwrap_or(1e5), 1e5)?;
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
+            self.kern(&l);
             Ok(l)
+        }
+    }
+    /// Pair kerning keeps letter pairs at an even distance. Measuring and drawing must agree.
+    fn kern(&self, l: &IDWriteTextLayout) {
+        unsafe {
+            if let Ok(l1) = l.cast::<IDWriteTextLayout1>() {
+                let _ = l1.SetPairKerning(true, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX });
+            }
         }
     }
     /// Width and height of one line, or of a wrapped paragraph.
@@ -331,18 +340,28 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
         }
     }
+    /// A box on the pixel grid. Glyphs placed at whole device pixels stay sharp; a fractional
+    /// origin lets DirectWrite spread them over extra pixels.
+    fn on_grid(&self, a: Rect) -> Rect {
+        let s = self.scale;
+        let snap = |v: f32| (v * s).round() / s;
+        let (x, y, right, bottom) = (snap(a.x), snap(a.y), snap(a.right()), snap(a.bottom()));
+        rect(x, y, (right - x).max(1.0 / s), (bottom - y).max(1.0 / s))
+    }
     /// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
     pub fn text(&self, s: &str, a: Rect, t: TextStyle) {
         if s.is_empty() || a.w <= 0.0 || !self.sees(a) {
             return;
         }
         let Some(b) = self.brush(t.color) else { return };
+        let a = self.on_grid(a);
         unsafe {
             let sh = &self.gfx.shared;
             let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+            sh.kern(&l);
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
@@ -362,7 +381,7 @@ impl<'a> Painter<'a> {
         unsafe {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
             let mut buf = [0u16; 2];
-            let grow = a.inset(-size, -size);
+            let grow = self.on_grid(a.inset(-size, -size));
             self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
     }

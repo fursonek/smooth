@@ -128,6 +128,17 @@ pub fn long_date(d: crate::date::Date) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn every_language_has_the_same_keys() {
+        use std::collections::HashSet;
+        let pl: HashSet<_> = pl_table().keys().copied().collect();
+        let es: HashSet<_> = es_table().keys().copied().collect();
+        assert_eq!(pl.len(), pl_table().len(), "a key is written twice in pl.txt");
+        assert_eq!(es.len(), es_table().len(), "a key is written twice in es.txt");
+        assert_eq!(pl, es);
+        assert!(pl_table().values().all(|v| !v.trim().is_empty()) && es_table().values().all(|v| !v.trim().is_empty()));
+    }
+
+    #[test]
     fn plurals_and_dates() {
         let p = ["plik", "pliki", "plików"];
         let e = ["archivo", "archivos"];

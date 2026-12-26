@@ -197,6 +197,11 @@ pub enum Act {
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
+    ForgetAsk(String),
+    Forget(String),
+    CancelForget,
+    WifiShow,
+    CancelWifi,
     Output(String),
     Mixer,
     Mute,
@@ -415,6 +420,8 @@ pub struct State {
     pub selected: usize,
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
+    pub wifi_show: bool,
+    pub wifi_forget: Option<String>,
     pub switch: Vec<isize>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
@@ -496,6 +503,8 @@ impl State {
             selected: 0,
             screen_day: 0,
             wifi_ask: None,
+            wifi_show: false,
+            wifi_forget: None,
             switch: vec![],
             monitor: 0,
             main: 0,
@@ -643,6 +652,60 @@ impl State {
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
+    /// Open the password card for a network. Asking again for the same one keeps what was typed.
+    pub fn ask_wifi(&mut self, ssid: &str) {
+        self.cancel_forget();
+        if self.wifi_ask.as_deref() != Some(ssid) {
+            self.drafts.insert(Field::WifiPassword, TextBox::default());
+            self.wifi_show = false;
+            self.wifi_ask = Some(ssid.to_string());
+        }
+        self.field = Some(Field::WifiPassword);
+    }
+    /// Show or hide the typed password. The keyboard stays in the field either way.
+    pub fn toggle_wifi_show(&mut self) {
+        if self.wifi_ask.is_some() {
+            self.wifi_show = !self.wifi_show;
+            self.field = Some(Field::WifiPassword);
+        }
+    }
+    /// Close the password card and forget what was typed.
+    pub fn close_wifi_ask(&mut self) {
+        self.wifi_ask = None;
+        self.wifi_show = false;
+        self.wifi_forget = None;
+        self.drafts.remove(&Field::WifiPassword);
+        if self.field == Some(Field::WifiPassword) {
+            self.field = None;
+        }
+    }
+    /// Enter or Connect: the network and its password, only when there is a password to try.
+    pub fn take_wifi_password(&mut self) -> Option<(String, String)> {
+        let ssid = self.wifi_ask.clone()?;
+        let pw = self.drafts.get(&Field::WifiPassword).map(|t| t.text.clone()).unwrap_or_default();
+        if pw.is_empty() {
+            self.field = Some(Field::WifiPassword);
+            return None;
+        }
+        self.close_wifi_ask();
+        Some((ssid, pw))
+    }
+    /// Ask before forgetting a saved network. This first click never deletes anything.
+    pub fn ask_forget(&mut self, profile: &str) {
+        self.wifi_forget = Some(profile.to_string());
+    }
+    pub fn cancel_forget(&mut self) {
+        self.wifi_forget = None;
+    }
+    /// The second, confirming click. It forgets only the network that was asked about.
+    pub fn take_forget(&mut self, profile: &str) -> Option<String> {
+        if self.wifi_forget.as_deref() == Some(profile) {
+            self.wifi_forget = None;
+            Some(profile.to_string())
+        } else {
+            None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -670,6 +733,87 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn wifi_card_keeps_typed_text_for_the_same_network() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::config::Lang::En, accent: None });
+        st.ask_wifi("Library");
+        assert_eq!((st.wifi_ask.as_deref(), st.field), (Some("Library"), Some(Field::WifiPassword)));
+        st.drafts.entry(Field::WifiPassword).or_default().insert("secret12");
+        st.toggle_wifi_show();
+        assert!(st.wifi_show);
+        // Pulsar otra vez la misma red conserva el texto, el ojo y el foco.
+        st.field = None;
+        st.ask_wifi("Library");
+        assert_eq!(st.draft(Field::WifiPassword), "secret12");
+        assert!(st.wifi_show);
+        assert_eq!(st.field, Some(Field::WifiPassword));
+        // Otra red empieza limpia, oculta y enfocada.
+        st.ask_wifi("Harbour");
+        assert_eq!(st.draft(Field::WifiPassword), "");
+        assert!(!st.wifi_show);
+        assert_eq!(st.field, Some(Field::WifiPassword));
+    }
+    #[test]
+    fn wifi_eye_keeps_focus_and_cancel_forgets() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::config::Lang::En, accent: None });
+        st.ask_wifi("Library");
+        st.drafts.entry(Field::WifiPassword).or_default().insert("secret12");
+        st.field = None;
+        st.toggle_wifi_show();
+        assert!(st.wifi_show && st.field == Some(Field::WifiPassword));
+        assert_eq!((st.wifi_ask.as_deref(), st.draft(Field::WifiPassword)), (Some("Library"), "secret12"));
+        st.toggle_wifi_show();
+        assert!(!st.wifi_show && st.field == Some(Field::WifiPassword));
+        assert_eq!(st.draft(Field::WifiPassword), "secret12");
+        // Cancelar cierra la tarjeta, oculta la contraseña y quita el foco del campo.
+        st.toggle_wifi_show();
+        st.close_wifi_ask();
+        assert!(st.wifi_ask.is_none() && !st.wifi_show);
+        assert!(!st.drafts.contains_key(&Field::WifiPassword));
+        assert_eq!(st.field, None);
+        // Sin tarjeta abierta el ojo no hace nada.
+        st.toggle_wifi_show();
+        assert!(!st.wifi_show && st.field.is_none());
+    }
+    #[test]
+    fn wifi_enter_needs_a_password_and_then_clears_the_card() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::config::Lang::En, accent: None });
+        st.ask_wifi("Library");
+        // Enter vacío no conecta: la tarjeta sigue abierta y el cursor sigue en el campo.
+        assert_eq!(st.take_wifi_password(), None);
+        assert_eq!((st.wifi_ask.as_deref(), st.field), (Some("Library"), Some(Field::WifiPassword)));
+        st.drafts.entry(Field::WifiPassword).or_default().insert("secret12");
+        st.toggle_wifi_show();
+        assert_eq!(st.take_wifi_password(), Some(("Library".into(), "secret12".into())));
+        assert!(st.wifi_ask.is_none() && !st.wifi_show);
+        assert!(!st.drafts.contains_key(&Field::WifiPassword));
+        assert_eq!(st.field, None);
+    }
+    #[test]
+    fn wifi_forget_waits_for_a_second_click() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::config::Lang::En, accent: None });
+        // Sin pregunta abierta no se olvida nada.
+        assert_eq!(st.take_forget("Lighthouse"), None);
+        st.ask_forget("Lighthouse");
+        // Otra red no confirma la pregunta.
+        assert_eq!(st.take_forget("Library"), None);
+        assert_eq!(st.wifi_forget.as_deref(), Some("Lighthouse"));
+        // El segundo clic en la misma red la olvida una sola vez.
+        assert_eq!(st.take_forget("Lighthouse"), Some("Lighthouse".into()));
+        assert_eq!(st.wifi_forget, None);
+        assert_eq!(st.take_forget("Lighthouse"), None);
+        // Cancelar no olvida.
+        st.ask_forget("Lighthouse");
+        st.cancel_forget();
+        assert_eq!(st.take_forget("Lighthouse"), None);
+        // Cerrar o abrir la tarjeta de contraseña cancela la pregunta.
+        st.ask_forget("Lighthouse");
+        st.close_wifi_ask();
+        assert_eq!(st.wifi_forget, None);
+        st.ask_forget("Lighthouse");
+        st.ask_wifi("Library");
+        assert_eq!(st.wifi_forget, None);
     }
     #[test]
     fn a_holiday_lasts_all_day() {
