@@ -1,5 +1,7 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
-use std::collections::HashMap;
+pub use smooth_core::stats::Process;
+use smooth_core::stats::{top, Sample};
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -11,6 +13,46 @@ use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::IO::DeviceIoControl;
+
+// The SDK's winternl.h process record. Keep the small binding here rather than enabling
+// the whole WindowsProgramming namespace across every crate using `windows`.
+#[repr(C)]
+#[allow(non_snake_case)]
+struct SystemProcessInfo {
+    NextEntryOffset: u32,
+    NumberOfThreads: u32,
+    Reserved1: [u8; 48],
+    ImageName: UNICODE_STRING,
+    BasePriority: i32,
+    UniqueProcessId: HANDLE,
+    Reserved2: usize,
+    HandleCount: u32,
+    SessionId: u32,
+    Reserved3: usize,
+    PeakVirtualSize: usize,
+    VirtualSize: usize,
+    Reserved4: u32,
+    PeakWorkingSetSize: usize,
+    WorkingSetSize: usize,
+    Reserved5: usize,
+    QuotaPagedPoolUsage: usize,
+    Reserved6: usize,
+    QuotaNonPagedPoolUsage: usize,
+    PagefileUsage: usize,
+    PeakPagefileUsage: usize,
+    PrivatePageCount: usize,
+    Reserved7: [i64; 6],
+}
+impl Default for SystemProcessInfo {
+    fn default() -> Self {
+        // This C record contains only integers and nullable pointers.
+        unsafe { std::mem::zeroed() }
+    }
+}
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQuerySystemInformation(class: i32, data: *mut std::ffi::c_void, length: u32, needed: *mut u32) -> NTSTATUS;
+}
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Disk {
@@ -32,13 +74,6 @@ pub struct Stats {
     pub down: f64,
     pub up: f64,
 }
-#[derive(Clone, Debug, PartialEq)]
-pub struct Process {
-    pub exe: String,
-    pub cpu: f32,
-    pub memory: u64,
-}
-
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
@@ -49,6 +84,7 @@ pub struct Sampler {
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
     top_at: Option<Instant>,
+    windows: crate::wins::Lister,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -109,15 +145,17 @@ impl Sampler {
         self.top_at = None;
     }
 
-    /// The hungriest programs, processes of one program added together.
+    /// The hungriest apps, including the work done by their helper processes.
     pub fn top(&mut self, n: usize, by_memory: bool) -> Vec<Process> {
         let now = Instant::now();
         // When the widget was closed (e.g. with no stats island on the bar), old deltas are stale.
         if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
             self.clear_top();
         }
-        let mut by_exe: HashMap<String, (f32, u64)> = HashMap::new();
+        let mut samples = vec![];
+        let mut fallback = system_processes();
         let mut seen = HashMap::with_capacity(self.per_process.len());
+        let windows: HashSet<_> = self.windows.list().into_iter().map(|w| w.pid).collect();
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
         let mut buf = [0u16; 1024];
@@ -135,13 +173,14 @@ impl Sampler {
                     let mut len = buf.len() as u32;
                     let exe = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).map(|_| String::from_utf16_lossy(&buf[..len as usize])).unwrap_or_default();
                     let _ = CloseHandle(p);
-                    let (created, used) = (ft(a), ft(k) + ft(u));
-                    let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
-                    seen.insert(pid, (created, used));
+                    let started = ft(a);
+                    let used = ft(k) + ft(u);
+                    let cpu = process_cpu(self.per_process.get(&pid).copied(), started, used, dt);
+                    seen.insert(pid, (started, used));
                     if !exe.is_empty() {
-                        let entry = by_exe.entry(exe).or_insert((0.0, 0));
-                        entry.0 += cpu;
-                        entry.1 += c.PrivateUsage as u64;
+                        let memory = fallback.get(&pid).filter(|p| virtual_memory(&p.exe) || c.PrivateUsage == 0).map_or(c.PrivateUsage as u64, |p| p.memory);
+                        fallback.remove(&pid);
+                        samples.push(Sample { pid, parent: e.th32ParentProcessID, started, window: windows.contains(&pid), process: Process { exe, cpu, memory } });
                     }
                 }
                 more = Process32NextW(s, &mut e).is_ok();
@@ -151,21 +190,80 @@ impl Sampler {
         self.per_process = seen;
         self.process_total = total;
         self.top_at = Some(now);
-        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory }).collect();
-        if by_memory {
-            out.sort_by_key(|p| std::cmp::Reverse(p.memory));
-        } else {
-            out.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
-        }
-        out.truncate(n);
-        out
+        // Protected and virtual processes may have no openable handle or executable path.
+        // Keep their snapshot names and memory rather than silently dropping them.
+        samples.extend(fallback.into_iter().map(|(pid, process)| Sample { pid, parent: 0, started: 0, window: false, process }));
+        top(&samples, n, by_memory)
     }
+}
+
+/// A system-wide query includes virtual/protected processes without opening their handles.
+fn system_processes() -> HashMap<u32, Process> {
+    let mut buffer = vec![0usize; 128 * 1024 / size_of::<usize>()];
+    for _ in 0..5 {
+        let mut needed = 0;
+        let bytes = buffer.len() * size_of::<usize>();
+        let status = unsafe { NtQuerySystemInformation(5, buffer.as_mut_ptr().cast(), bytes as u32, &mut needed) };
+        if status.is_ok() {
+            if needed as usize > bytes {
+                break;
+            }
+            let data = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), needed as usize) };
+            return read_system_processes(data).unwrap_or_default();
+        }
+        if status != STATUS_INFO_LENGTH_MISMATCH {
+            break;
+        }
+        let bytes = (needed as usize).max(bytes * 2);
+        if bytes > 64 * 1024 * 1024 {
+            break;
+        }
+        buffer.resize(bytes.div_ceil(size_of::<usize>()), 0);
+    }
+    HashMap::new()
+}
+
+fn read_system_processes(data: &[u8]) -> Option<HashMap<u32, Process>> {
+    let mut out = HashMap::new();
+    let mut offset = 0usize;
+    loop {
+        let end = offset.checked_add(size_of::<SystemProcessInfo>())?;
+        let entry = data.get(offset..end)?;
+        let p = unsafe { entry.as_ptr().cast::<SystemProcessInfo>().read_unaligned() };
+        let pid = p.UniqueProcessId.0 as usize as u32;
+        if pid != 0 && p.ImageName.Length != 0 {
+            let start = (p.ImageName.Buffer.0 as usize).checked_sub(data.as_ptr() as usize)?;
+            let end = start.checked_add(p.ImageName.Length as usize)?;
+            let bytes = data.get(start..end)?;
+            if bytes.len() % 2 != 0 {
+                return None;
+            }
+            let name: Vec<_> = bytes.as_chunks::<2>().0.iter().map(|b| u16::from_ne_bytes(*b)).collect();
+            let exe = String::from_utf16_lossy(&name);
+            // VM commit includes guest virtual memory, and compression's private bytes omit
+            // the compressed store. Their working sets represent physical RAM instead.
+            let memory = if virtual_memory(&exe) || p.PrivatePageCount == 0 { p.WorkingSetSize } else { p.PrivatePageCount } as u64;
+            out.insert(pid, Process { exe, cpu: 0.0, memory });
+        }
+        if p.NextEntryOffset == 0 {
+            return Some(out);
+        }
+        if (p.NextEntryOffset as usize) < size_of::<SystemProcessInfo>() {
+            return None;
+        }
+        offset = offset.checked_add(p.NextEntryOffset as usize)?;
+    }
+}
+
+fn virtual_memory(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("vmmem") || name == "memory compression"
 }
 
 fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32 {
     match old {
         // Ignore a reused PID so a new process does not inherit an old one's CPU delta.
-        Some((old_created, old_used)) if old_created == created && dt > 0 => used.saturating_sub(old_used) as f32 / dt as f32,
+        Some((old_created, old_used)) if created != 0 && old_created == created && dt > 0 => used.saturating_sub(old_used) as f32 / dt as f32,
         _ => 0.0,
     }
 }
@@ -236,6 +334,59 @@ pub fn disks() -> Vec<Disk> {
 mod tests {
     use super::*;
     #[test]
+    fn snapshot_keeps_virtual_and_compression_processes_without_paths() {
+        // Names point into the same owned buffer as the records returned by Windows.
+        let mut buffer = vec![0usize; 1024 / size_of::<usize>()];
+        let data = unsafe { std::slice::from_raw_parts_mut(buffer.as_mut_ptr().cast::<u8>(), 1024) };
+        for (i, (pid, name, memory)) in [(123usize, "vmmemWSL", 8usize << 30), (456, "Memory Compression", 2usize << 30)].into_iter().enumerate() {
+            let offset = i * 512;
+            let text: Vec<_> = name.encode_utf16().collect();
+            let start = offset + size_of::<SystemProcessInfo>();
+            for (j, c) in text.iter().enumerate() {
+                data[start + j * 2..start + j * 2 + 2].copy_from_slice(&c.to_ne_bytes());
+            }
+            let p = SystemProcessInfo {
+                NextEntryOffset: if i == 0 { 512 } else { 0 },
+                UniqueProcessId: HANDLE(pid as *mut _),
+                ImageName: UNICODE_STRING { Length: (text.len() * 2) as u16, MaximumLength: (text.len() * 2) as u16, Buffer: PWSTR(unsafe { data.as_mut_ptr().add(start).cast() }) },
+                WorkingSetSize: memory,
+                PrivatePageCount: if i == 0 { memory * 2 } else { 1024 },
+                ..Default::default()
+            };
+            unsafe { data.as_mut_ptr().add(offset).cast::<SystemProcessInfo>().write_unaligned(p) };
+        }
+        let out = read_system_processes(data).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[&123].exe, "vmmemWSL");
+        assert_eq!(out[&123].memory, 8 << 30);
+        assert_eq!(out[&456].exe, "Memory Compression");
+        assert_eq!(out[&456].memory, 2 << 30);
+        assert!(read_system_processes(&data[..size_of::<SystemProcessInfo>() - 1]).is_none());
+        // A bad name pointer must never be dereferenced outside the query buffer.
+        unsafe { (*data.as_mut_ptr().cast::<SystemProcessInfo>()).ImageName.Buffer = PWSTR::null() };
+        assert!(read_system_processes(data).is_none());
+    }
+
+    #[test]
+    fn system_snapshot_includes_this_process_without_a_handle() {
+        let processes = system_processes();
+        let this = &processes[&std::process::id()];
+        assert!(!this.exe.is_empty());
+        assert!(this.memory > 0);
+    }
+
+    #[test]
+    fn virtual_processes_reach_the_memory_ranking() {
+        let snapshot = system_processes();
+        let out = Sampler::default().top(usize::MAX, true);
+        for expected in snapshot.values().filter(|p| virtual_memory(&p.exe)) {
+            let actual = out.iter().find(|p| p.exe.eq_ignore_ascii_case(&expected.exe)).expect("virtual process missing from memory list");
+            assert!(actual.memory > 0);
+            println!("{}: {} bytes", actual.exe, actual.memory);
+        }
+    }
+
+    #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);
         assert_eq!(busy((50, 100), (50, 200)), 1.0);
@@ -250,6 +401,8 @@ mod tests {
         assert_eq!(process_cpu(None, 10, 50, 100), 0.0);
         assert_eq!(process_cpu(Some((10, 20)), 10, 45, 100), 0.25);
         assert_eq!(process_cpu(Some((10, 20)), 99, 45, 100), 0.0);
+        assert_eq!(process_cpu(Some((0, 20)), 0, 45, 100), 0.0);
+        assert_eq!(process_cpu(Some((10, 20)), 10, 45, 0), 0.0);
         let mut s = Sampler { process_total: 123, top_at: Some(Instant::now()), ..Default::default() };
         s.per_process.insert(42, (10, 20));
         s.clear_top();
