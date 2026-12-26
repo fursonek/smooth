@@ -140,7 +140,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Status | Island::Apps | Island::Tray | Island::LayoutDock => None,
     }
 }
 
@@ -260,6 +260,50 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+fn layoutdock(f: &mut Flow, st: &State, ctx: Ctx) {
+    let dock = &st.dock;
+    if dock.layouts.is_empty() || !dock.shown_on(&st.cfg.bar.layout_monitor, ctx.monitor) {
+        return;
+    }
+    let c = f.c;
+    let width = dock.layouts.iter().map(|l| f.sh.measure(&l.label, 12.5, 650, None).0.ceil() + 16.0).fold(39.0, f32::max);
+    let limit = ((ctx.w * 0.23 / width) as usize).max(3);
+    let n = dock.layouts.len();
+    let per_page = if n > limit { limit - 1 } else { n };
+    let current = dock.history.current();
+    let first = dock.layouts.iter().position(|l| Some(l.id) == current).unwrap_or(0) / per_page;
+    let page = first.wrapping_add(dock.page) % n.div_ceil(per_page);
+    let start = page * per_page;
+    let settings = Act::Open(What::Settings(Page::LayoutDock));
+    f.gap(4.0);
+    for l in dock.layouts.iter().skip(start).take(per_page) {
+        let active = Some(l.id) == current;
+        f.add(width, |ui, r| {
+            let button = r.inset(1.0, 5.0);
+            if active {
+                ui.p.fill(button, 15.0, c.accent);
+            } else if Some(l.id) == dock.history.previous() {
+                ui.p.fill(rect(r.cx() - 7.0, r.bottom() - 8.0, 14.0, 2.5), 1.25, c.accent);
+            }
+            ui.center(&l.label, button, 12.5, if active { 650 } else { 550 }, if active { c.on_accent } else { c.text });
+            let spot = ui.spot(button, &l.name, 15.0, Act::Layout(l.id));
+            spot.role = Role::Radio(active);
+            spot.alt = settings.clone();
+            spot.tip = Some(l.name.clone());
+        });
+    }
+    if n > per_page {
+        // Keep the page button under the pointer even on the last, shorter page.
+        f.gap((start + per_page).saturating_sub(n) as f32 * width);
+        f.add(32.0, |ui, r| {
+            let spot = ui.icon_button(r.center(30.0, 30.0), g::RIGHT, tr("Next"), Act::LayoutPage);
+            spot.tip = Some(format!("{} / {}", page + 1, n.div_ceil(per_page)));
+            spot.alt = settings;
+        });
+    }
+    f.gap(4.0);
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -267,6 +311,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::LayoutDock => return layoutdock(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);

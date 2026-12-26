@@ -10,6 +10,7 @@ pub mod feeds;
 pub mod i18n;
 pub mod ics;
 pub mod layout;
+pub mod layoutdock;
 pub mod looks;
 pub mod quickadd;
 pub mod release;

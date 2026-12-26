@@ -105,6 +105,8 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    #[serde(rename = "layoutdock")]
+    LayoutDock,
 }
 
 impl Island {
@@ -122,6 +124,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::LayoutDock,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -206,9 +209,22 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// LayoutDock's packed shortcut. None until the first import; zero explicitly leaves keys to Windows.
+    pub layout_hotkey: Option<u32>,
+    /// Windows display name, or empty for every screen with a bar.
+    pub layout_monitor: String,
 }
 
 impl Bar {
+    pub fn show_layoutdock(&mut self, show: bool) {
+        if !show {
+            self.order.retain(|i| *i != Island::LayoutDock);
+        } else if !self.order.contains(&Island::LayoutDock) {
+            let at = self.order.iter().position(|i| matches!(i, Island::Tray | Island::Status)).unwrap_or(0);
+            self.order.insert(at, Island::LayoutDock);
+        }
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -356,6 +372,8 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            layout_hotkey: None,
+            layout_monitor: String::new(),
         }
     }
 }

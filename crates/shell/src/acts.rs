@@ -33,6 +33,10 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        if self.st.dock.recording && !matches!(a, Act::RecordLayoutKey) {
+            self.st.dock.recording = false;
+            self.dirty |= topic::LAYOUTS;
+        }
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
             self.close_menu();
@@ -129,6 +133,16 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::Layout(id) => self.switch_layout(Some(id)),
+            Act::LayoutPage => {
+                self.st.dock.page = self.st.dock.page.wrapping_add(1);
+                self.dirty |= topic::LAYOUTS;
+            }
+            Act::RecordLayoutKey => {
+                self.st.dock.recording ^= true;
+                self.st.dock.conflict = false;
+                self.dirty |= topic::LAYOUTS;
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);

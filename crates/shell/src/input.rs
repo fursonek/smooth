@@ -73,7 +73,11 @@ impl App {
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
-            Ev::Key(k) => self.key_down(k),
+            Ev::Key(k, mods) if self.st.dock.recording => {
+                self.key_used = true;
+                self.record_layout_key(VIRTUAL_KEY(k), mods);
+            }
+            Ev::Key(k, _) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
             _ => {}
@@ -356,7 +360,11 @@ impl App {
         let Some((slot, place)) = hit else { return };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
-            if self.is_island(n, slot) && button == Button::Right {
+            if slot == Slot::Bar(Island::LayoutDock) && button == Button::Middle {
+                self.switch_layout(None);
+            } else if slot == Slot::Bar(Island::LayoutDock) && button == Button::Right {
+                self.open(What::Settings(Page::LayoutDock), Some(self.screens[n].m.id), None);
+            } else if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
@@ -462,6 +470,7 @@ impl App {
                         self.act(act, at);
                     }
                     Button::Middle => match spot.act {
+                        Act::Layout(_) | Act::LayoutPage => self.switch_layout(None),
                         Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::App(id) => self.act(Act::NewWindow(id), at),
                         Act::Window(w) => self.act(Act::CloseWindow(w), at),
@@ -1041,6 +1050,7 @@ impl App {
             }
         };
         match k {
+            Key::Layout => self.switch_layout(None),
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),

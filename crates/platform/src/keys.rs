@@ -30,6 +30,8 @@ pub enum Key {
     SwitchDone,
     /// A key pressed while the switcher is open.
     SwitchKey(u16),
+    /// Switch the two most recently used keyboard layouts.
+    Layout,
     VolumeUp,
     VolumeDown,
     Mute,
@@ -44,6 +46,10 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+/// LayoutDock's modifier-only shortcuts need the hook; regular chords use RegisterHotKey.
+pub static LAYOUT: AtomicU32 = AtomicU32::new(0);
+pub const CAPS: u32 = VK_CAPITAL.0 as u32;
+pub const ALT_SHIFT: u32 = (MOD_ALT.0 | MOD_SHIFT.0) << 16;
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -75,6 +81,10 @@ struct Machine {
     alt: bool,
     shift: bool,
     alt_kept: bool,
+    /// Windows must not see bare Alt+Shift as well as our own switch.
+    deferred: Option<u16>,
+    pair: bool,
+    replay: Option<u16>,
     /// Windows does not know that Win is down, see `On::deaf`.
     hidden: bool,
     down: [bool; 256],
@@ -94,6 +104,9 @@ impl Default for Machine {
             alt: false,
             shift: false,
             alt_kept: false,
+            deferred: None,
+            pair: false,
+            replay: None,
             hidden: false,
             down: [false; 256],
             eaten: [false; 256],
@@ -108,6 +121,7 @@ struct Verdict {
     key: Option<Key>,
 }
 struct On {
+    layout: u32,
     win_only: bool,
     win: bool,
     alt_tab: bool,
@@ -157,8 +171,8 @@ impl Machine {
                 self.down[VK_RWIN.0 as usize] = false;
             }
         }
-        self.alt &= h.alt;
-        self.shift &= h.shift;
+        self.alt &= h.alt || self.deferred.is_some_and(is_alt);
+        self.shift &= h.shift || self.deferred.is_some_and(is_shift);
         if !h.ctrl {
             self.down[VK_LCONTROL.0 as usize] = false;
             self.down[VK_RCONTROL.0 as usize] = false;
@@ -179,7 +193,41 @@ impl Machine {
             }
         }
         let was = std::mem::replace(&mut self.down[i], down);
+        let plain = !self.win && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] && !self.down[VK_CONTROL.0 as usize];
+        let pair = on.layout == ALT_SHIFT && !on.switching && plain;
+        let second = pair && down && !was && (is_alt(vk) && !self.alt && self.shift || is_shift(vk) && !self.shift && self.alt);
+        let caps = on.layout == CAPS && plain && !self.alt && !self.shift;
         let mut out = self.decide(vk, down, was, on, now);
+        if vk == VK_CAPITAL.0 && down && ((!was && caps) || (was && self.eaten[i])) {
+            out.swallow = true;
+            out.key = (!was).then_some(Key::Layout);
+        }
+        if let Some(key) = self.deferred {
+            if down && key == vk {
+                out.swallow = true;
+            } else if !down && (is_alt(vk) || is_shift(vk)) {
+                if std::mem::take(&mut self.pair) && pair {
+                    out.key = Some(Key::Layout);
+                }
+                if key == vk {
+                    self.deferred = None;
+                }
+            } else if down {
+                // Alt+Shift+Tab belongs to our switcher. Other chords need the missing
+                // modifier before the key that completes them, in a single input batch.
+                self.pair = false;
+                if !out.swallow {
+                    self.replay = self.deferred.take();
+                    self.eaten[key as usize] = false;
+                }
+            }
+        } else if second {
+            self.deferred = Some(vk);
+            self.pair = true;
+            out.swallow = true;
+            // Windows saw only Alt. Mask it now, before a possible Alt-up opens a menu.
+            out.mask = is_shift(vk);
+        }
         if !down {
             out.swallow = std::mem::take(&mut self.eaten[i]);
         } else if !out.swallow {
@@ -303,6 +351,13 @@ impl Machine {
     }
 }
 
+fn is_alt(vk: u16) -> bool {
+    matches!(VIRTUAL_KEY(vk), VK_MENU | VK_LMENU | VK_RMENU)
+}
+fn is_shift(vk: u16) -> bool {
+    matches!(VIRTUAL_KEY(vk), VK_SHIFT | VK_LSHIFT | VK_RSHIFT)
+}
+
 /// The shortcuts of Windows that the shell can carry out by itself.
 fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
     if shift {
@@ -346,6 +401,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
                 let on = On {
+                    layout: LAYOUT.load(Relaxed),
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),
                     alt_tab: ALT_TAB.load(Relaxed),
@@ -356,7 +412,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
                 };
-                let v = STATE.with_borrow_mut(|(m, post)| {
+                let (v, replay) = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
@@ -381,8 +437,22 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         }
                         p(key);
                     }
-                    v
+                    (v, m.replay.take())
                 });
+                if let Some(modifier) = replay {
+                    let mut key = press(VIRTUAL_KEY(k.vkCode as u16), false);
+                    key.Anonymous.ki.wScan = k.scanCode as u16;
+                    if k.flags.contains(LLKHF_EXTENDED) {
+                        key.Anonymous.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+                    }
+                    let mut first = press(VIRTUAL_KEY(modifier), false);
+                    if modifier == VK_RMENU.0 {
+                        first.Anonymous.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+                    }
+                    if SendInput(&[first, key], size_of::<INPUT>() as i32) == 2 {
+                        return LRESULT(1);
+                    }
+                }
                 if v.mask {
                     mask_key();
                 }
@@ -436,13 +506,66 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { layout: 0, win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
     const LWIN: u16 = VK_LWIN.0;
     const ALT: u16 = VK_LMENU.0;
     const TAB: u16 = VK_TAB.0;
+
+    #[test]
+    fn layout_caps_is_once_per_press_and_shift_keeps_caps_lock() {
+        let caps = VK_CAPITAL.0;
+        let on = On { layout: CAPS, ..ALL };
+        let mut m = Machine::default();
+        let v = run(&mut m, &on, &[(caps, true), (caps, true)]);
+        assert!(v.iter().all(|k| k.swallow));
+        assert_eq!((v[0].key, v[1].key), (Some(Key::Layout), None));
+        assert!(m.step(caps, false, &ALL, 0, false).swallow);
+        let keys = [(VK_LSHIFT.0, true), (caps, true), (VK_LSHIFT.0, false), (caps, true), (caps, false)];
+        assert!(run(&mut m, &on, &keys).iter().all(|k| *k == Verdict::default()));
+    }
+
+    #[test]
+    fn bare_alt_shift_in_either_order_and_either_release_order() {
+        for (a, b) in [(ALT, VK_RSHIFT.0), (VK_LSHIFT.0, ALT)] {
+            for (first, last) in [(a, b), (b, a)] {
+                let mut m = Machine::default();
+                let v = run(&mut m, &On { layout: ALT_SHIFT, ..ALL }, &[(a, true), (b, true), (first, false), (last, false)]);
+                assert!(!v[0].swallow && v[1].swallow);
+                assert_eq!(v[2].swallow, first == b);
+                assert_eq!(v[3].swallow, last == b);
+                assert_eq!(v[1].mask, a == ALT);
+                assert_eq!(v.iter().filter_map(|k| k.key).collect::<Vec<_>>(), [Key::Layout]);
+                assert!(!m.alt && !m.shift && m.deferred.is_none() && m.replay.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn longer_chords_do_not_switch_layouts() {
+        let on = On { layout: ALT_SHIFT, ..ALL };
+        let shift = VK_LSHIFT.0;
+        let mut m = Machine::default();
+        let v = run(&mut m, &on, &[(ALT, true), (shift, true), (VK_F8.0, true), (VK_F8.0, false), (ALT, false), (shift, false)]);
+        assert_eq!(m.replay, Some(shift));
+        assert!(v.iter().all(|k| k.key.is_none()));
+        assert!(v[2..].iter().all(|k| !k.swallow));
+        for modifier in [VK_LCONTROL.0, LWIN] {
+            let v = run(&mut Machine::default(), &on, &[(modifier, true), (ALT, true), (shift, true), (ALT, false), (shift, false), (modifier, false)]);
+            assert!(v.iter().all(|k| !k.swallow && k.key.is_none()));
+        }
+        for (a, b) in [(ALT, shift), (shift, ALT)] {
+            let mut m = Machine::default();
+            run(&mut m, &on, &[(a, true), (b, true)]);
+            m.agree(TAB, Held { win: false, ctrl: false, alt: a == ALT, shift: a == shift }, 0);
+            assert_eq!(m.step(TAB, true, &on, 0, false).key, Some(Key::Switch(true)));
+            let v = run(&mut m, &On { switching: true, ..on }, &[(TAB, false), (shift, false), (ALT, false)]);
+            assert_eq!(v.iter().filter_map(|k| k.key).collect::<Vec<_>>(), [Key::SwitchDone]);
+            assert!(m.replay.is_none());
+        }
+    }
 
     #[test]
     fn win_alone_opens_start_and_hides_it_from_windows() {
@@ -459,7 +582,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { layout: 0, win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -508,7 +631,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { layout: 0, win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });

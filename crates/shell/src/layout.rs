@@ -20,7 +20,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::LayoutDock) || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -117,6 +117,29 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn layoutdock_reserves_space_only_on_its_monitor_and_pages_long_lists() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1366.0, 768.0);
+        let original = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.show_layoutdock(true);
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+        st.dock.screens = vec![(0, "main".into()), (1, "other".into())];
+        st.cfg.bar.layout_monitor = "other".into();
+        st.dock.layouts = (1..=30).map(|id| smooth_core::layoutdock::Layout { id, label: format!("EN-US{id}"), name: id.to_string() }).collect();
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+        ctx.monitor = 1;
+        let width = bar::size(&st, &sh, ctx, Island::LayoutDock).0;
+        assert!(width > 0.0 && width < ctx.w / 4.0);
+        for page in 0..30 {
+            st.dock.page = page;
+            assert_eq!(bar::size(&st, &sh, ctx, Island::LayoutDock).0, width);
+        }
+        st.dock.screens.pop();
+        ctx.monitor = 0;
+        assert_eq!(bar::size(&st, &sh, ctx, Island::LayoutDock).0, width);
+        assert_eq!(st.cfg.bar.layout_monitor, "other");
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {

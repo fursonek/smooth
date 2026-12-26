@@ -26,6 +26,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
+        Page::LayoutDock => (g::KEY, "LayoutDock"),
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
@@ -43,8 +44,9 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
+    let step = (nav.h / Page::ALL.len() as f32).min(40.0);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(step).inset(0.0, 1.5);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
@@ -192,6 +194,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::LayoutDock => "LayoutDock",
     }
 }
 
@@ -264,7 +267,11 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                if i == Island::LayoutDock {
+                    l.switch("LayoutDock", tr("Keyboard layouts"), on, Act::Set(Rc::new(move |c| c.bar.show_layoutdock(!on))));
+                } else {
+                    l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                }
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
@@ -334,6 +341,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
         }
+        Page::LayoutDock => layoutdock(l),
         Page::Keys => {
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
@@ -482,6 +490,59 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
+        }
+    }
+}
+
+fn layoutdock(l: &mut List) {
+    use smooth_platform::keys::{ALT_SHIFT, CAPS};
+    let st = l.ui.st;
+    let (bar, dock) = (&st.cfg.bar, &st.dock);
+    let on = bar.order.contains(&Island::LayoutDock);
+    l.section(tr("Bar"));
+    l.switch(tr("Show this island"), tr("Keyboard layouts"), on, Act::Set(Rc::new(move |c| c.bar.show_layoutdock(!on))));
+    if dock.screens.len() > 1 {
+        let mut items = vec![(tr("All screens").into(), bar.layout_monitor.is_empty(), Act::Set(Rc::new(|c| c.bar.layout_monitor.clear())))];
+        for (n, (_, name)) in dock.screens.iter().enumerate() {
+            let selected = name.clone();
+            let act = Act::Set(Rc::new(move |c| c.bar.layout_monitor = selected.clone()));
+            let number = name.rsplit_once("DISPLAY").and_then(|(_, digits)| digits.parse::<usize>().ok()).unwrap_or(n + 1);
+            items.push((number.to_string(), !bar.layout_monitor.is_empty() && dock.shown_on(&bar.layout_monitor, dock.screens[n].0), act));
+        }
+        l.choose(tr("Monitor"), "", &items);
+    }
+    l.note(tr("Click a layout to select it. Middle-click to switch between the last two. The previous layout is underlined."));
+    l.section(tr("Shortcuts"));
+    let binding = bar.layout_hotkey.unwrap_or(0);
+    l.pick(tr("Last two layouts"), "", picks!(Some(binding), bar.layout_hotkey; tr("Off") => Some(0), "CapsLock" => Some(CAPS), "Alt + Shift" => Some(ALT_SHIFT)));
+    let label = if dock.recording {
+        tr("Cancel").into()
+    } else if matches!(binding, 0 | CAPS | ALT_SHIFT) {
+        tr("Choose").into()
+    } else {
+        smooth_platform::layoutdock::shortcut_name(binding)
+    };
+    let hint = if dock.recording { tr("Press a shortcut or Esc to cancel") } else { "Ctrl + Alt + K, F8…" };
+    l.button(tr("Custom shortcut"), hint, &label, Act::RecordLayoutKey);
+    if dock.conflict {
+        l.note(tr("This shortcut is unavailable. Choose another."));
+    }
+    if dock.standalone {
+        l.note(tr("Quit the standalone LayoutDock to let Smooth handle the shortcut."));
+    } else if binding == CAPS && on {
+        l.note(tr("Shift + CapsLock still toggles capital letters."));
+    }
+    l.section(tr("Keyboard layouts"));
+    for layout in &dock.layouts {
+        if let Some(mut r) = l.row(&layout.name, "", 85.0) {
+            let active = dock.history.current() == Some(layout.id);
+            let mark = r.cut_right(76.0).center(74.0, 30.0);
+            let c = l.ui.c;
+            l.ui.p.fill(mark, 15.0, if active { c.accent } else { c.track });
+            l.ui.center(&layout.label, mark, 12.5, 600, if active { c.on_accent } else { c.text });
+            if dock.history.previous() == Some(layout.id) {
+                l.ui.p.fill(rect(mark.cx() - 7.0, mark.bottom() - 5.0, 14.0, 2.5), 1.25, c.accent);
+            }
         }
     }
 }

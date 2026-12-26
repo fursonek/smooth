@@ -163,9 +163,7 @@ fn language_name(id: u16) -> String {
 }
 /// The languages of the keyboards the user can switch between.
 pub fn typed_languages() -> Vec<String> {
-    let mut all = [windows::Win32::UI::Input::KeyboardAndMouse::HKL::default(); 32];
-    let n = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(Some(&mut all)) };
-    all.iter().take(n.max(0) as usize).map(|k| language_name(k.0 as usize as u16)).collect()
+    crate::layoutdock::loaded().into_iter().map(|id| language_name(id as u16)).collect()
 }
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";

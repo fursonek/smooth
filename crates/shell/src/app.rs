@@ -36,6 +36,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    /// Confirm a pending input language change.
+    Layout,
     Minute,
     Second,
     Stats,
@@ -158,7 +160,7 @@ pub struct App {
     pub run: Run,
     pub link: Link,
     rx: Receiver<Msg>,
-    host: isize,
+    pub(crate) host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
@@ -247,7 +249,8 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
-        let cfg = Config::load(&file("config.toml"));
+        let mut cfg = Config::load(&file("config.toml"));
+        let imported = crate::layoutdock::migrate(&mut cfg.bar);
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -333,6 +336,10 @@ impl App {
             quit: false,
         };
         a.tidy();
+        if imported && !run.trial && !run.hands_off {
+            a.unsaved.config = true;
+            a.after(Tick::Save, 400);
+        }
         if a.st.stash.forget_codes() {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
@@ -340,6 +347,7 @@ impl App {
         a.look();
         a.windows();
         a.build()?;
+        a.refresh_layouts(true);
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
@@ -487,6 +495,7 @@ impl App {
 
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
+        self.watch_layout();
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
@@ -543,8 +552,20 @@ impl App {
         }
     }
 
+    /// Windows sends WM_INPUTLANGCHANGE to the editor, not to us. Some editors never
+    /// produce a shell notification. Only sample while there is an indicator to update.
+    fn watch_layout(&mut self) {
+        if self.visible && !self.game && self.st.dock.layouts.len() > 1 && self.screens.iter().any(|s| s.side == Side::Here && s.island(Island::LayoutDock).is_some()) {
+            self.after(Tick::Layout, 150);
+        }
+    }
+
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::Layout => {
+                self.observe_layout();
+                self.watch_layout();
+            }
             Tick::Minute => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
@@ -608,6 +629,9 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
+                if self.visible && !self.game {
+                    self.check_layouts();
+                }
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
@@ -726,6 +750,10 @@ impl App {
                     return;
                 }
                 self.active = on;
+                if !on && self.st.dock.recording {
+                    self.st.dock.recording = false;
+                    self.dirty |= topic::LAYOUTS;
+                }
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
                     return;
@@ -750,12 +778,18 @@ impl App {
                 }
             }
             Ev::Shell(code, h) => self.shell(code, h),
+            Ev::LayoutHotkey(id) => {
+                if self.st.dock.registration.is_some_and(|r| r.1 == id) {
+                    self.switch_layout(None);
+                }
+            }
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
                     let _ = self.to.clips.send(());
                 }
             }
             Ev::Settings(what) => {
+                self.refresh_layouts(true);
                 // SPI_SETDESKWALLPAPER
                 if what == 0x14 {
                     self.wallpaper();
@@ -820,6 +854,10 @@ impl App {
     }
 
     fn shell(&mut self, code: u32, h: isize) {
+        if code == HSHELL_LANGUAGE {
+            self.after(Tick::Layout, 15);
+            return;
+        }
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
         if code == FLASH && self.pass_to(h) {
@@ -983,6 +1021,7 @@ impl App {
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
+                self.observe_layout();
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);
@@ -1239,6 +1278,7 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
+        self.st.dock.screens = self.screens.iter().map(|s| (s.m.id, s.m.name.clone())).collect();
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -1274,6 +1314,7 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        self.st.dock.recording = false;
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1289,6 +1330,7 @@ impl App {
             self.failed += 1;
             if self.failed == GIVE_BACK && !self.run.trial {
                 // Nothing to show, so nobody should have to do without the real one.
+                win::layout_hotkey(self.host, &mut self.st.dock.registration, 0);
                 keys::stop();
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
@@ -1306,7 +1348,8 @@ impl App {
             self.volume_shown();
         }
     }
-    fn take_keys(&self) {
+    pub(crate) fn take_keys(&mut self) {
+        let layout = self.bind_layout_key();
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
         let win_only = !self.run.trial && self.game && g.win_key;
@@ -1319,7 +1362,7 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        if layout || win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1618,6 +1661,7 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.st.dock.recording = false;
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -1735,6 +1779,9 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
+                if *w == What::Settings(Page::LayoutDock) {
+                    self.refresh_layouts(true);
+                }
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
@@ -1747,6 +1794,7 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.st.dock.recording = false;
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
@@ -2140,6 +2188,10 @@ impl App {
             self.take_over();
             self.look_around();
         }
+        if was.bar.order.contains(&Island::LayoutDock) != now.bar.order.contains(&Island::LayoutDock) || was.bar.layout_hotkey != now.bar.layout_hotkey {
+            self.refresh_layouts(false);
+            self.take_keys();
+        }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
         }
@@ -2215,6 +2267,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        win::layout_hotkey(self.host, &mut self.st.dock.registration, 0);
         self.screen_time();
         self.save();
         audio::stop_listening();
