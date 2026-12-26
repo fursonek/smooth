@@ -162,6 +162,8 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
 pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     jsonl.lines().rev().filter(|l| l.contains("rate_limits")).find_map(|l| {
         let v: Value = serde_json::from_str(l).ok()?;
+        // Windows can report a stale file modification time while a session is still open.
+        let seen = v.get("timestamp").and_then(moment).unwrap_or(seen);
         let limits = v.pointer("/payload/rate_limits").or_else(|| v.get("rate_limits"))?;
         let mut windows = vec![];
         for k in ["primary", "secondary"] {
@@ -266,6 +268,16 @@ mod tests {
     fn reads_the_last_codex_line() {
         let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits";
         assert_eq!(codex(f, 100).unwrap().windows, [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]);
+    }
+    #[test]
+    fn codex_uses_event_time_instead_of_file_modification_time() {
+        let older = r#"{"timestamp":"2026-12-26T16:36:26.000Z","payload":{"rate_limits":{"primary":{"used_percent":10,"window_minutes":300,"resets_in_seconds":100}}}}"#;
+        let newer = r#"{"timestamp":"2026-12-26T17:50:55.000Z","payload":{"rate_limits":{"primary":{"used_percent":20,"window_minutes":300,"resets_in_seconds":100}}}}"#;
+        let a = codex(older, 9999999999).unwrap();
+        let b = codex(newer, 1).unwrap();
+        assert!(b.seen > a.seen);
+        assert_eq!(b.windows[0].resets_at, b.seen + 100);
+        assert_eq!(merge(vec![a, b])[0].windows[0].used, 20.0);
     }
     const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
         {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},

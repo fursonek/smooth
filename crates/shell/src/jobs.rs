@@ -440,17 +440,20 @@ fn codex() -> Option<Plan> {
         v
     };
     let days = newest(&root).into_iter().take(2).flat_map(|y| newest(&y).into_iter().take(2)).flat_map(|m| newest(&m).into_iter().take(4));
-    let mut files: Vec<_> = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| Some((age(&f)?, f))).collect();
-    files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.iter().take(5).find_map(|(at, f)| {
-        // The limits are repeated all the time, so the end of the file is enough.
-        let mut f = std::fs::File::open(f).ok()?;
-        let len = f.metadata().ok()?.len();
-        f.seek(SeekFrom::Start(len.saturating_sub(512 << 10))).ok()?;
-        let mut b = vec![];
-        f.read_to_end(&mut b).ok()?;
-        usage::codex(&String::from_utf8_lossy(&b), *at)
-    })
+    // Compare event timestamps across the recent sessions. On Windows a session's
+    // modification time can lag behind the events written to the open file.
+    let files = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| Some((age(&f)?, f)));
+    files
+        .filter_map(|(at, f)| {
+            // The limits are repeated all the time, so the end of the file is enough.
+            let mut f = std::fs::File::open(f).ok()?;
+            let len = f.metadata().ok()?.len();
+            f.seek(SeekFrom::Start(len.saturating_sub(512 << 10))).ok()?;
+            let mut b = vec![];
+            f.read_to_end(&mut b).ok()?;
+            usage::codex(&String::from_utf8_lossy(&b), at)
+        })
+        .max_by_key(|plan| plan.seen)
 }
 
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
