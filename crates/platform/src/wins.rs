@@ -299,6 +299,14 @@ pub fn minimize(h: isize) {
         }
     }
 }
+/// Bring a minimised window back to the state it had.
+pub fn restore(h: isize) {
+    unsafe {
+        if IsIconic(hwnd(h)).as_bool() && !ShowWindowAsync(hwnd(h), SW_RESTORE).as_bool() {
+            let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+        }
+    }
+}
 pub fn close(h: isize) {
     unsafe {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
@@ -550,6 +558,34 @@ pub fn describe(exe: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_maximised_window_comes_back_maximised() {
+        unsafe {
+            // Both only leave a request, which a window takes with its messages.
+            let until = |done: &dyn Fn() -> bool| {
+                let since = Instant::now();
+                while !done() && since.elapsed() < Duration::from_secs(3) {
+                    let mut m = MSG::default();
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&m);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                done()
+            };
+            let make = |style| CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("test"), WS_OVERLAPPEDWINDOW | style, 0, 0, 200, 200, None, None, None, None).unwrap();
+            for (style, large) in [(WS_MAXIMIZE, true), (WINDOW_STYLE(0), false)] {
+                let h = make(style);
+                let _ = ShowWindow(h, if large { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
+                minimize(id(h));
+                assert!(until(&|| IsIconic(h).as_bool()));
+                restore(id(h));
+                assert!(until(&|| !IsIconic(h).as_bool()));
+                assert_eq!(IsZoomed(h).as_bool(), large);
+                DestroyWindow(h).unwrap();
+            }
+        }
+    }
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {
         assert!(!listed_game(""));

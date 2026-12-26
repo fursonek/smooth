@@ -1,5 +1,5 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
-use crate::color::Color;
+use crate::color::{Color, Palette};
 use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -48,6 +48,22 @@ choice!(
 choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
+);
+choice!(
+    /// What lies behind the islands: nothing, a strip from side to side, or a panel just around them.
+    ShelfForm { Off, Strip, Dock }
+);
+choice!(
+    /// When it is there: always, or only while a window is open on that screen.
+    ShelfWhen { Always, Windows }
+);
+choice!(
+    /// What is drawn on the button that shows the desktop.
+    DesktopMark { Dots, Screen, Line }
+);
+choice!(
+    /// The colour of that button: the one of the text, or the accent.
+    DesktopTone { Text, Accent }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
@@ -105,11 +121,26 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    /// Puts all windows away, and brings them back.
+    Desktop,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Tray,
+        Island::Desktop,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -121,6 +152,7 @@ impl Island {
 pub struct Config {
     pub general: General,
     pub look: Look,
+    pub shelf: Shelf,
     pub bar: Bar,
     pub home: Home,
     pub weather: WeatherCfg,
@@ -166,6 +198,41 @@ pub struct Look {
     pub album_colour: bool,
 }
 
+/// What lies behind the whole bar.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shelf {
+    pub form: ShelfForm,
+    pub when: ShelfWhen,
+    pub glass: Glass,
+    /// `#rrggbb`, or `accent`; empty follows the theme.
+    pub color: String,
+    /// How much of that colour covers the blur, 0–1.
+    pub strength: f32,
+    /// Radius of the corners in units of the interface.
+    pub round: f32,
+    pub line: bool,
+    pub shadow: bool,
+}
+
+impl Shelf {
+    pub const ROUND_MAX: f32 = 27.0;
+    /// The colours of its glass, made from those of the theme.
+    pub fn palette(&self, theme: &Palette) -> Palette {
+        let base = match self.color.as_str() {
+            "accent" => theme.accent,
+            c => Color::parse(c).unwrap_or(theme.solid),
+        };
+        let mut p = *theme;
+        p.solid = base;
+        p.tint = (base.alpha(self.strength), base.alpha(self.strength));
+        if !self.line {
+            p.rim = p.rim.alpha(0.0);
+        }
+        p
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -185,6 +252,8 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    pub desktop: DesktopMark,
+    pub desktop_tone: DesktopTone,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -319,6 +388,11 @@ impl Default for Look {
         }
     }
 }
+impl Default for Shelf {
+    fn default() -> Self {
+        Self { form: ShelfForm::Off, when: ShelfWhen::Always, glass: Glass::Live, color: String::new(), strength: 0.35, round: 0.0, line: true, shadow: false }
+    }
+}
 impl Default for Bar {
     fn default() -> Self {
         use Island::*;
@@ -335,6 +409,8 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
+            desktop: DesktopMark::Dots,
+            desktop_tone: DesktopTone::Text,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -411,6 +487,7 @@ impl Config {
         let mut c = Config {
             general: section(&t, "general"),
             look: section(&t, "look"),
+            shelf: section(&t, "shelf"),
             bar: section(&t, "bar"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),
@@ -436,6 +513,12 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        let s = &mut self.shelf;
+        s.strength = if s.strength.is_finite() { s.strength.clamp(0.0, 1.0) } else { 0.35 };
+        s.round = if s.round.is_finite() { s.round.clamp(0.0, Shelf::ROUND_MAX).round() } else { 0.0 };
+        if !matches!(s.color.as_str(), "" | "accent") && Color::parse(&s.color).is_none() {
+            s.color.clear();
+        }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
@@ -456,6 +539,26 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_shelf_is_off_until_wanted_and_mends_bad_values() {
+        assert_eq!(Config::parse("").shelf.form, ShelfForm::Off);
+        let c = Config::parse("[shelf]\nform = \"dock\"\nglass = \"nonsense\"\nstrength = 7.0\nround = -3.0\ncolor = \"blue\"\n");
+        assert_eq!((c.shelf.form, c.shelf.glass, c.shelf.strength, c.shelf.round, c.shelf.color.as_str()), (ShelfForm::Dock, Glass::Live, 1.0, 0.0, ""));
+        let mut s = Shelf { color: "#ff0000".into(), strength: 0.5, line: false, ..Default::default() };
+        let theme = Palette::new(true, crate::color::rgb(0x7aa2f7), 0.6);
+        let red = crate::color::rgb(0xff0000);
+        assert_eq!((s.palette(&theme).tint.0, s.palette(&theme).rim.a), (red.alpha(0.5), 0.0));
+        s.color = "accent".into();
+        assert_eq!(s.palette(&theme).solid, theme.accent);
+        s.color.clear();
+        assert_eq!(s.palette(&theme).solid, theme.solid);
+    }
+    #[test]
+    fn the_desktop_button_is_an_island_like_others() {
+        assert!(!Config::default().bar.order.contains(&Island::Desktop) && !Island::Desktop.fixed());
+        let c = Config::parse("[bar]\norder = [\"pill\", \"desktop\"]\ndesktop = \"line\"\n");
+        assert!(c.bar.order.contains(&Island::Desktop) && c.bar.desktop == DesktopMark::Line);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, ShelfForm, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -1111,10 +1111,24 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
+        self.restyle_shelf();
         self.dirty = topic::ALL;
     }
+    /// The same choices for what lies behind the bar, which has its own glass.
+    fn wallpaper_shelf(&self) -> bool {
+        let s = &self.st.cfg.shelf;
+        s.form != ShelfForm::Off && (s.glass == Glass::Wallpaper || (s.glass == Glass::Live && !util::win11()))
+    }
+    fn restyle_shelf(&mut self) {
+        let solid = !self.st.look.transparency || self.st.cfg.shelf.glass == Glass::Solid;
+        let use_wall = self.wallpaper_shelf();
+        for s in &mut self.screens {
+            let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
+            let _ = s.restyle_shelf(&self.st, self.motion, solid, wall);
+        }
+    }
     pub fn wallpaper(&self) {
-        let v = if self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
+        let v = if self.wallpaper_glass() || self.wallpaper_shelf() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
         let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
         jobs::wallpaper(&self.link, main, v);
     }
@@ -1938,6 +1952,12 @@ impl App {
                 self.wallpaper();
             }
             self.after(Tick::Restyle, 25);
+        }
+        if was.shelf != now.shelf {
+            if (was.shelf.form, was.shelf.glass) != (now.shelf.form, now.shelf.glass) {
+                self.wallpaper();
+            }
+            self.restyle_shelf();
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();

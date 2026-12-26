@@ -38,6 +38,25 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// What the button for the desktop does next.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Desk {
+    /// Put these away.
+    Clear(Vec<isize>),
+    /// Bring these back, the one furthest behind first.
+    Back(Vec<isize>),
+}
+/// `windows` are `(window, minimised)`, front to back; `away` is what the button put away last, in the same order.
+/// As long as anything is open it clears the desktop, so windows opened since then go too.
+pub fn desktop(windows: &[(isize, bool)], away: &[isize]) -> Desk {
+    let open: Vec<isize> = windows.iter().filter(|w| !w.1).map(|w| w.0).collect();
+    if open.is_empty() {
+        Desk::Back(away.iter().rev().copied().filter(|h| windows.iter().any(|w| w.0 == *h)).collect())
+    } else {
+        Desk::Clear(open)
+    }
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -150,6 +169,16 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_desktop_button_clears_and_brings_back() {
+        assert_eq!(desktop(&[(1, false), (2, true), (3, false)], &[]), Desk::Clear(vec![1, 3]));
+        // What was minimised before stays so, and what was closed since is left out.
+        assert_eq!(desktop(&[(1, true), (2, true)], &[1, 3]), Desk::Back(vec![1]));
+        assert_eq!(desktop(&[(1, true), (3, true)], &[1, 3]), Desk::Back(vec![3, 1]));
+        // Something was opened in the meantime.
+        assert_eq!(desktop(&[(4, false), (1, true)], &[1]), Desk::Clear(vec![4]));
+        assert_eq!(desktop(&[], &[]), Desk::Back(vec![]));
+    }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }

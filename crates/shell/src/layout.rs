@@ -3,7 +3,7 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Edge, Island, ShelfForm};
 use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -62,6 +62,17 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
     placed.into_iter().map(place).collect()
+}
+
+/// What lies behind a row of islands that goes from `row.0` to `row.1`. A strip ends exactly where the
+/// space kept for the bar does, so nothing shows between it and a maximised window.
+pub fn shelf(st: &State, ctx: Ctx, row: (f32, f32)) -> Rect {
+    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    if st.cfg.shelf.form == ShelfForm::Dock {
+        let (l, r) = ((row.0 - MARGIN).max(0.0), (row.1 + MARGIN).min(ctx.w));
+        return rect(l, if bottom { ctx.h - STRIP } else { MARGIN / 2.0 }, r - l, STRIP - MARGIN / 2.0);
+    }
+    rect(0.0, if bottom { ctx.h - STRIP } else { 0.0 }, ctx.w, STRIP)
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -133,6 +144,27 @@ mod tests {
         assert!(width > 42.0 && width <= ctx.w * 0.2);
     }
 
+    #[test]
+    fn the_shelf_holds_every_island_on_both_edges() {
+        let sh = shared();
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 600.0)] {
+            let (mut ctx, mut st) = screen(w, h);
+            st.cfg.bar.order.push(Island::Desktop);
+            for edge in [Edge::Bottom, Edge::Top] {
+                st.cfg.bar.edge = edge;
+                let v = islands(&st, &sh, &mut ctx, None);
+                let row = (v[0].1.x, v.last().unwrap().1.right());
+                for form in [ShelfForm::Strip, ShelfForm::Dock] {
+                    st.cfg.shelf.form = form;
+                    let s = shelf(&st, ctx, row);
+                    assert!(s.x >= 0.0 && s.right() <= w && s.y >= 0.0 && s.bottom() <= h, "{s:?} on {w}x{h}");
+                    for (i, r) in &v {
+                        assert!(r.x >= s.x && r.right() <= s.right() && r.y >= s.y && r.bottom() <= s.bottom(), "{i:?} {r:?} in {s:?}");
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();

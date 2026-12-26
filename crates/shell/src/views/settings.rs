@@ -181,6 +181,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Desktop => tr("Show the desktop"),
     }
 }
 
@@ -214,6 +215,7 @@ fn rows(l: &mut List, p: Page) {
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+            shelf(l);
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
@@ -254,6 +256,14 @@ fn rows(l: &mut List, p: Page) {
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            }
+            if cfg.bar.order.contains(&Island::Desktop) {
+                l.pick(
+                    tr("On the desktop button"),
+                    tr("A click puts all windows away, another brings them back"),
+                    picks!(cfg.bar.desktop, bar.desktop; tr("Dots") => DesktopMark::Dots, tr("Screen") => DesktopMark::Screen, tr("Line") => DesktopMark::Line),
+                );
+                l.pick(tr("Colour of the desktop button"), "", picks!(cfg.bar.desktop_tone, bar.desktop_tone; tr("Like the text") => DesktopTone::Text, tr("Accent") => DesktopTone::Accent));
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
@@ -467,6 +477,73 @@ fn rows(l: &mut List, p: Page) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+
+/// What lies behind the bar.
+fn shelf(l: &mut List) {
+    let s = &l.ui.st.cfg.shelf;
+    l.section(tr("Behind the bar"));
+    // A strip fills the edge, a panel looks best as round as the islands on it.
+    let form = |f: ShelfForm, round: f32| -> Change {
+        Rc::new(move |c: &mut Config| {
+            if c.shelf.form != f {
+                (c.shelf.form, c.shelf.round) = (f, round);
+            }
+        })
+    };
+    l.pick(
+        tr("Shape"),
+        "",
+        &[
+            (tr("Off"), s.form == ShelfForm::Off, form(ShelfForm::Off, 0.0)),
+            (tr("Whole width"), s.form == ShelfForm::Strip, form(ShelfForm::Strip, 0.0)),
+            (tr("Around the islands"), s.form == ShelfForm::Dock, form(ShelfForm::Dock, Shelf::ROUND_MAX)),
+        ],
+    );
+    if s.form == ShelfForm::Off {
+        return;
+    }
+    l.pick(tr("When to show it"), "", picks!(s.when, shelf.when; tr("Always") => ShelfWhen::Always, tr("With open windows") => ShelfWhen::Windows));
+    l.pick(tr("Material"), "", picks!(s.glass, shelf.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid));
+    let choices = [("", tr("Like the theme"), "T"), ("accent", tr("Accent"), "A")];
+    let colours = ["#000000", "#ffffff", "#1e293b", "#3b2f63", "#5b2333", "#5a3a1a", "#1f4d3a", "#155e63"].map(|h| (h, h, ""));
+    let theme = l.ui.st.pal;
+    if let Some(q) = l.row(tr("Colour"), "", 311.0) {
+        let mut x = q.right() - 31.0 * 10.0;
+        for (key, name, letter) in choices.into_iter().chain(colours) {
+            let own = Shelf { color: key.into(), ..Default::default() }.palette(&theme).solid;
+            swatch(l.ui, rect(x + 3.0, q.cy() - 13.0, 26.0, 26.0), own, letter, name, s.color == key, Rc::new(move |c| c.shelf.color = key.into()));
+            x += 31.0;
+        }
+    }
+    let mut slider = |title: &str, sub: &str, v: f32, says: String, slide: Slide| {
+        if let Some(q) = l.row(title, sub, 250.0) {
+            l.ui.slider(rect(q.right() - 220.0, q.cy() - 14.0, 160.0, 28.0), v, None, title, slide);
+            let c = l.ui.c.text;
+            l.ui.right(&says, rect(q.right() - 54.0, q.y, 54.0, q.h), 12.5, 400, c);
+        }
+    };
+    if s.glass != Glass::Solid {
+        slider(tr("Strength of the colour"), tr("Less lets more of the blur through"), s.strength, super::bar::percent(s.strength), Slide::ShelfStrength);
+    }
+    slider(tr("Round corners"), "", s.round / Shelf::ROUND_MAX, format!("{} px", s.round as u32), Slide::ShelfRound);
+    l.toggle(tr("Thin outline"), "", s.line, |c| c.shelf.line ^= true);
+    l.toggle(tr("Shadow"), "", s.shadow, |c| c.shelf.shadow ^= true);
+}
+
+/// A colour to choose, with a ring around the chosen one.
+fn swatch(ui: &mut Ui, r: Rect, col: smooth_core::color::Color, letter: &str, name: &str, on: bool, f: Change) {
+    let c = ui.c;
+    ui.p.circle(r.cx(), r.cy(), 10.0, c.line);
+    ui.p.circle(r.cx(), r.cy(), 9.0, col);
+    if !letter.is_empty() {
+        let dark = smooth_core::color::rgb(0x101014);
+        ui.center(letter, r, 11.0, 600, if col.contrast(dark) >= 4.5 { dark } else { smooth_core::color::Color::WHITE });
+    }
+    if on {
+        ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+    }
+    ui.spot(r, name, 13.0, Act::Set(f)).role = Role::Radio(on);
+}
 
 fn accent(l: &mut List) {
     let st = l.ui.st;
