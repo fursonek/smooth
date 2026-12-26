@@ -103,8 +103,12 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
-    Tray,
+    Screenshot,
+    #[serde(alias = "desktop")]
     ShowDesktop,
+    /// The button that folds away what is in `FOLDS`.
+    System,
+    Tray,
 }
 
 impl Island {
@@ -120,9 +124,12 @@ impl Island {
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
-        Island::Tray,
+        Island::Screenshot,
         Island::ShowDesktop,
+        Island::System,
+        Island::Tray,
     ];
+    pub const FOLDS: [Island; 4] = [Island::Disk, Island::Memory, Island::Cpu, Island::Network];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -185,6 +192,10 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// The islands of the system button are put away.
+    pub folded: bool,
+    /// Blur what is behind the whole bar, not only tint the islands.
+    pub blur: bool,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -223,6 +234,20 @@ impl Bar {
 }
 
 impl Bar {
+    /// What is on the bar now, from the left. The islands of the system button lie beside it, on the side
+    /// away from the pill, wherever it is dragged; without the button they are islands like the others.
+    pub fn row(&self) -> Vec<Island> {
+        let (inside, mut row): (Vec<_>, Vec<_>) = self.order.iter().partition(|i| Island::FOLDS.contains(i));
+        let Some(at) = row.iter().position(|i| *i == Island::System) else { return self.order.clone() };
+        if !self.folded {
+            let at = at + !self.unfolds_left() as usize;
+            row.splice(at..at, inside);
+        }
+        row
+    }
+    pub fn unfolds_left(&self) -> bool {
+        self.order.iter().find(|i| matches!(i, Island::System | Island::Pill)) == Some(&Island::System)
+    }
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -342,7 +367,9 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            folded: true,
+            order: vec![Disk, Memory, Cpu, Network, System, Pill, Apps, Ai, Github, Status, Screenshot, ShowDesktop],
+            blur: true,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -500,11 +527,39 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
-        assert!(!c.bar.order.contains(&Island::ShowDesktop));
-        c.bar.order.push(Island::ShowDesktop);
+        assert!(c.bar.order.contains(&Island::ShowDesktop));
+        let upstream = Config::parse(
+            r#"[bar]
+order = ["status", "pill", "apps", "show-desktop", "desktop"]"#,
+        );
+        assert_eq!(upstream.bar.order, [Island::Status, Island::Pill, Island::Apps, Island::ShowDesktop]);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
+    #[test]
+    fn default_bar_keeps_status_and_shortcuts_on_the_right() {
+        use Island::*;
+        let mut b = Bar::default();
+        assert_eq!(b.row(), [System, Pill, Apps, Ai, Github, Status, Screenshot, ShowDesktop]);
+        b.folded = false;
+        assert_eq!(b.row(), [Disk, Memory, Cpu, Network, System, Pill, Apps, Ai, Github, Status, Screenshot, ShowDesktop]);
+    }
+    #[test]
+    fn the_system_button_keeps_its_islands_together() {
+        use Island::*;
+        let mut b = Bar { order: vec![Disk, System, Status, Memory, Pill, Apps, Cpu, Ai, Network], folded: false, ..Default::default() };
+        assert_eq!(b.row(), [Disk, Memory, Cpu, Network, System, Status, Pill, Apps, Ai]);
+        b.folded = true;
+        assert_eq!(b.row(), [System, Status, Pill, Apps, Ai]);
+        b.order = vec![Cpu, Status, Network, Pill, Apps, System, Disk];
+        assert_eq!((b.row(), b.unfolds_left()), (vec![Status, Pill, Apps, System], false));
+        b.folded = false;
+        assert_eq!(b.row(), [Status, Pill, Apps, System, Cpu, Network, Disk]);
+        // Without the button nothing can be folded away for good.
+        b.order.retain(|i| *i != System);
+        b.folded = true;
+        assert_eq!(b.row(), b.order);
+    }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");

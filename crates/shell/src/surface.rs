@@ -8,7 +8,7 @@ use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
-use smooth_core::config::Edge;
+use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
@@ -321,7 +321,7 @@ impl Page {
             out = ui.out;
         })?;
         self.out = out;
-        self.parts(cx)?;
+        self.parts(cx, w)?;
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
@@ -363,7 +363,7 @@ impl Page {
         Ok(())
     }
 
-    fn parts(&mut self, cx: &Cx) -> Result<()> {
+    fn parts(&mut self, cx: &Cx, w: &What) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
         match self.out.ring {
@@ -373,7 +373,9 @@ impl Page {
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                // Between windows it does not glide: whoever holds Alt and presses Tab is in a hurry.
+                let on = cx.motion.follow().filter(|_| *w != What::Switcher);
+                self.ring.as_ref().unwrap().go(px(r, k), q * k, on, Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {
@@ -667,7 +669,7 @@ impl Page {
         })
     }
 
-    pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
+    fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
@@ -779,6 +781,7 @@ impl Page {
 
 pub struct Surface {
     pub what: What,
+    edge_lit: bool,
     key: views::Key,
     /// The list under the chrome changed since anyone asked: places have new numbers.
     pub swapped: bool,
@@ -794,14 +797,31 @@ impl Surface {
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
         if matches!(what, What::Menu(_)) {
-            glass.over()?;
+            glass.over();
         }
-        glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), edge_lit: false, key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        s.style(cx, style)?;
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
+    }
+    fn style(&self, cx: &Cx, style: &GlassStyle) -> Result<()> {
+        if self.what == What::Island(Island::ShowDesktop) {
+            self.glass.edge_style(style, &cx.st.pal)?;
+            return self.glass.reveal_edge(self.edge_lit, Duration::ZERO);
+        }
+        self.glass.style(style, &cx.st.pal)
+    }
+    pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
+        if self.what != What::Island(Island::ShowDesktop) {
+            return self.page.hover(cx, p);
+        }
+        if self.edge_lit != p.is_some() {
+            self.edge_lit = p.is_some();
+            self.glass.reveal_edge(self.edge_lit, cx.motion.content_in())?;
+        }
+        Ok(())
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
@@ -857,7 +877,7 @@ impl Surface {
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.pal)?;
+        self.style(cx, style)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

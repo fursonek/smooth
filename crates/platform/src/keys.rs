@@ -327,6 +327,14 @@ fn mask_key() -> bool {
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } }
 }
+/// Press Win+D for the user. Explorer clears the desktop, and the second time it puts every window back
+/// where it was. Nothing we could do to the windows one by one is as thorough.
+pub fn show_desktop() {
+    unsafe {
+        SendInput(&[press(VK_LWIN, false), press(VK_D, false), press(VK_D, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
+    }
+}
+
 /// Press Ctrl+V for the user.
 pub fn paste() {
     unsafe {

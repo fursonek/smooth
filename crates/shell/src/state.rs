@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    /// Brief feedback when the rest of the taskbar is hidden.
+    Notice,
     Home,
     Start,
     Code,
@@ -219,6 +221,8 @@ pub enum Act {
     TrayMenu(usize),
     Wallpaper(String),
     ScreenDay(i64),
+    Snip(u8),
+    CancelSnip,
     Url(String),
     Reveal(String),
     Copy(String),
@@ -231,6 +235,8 @@ pub enum Act {
     Update,
     ColorPicker,
     Quit,
+    /// Fold away what belongs to the system button, or show it again.
+    Fold,
     RestartExplorer,
 }
 
@@ -329,20 +335,16 @@ pub struct Shot {
     pub away: bool,
 }
 
-/// What the pill is showing while closed; the first that applies.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Pill {
+/// Extra information next to the clock, in addition to the fixed status controls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Activity<'a> {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
     Toast,
-    Shot,
     Code,
     Timer,
-    Media,
-    /// When it starts, and its title.
-    Next(i64, String),
-    Idle,
+    Next(i64, &'a str),
 }
 
 pub struct State {
@@ -413,6 +415,7 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    pub snip_seconds: u8,
 
     // The interface itself.
     pub tab: Tab,
@@ -498,6 +501,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            snip_seconds: 0,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
@@ -591,31 +595,26 @@ impl State {
             own
         }
     }
-    pub fn pill(&self) -> Pill {
+    /// The clipboard's temporary drag target occupies the track slot.
+    pub fn showing_shot(&self) -> bool {
+        self.shot.is_some_and(|s| s.until > Instant::now())
+    }
+    pub fn activity(&self) -> Option<Activity<'_>> {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
-        let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
-            Pill::Volume
-        } else if shot.is_some() && shot > toast {
-            // Of these two whichever came last.
-            Pill::Shot
-        } else if toast.is_some() {
-            Pill::Toast
+            Some(Activity::Volume)
+        } else if self.toast.as_ref().is_some_and(|t| t.until > now) {
+            Some(Activity::Toast)
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
-            Pill::Code
+            Some(Activity::Code)
         } else if self.timer.is_some() {
-            Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
-            Pill::Media
+            Some(Activity::Timer)
         } else if let Some((start, title)) = self.next_event() {
-            Pill::Next(start, title.into())
+            Some(Activity::Next(start, title))
         } else if !self.busy_agents().is_empty() {
-            Pill::Agents
-        } else if self.track.is_some() {
-            Pill::Media
+            Some(Activity::Agents)
         } else {
-            Pill::Idle
+            None
         }
     }
     /// T3 Code, if it is installed.
@@ -699,15 +698,15 @@ mod tests {
         assert!(st.agenda(d.add(2)).is_empty());
     }
     #[test]
-    fn the_pill_shows_events_of_your_own() {
+    fn the_clock_shows_events_of_your_own() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         let own = |title: &str, start| OwnEvent { title: title.into(), start };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
-        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
+        assert_eq!(st.activity(), Some(Activity::Next(d.at(15 * 60), "Dentist")));
         st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
-        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
+        assert_eq!(st.activity(), Some(Activity::Next(d.at(14 * 60 + 45), "Call")));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
