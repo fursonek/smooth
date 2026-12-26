@@ -2,34 +2,41 @@
 
 pub fn fold(c: char) -> char {
     match c.to_lowercase().next().unwrap_or(c) {
-        'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ă' => 'a',
+        'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ă' | 'ạ'..='ặ' => 'a',
         'ć' | 'ç' | 'č' => 'c',
         'ď' | 'đ' => 'd',
-        'ę' | 'é' | 'è' | 'ê' | 'ë' | 'ě' => 'e',
-        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ę' | 'é' | 'è' | 'ê' | 'ë' | 'ě' | 'ẹ'..='ệ' => 'e',
+        'ё' => 'е',
+        'ğ' => 'g',
+        'í' | 'ì' | 'î' | 'ï' | 'ĩ' | 'ỉ'..='ị' | 'ı' => 'i',
         'ł' | 'ľ' | 'ĺ' => 'l',
         'ń' | 'ñ' | 'ň' => 'n',
-        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ő' => 'o',
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ő' | 'ơ' | 'ọ'..='ợ' => 'o',
         'ř' | 'ŕ' => 'r',
         'ś' | 'š' | 'ß' | 'ș' | 'ş' => 's',
         'ť' | 'ț' | 'ţ' => 't',
-        'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' => 'u',
+        'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' | 'ũ' | 'ư' | 'ụ'..='ự' => 'u',
         'ź' | 'ż' | 'ž' => 'z',
-        'ý' | 'ÿ' => 'y',
+        'ý' | 'ÿ' | 'ỳ'..='ỹ' => 'y',
         c => c,
     }
 }
 
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
-    let name: Vec<char> = name.chars().collect();
+    // Some keyboards write an accent as a letter of its own.
+    let letters = |s: &str| s.chars().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect::<Vec<_>>();
+    let name = letters(name);
     let low: Vec<char> = name.iter().map(|&c| fold(c)).collect();
     let start = |i: usize| i == 0 || !low[i - 1].is_alphanumeric() || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit());
     let mut total = 0;
     let mut any = false;
     for word in query.split_whitespace() {
+        let q: Vec<char> = letters(word).into_iter().map(fold).collect();
+        if q.is_empty() {
+            continue;
+        }
         any = true;
-        let q: Vec<char> = word.chars().map(fold).collect();
         total += word_score(&q, &low, &start)?;
     }
     any.then_some(total - (low.len() as i32) / 4)
@@ -147,6 +154,31 @@ mod tests {
             assert!(score(typed, name).is_some(), "{typed}");
             assert_eq!(score(typed, name), score(name, name), "{typed}");
         }
+    }
+    #[test]
+    fn letters_of_newer_languages() {
+        for (typed, name) in [
+            ("cai dat", "Cài đặt"),
+            ("anh", "Ảnh"),
+            ("may anh", "Máy ảnh"),
+            ("thu muc", "Thư mục"),
+            ("cua hang", "Cửa hàng"),
+            ("yazicilar", "Yazıcılar"),
+            ("fotograflar", "Fotoğraflar"),
+            ("счетчик", "Счётчик"),
+        ] {
+            assert_eq!(score(typed, name), score(name, name), "{typed}");
+            assert!(score(typed, name).is_some(), "{typed}");
+        }
+        // Every Vietnamese letter, small and capital.
+        for (plain, all) in [('a', "àáảãạăằắẳẵặâầấẩẫậ"), ('e', "èéẻẽẹêềếểễệ"), ('i', "ìíỉĩị"), ('o', "òóỏõọôồốổỗộơờớởỡợ"), ('u', "ùúủũụưừứửữự"), ('y', "ỳýỷỹỵ"), ('d', "đ")]
+        {
+            for c in all.chars().chain(all.to_uppercase().chars()) {
+                assert_eq!(fold(c), plain, "{c}");
+            }
+        }
+        assert_eq!(score("\u{300}", "Cài đặt"), None, "nothing but an accent");
+        assert_eq!(score("Ca\u{300}i đă\u{323}t", "Cài đặt"), score("Cài đặt", "Cài đặt"));
     }
     #[test]
     fn urls_and_shortcuts() {
