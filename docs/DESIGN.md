@@ -208,6 +208,12 @@ passes it on unchanged, so Explorer stays up to date and takes over without a ga
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 
+The number on the button of a chat program comes another way. `ITaskbarList` asks the first `Shell_TrayWnd` for the window that keeps the list of
+tasks, in the property `TaskbandHWND`, and sends its requests there. Ours names a window of our own, which keeps the small picture of
+`SetOverlayIcon` and passes every request on to Explorer's. A program asks for that window once and holds on to it until it is gone. So one that
+was running before Smooth started may go on talking to Explorer directly, and shows its badge here after its own next start. When
+Smooth ends, programs find Explorer's by themselves, and ours again with the next change of their badge.
+
 ## Limits and faces
 
 Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
