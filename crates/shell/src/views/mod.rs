@@ -83,6 +83,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Desktop) => 0,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
@@ -186,6 +187,8 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
+        // A square with soft corners, unlike the round islands of the row.
+        What::Island(smooth_core::config::Island::Desktop) => 8.0,
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,

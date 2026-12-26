@@ -214,6 +214,10 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     ClaudeSetup,
+    /// The Start menu of Windows itself.
+    WindowsStart,
+    /// Minimise everything, or bring it back.
+    ShowDesktop,
     /// Ask for a new version now.
     LookForUpdate,
     Update,

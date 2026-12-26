@@ -368,6 +368,11 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
+            Act::ShowDesktop => smooth_platform::keys::show_desktop(),
+            Act::WindowsStart => {
+                self.close(true);
+                smooth_platform::keys::windows_start();
+            }
             Act::ClaudeSetup => {
                 match crate::install::claude_setup() {
                     Ok(()) => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),

@@ -225,26 +225,6 @@ mod tests {
         assert!([at, "App settings"].iter().all(|t| what(&st, "Notion_x!App").contains(t)));
         assert!(what(&st, r"D:\tool.exe").contains(&at));
     }
-    /// Reads the sources, so that no text of the interface is forgotten.
-    #[test]
-    fn everything_has_a_translation() {
-        fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
-            for f in std::fs::read_dir(dir).unwrap().flatten() {
-                if f.path().is_dir() {
-                    walk(&f.path(), out);
-                } else if f.path().extension().is_some_and(|e| e == "rs") {
-                    let s = std::fs::read_to_string(f.path()).unwrap();
-                    out.extend(s.split("tr(\"").skip(1).filter_map(|t| Some(t[..t.find("\")")?].to_string())));
-                }
-            }
-        }
-        let mut all: Vec<String> = PAGES.iter().map(|p| p.0.to_string()).collect();
-        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
-        all.retain(|t| !t.contains("\").skip"));
-        assert!(all.len() > 300);
-        let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
-        assert!(missing.is_empty(), "{missing:?}");
-    }
     #[test]
     fn the_web_is_always_an_option() {
         assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));

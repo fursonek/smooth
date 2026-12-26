@@ -389,6 +389,9 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.codex {
             all.extend(codex());
         }
+        if let Some(Ok(t)) = std::env::var_os("APPDATA").map(|d| std::fs::read_to_string(PathBuf::from(d).join(r"orca\orca-usage-readings.json"))) {
+            all.extend(usage::orca(&t).into_iter().filter(|p| cfg.codex || p.id != "codex"));
+        }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.

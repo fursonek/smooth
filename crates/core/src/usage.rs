@@ -249,11 +249,48 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
     list.iter().filter_map(plan).collect()
 }
 
+/// The readings Orca keeps: series named `host|provider|account|window`, points of `[seen, used, resets_at]`.
+/// For each service only the account read last is taken.
+pub fn orca(json: &str) -> Vec<Plan> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
+    let Some(series) = v.get("series").and_then(Value::as_object) else { return vec![] };
+    let read: Vec<(&str, &str, &str, Window, i64)> = series
+        .iter()
+        .filter_map(|(key, s)| {
+            let mut k = key.split('|').skip(1);
+            let (provider, account, window) = (k.next()?, k.next()?, k.next()?);
+            let point = s.get("points")?.as_array()?.last()?;
+            let n = |i: usize| point.get(i).and_then(Value::as_f64);
+            let label = match window {
+                "fableWeekly" => "Fable",
+                _ => "",
+            };
+            let w = Window { label: label.into(), used: n(1)? as f32, resets_at: secs(n(2)?), length: length(num(s, &["windowMinutes"])) };
+            Some((provider, account, window, w, secs(n(0)?)))
+        })
+        .collect();
+    [("claude", "Claude"), ("codex", "Codex")]
+        .into_iter()
+        .filter_map(|(id, name)| {
+            let newest = read.iter().filter(|r| r.0 == id).max_by_key(|r| r.4)?;
+            let windows = read.iter().filter(|r| r.0 == id && r.1 == newest.1).map(|r| r.3.clone()).collect();
+            Some(Plan { id: id.into(), name: name.into(), maker: name.into(), windows, seen: newest.4, spare: 0 })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { label: String::new(), used, resets_at, length }
+    }
+    #[test]
+    fn reads_orca() {
+        let p = orca(r#"{"series":{"local|claude|old|weekly":{"windowMinutes":10080,"points":[[5,90,900]]},"local|claude|me|weekly":{"windowMinutes":10080,"points":[[1,10,900],[20,41,900]]},"local|claude|me|fableWeekly":{"windowMinutes":10080,"points":[[10,1,900]]},"local|codex|default|weekly":{"windowMinutes":10080,"points":[]}}}"#);
+        assert_eq!((p.len(), p[0].id.as_str(), p[0].seen, p[0].windows.len()), (1, "claude", 20, 2));
+        assert_eq!(p[0].main(Number::Fullest, 0).unwrap(), win(41.0, 900, 7 * DAY));
+        assert!(orca("nope").is_empty() && orca("{}").is_empty());
     }
     #[test]
     fn reads_claude() {
