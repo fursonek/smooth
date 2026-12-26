@@ -200,14 +200,22 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
 
 fn weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let Some(w) = &st.weather else { return };
+    let Some(w) = &st.weather else {
+        let mut mid = a.center(260.0, 96.0);
+        ui.center(tr("No town chosen"), mid.cut_top(30.0), 14.5, 600, c.text);
+        mid.cut_top(12.0);
+        ui.button(mid.center(180.0, 36.0), Some(g::GLOBE), tr("Choose a town"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
+        return;
+    };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
     let mut h = a.cut_top(64.0);
     ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
     h.cut_left(8.0);
     ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
-    ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
-    ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
+    let city_r = rect(h.x, h.y + 8.0, h.w, 26.0);
+    ui.right(town, city_r, 15.0, 600, c.text);
+    ui.spot(city_r, tr("Change town"), 8.0, Act::Open(What::Settings(Page::Feeds))).tip = Some(tr("Change town").into());
+    ui.right(sky_name(w.sky), rect(h.x, h.y + 34.0, h.w, 18.0), 12.5, 400, c.dim);
     a.cut_top(8.0);
     let row = a.cut_top(24.0).columns(3, 4.0);
     for (r, (l, v)) in row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} km/h", w.wind)), (tr("Humidity"), format!("{:.0}%", w.humidity))]) {

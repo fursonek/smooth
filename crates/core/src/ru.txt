@@ -493,3 +493,7 @@ Drag islands along each bar to arrange them independently. = Перетаски�
 Drag any island anywhere along each bar independently. = Перетаскивай любой островок в любое место на каждой панели.
 Reset island positions = Сбросить позиции островков
 Reset = Сбросить
+Input language = Язык ввода
+No town chosen = Город не выбран
+Choose a town = Выбрать город
+Change town = Сменить город

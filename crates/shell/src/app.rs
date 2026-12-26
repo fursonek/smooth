@@ -522,6 +522,11 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
+                let lang = util::keyboard_lang();
+                if lang != self.st.kbd_lang {
+                    self.st.kbd_lang = lang;
+                    self.dirty |= topic::CLOCK;
+                }
                 self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {

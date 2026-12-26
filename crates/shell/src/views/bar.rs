@@ -137,7 +137,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::Weather => w("Weather"),
+        Island::Weather => Some((tr("Weather").to_string(), Act::Toggle(What::Weather))),
         Island::Status | Island::Apps => None,
     }
 }
@@ -280,6 +280,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(3.0);
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
                 }
+            });
+            let lang = if st.kbd_lang.is_empty() { "EN" } else { &st.kbd_lang };
+            chunk(f, tr("Input language"), lang.to_string(), Act::NextLayout, &mut |f| {
+                f.sized(lang, "RU", 12.0, 600, c.text);
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {

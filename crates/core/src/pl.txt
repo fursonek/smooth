@@ -493,3 +493,7 @@ Drag islands along each bar to arrange them independently. = Przeciągaj wyspy n
 Drag any island anywhere along each bar independently. = Przeciągaj dowolną wyspę w dowolne miejsce na każdym pasku.
 Reset island positions = Zresetuj pozycje wysp
 Reset = Resetuj
+Input language = Język klawiatury
+No town chosen = Nie wybrano miasta
+Choose a town = Wybierz miasto
+Change town = Zmień miasto

@@ -350,6 +350,45 @@ pub mod session {
     }
 }
 
+/// Active window's keyboard layout short code, e.g. `"RU"`, `"EN"`, `"PL"`.
+pub fn keyboard_lang() -> String {
+    use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME};
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let fg = GetForegroundWindow();
+        let tid = if fg.0.is_null() { 0 } else { GetWindowThreadProcessId(fg, None) };
+        let hkl = GetKeyboardLayout(tid);
+        let lid = (hkl.0 as usize) & 0xffff;
+        let mut buf = [0u16; 16];
+        let n = GetLocaleInfoW(lid as u32, LOCALE_SISO639LANGNAME, Some(&mut buf));
+        if n > 1 {
+            return String::from_utf16_lossy(&buf[..(n as usize - 1)]).to_uppercase();
+        }
+        match lid & 0x3ff {
+            0x19 => "RU".into(),
+            0x15 => "PL".into(),
+            0x09 => "EN".into(),
+            0x07 => "DE".into(),
+            0x0c => "FR".into(),
+            0x22 => "UK".into(),
+            _ => "EN".into(),
+        }
+    }
+}
+
+/// Ask the active window to switch to the next keyboard layout.
+pub fn next_keyboard_layout() {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, PostMessageW, WM_INPUTLANGCHANGEREQUEST};
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            // 0x0001 = INPUTLANGCHANGE_FORWARD
+            let _ = PostMessageW(Some(fg), WM_INPUTLANGCHANGEREQUEST, WPARAM(0x0001), LPARAM(0));
+        }
+    }
+}
+
 /// Hand memory that was freed, but kept at hand by the heaps, back to the system.
 pub fn give_back() {
     use windows::Win32::System::Memory::*;
