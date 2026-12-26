@@ -4,7 +4,7 @@ use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
@@ -178,6 +178,11 @@ impl Body {
             Ok(())
         }
     }
+    /// Scroll until `r` is in the middle, as the line being sung should be. `at_once` for a page that has only just come.
+    fn middle(&mut self, cx: &Cx, w: &What, r: Rect, at_once: bool) -> Result<()> {
+        let spring = cx.motion.follow().filter(|_| !at_once).map(|s| Spring::new(s.omega, 1.0));
+        self.go(cx, w, r.cy() - self.area.h / 2.0, spring)
+    }
     fn limit(&self) -> f32 {
         (self.total - self.area.h).max(0.0)
     }
@@ -249,6 +254,7 @@ pub struct Page {
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
+    verse: Option<(Rect, String, Verse)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
@@ -278,6 +284,7 @@ impl Page {
             caret: None,
             wave: None,
             marquee: None,
+            verse: None,
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
@@ -422,6 +429,31 @@ impl Page {
             None => {
                 if let Some(m) = self.marquee.take() {
                     self.drop_part(&m.2.visual);
+                }
+            }
+        }
+        match self.out.verse.clone() {
+            Some((r, t, s)) => {
+                let r = px(r, k);
+                if self.verse.as_ref().is_none_or(|v| v.0 != r) {
+                    if let Some(v) = self.verse.take() {
+                        self.drop_part(&v.2.visual);
+                    }
+                    let v = Verse::new(cx.gfx, r)?;
+                    kids.InsertAtTop(&v.visual)?;
+                    self.verse = Some((r, String::new(), v));
+                }
+                // The colour belongs to it: another theme writes the same words anew.
+                let now = format!("{t}\n{:?}", s.color);
+                if let Some(v) = self.verse.as_mut().filter(|v| v.1 != now) {
+                    let (on, time) = cx.motion.verse();
+                    v.2.show(cx.gfx, k, &t, s, on, time)?;
+                    v.1 = now;
+                }
+            }
+            None => {
+                if let Some(v) = self.verse.take() {
+                    self.drop_part(&v.2.visual);
                 }
             }
         }
@@ -742,8 +774,10 @@ impl Page {
     }
 
     /// Bring what is selected in the scrolled part into view.
-    pub fn reveal(&mut self, cx: &Cx, w: &What) -> Result<()> {
+    /// `middle` puts it in the middle and says whether to do so at once; otherwise it moves no further than it must.
+    pub fn reveal(&mut self, cx: &Cx, w: &What, middle: Option<bool>) -> Result<()> {
         match self.body.as_mut().and_then(|b| Some((b.out.ring?.0, b))) {
+            Some((r, b)) if middle.is_some() => b.middle(cx, w, r, middle == Some(true)),
             Some((r, b)) => b.show(cx, w, r),
             None => Ok(()),
         }

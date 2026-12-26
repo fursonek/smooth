@@ -7,6 +7,7 @@ use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
+use smooth_core::lyrics::{self, Line};
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -97,6 +98,8 @@ pub enum Tab {
     Stash,
     Todo,
     Notes,
+    /// The words of the song. Opened from the player.
+    Lyrics,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -174,6 +177,8 @@ pub enum Act {
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
+    /// Go to that second of the song.
+    Seek(f64),
     Timer(i64),
     Focus,
     TimerPause,
@@ -396,6 +401,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// The words of the song that is playing.
+    pub lyrics: Vec<Line>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -482,6 +489,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            lyrics: vec![],
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -617,6 +625,11 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    /// The line that is being sung, and its number.
+    pub fn line(&self) -> Option<(usize, &str)> {
+        let i = lyrics::line_at(&self.lyrics, self.track.as_ref()?.now())?;
+        Some((i, self.lyrics[i].text.as_str()))
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {

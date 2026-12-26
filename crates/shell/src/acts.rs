@@ -149,6 +149,14 @@ impl App {
                 }
                 let _ = self.to.media.send(c);
             }
+            Act::Seek(to) => {
+                if let Some(t) = self.st.track.as_mut().filter(|t| t.can_seek) {
+                    (t.position, t.at) = (to, Instant::now());
+                    let _ = self.to.media.send(media::Cmd::Seek(to));
+                    self.cancel(Tick::Line);
+                    self.dirty |= topic::MEDIA;
+                }
+            }
             Act::Timer(s) => self.timer(s, false),
             Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
             Act::TimerPause => {
@@ -170,6 +178,7 @@ impl App {
             Act::Tab(t) => {
                 self.set_field(None);
                 self.st.tab = t;
+                self.find_line = t == Tab::Lyrics;
                 self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),

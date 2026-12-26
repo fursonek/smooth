@@ -14,7 +14,7 @@ const LIST: f32 = 186.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes), (h.lyrics && h.media && st.track.is_some(), Tab::Lyrics)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {
@@ -94,6 +94,7 @@ pub fn draw(ui: &mut Ui) {
                     Tab::Stash => (tr("Stash"), 0),
                     Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
                     Tab::Notes => (tr("Notifications"), st.unread()),
+                    Tab::Lyrics => (tr("Lyrics"), 0),
                 };
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
             })
@@ -117,9 +118,10 @@ pub fn draw(ui: &mut Ui) {
                     ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
                 }
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+                Tab::Lyrics => ui.empty(list, g::TEXT, tr("No lyrics for this song"), tr("They come from lrclib.net")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
+            let extra = if matches!(on, Tab::Todo | Tab::Lyrics) { 0.0 } else { 34.0 };
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
     }
@@ -165,6 +167,18 @@ fn media(ui: &mut Ui, r: Rect) {
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+    }
+    {
+        // The switch for the words, where the song is.
+        let on = st.cfg.home.lyrics;
+        let b = top.cut_right(30.0);
+        let b = rect(b.x, b.y, 28.0, 28.0);
+        if on {
+            ui.p.fill(b, 14.0, tint.alpha(0.3));
+        }
+        ui.p.icon(g::TEXT, b, 15.0, if on { c.text } else { c.dim });
+        ui.spot(b, tr("Lyrics"), 14.0, Act::Set(std::rc::Rc::new(|c| c.home.lyrics ^= true))).role = Role::Toggle(on);
+        top.cut_right(2.0);
     }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
@@ -259,6 +273,7 @@ fn rows(st: &State, t: Tab) -> usize {
         Tab::Stash => st.stash.items.len(),
         Tab::Todo => st.todos.len(),
         Tab::Notes => st.notes.len(),
+        Tab::Lyrics => st.lyrics.len(),
     }
 }
 fn row_height(t: Tab) -> f32 {
@@ -266,6 +281,7 @@ fn row_height(t: Tab) -> f32 {
         Tab::Stash => 46.0,
         Tab::Todo => 36.0,
         Tab::Notes => 62.0,
+        Tab::Lyrics => 34.0,
     }
 }
 pub fn ago(st: &State, utc: i64) -> String {
@@ -330,6 +346,23 @@ pub fn body(ui: &mut Ui) {
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
                 ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
+            }
+        }
+        Tab::Lyrics => {
+            let now = st.line().map(|l| l.0);
+            let seek = st.track.as_ref().is_some_and(|t| t.can_seek);
+            for (i, l) in st.lyrics.iter().enumerate() {
+                let r = a.cut_top(h);
+                let on = now == Some(i);
+                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                if on {
+                    ui.out.ring = Some((hit, 10.0));
+                }
+                if seek {
+                    ui.spot(hit, if l.text.is_empty() { "♪" } else { &l.text }, 10.0, Act::Seek(l.at));
+                }
+                let color = if on { c.text } else { c.dim };
+                ui.text(if l.text.is_empty() { "♪" } else { &l.text }, r.inset(12.0, 0.0), 13.5, if on { 600 } else { 400 }, color);
             }
         }
         Tab::Notes => {

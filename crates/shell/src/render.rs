@@ -142,6 +142,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Settings(Page::About)
         }
+        "lyrics" | "pill-lyrics" => {
+            // Made up for the picture.
+            let words = ["Lamps along the harbour", "Swaying in the rain", "", "Somebody is humming", "Waiting for a train", "All the windows glowing", "Someone waves goodbye"];
+            st.lyrics = words.iter().enumerate().map(|(i, w)| smooth_core::lyrics::Line { at: 70.0 + 6.0 * i as f64, text: w.to_string() }).collect();
+            st.track.as_mut()?.position = 89.0;
+            st.tab = Tab::Lyrics;
+            st.cfg.home.lyrics = true;
+            if name == "lyrics" {
+                What::Home
+            } else {
+                st.code = None;
+                What::Island(Island::Pill)
+            }
+        }
         "newer" => {
             st.update = new_version(true);
             What::Home
@@ -423,6 +437,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
             }
         }
         if let Some((r, t, s)) = &out.marquee {
+            p.text(t, *r, *s);
+        }
+        if let Some((r, t, s)) = &out.verse {
             p.text(t, *r, *s);
         }
         if let Some(r) = out.caret {

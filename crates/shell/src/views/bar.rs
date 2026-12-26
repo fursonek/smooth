@@ -552,6 +552,12 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
+/// How wide the words of a song may be in the pill.
+const LYRIC: f32 = 300.0;
+/// Whether the pill shows the words of the song, line by line.
+pub fn singing(st: &State) -> bool {
+    st.cfg.home.lyrics && !st.lyrics.is_empty() && st.track.as_ref().is_some_and(|t| t.playing)
+}
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
@@ -599,21 +605,39 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(10.0);
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
-            f.add(shown, |ui, r| {
-                let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
-                let style = Ui::style(13.0, 600, c.text, Align::Left);
-                if full > r.w && st.cfg.look.marquee && st.look.animations {
-                    ui.out.marquee = Some((title, t.title.clone(), style));
-                } else {
-                    ui.p.text(&t.title, title, style);
-                }
-                if let Some(a) = artist {
-                    ui.text(&t.artist, a, 11.5, 400, c.dim);
-                }
-            });
+            if singing(st) {
+                // The words in the middle of the pill, the song below them. One width for all of it, or the islands
+                // beside it would move with every line.
+                let sung = st.line().map(|l| l.1).filter(|l| !l.is_empty());
+                let below = match (sung, t.artist.is_empty()) {
+                    (Some(_), false) => format!("{} – {}", t.title, t.artist),
+                    (Some(_), true) => t.title.clone(),
+                    _ => t.artist.clone(),
+                };
+                let line = sung.unwrap_or(&t.title).to_string();
+                f.add(LYRIC, |ui, r| {
+                    // A long line is written smaller before it is cut short.
+                    let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(&line, *s, 600) <= r.w).unwrap_or(11.5);
+                    let high = if below.is_empty() { rect(r.x, 12.0, r.w, 22.0) } else { rect(r.x, 5.0, r.w, 21.0) };
+                    ui.out.verse = Some((high, line, Ui::style(size, 600, c.text, Align::Center)));
+                    ui.center(&below, rect(r.x, 25.0, r.w, 15.0), 11.0, 400, c.dim);
+                });
+            } else {
+                let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
+                f.add(w.clamp(60.0, 210.0), |ui, r| {
+                    let full = ui.p.measure(&t.title, 13.0, 600);
+                    let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+                    let style = Ui::style(13.0, 600, c.text, Align::Left);
+                    if full > r.w && st.cfg.look.marquee && st.look.animations {
+                        ui.out.marquee = Some((title, t.title.clone(), style));
+                    } else {
+                        ui.p.text(&t.title, title, style);
+                    }
+                    if let Some(a) = artist {
+                        ui.text(&t.artist, a, 11.5, 400, c.dim);
+                    }
+                });
+            }
             f.gap(14.0);
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
             f.gap(16.0);

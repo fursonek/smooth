@@ -217,6 +217,52 @@ impl Marquee {
     }
 }
 
+/// One line of text that gives way to the next: the old one sinks and fades while the new one comes down into its place.
+pub struct Verse {
+    pub visual: ContainerVisual,
+    line: Option<Layer>,
+    /// The one on its way out, kept until the next takes its turn.
+    gone: Option<Layer>,
+}
+impl Verse {
+    pub fn new(gfx: &Gfx, r: Rect) -> Result<Verse> {
+        let c = &gfx.compositor;
+        let visual = c.CreateContainerVisual()?;
+        visual.SetSize(v2(r.w, r.h))?;
+        visual.SetOffset(v3(r.x, r.y))?;
+        visual.SetClip(&c.CreateInsetClip()?)?;
+        Ok(Verse { visual, line: None, gone: None })
+    }
+    /// `on` and `time` are the way it moves and fades; without a spring the text is simply replaced.
+    pub fn show(&mut self, gfx: &Rc<Gfx>, scale: f32, text: &str, style: TextStyle, on: Option<Spring>, time: Duration) -> Result<()> {
+        let size = self.visual.Size()?;
+        let kids = self.visual.Children()?;
+        let new = gfx.layer()?;
+        new.paint(size.X / scale, size.Y / scale, scale, |p| p.text(text, p.area(), style))?;
+        if let Some(old) = self.gone.take() {
+            kids.Remove(&old.visual)?;
+        }
+        let far = (size.Y * 0.7).round();
+        let moves = on.filter(|_| self.line.is_some());
+        if let Some(old) = self.line.take() {
+            if moves.is_some() {
+                go(&old.visual, h!("Offset.Y"), None, far, moves, Duration::ZERO)?;
+                fade(&old.visual, None, 0.0, time, Duration::ZERO)?;
+                self.gone = Some(old);
+            } else {
+                kids.Remove(&old.visual)?;
+            }
+        }
+        kids.InsertAtTop(&new.visual)?;
+        if moves.is_some() {
+            go(&new.visual, h!("Offset.Y"), Some(-far), 0.0, moves, Duration::ZERO)?;
+            fade(&new.visual, Some(0.0), 1.0, time, Duration::ZERO)?;
+        }
+        self.line = Some(new);
+        Ok(())
+    }
+}
+
 /// Let a strip of scrolled content fade out at the edges of its view instead of being cut off.
 /// `scroller` moves the strips, `y` is the strip's place on it, `view` and `total` are heights.
 pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32, total: f32, soft: f32) -> Result<()> {
