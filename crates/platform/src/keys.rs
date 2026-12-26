@@ -308,7 +308,7 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
     if shift {
         v == VK_S
     } else {
-        matches!(v, VK_D | VK_E | VK_G | VK_I | VK_L | VK_M | VK_P | VK_R | VK_TAB | VK_UP | VK_DOWN)
+        matches!(v, VK_D | VK_E | VK_G | VK_I | VK_L | VK_M | VK_P | VK_R | VK_UP | VK_DOWN)
     }
 }
 
