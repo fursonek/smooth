@@ -93,6 +93,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
+        "airpods" => {
+            use smooth_core::airpods::{Battery, Charge, Status};
+            st.cfg.home.airpods = true;
+            st.tab = Tab::AirPods;
+            let level = |percent, charging| Some(Charge { percent, charging });
+            st.airpods = Status::Nearby(Battery { left: level(80, false), right: level(70, false), case: level(40, true) });
+            What::Home
+        }
         "start" => What::Start,
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));

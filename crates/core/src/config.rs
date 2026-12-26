@@ -221,6 +221,7 @@ pub struct Home {
     pub stash: bool,
     pub todo: bool,
     pub notifications: bool,
+    pub airpods: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
 }
@@ -345,7 +346,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, airpods: false, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -494,6 +495,33 @@ mod tests {
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
     }
+    #[test]
+    fn airpods_tab_is_opt_in() {
+        assert!(!Config::parse("[home]\nmedia = true").home.airpods);
+        let c = Config::parse("[home]\nairpods = true");
+        assert!(c.home.airpods);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn toggling_airpods_keeps_the_existing_profile() {
+        let path = std::env::temp_dir().join(format!("smooth-airpods-{}.toml", std::process::id()));
+        std::fs::write(&path, "[bar]\norder = ['apps', 'pill', 'status']\npins = ['editor']\n[home]\ntimer = false\n[general]\nupdates = false").unwrap();
+        let original = Config::load(&path);
+        assert!(!original.home.airpods);
+        let mut current = original.clone();
+        for enabled in [true, false] {
+            current.home.airpods = enabled;
+            current.save(&path).unwrap();
+            current = Config::load(&path);
+            assert_eq!(current.home.airpods, enabled);
+            assert_eq!(current.bar, original.bar);
+            assert!(!current.home.timer && !current.general.updates);
+        }
+        assert_eq!(current, original);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");

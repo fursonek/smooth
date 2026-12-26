@@ -193,6 +193,7 @@ pub struct App {
     pub game: bool,
     visible: bool,
     listening: bool,
+    airpods: Option<os::airpods::Watch>,
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
@@ -293,6 +294,7 @@ impl App {
             game: false,
             visible: true,
             listening: false,
+            airpods: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
@@ -478,8 +480,14 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
-        // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let scan = home && self.visible && self.st.cfg.home.airpods && crate::views::home::tab(&self.st) == Some(Tab::AirPods);
+        if scan && self.airpods.is_none() {
+            self.airpods = Some(os::airpods::watch(self.link.post(Msg::AirPods)));
+        } else if !scan && self.airpods.take().is_some() {
+            self.st.airpods = smooth_core::airpods::Status::Searching;
+        }
+        // The second hand: a running timer, or a song that is being looked at.
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -872,6 +880,12 @@ impl App {
                 if !mine && st.sound != s {
                     st.sound = s;
                     self.dirty |= topic::SOUND;
+                }
+            }
+            Msg::AirPods((started, status)) => {
+                if self.airpods.as_ref().is_some_and(|w| w.started == started) {
+                    st.airpods = status;
+                    self.dirty |= topic::VIEW;
                 }
             }
             Msg::Net(n) => {
@@ -2024,6 +2038,7 @@ impl App {
     fn leave(&mut self) {
         self.screen_time();
         self.save();
+        self.airpods = None;
         audio::stop_listening();
         keys::stop();
         tray::stop();

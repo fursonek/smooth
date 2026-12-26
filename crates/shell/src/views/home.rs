@@ -14,10 +14,10 @@ const LIST: f32 = 186.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes), (h.airpods, Tab::AirPods)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
-fn tab(st: &State) -> Option<Tab> {
+pub(crate) fn tab(st: &State) -> Option<Tab> {
     let t = tabs(st);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
@@ -87,15 +87,23 @@ pub fn draw(ui: &mut Ui) {
         a.cut_top(10.0);
     }
     if let Some(on) = tab(st) {
-        let items: Vec<_> = tabs(st)
+        let visible = tabs(st);
+        let compact = visible.len() == 4;
+        let items: Vec<_> = visible
             .into_iter()
             .map(|t| {
                 let (name, n) = match t {
                     Tab::Stash => (tr("Stash"), 0),
-                    Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
-                    Tab::Notes => (tr("Notifications"), st.unread()),
+                    Tab::Todo => (if compact { tr("Tasks") } else { tr("To do") }, st.todos.iter().filter(|t| !t.done).count()),
+                    Tab::Notes => (if compact { tr("Alerts") } else { tr("Notifications") }, st.unread()),
+                    Tab::AirPods => (tr("AirPods"), 0),
                 };
-                (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
+                let label = match n {
+                    0 => name.to_string(),
+                    100.. if compact => format!("{name}  99+"),
+                    _ => format!("{name}  {n}"),
+                };
+                (label, t == on, Act::Tab(t))
             })
             .collect();
         ui.segments(a.cut_top(36.0), &items);
@@ -117,6 +125,7 @@ pub fn draw(ui: &mut Ui) {
                     ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
                 }
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+                Tab::AirPods => airpods(ui, list),
             }
         } else {
             let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
@@ -125,6 +134,45 @@ pub fn draw(ui: &mut Ui) {
     }
     if h.calendar {
         calendar(ui, a);
+    }
+}
+
+fn airpods(ui: &Ui, r: Rect) {
+    use smooth_core::airpods::Status;
+    let c = ui.c;
+    let open = tr("Open the case near your PC");
+    let battery = match ui.st.airpods {
+        Status::Searching => return ui.empty(r, g::HEADPHONES, tr("Looking for AirPods Pro 3…"), open),
+        Status::Missing => return ui.empty(r, g::HEADPHONES, tr("No AirPods Pro 3 detected"), open),
+        Status::Unavailable => return ui.empty(r, g::BLUETOOTH, tr("Bluetooth scan unavailable"), tr("Check Bluetooth and reopen this tab")),
+        Status::Multiple => return ui.empty(r, g::HEADPHONES, tr("Multiple AirPods signals nearby"), tr("Try placing both earbuds in the open case")),
+        Status::Nearby(battery) => battery,
+    };
+
+    ui.card(r);
+    let mut a = r.inset(14.0, 12.0);
+    let mut header = a.cut_top(24.0);
+    ui.p.icon(g::HEADPHONES, header.cut_left(20.0), 15.0, c.accent);
+    header.cut_left(8.0);
+    ui.text(tr("Nearby AirPods Pro 3"), header.cut_left(200.0), 13.5, 600, c.text);
+    ui.right(tr("Approximate levels"), header, 12.0, 400, c.dim);
+    a.cut_top(10.0);
+    let parts = [(tr("Left"), battery.left, ""), (tr("Right"), battery.right, ""), (tr("Case"), battery.case, tr("Open the case"))];
+    for (mut cell, (label, level, hint)) in a.columns(3, 8.0).into_iter().zip(parts) {
+        let ring = cell.cut_top(76.0);
+        ui.center(label, cell.cut_top(22.0), 13.0, 600, c.text);
+        if let Some(charge) = level {
+            let color = if charge.percent <= 20 && !charge.charging { c.bad } else { c.good };
+            ui.p.ring(ring.cx(), ring.cy(), 31.0, 4.5, charge.percent as f32 / 100.0, color, c.track);
+            ui.center(&format!("{}%", charge.percent), ring, 15.0, 600, c.text);
+            if charge.charging {
+                ui.center(tr("Charging"), cell, 12.0, 400, c.good);
+            }
+        } else {
+            ui.p.ring(ring.cx(), ring.cy(), 31.0, 4.5, 0.0, c.track, c.track);
+            ui.center("—", ring, 15.0, 600, c.dim);
+            ui.center(hint, cell, 12.0, 400, c.dim);
+        }
     }
 }
 
@@ -234,6 +282,7 @@ fn rows(st: &State, t: Tab) -> usize {
         Tab::Stash => st.stash.items.len(),
         Tab::Todo => st.todos.len(),
         Tab::Notes => st.notes.len(),
+        Tab::AirPods => 0,
     }
 }
 fn row_height(t: Tab) -> f32 {
@@ -241,6 +290,7 @@ fn row_height(t: Tab) -> f32 {
         Tab::Stash => 46.0,
         Tab::Todo => 36.0,
         Tab::Notes => 62.0,
+        Tab::AirPods => 0.0,
     }
 }
 pub fn ago(st: &State, utc: i64) -> String {
@@ -259,6 +309,7 @@ pub fn body(ui: &mut Ui) {
     let mut a = ui.p.area();
     let h = row_height(t);
     match t {
+        Tab::AirPods => {}
         Tab::Stash => {
             for i in &st.stash.items {
                 let mut r = a.cut_top(h);

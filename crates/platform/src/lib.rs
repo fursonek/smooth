@@ -3,6 +3,7 @@
 //! Slow or blocking calls run on worker threads and report back through a `Post` closure.
 //! Nothing here knows about the interface.
 pub mod agents;
+pub mod airpods;
 pub mod apps;
 pub mod audio;
 pub mod clipboard;

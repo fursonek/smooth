@@ -34,6 +34,11 @@ notification, a volume change, a microphone or camera in use, a login code to co
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
 - to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
 
+Turn on *Settings → Home panel → AirPods Pro 3* and select *AirPods* in the pill. Open the case near your PC to
+check the left earbud, right earbud and case. Battery estimates come in 10% steps. A dash means no reading.
+Smooth listens for Bluetooth broadcasts only while the tab is visible. A nearby pair can be someone else's,
+so the tab hides the levels when it sees multiple Bluetooth addresses. This can happen even with one pair.
+
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 
