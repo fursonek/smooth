@@ -361,6 +361,19 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
+            Act::ToggleScreen(target) => {
+                let infos: Vec<_> = self.st.monitors.iter().map(util::Monitor::info).collect();
+                if let Some(i) = smooth_core::screens::find_screen(&infos, &target) {
+                    let active = self.st.cfg.bar.select_screens(&infos);
+                    if active.len() <= 1 && active.contains(&i) {
+                        self.say(tr("At least one screen must show the bar"), "");
+                    } else {
+                        self.set(|c| {
+                            c.bar.toggle_screen(&infos, i);
+                        });
+                    }
+                }
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());

@@ -119,10 +119,46 @@ fn typed_text() {
     feed(&["yt lo fi", "github.com/x?a=b", "wiki Łódź"], |t| {
         let _ = (search::score(t, "Visual Studio Code"), search::score("code", t), search::shortcut(t), search::as_url(t), search::encode(t));
     });
-    let text = toml_of(&config::Config::default());
+    let mut seeded = config::Config::default();
+    seeded.bar.all_screens = false;
+    seeded.bar.screens = vec!["DISPLAY#DEL4259#5&1a2b3c4d&0&UID4352".into(), "DISPLAY2".into()];
+    let screens = [
+        screens::ScreenInfo {
+            key: "DISPLAY#DEL4259#5&1a2b3c4d&0&UID4352".into(),
+            device: r"\\.\DISPLAY1".into(),
+            label: "DELL U2723QE".into(),
+            primary: true,
+            internal: false,
+            w: 2560,
+            h: 1440,
+            ..Default::default()
+        },
+        screens::ScreenInfo {
+            key: "DISPLAY#GSM5BBF#5&1a2b3c4d&0&UID4356".into(),
+            device: r"\\.\DISPLAY2".into(),
+            label: "LG UltraGear".into(),
+            primary: false,
+            internal: false,
+            w: 1920,
+            h: 1080,
+            ..Default::default()
+        },
+    ];
+    let text = toml_of(&seeded);
     feed(&[&text], |t| {
-        let c = config::Config::parse(t);
+        let mut c = config::Config::parse(t);
         assert!(c.bar.order.contains(&config::Island::Apps) && (0.3..=0.95).contains(&c.look.tint));
+        let picked = c.bar.select_screens(&screens);
+        assert!(!picked.is_empty() && picked.iter().all(|&i| i < screens.len()));
+        c.bar.toggle_screen(&screens, 0);
+        assert!(!c.bar.select_screens(&screens).is_empty());
+    });
+    feed(&[r"\\?\DISPLAY#DEL4259#5&1a2b3c4d&0&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}", r"\\.\DISPLAY2", "DELL U2723QE (1)"], |t| {
+        let k = screens::hardware_key(t, t);
+        let mut b = config::Bar { all_screens: false, screens: vec![t.into(), k], ..Default::default() };
+        assert!(!b.select_screens(&screens).is_empty());
+        b.toggle_screen(&screens, 1);
+        assert!(!b.select_screens(&screens).is_empty());
     });
 }
 

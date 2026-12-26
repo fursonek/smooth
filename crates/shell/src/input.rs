@@ -54,7 +54,7 @@ const NOTCH: f32 = 92.0;
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
-        self.screens.iter().position(|s| s.input == win)
+        input_index(&self.screens, win, |s| s.input)
     }
 
     pub fn input(&mut self, e: Ev) {
@@ -376,7 +376,9 @@ impl App {
             }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
-                self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
+                if let Some(n) = self.index(h) {
+                    self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
+                }
                 Grab::Text(*f, slot)
             }
             _ => {
@@ -417,6 +419,7 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             self.moved(h, x, y);
         }
+        let (rx, ry) = (x, y);
         let (x, y) = self.screens[n].point(x, y);
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
@@ -473,8 +476,11 @@ impl App {
             Grab::Window => self.drop_window(),
             _ => {}
         }
-        // What was pressed may have taken the bar off this screen.
-        if let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) {
+        // What was pressed may have taken the bar off this screen or rebuilt its overlay window.
+        if let Some(n) = self.index(h) {
+            let (x, y) = self.screens[n].point(rx, ry);
+            self.point(n, Some((x, y)));
+        } else if let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) {
             self.point(n, Some((x, y)));
         }
     }
@@ -859,6 +865,7 @@ impl App {
     }
     fn focus_on(&mut self, n: usize, slot: Slot, p: Place) {
         let act = self.screens[n].spot(slot, p).map(|s| s.0.act.clone());
+        let win = self.screens[n].input;
         if let Some(Act::Field(f)) = act {
             // A field shows its own caret.
             self.show_focus(None);
@@ -868,7 +875,7 @@ impl App {
         if self.st.field.is_some() && self.st.field != self.home_field() {
             self.set_field(None);
         }
-        self.show_focus(Some((self.screens[n].input, slot, p)));
+        self.show_focus(Some((win, slot, p)));
     }
     pub fn show_focus(&mut self, f: Option<(isize, Slot, Place)>) {
         if f.is_none() && self.focus.is_none() {
@@ -1190,6 +1197,10 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     }
 }
 
+fn input_index<T>(screens: &[T], win: isize, input_of: impl Fn(&T) -> isize) -> Option<usize> {
+    screens.iter().position(|s| input_of(s) == win)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1211,5 +1222,15 @@ mod tests {
         assert!(pointer_moved(&mut origin, (505, 300)));
         assert_eq!(origin, None);
         assert!(pointer_moved(&mut origin, (500, 300)));
+    }
+
+    #[test]
+    fn rebuilt_screen_list_rejects_destroyed_input_window() {
+        let before = [101isize, 202];
+        assert_eq!(input_index(&before, 202, |h| *h), Some(1));
+        // `start_over()` destroys old overlay HWNDs and builds fresh ones (possibly fewer).
+        let after_disable_second = [303isize];
+        assert_eq!(input_index(&after_disable_second, 202, |h| *h), None);
+        assert_eq!(input_index(&after_disable_second, 303, |h| *h), Some(0));
     }
 }

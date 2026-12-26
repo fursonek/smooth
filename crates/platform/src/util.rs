@@ -2,6 +2,7 @@
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
+use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
@@ -170,12 +171,100 @@ pub fn system_look() -> SystemLook {
 pub struct Monitor {
     pub id: isize,
     pub name: String,
+    pub key: String,
+    pub aliases: Vec<String>,
+    pub label: String,
+    pub internal: bool,
     pub x: i32,
     pub y: i32,
     pub w: i32,
     pub h: i32,
     pub scale: f32,
     pub primary: bool,
+}
+impl Monitor {
+    pub fn info(&self) -> smooth_core::screens::ScreenInfo {
+        smooth_core::screens::ScreenInfo {
+            key: self.key.clone(),
+            aliases: self.aliases.clone(),
+            device: self.name.clone(),
+            label: self.label.clone(),
+            primary: self.primary,
+            internal: self.internal,
+            w: self.w,
+            h: self.h,
+        }
+    }
+    /// Whether two snapshots describe the exact same physical desktop placement and scale.
+    pub fn same_layout(&self, other: &Monitor) -> bool {
+        (self.id, self.x, self.y, self.w, self.h, self.scale.to_bits(), self.primary) == (other.id, other.x, other.y, other.w, other.h, other.scale.to_bits(), other.primary)
+    }
+}
+fn is_internal_output(tech: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY) -> bool {
+    matches!(
+        tech,
+        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL | DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED | DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS | DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED
+    )
+}
+fn display_targets() -> Vec<smooth_core::screens::RawTarget> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut paths = Vec::new();
+        let mut modes = Vec::new();
+        let mut ok = false;
+        for _ in 0..4 {
+            let (mut np, mut nm) = (0u32, 0u32);
+            if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm) != ERROR_SUCCESS {
+                break;
+            }
+            paths.resize(np as usize, DISPLAYCONFIG_PATH_INFO::default());
+            modes.resize(nm as usize, DISPLAYCONFIG_MODE_INFO::default());
+            let r = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None);
+            if r == ERROR_SUCCESS {
+                paths.truncate(np as usize);
+                ok = true;
+                break;
+            }
+            if r != ERROR_INSUFFICIENT_BUFFER {
+                break;
+            }
+        }
+        if !ok {
+            return out;
+        }
+        for p in &paths {
+            let mut src = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            src.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            src.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+            src.header.adapterId = p.sourceInfo.adapterId;
+            src.header.id = p.sourceInfo.id;
+            // SAFETY: `DISPLAYCONFIG_SOURCE_DEVICE_NAME` is `#[repr(C)]` with `header` at offset 0
+            // and `header.size` set to the full struct size; `&raw mut src` keeps write provenance
+            // over the whole packet populated by `DisplayConfigGetDeviceInfo`.
+            if DisplayConfigGetDeviceInfo((&raw mut src).cast::<DISPLAYCONFIG_DEVICE_INFO_HEADER>()) != 0 {
+                continue;
+            }
+            let gdi = text(&src.viewGdiDeviceName);
+            if gdi.is_empty() {
+                continue;
+            }
+            let mut dst = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
+            dst.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+            dst.header.size = size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32;
+            dst.header.adapterId = p.targetInfo.adapterId;
+            dst.header.id = p.targetInfo.id;
+            // SAFETY: `DISPLAYCONFIG_TARGET_DEVICE_NAME` is `#[repr(C)]` with `header` at offset 0
+            // and `header.size` set to the full struct size; `&raw mut dst` keeps write provenance
+            // over the whole packet populated by `DisplayConfigGetDeviceInfo`.
+            let (device_path, friendly_name, internal) = if DisplayConfigGetDeviceInfo((&raw mut dst).cast::<DISPLAYCONFIG_DEVICE_INFO_HEADER>()) == 0 {
+                (text(&dst.monitorDevicePath), text(&dst.monitorFriendlyDeviceName).trim().to_string(), is_internal_output(dst.outputTechnology) || is_internal_output(p.targetInfo.outputTechnology))
+            } else {
+                (String::new(), String::new(), is_internal_output(p.targetInfo.outputTechnology))
+            };
+            out.push(smooth_core::screens::RawTarget { gdi_device: gdi, device_path, friendly_name, internal, available: p.targetInfo.targetAvailable.as_bool() });
+        }
+    }
+    out
 }
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
@@ -190,6 +279,10 @@ pub fn monitors() -> Vec<Monitor> {
                 out.push(Monitor {
                     id: m.0 as isize,
                     name: text(&i.szDevice),
+                    key: String::new(),
+                    aliases: vec![],
+                    label: String::new(),
+                    internal: false,
                     x: r.left,
                     y: r.top,
                     w: r.right - r.left,
@@ -202,10 +295,25 @@ pub fn monitors() -> Vec<Monitor> {
         }
     }
     let mut v: Vec<Monitor> = vec![];
-    unsafe {
-        let _ = EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut v as *mut _ as isize));
+    let ok = unsafe { EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut v as *mut _ as isize)) }.as_bool();
+    if !ok {
+        return vec![];
     }
     v.sort_by_key(|m| (!m.primary, m.x, m.y));
+    let targets = display_targets();
+    for m in &mut v {
+        let r = smooth_core::screens::resolve_targets(&m.name, &targets);
+        m.key = r.key;
+        m.aliases = r.aliases;
+        m.label = r.label;
+        m.internal = r.internal;
+    }
+    let mut keys: Vec<String> = v.iter().map(|m| m.key.clone()).collect();
+    let devs: Vec<String> = v.iter().map(|m| m.name.clone()).collect();
+    smooth_core::screens::ensure_unique_keys(&mut keys, &devs);
+    for (m, k) in v.iter_mut().zip(keys) {
+        m.key = k;
+    }
     v
 }
 pub fn cursor() -> (i32, i32) {

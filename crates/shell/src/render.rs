@@ -137,6 +137,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Settings(Page::About)
         }
+        "settings-screens" => {
+            st.cfg.bar.all_screens = false;
+            st.cfg.bar.screens = st.monitors.iter().take(1).map(|m| m.key.clone()).collect();
+            What::Settings(Page::Bar)
+        }
         "newer" => {
             st.update = new_version(true);
             What::Home
@@ -598,6 +603,50 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     };
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
+    st.monitors = vec![
+        os::util::Monitor {
+            id: 1,
+            name: r"\\.\DISPLAY1".into(),
+            key: "DISPLAY#DEL4259#5&1a2b3c4d&0&UID4352".into(),
+            aliases: vec![],
+            label: "DELL U2723QE".into(),
+            internal: false,
+            x: 0,
+            y: 0,
+            w: 2560,
+            h: 1440,
+            scale: 1.25,
+            primary: true,
+        },
+        os::util::Monitor {
+            id: 2,
+            name: r"\\.\DISPLAY2".into(),
+            key: "DISPLAY#GSM5BBF#5&1a2b3c4d&0&UID4356".into(),
+            aliases: vec![],
+            label: "LG UltraGear".into(),
+            internal: false,
+            x: 2560,
+            y: 180,
+            w: 1920,
+            h: 1080,
+            scale: 1.0,
+            primary: false,
+        },
+        os::util::Monitor {
+            id: 3,
+            name: r"\\.\DISPLAY3".into(),
+            key: "DISPLAY#BOE0A1F#4&2f8e9d10&0&UID8388688".into(),
+            aliases: vec![],
+            label: String::new(),
+            internal: true,
+            x: -1920,
+            y: 240,
+            w: 1920,
+            h: 1200,
+            scale: 1.25,
+            primary: false,
+        },
+    ];
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];

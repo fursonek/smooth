@@ -122,6 +122,11 @@ impl List<'_, '_, '_> {
     fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
         if let Some(r) = self.card(title, sub, 44.0) {
             self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
+            if !sub.is_empty() {
+                if let Some(s) = self.ui.out.spots.last_mut() {
+                    s.detail = sub.into();
+                }
+            }
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
@@ -226,13 +231,29 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
-            l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+            let multi = st.monitors.len() > 1;
+            l.toggle(tr("On every screen"), if multi { tr("Switch off to choose which screens") } else { "" }, cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
                     tr("Open apps"),
                     tr("On the bar of each screen"),
                     picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
                 );
+            } else if multi {
+                let infos: Vec<_> = st.monitors.iter().map(smooth_platform::util::Monitor::info).collect();
+                let selected = cfg.bar.select_screens(&infos);
+                let names = smooth_core::screens::titles(&infos, tr("Built-in display"), tr("Display"));
+                for (i, (m, title)) in st.monitors.iter().zip(names).enumerate() {
+                    let on = selected.contains(&i);
+                    let mut sub = if m.primary { format!("{} · {} × {}", tr("Main screen"), m.w, m.h) } else { format!("{} × {}", m.w, m.h) };
+                    if on && selected.len() == 1 {
+                        sub = format!("{sub} · {}", tr("At least one screen must show the bar"));
+                    }
+                    l.switch(&title, &sub, on, Act::ToggleScreen(smooth_core::screens::screen_id(&infos[i], i)));
+                }
+            }
+            if st.screen_override {
+                l.note(tr("Overridden for this run by SMOOTH_SCREEN."));
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
             l.pick(

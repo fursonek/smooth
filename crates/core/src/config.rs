@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+pub use crate::screens::ScreenInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -166,12 +167,76 @@ pub struct Look {
     pub album_colour: bool,
 }
 
+fn string_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    struct Item(Option<String>);
+    impl<'de> Deserialize<'de> for Item {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> serde::de::Visitor<'de> for V {
+                type Value = Item;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("any value")
+                }
+                fn visit_str<E>(self, v: &str) -> Result<Item, E> {
+                    Ok(Item(Some(v.to_string())))
+                }
+                fn visit_string<E>(self, v: String) -> Result<Item, E> {
+                    Ok(Item(Some(v)))
+                }
+                fn visit_bool<E>(self, _: bool) -> Result<Item, E> {
+                    Ok(Item(None))
+                }
+                fn visit_i64<E>(self, _: i64) -> Result<Item, E> {
+                    Ok(Item(None))
+                }
+                fn visit_u64<E>(self, _: u64) -> Result<Item, E> {
+                    Ok(Item(None))
+                }
+                fn visit_f64<E>(self, _: f64) -> Result<Item, E> {
+                    Ok(Item(None))
+                }
+                fn visit_unit<E>(self) -> Result<Item, E> {
+                    Ok(Item(None))
+                }
+                fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Item, A::Error> {
+                    while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                    Ok(Item(None))
+                }
+                fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Item, A::Error> {
+                    while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+                    Ok(Item(None))
+                }
+            }
+            d.deserialize_any(V)
+        }
+    }
+    struct ListVisitor;
+    impl<'de> serde::de::Visitor<'de> for ListVisitor {
+        type Value = Vec<String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a list of screen names")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<String>, A::Error> {
+            let mut out = Vec::new();
+            while let Some(Item(s)) = seq.next_element()? {
+                if let Some(s) = s {
+                    out.push(s);
+                }
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_seq(ListVisitor)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
+    #[serde(default, deserialize_with = "string_list")]
+    pub screens: Vec<String>,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
@@ -326,6 +391,7 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
+            screens: vec![],
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
@@ -431,6 +497,7 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        crate::screens::clean_list(&mut self.bar.screens);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -474,6 +541,8 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        c.bar.all_screens = false;
+        c.bar.screens = vec!["DISPLAY#DEL4259#5&1a2b3c4d&0&UID4352".into()];
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
@@ -496,11 +565,15 @@ mod tests {
     }
     #[test]
     fn one_bad_value_costs_one_value() {
-        let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
-        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", Size::Normal));
+        let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\nall_screens = false\nscreens = 42\n");
+        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size, c.bar.all_screens, c.bar.screens.is_empty()), (Glass::Solid, 0.62, "Ola", Size::Normal, false, true));
         for must in [Island::Pill, Island::Apps, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
+        let repaired = Config::parse("[bar]\nscreens = [\"  DISPLAY2 \", \"\", \"   \", \"display2\", \"Primary\"]\n");
+        assert_eq!(repaired.bar.screens, vec!["DISPLAY2", "Primary"]);
+        let mixed = Config::parse("[bar]\nall_screens = false\nscreens = [\"DISPLAY2\", 42, \"DISPLAY3\", true, [1], { bad = 1 }]\n");
+        assert_eq!((mixed.bar.all_screens, mixed.bar.screens), (false, vec!["DISPLAY2".to_string(), "DISPLAY3".to_string()]));
         assert_eq!(Config::parse("not toml ["), Config::default());
     }
     #[test]
