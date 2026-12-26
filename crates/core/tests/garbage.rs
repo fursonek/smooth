@@ -106,6 +106,12 @@ fn plan_limits() {
         ],
         |t| drop(usage::codex(t, 0)),
     );
+    feed(
+        &[
+            r#"{"billingCycleStart":"1797737565000","billingCycleEnd":"1800415965000","planUsage":{"includedSpend":2000,"limit":2000,"totalPercentUsed":56.7,"autoPercentUsed":54.8,"apiPercentUsed":100}}"#,
+        ],
+        |t| usage::cursor(t, r#"{"planInfo":{"planName":"Pro"}}"#, 0).into_iter().for_each(look),
+    );
 }
 
 #[test]

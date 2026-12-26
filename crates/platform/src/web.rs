@@ -27,6 +27,9 @@ const LIMIT: usize = 8 << 20;
 pub fn get(url: &str) -> Result<String> {
     fetch(url, LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
+pub fn post(url: &str, headers: &str, body: &str) -> Result<String> {
+    send(url, "POST", headers, body.as_bytes(), LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
 /// The server has answered that there is no such thing.
 pub fn missing(e: &Error) -> bool {
     e.code() == status(404)
@@ -36,7 +39,10 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    send(url, "GET", "", &[], limit, so_far)
+}
+fn send(url: &str, method: &str, headers: &str, body: &[u8], limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         let mut u = URL_COMPONENTS { dwStructSize: size_of::<URL_COMPONENTS>() as u32, dwHostNameLength: u32::MAX, dwUrlPathLength: u32::MAX, ..Default::default() };
@@ -52,8 +58,17 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
-        let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        let verb = HSTRING::from(method);
+        let r = Handle::new(WinHttpOpenRequest(c.0, &verb, &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        if !headers.is_empty() {
+            let h: Vec<u16> = headers.encode_utf16().collect();
+            WinHttpAddRequestHeaders(r.0, &h, WINHTTP_ADDREQ_FLAG_ADD)?;
+        }
+        if body.is_empty() {
+            WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        } else {
+            WinHttpSendRequest(r.0, None, Some(body.as_ptr() as _), body.len() as u32, body.len() as u32, 0)?;
+        }
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;

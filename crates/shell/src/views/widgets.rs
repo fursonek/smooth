@@ -253,11 +253,14 @@ fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
 
 /// What a limit is on, in words.
 pub fn window_name(w: &Window) -> String {
-    match w.length / DAY {
-        _ if !w.label.is_empty() => &w.label,
+    match w.label.as_str() {
+        "Cursor models" => tr("Cursor models"),
+        "Other models" => tr("Other models"),
+        "On-demand" => tr("On-demand"),
+        _ if !w.label.is_empty() => return w.label.clone(),
         _ if w.length == 0 => tr("Limit"),
-        0 | 1 => tr("Session"),
-        2..=10 => tr("Week"),
+        _ if w.length / DAY <= 1 => tr("Session"),
+        _ if w.length / DAY <= 10 => tr("Week"),
         _ => tr("Month"),
     }
     .to_string()

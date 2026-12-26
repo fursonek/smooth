@@ -138,6 +138,13 @@ fn main() {
                 println!("{} choices", wallpaper::choices(60).len());
             }
             "web" => println!("{:?}", web::get("https://api.open-meteo.com/v1/forecast?latitude=52&longitude=21&current=temperature_2m").map(|t| t.len())),
+            "cursor" => {
+                println!("here {}", cursor::here());
+                match cursor::reading().and_then(|(u, p)| smooth_core::usage::cursor(&u, &p, 0)) {
+                    Some(p) => println!("{} {:?}", p.name, p.windows),
+                    None => println!("no limits"),
+                }
+            }
             "privacy" => {
                 privacy::watch(show("in use"));
                 wait(200);
