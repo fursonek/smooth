@@ -97,8 +97,11 @@ pub fn reg_keys(root: HKEY, path: &str) -> Vec<String> {
     out
 }
 pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
-    let b = reg_bytes(root, path, name)?;
-    Some(text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()))
+    Some(utf16(&reg_bytes(root, path, name)?))
+}
+/// Text the way Windows keeps it, up to the first zero.
+pub fn utf16(b: &[u8]) -> String {
+    text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>())
 }
 /// Live host backdrop blur requires Windows 11 (build 22000+).
 pub fn win11() -> bool {
