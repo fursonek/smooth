@@ -131,7 +131,7 @@ fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: 
     let lit = on == Some(true);
     ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
     ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
-    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
+    ui.center(label, rect(r.x + 1.0, r.bottom() - 25.0, r.w - 2.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
     let s = ui.spot(r, label, 15.0, act);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
