@@ -226,6 +226,11 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.pick(
+                tr("Tray icons style"),
+                tr("Show hidden tray icons inside Quick Settings (default) or in a Windows-style ^ grid popup"),
+                picks!(cfg.bar.tray_mode, bar.tray_mode; tr("Quick settings") => TrayMode::QuickSettings, tr("Chevron popup") => TrayMode::Chevron),
+            );
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
