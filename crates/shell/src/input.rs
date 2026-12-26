@@ -202,7 +202,7 @@ impl App {
             // Nothing else has changed, so there is no need to look at everything.
             self.aside();
             for s in &mut self.screens {
-                if s.haul(&self.st, self.motion, Some(&c), 0).is_err() {
+                if s.haul(&self.st, self.motion, Some(&c), self.shown.snap, 0).is_err() {
                     self.dirty |= topic::VIEW;
                 }
             }
@@ -1087,6 +1087,7 @@ impl App {
                 }
                 self.choose(if back { -1 } else { 1 });
             }
+            Key::Snap(dir) => self.snap_active(dir),
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {

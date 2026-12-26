@@ -555,3 +555,6 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Window snapping = Gắn cửa sổ
+Win+Arrows and dragging windows to screen edges = Win+Phím mũi tên và kéo cửa sổ ra cạnh màn hình
+Snap or resize window = Gắn hoặc thay đổi kích thước cửa sổ

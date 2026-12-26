@@ -553,3 +553,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Window snapping = 창 스냅
+Win+Arrows and dragging windows to screen edges = Win+화살표 및 창을 화면 가장자리로 끌기
+Snap or resize window = 창 스냅 또는 크기 조정

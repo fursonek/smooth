@@ -33,6 +33,8 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// Win+Left / Right / Up / Down: snap or resize the active window.
+    Snap(smooth_core::snap::Dir),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
@@ -44,6 +46,7 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+pub static SNAP: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -114,6 +117,7 @@ struct On {
     volume: bool,
     clips: bool,
     notes: bool,
+    snap: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -280,12 +284,19 @@ impl Machine {
                     0x4E if on.notes && !self.shift => Some(Key::Notifications),
                     // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
+                    0x25 if on.snap && !self.shift => Some(Key::Snap(smooth_core::snap::Dir::Left)),
+                    0x26 if on.snap && !self.shift => Some(Key::Snap(smooth_core::snap::Dir::Up)),
+                    0x27 if on.snap && !self.shift => Some(Key::Snap(smooth_core::snap::Dir::Right)),
+                    0x28 if on.snap && !self.shift => Some(Key::Snap(smooth_core::snap::Dir::Down)),
                     _ => None,
                 };
                 if let Some(k) = k {
                     self.kept = true;
+                    if self.hidden {
+                        self.win_at = now;
+                    }
                     // At once: under load the release of Win may get to Windows without us.
-                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
+                    return Verdict { swallow: true, mask: down && !was && !self.hidden, key: (down && !was).then_some(k) };
                 }
             }
             if down {
@@ -352,6 +363,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    snap: SNAP.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
@@ -436,7 +448,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, snap: true, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -459,7 +471,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, snap: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -492,7 +504,7 @@ mod tests {
         assert!(v.iter().all(|v| !v.swallow && v.key.is_none()));
         // Several while it is held, although Windows says that it is not.
         let mut m = Machine::default();
-        let on = On { deaf: true, ..ALL };
+        let on = On { deaf: true, snap: false, ..ALL };
         let none = Held { win: false, alt: false, shift: false, ctrl: false };
         let mut at = |vk: u16, down: bool, now: u32| {
             m.agree(vk, none, now);
@@ -508,7 +520,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, snap: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -732,8 +744,24 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
     #[test]
+    fn win_arrows_snap_when_enabled() {
+        use smooth_core::snap::Dir;
+        for (vk, dir) in [(VK_LEFT.0, Dir::Left), (VK_RIGHT.0, Dir::Right), (VK_UP.0, Dir::Up), (VK_DOWN.0, Dir::Down)] {
+            let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (vk, true), (vk, false), (LWIN, false)]);
+            assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Snap(dir)) });
+            assert!(v[2].swallow);
+            assert_eq!(v[3], Verdict { swallow: false, mask: true, key: None });
+        }
+        // Disabled or with Shift (move across monitors): stay with Windows.
+        let off = On { snap: false, ..ALL };
+        assert!(run(&mut Machine::default(), &off, &[(LWIN, true), (VK_LEFT.0, true), (VK_LEFT.0, false), (LWIN, false)]).iter().all(|v| *v == Verdict::default()));
+        assert!(run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LSHIFT.0, true), (VK_LEFT.0, true), (VK_LEFT.0, false), (VK_LSHIFT.0, false), (LWIN, false)])
+            .iter()
+            .all(|v| *v == Verdict::default()));
+    }
+    #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, ..ALL };
+        let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, snap: false, ..ALL };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }

@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Window snapping = 窗口贴靠
+Win+Arrows and dragging windows to screen edges = Win+方向键以及将窗口拖动到屏幕边缘
+Snap or resize window = 贴靠或调整窗口大小
