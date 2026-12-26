@@ -1,4 +1,5 @@
 //! Small helpers shared by the other modules.
+use smooth_core::config::Lang;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
@@ -142,7 +143,8 @@ pub struct SystemLook {
     pub transparency: bool,
     pub animations: bool,
     pub h24: bool,
-    pub polish: bool,
+    /// What `Lang::Auto` stands for.
+    pub language: Lang,
     /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
     pub accent: Option<u32>,
 }
@@ -159,7 +161,13 @@ pub fn system_look() -> SystemLook {
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            language: match (windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff, text(&lang).get(..2)) {
+                (0x15, _) => Lang::Pl,
+                (0x19, _) => Lang::Ru,
+                (_, Some("pl")) => Lang::Pl,
+                (_, Some("ru")) => Lang::Ru,
+                _ => Lang::En,
+            },
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
