@@ -125,8 +125,14 @@ impl List<'_, '_, '_> {
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
+        let row = (self.a.w - 2.0 * ROW_PAD).max(1.0);
+        let mut cap = row * 0.62;
+        if sub.is_empty() {
+            // More choices, or one long word among them, may take more of the row while the title still fits.
+            cap = cap.max((row - self.ui.p.measure(title, 13.5, 400) - 22.0).min(row * 0.78));
+        }
         let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        let w = (w * items.len() as f32).min(cap);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let v: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
@@ -190,7 +196,7 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             l.section(tr("Basics"));
-            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
+            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl, "简体中文" => Lang::Zh));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
