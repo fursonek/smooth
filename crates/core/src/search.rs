@@ -1,35 +1,77 @@
 //! Ranking for Start and Alt+Tab: accent-blind, forgiving, and fast enough to run on every key.
 
 pub fn fold(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
     match c.to_lowercase().next().unwrap_or(c) {
-        'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ă' => 'a',
+        'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ă' | 'ả' | 'ạ' => 'a',
+        'ằ' | 'ẳ' | 'ẵ' | 'ắ' | 'ặ' | 'ầ' | 'ẩ' | 'ẫ' | 'ấ' | 'ậ' => 'a',
         'ć' | 'ç' | 'č' => 'c',
         'ď' | 'đ' => 'd',
-        'ę' | 'é' | 'è' | 'ê' | 'ë' | 'ě' => 'e',
-        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ę' | 'é' | 'è' | 'ê' | 'ë' | 'ě' | 'ẻ' | 'ẽ' | 'ẹ' | 'ề' | 'ể' | 'ễ' | 'ế' | 'ệ' => 'e',
+        'ğ' => 'g',
+        'í' | 'ì' | 'î' | 'ï' | 'ı' | 'ỉ' | 'ĩ' | 'ị' => 'i',
         'ł' | 'ľ' | 'ĺ' => 'l',
         'ń' | 'ñ' | 'ň' => 'n',
-        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ő' => 'o',
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ő' | 'ỏ' | 'ọ' => 'o',
+        'ồ' | 'ổ' | 'ỗ' | 'ố' | 'ộ' | 'ơ' | 'ờ' | 'ở' | 'ỡ' | 'ớ' | 'ợ' => 'o',
         'ř' | 'ŕ' => 'r',
         'ś' | 'š' | 'ß' | 'ș' | 'ş' => 's',
         'ť' | 'ț' | 'ţ' => 't',
-        'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' => 'u',
+        'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' | 'ủ' | 'ũ' | 'ụ' => 'u',
+        'ư' | 'ừ' | 'ử' | 'ữ' | 'ứ' | 'ự' => 'u',
         'ź' | 'ż' | 'ž' => 'z',
-        'ý' | 'ÿ' => 'y',
+        'ý' | 'ÿ' | 'ỳ' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
+        'ё' => 'е',
         c => c,
     }
 }
 
+/// Letters that stand for two are written out: `Straße` has the ones of `Strasse`.
+fn both(c: char) -> Option<[char; 2]> {
+    Some(match c {
+        'ß' | 'ẞ' => ['s', 's'],
+        'æ' => ['a', 'e'],
+        'Æ' => ['A', 'e'],
+        'œ' => ['o', 'e'],
+        'Œ' => ['O', 'e'],
+        _ => return None,
+    })
+}
+fn letters(text: &str) -> Vec<char> {
+    let mut out = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match both(c) {
+            Some(two) => out.extend(two),
+            None => out.push(c),
+        }
+    }
+    out
+}
+/// A text the way it is compared: small letters without accents.
+pub fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match both(c) {
+            _ if c.is_ascii() => out.push(c.to_ascii_lowercase()),
+            Some(two) => out.extend(two.map(fold)),
+            None => out.push(fold(c)),
+        }
+    }
+    out
+}
+
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
-    let name: Vec<char> = name.chars().collect();
+    let name = letters(name);
     let low: Vec<char> = name.iter().map(|&c| fold(c)).collect();
     let start = |i: usize| i == 0 || !low[i - 1].is_alphanumeric() || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit());
     let mut total = 0;
     let mut any = false;
     for word in query.split_whitespace() {
         any = true;
-        let q: Vec<char> = word.chars().map(fold).collect();
+        let q: Vec<char> = plain(word).chars().collect();
         total += word_score(&q, &low, &start)?;
     }
     any.then_some(total - (low.len() as i32) / 4)
@@ -146,6 +188,29 @@ mod tests {
         {
             assert!(score(typed, name).is_some(), "{typed}");
             assert_eq!(score(typed, name), score(name, name), "{typed}");
+        }
+    }
+    #[test]
+    fn letters_that_stand_for_two() {
+        for (query, name) in [("strasse", "Hauptstraße"), ("straße", "Strasse"), ("aeroskobing", "Ærøskøbing"), ("coeur", "Cœur"), ("STRASSE", "STRAẞE")] {
+            assert!(score(query, name).is_some_and(|s| s >= 260), "{query}");
+        }
+    }
+    #[test]
+    fn every_language_can_be_typed_plainly() {
+        // Turkish, Vietnamese and Russian.
+        for (typed, name) in
+            [("dogrulama", "Doğrulama"), ("isik", "Işık"), ("istanbul", "İstanbul"), ("cai dat", "Cài đặt"), ("trinh duyet", "Trình duyệt"), ("dieu khien", "Điều khiển"), ("елка", "Ёлка")]
+        {
+            assert!(score(typed, name).is_some(), "{typed}");
+            assert_eq!(score(typed, name), score(name, name), "{typed}");
+        }
+        // All the vowels of Vietnamese, with every tone.
+        for (plain, marked) in [('a', "àảãáạăằẳẵắặâầẩẫấậ"), ('e', "èẻẽéẹêềểễếệ"), ('i', "ìỉĩíị"), ('o', "òỏõóọôồổỗốộơờởỡớợ"), ('u', "ùủũúụưừửữứự"), ('y', "ỳỷỹýỵ")]
+        {
+            for c in marked.chars().chain(marked.to_uppercase().chars()) {
+                assert_eq!(fold(c), plain, "{c}");
+            }
         }
     }
     #[test]
