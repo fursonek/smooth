@@ -555,3 +555,7 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Shortcuts in Start = Lối tắt trong Start
+File Explorer = File Explorer
+Downloads = Tải xuống
+Documents = Tài liệu

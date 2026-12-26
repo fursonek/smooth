@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Shortcuts in Start = Accesos directos en Inicio
+File Explorer = Explorador de archivos
+Downloads = Descargas
+Documents = Documentos

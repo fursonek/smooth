@@ -551,3 +551,7 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Shortcuts in Start = Ярлыки в «Пуске»
+File Explorer = Проводник
+Downloads = Загрузки
+Documents = Документы

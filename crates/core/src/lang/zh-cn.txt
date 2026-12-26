@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Shortcuts in Start = 开始菜单快捷方式
+File Explorer = 文件资源管理器
+Downloads = 下载
+Documents = 文档

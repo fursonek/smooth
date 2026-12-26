@@ -553,3 +553,7 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Shortcuts in Start = 시작 메뉴 바로 가기
+File Explorer = 파일 탐색기
+Downloads = 다운로드
+Documents = 문서

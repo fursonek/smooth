@@ -756,6 +756,11 @@ impl Page {
             None => Ok(false),
         }
     }
+    /// All body spots with a `drag` tag, in page-local coordinates.
+    pub fn body_drags(&self) -> Vec<(String, Rect)> {
+        let Some(b) = &self.body else { return vec![] };
+        b.out.spots.iter().filter_map(|s| Some((s.drag.clone()?, s.r.offset(b.area.x, b.area.y - b.scroll)))).collect()
+    }
 
     fn leave(&self, time: Duration) -> Result<()> {
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
