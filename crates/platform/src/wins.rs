@@ -358,6 +358,43 @@ pub fn is_shell(pid: u32) -> bool {
 pub fn end_task(pid: u32) -> bool {
     !is_shell(pid) && end(pid)
 }
+/// End the processes represented by a resource row. Recheck the executable on
+/// the handle used for termination so a reused PID cannot target another app.
+pub fn end_program(exe: &str) -> bool {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    if exe.is_empty() {
+        return false;
+    }
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        let (mut found, mut failed) = (false, false);
+        while more {
+            let pid = entry.th32ProcessID;
+            if pid > 4 && crate::util::process_path(pid).is_some_and(|p| p.to_lowercase() == exe.to_lowercase()) {
+                found = true;
+                if pid == std::process::id() || is_shell(pid) {
+                    failed = true;
+                } else if let Ok(handle) = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                    let (mut buf, mut len) = ([0u16; 1024], 1024u32);
+                    let same = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok()
+                        && String::from_utf16_lossy(&buf[..len as usize]).to_lowercase() == exe.to_lowercase();
+                    let mut critical = BOOL::default();
+                    if !same || IsProcessCritical(handle, &mut critical).is_err() || critical.as_bool() || TerminateProcess(handle, 1).is_err() {
+                        failed = true;
+                    }
+                    let _ = CloseHandle(handle);
+                } else {
+                    failed = true;
+                }
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        found && !failed
+    }
+}
 pub fn end(pid: u32) -> bool {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_TERMINATE, false, pid) else { return false };
