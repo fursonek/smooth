@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, keys, layouts, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// See which language the keyboard has.
+    Keyboard,
 }
 
 struct TrayMenu {
@@ -316,6 +318,7 @@ impl App {
         a.windows();
         a.build()?;
         a.take_over();
+        a.later(Tick::Keyboard, 0);
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -490,7 +493,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.layout_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -661,7 +664,21 @@ impl App {
             }
             Tick::TrayClick => self.tray_click = None,
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::Keyboard => self.keyboard_language(),
         }
+    }
+    /// Look again at the languages of the keyboard, and at the one in use.
+    pub fn keyboard_language(&mut self) {
+        // While a menu is open the keyboard is ours, and it is about the window behind.
+        if self.shown.menu.is_some() {
+            return;
+        }
+        let (all, now) = (layouts::list(), layouts::of(wins::foreground()).unwrap_or(self.st.keyboard));
+        if (&all, now) != (&self.st.keyboards, self.st.keyboard) {
+            (self.st.keyboards, self.st.keyboard) = (all, now);
+            self.dirty |= topic::KEYBOARD;
+        }
+        self.layout_keys();
     }
 
     // What the system says.
@@ -760,6 +777,7 @@ impl App {
         }
         if ACTIVATED.contains(&code) {
             self.activated();
+            self.later(Tick::Keyboard, 120);
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
@@ -1183,6 +1201,12 @@ impl App {
         self.look_around();
     }
 
+    /// Win+Space and Alt+Shift are ours when the Windows key is, and when there is something to choose between.
+    fn layout_keys(&self) {
+        let on = !self.run.trial && self.st.cfg.general.win_key && self.st.keyboards.len() > 1;
+        keys::LAYOUT.store(on, Relaxed);
+        keys::ALT_SHIFT.store(on && layouts::alt_shift(), Relaxed);
+    }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
         let g = &self.st.cfg.general;
@@ -1193,6 +1217,7 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
+        self.layout_keys();
         if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
@@ -1395,7 +1420,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || st.layout_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {

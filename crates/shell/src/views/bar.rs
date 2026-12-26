@@ -284,6 +284,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            // With only one there is nothing to tell.
+            if let Some(k) = st.keyboards.iter().find(|k| k.id == st.keyboard).filter(|_| st.cfg.bar.language && st.keyboards.len() > 1) {
+                chunk(f, tr("Keyboard language"), k.name.clone(), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| f.text(&k.short, 12.5, 600, c.text));
+            }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
@@ -711,6 +715,20 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(12.0);
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
+        }
+        Pill::Layout => {
+            f.gap(10.0);
+            for k in &st.keyboards {
+                let (on, w) = (k.id == st.layout_choice.unwrap_or(st.keyboard), f.sh.measure(&k.short, 13.0, 600, None).0.ceil() + 24.0);
+                f.add(w, |ui, r| {
+                    let chip = r.center(r.w, 28.0);
+                    if on {
+                        ui.p.fill(chip, 14.0, c.accent);
+                    }
+                    ui.center(&k.short, chip, 13.0, 600, if on { c.on_accent } else { c.dim });
+                });
+            }
+            f.gap(10.0);
         }
         Pill::Next(i) => {
             let e = &st.events[i];
