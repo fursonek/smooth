@@ -189,13 +189,22 @@ fn main(ui: &mut Ui, mut a: Rect) {
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
-        ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
+        let mut row = a.cut_top(38.0);
+        let value = row.cut_right(42.0);
+        row.cut_right(10.0);
+        ui.slider(row, s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
+        ui.right(&percent(s.level), value, 12.5, 600, c.text);
         a.cut_top(10.0);
     }
     let mut volume = a.cut_top(38.0);
     let button = volume.cut_right(38.0);
     volume.cut_right(6.0);
-    ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+    let mut row = volume;
+    let value = row.cut_right(42.0);
+    row.cut_right(10.0);
+    let level = if st.sound.muted { 0.0 } else { st.sound.volume };
+    ui.slider(row, level, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+    ui.right(&percent(level), value, 12.5, 600, c.text);
     a.cut_top(10.0);
 
     let label = tr("Volume mixer");
