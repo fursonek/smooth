@@ -238,7 +238,7 @@ macro_rules! languages {
     };
 }
 // English first, then by name. A new language is added here and gets its file in `lang/`.
-languages!("en" "cs" "de" "es" "fr" "it" "hu" "pl" "pt" "vi" "tr" "ru" "ja" "zh-cn" "zh-tw" "ko");
+languages!("en" "ca" "cs" "de" "es" "fr" "it" "hu" "pl" "pt" "vi" "tr" "ru" "ja" "zh-cn" "zh-tw" "ko");
 
 pub fn locales() -> &'static [Locale] {
     &LOCALES
@@ -429,6 +429,8 @@ mod tests {
             ("pt-BR", "pt"),
             ("pt-PT", "pt"),
             ("es-MX", "es"),
+            ("ca-ES", "ca"),
+            ("ca-ES-valencia", "ca"),
             ("de-AT", "de"),
             ("ja-JP", "ja"),
             ("sv-SE", "en"),
@@ -445,6 +447,7 @@ mod tests {
             ("cs", "čtvrtek 24. prosince", "Prosinec 2026", "5 oken"),
             ("de", "Donnerstag, 24. Dezember", "Dezember 2026", "5 Fenster"),
             ("es", "jueves, 24 de diciembre", "Diciembre de 2026", "5 ventanas"),
+            ("ca", "dijous 24 de desembre", "desembre de 2026", "5 finestres"),
             ("hu", "december 24., csütörtök", "2026. december", "5 ablak"),
             ("vi", "Thứ Năm, 24 tháng 12", "Tháng 12, 2026", "5 cửa sổ"),
             ("ja", "12月24日 木曜日", "2026年12月", "5 個のウィンドウ"),
@@ -459,6 +462,20 @@ mod tests {
         assert_eq!((percent(50), exact(90)), ("%50".into(), "1dk 30sn".into()));
         set_language("fr");
         assert_eq!([plural(0, "day", "days"), plural(1, "day", "days"), plural(2, "day", "days")], ["0 jour", "1 jour", "2 jours"].map(String::from));
+        set_language("en");
+    }
+    #[test]
+    fn catalan_dates_and_quick_add() {
+        let _g = alone();
+        let today = crate::date::Date::new(2026, 4, 2);
+        set_language("ca");
+        assert_eq!(long_date(today), "dijous 2 d'abril");
+        assert!(decimal_comma());
+        let appointment = crate::quickadd::parse("Dentista demà a les 15h30", today, today).unwrap();
+        assert_eq!((appointment.title.as_str(), appointment.day, appointment.minutes), ("Dentista", today.add(1), Some(930)));
+        let task = crate::quickadd::parse("Compra demà passat", today, today).unwrap();
+        assert_eq!((task.title.as_str(), task.day, task.minutes), ("Compra", today.add(2), None));
+        assert_eq!(crate::quickadd::timer("temporitzador 1 hora 30 minuts"), Some(5400));
         set_language("en");
     }
     #[test]
