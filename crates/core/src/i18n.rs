@@ -465,17 +465,39 @@ mod tests {
         set_language("en");
     }
     #[test]
-    fn catalan_dates_and_quick_add() {
+    fn catalan_formats() {
+        let _g = alone();
+        set_language("ca");
+        let today = crate::date::Date::new(2026, 4, 2);
+        assert_eq!(long_date(today), "dijous 2 d'abril");
+        assert_eq!(month_year(today), "abril de 2026");
+        assert_eq!(long_date(crate::date::Date::new(2026, 3, 1)), "diumenge 1 de març");
+        assert_eq!(weekday_short(0), "dl.");
+        assert_eq!(percent(75), "75\u{a0}%");
+        assert!(decimal_comma());
+        assert_eq!([0, 1, 2].map(|n| plural(n, "window", "windows")), ["0 finestres", "1 finestra", "2 finestres"].map(String::from));
+        set_language("en");
+    }
+    #[test]
+    fn catalan_quick_add() {
         let _g = alone();
         let today = crate::date::Date::new(2026, 4, 2);
+        let page = today.add(7);
         set_language("ca");
-        assert_eq!(long_date(today), "dijous 2 d'abril");
-        assert!(decimal_comma());
-        let appointment = crate::quickadd::parse("Dentista demà a les 15h30", today, today).unwrap();
-        assert_eq!((appointment.title.as_str(), appointment.day, appointment.minutes), ("Dentista", today.add(1), Some(930)));
-        let task = crate::quickadd::parse("Compra demà passat", today, today).unwrap();
-        assert_eq!((task.title.as_str(), task.day, task.minutes), ("Compra", today.add(2), None));
+        for (text, title, day, minutes) in [
+            ("Dentista demà a les 15h30", "Dentista", today.add(1), Some(930)),
+            ("Dentista demà a les 3 de la tarda", "Dentista", today.add(1), Some(900)),
+            ("Compra demà passat", "Compra", today.add(2), None),
+            ("Compra despús-demà", "Compra", today.add(2), None),
+            ("Visita el dv. a les 9.30", "Visita", today.add(1), Some(570)),
+            ("Dinar a les 13:00", "Dinar", page, Some(780)),
+        ] {
+            let entry = crate::quickadd::parse(text, today, page).unwrap();
+            assert_eq!((entry.title.as_str(), entry.day, entry.minutes), (title, day, minutes), "{text}");
+        }
+        assert_eq!(crate::quickadd::timer("temporitzador 10"), Some(600));
         assert_eq!(crate::quickadd::timer("temporitzador 1 hora 30 minuts"), Some(5400));
+        assert_eq!(crate::quickadd::duration("1,5 hores"), Some(5400));
         set_language("en");
     }
     #[test]
