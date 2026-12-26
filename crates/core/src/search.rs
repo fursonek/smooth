@@ -28,16 +28,50 @@ pub fn fold(c: char) -> char {
     }
 }
 
+/// Letters that stand for two are written out: `Straße` has the ones of `Strasse`.
+fn both(c: char) -> Option<[char; 2]> {
+    Some(match c {
+        'ß' | 'ẞ' => ['s', 's'],
+        'æ' => ['a', 'e'],
+        'Æ' => ['A', 'e'],
+        'œ' => ['o', 'e'],
+        'Œ' => ['O', 'e'],
+        _ => return None,
+    })
+}
+fn letters(text: &str) -> Vec<char> {
+    let mut out = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match both(c) {
+            Some(two) => out.extend(two),
+            None => out.push(c),
+        }
+    }
+    out
+}
+/// A text the way it is compared: small letters without accents.
+pub fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match both(c) {
+            _ if c.is_ascii() => out.push(c.to_ascii_lowercase()),
+            Some(two) => out.extend(two.map(fold)),
+            None => out.push(fold(c)),
+        }
+    }
+    out
+}
+
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
-    let name: Vec<char> = name.chars().collect();
+    let name = letters(name);
     let low: Vec<char> = name.iter().map(|&c| fold(c)).collect();
     let start = |i: usize| i == 0 || !low[i - 1].is_alphanumeric() || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit());
     let mut total = 0;
     let mut any = false;
     for word in query.split_whitespace() {
         any = true;
-        let q: Vec<char> = word.chars().map(fold).collect();
+        let q: Vec<char> = plain(word).chars().collect();
         total += word_score(&q, &low, &start)?;
     }
     any.then_some(total - (low.len() as i32) / 4)
@@ -154,6 +188,12 @@ mod tests {
         {
             assert!(score(typed, name).is_some(), "{typed}");
             assert_eq!(score(typed, name), score(name, name), "{typed}");
+        }
+    }
+    #[test]
+    fn letters_that_stand_for_two() {
+        for (query, name) in [("strasse", "Hauptstraße"), ("straße", "Strasse"), ("aeroskobing", "Ærøskøbing"), ("coeur", "Cœur"), ("STRASSE", "STRAẞE")] {
+            assert!(score(query, name).is_some_and(|s| s >= 260), "{query}");
         }
     }
     #[test]
