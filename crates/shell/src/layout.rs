@@ -19,13 +19,16 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    items.retain(|i| i.kind != Island::Desktop);
+    let corner = if st.cfg.bar.show_desktop { bar::size(st, sh, *ctx, Island::Desktop).0 } else { 0.0 };
+    let kept = if st.cfg.bar.show_desktop { (corner + GAP) * 2.0 } else { MARGIN * 2.0 };
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
+        let (least, room) = (10.0 + bar::SLOT, ctx.w - kept - others);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -61,7 +64,12 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
-    placed.into_iter().map(place).collect()
+    let mut out: Vec<_> = placed.into_iter().map(place).collect();
+    // At the right end of the screen, in line with the row.
+    if st.cfg.bar.show_desktop {
+        out.push(place(Placed { kind: Island::Desktop, x: ctx.w - MARGIN - corner, w: corner }));
+    }
+    out
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -173,6 +181,16 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn show_desktop_is_only_there_when_asked_for() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        assert!(!islands(&st, &sh, &mut ctx, None).iter().any(|i| i.0 == Island::Desktop));
+        st.cfg.bar.show_desktop = true;
+        let v = islands(&st, &sh, &mut ctx, None);
+        let last = v[v.len() - 1];
+        assert_eq!((last.0, last.1.right()), (Island::Desktop, 1920.0 - MARGIN));
     }
     #[test]
     fn start_and_search_share_an_anchor() {

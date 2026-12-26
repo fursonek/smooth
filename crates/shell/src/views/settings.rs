@@ -181,6 +181,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Desktop => tr("Show desktop"),
     }
 }
 
@@ -245,6 +246,9 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            l.section(tr("Buttons"));
+            l.toggle(tr("Start button opens Windows Start"), "", cfg.bar.windows_start, |c| c.bar.windows_start ^= true);
+            l.toggle(tr("Show desktop button"), tr("At the right end of the screen"), cfg.bar.show_desktop, |c| c.bar.show_desktop ^= true);
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
@@ -361,6 +365,15 @@ fn rows(l: &mut List, p: Page) {
                 }
                 None => {
                     l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
+                }
+            }
+            match st.found.orca {
+                Some(n) => {
+                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]));
+                    l.toggle("Orca", &sub, cfg.ai.orca, |c| c.ai.orca ^= true)
+                }
+                None => {
+                    l.row("Orca", tr("Not on this PC. It knows the weekly limits of Claude and Codex"), 0.0);
                 }
             }
             if st.claude_ready {
