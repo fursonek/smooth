@@ -55,7 +55,7 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+choice!(Lang { Auto, En, Pl, Ru });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -157,6 +157,10 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    /// Drop shadows under bubbles, panels and menus.
+    pub shadows: bool,
+    /// 0.0 – 1.5 shadow intensity multiplier.
+    pub shadow: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -164,6 +168,24 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+}
+
+/// A folder of apps in the Start menu.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartFolder {
+    pub id: String,
+    pub name: String,
+    pub apps: Vec<String>,
+}
+
+/// Prefix used inside `Bar::start_pins` to place a folder in the pinned grid.
+pub const FOLDER_PREFIX: &str = "folder:";
+
+pub fn folder_key(id: &str) -> String {
+    format!("{FOLDER_PREFIX}{id}")
+}
+pub fn folder_id(entry: &str) -> Option<&str> {
+    entry.strip_prefix(FOLDER_PREFIX)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -181,6 +203,8 @@ pub struct Bar {
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    /// Stretch the bar across the full edge when a window is maximised on that screen.
+    pub fill_maximized: bool,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -189,7 +213,9 @@ pub struct Bar {
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
+    /// Start menu pinned items (app ids and `folder:<id>` entries). `None` imports from Windows Start.
     pub start_pins: Option<Vec<String>>,
+    pub start_folders: Vec<StartFolder>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
 }
@@ -232,6 +258,17 @@ pub struct WeatherCfg {
     pub units: Units,
 }
 
+/// Where the Start menu opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartPlace {
+    /// Floating centred above the bar (like Windows 11 Start).
+    #[default]
+    Center,
+    /// Growing out of the media/notifications pill (classic Smooth style).
+    Pill,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchCfg {
@@ -240,6 +277,10 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Phone Link companion sidebar beside Start.
+    pub phone_link: bool,
+    /// Where the Start menu opens.
+    pub start_place: StartPlace,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -310,6 +351,8 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            shadows: true,
+            shadow: 1.0,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
@@ -331,6 +374,7 @@ impl Default for Bar {
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
+            fill_maximized: true,
             magnify: true,
             middle_click_closes: false,
             labels: true,
@@ -339,6 +383,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            start_folders: vec![],
             tray_pins: vec![],
         }
     }
@@ -355,7 +400,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, phone_link: true, start_place: StartPlace::Center }
     }
 }
 impl Default for Alerts {
@@ -433,6 +478,7 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.look.shadow = if self.look.shadow.is_finite() { self.look.shadow.clamp(0.0, 1.5) } else { 1.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }

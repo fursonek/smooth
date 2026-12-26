@@ -31,17 +31,160 @@ fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
 
-pub fn autostart() -> bool {
+fn task_name() -> String {
+    let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
+    format!("{APP} ({user})")
+}
+fn user_id() -> String {
+    match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
+        (Ok(d), Ok(u)) if !d.is_empty() => format!("{d}\\{u}"),
+        (_, Ok(u)) => u,
+        _ => String::new(),
+    }
+}
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out += "&amp;",
+            '<' => out += "&lt;",
+            '>' => out += "&gt;",
+            '"' => out += "&quot;",
+            '\'' => out += "&apos;",
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+fn task_xml(user: &str, exe_path: &Path) -> Vec<u8> {
+    let u = xml_escape(user);
+    let cmd = xml_escape(&exe_path.to_string_lossy());
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n\
+<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n\
+  <RegistrationInfo>\r\n\
+    <Description>Starts Smooth at logon without Windows Run startup delay.</Description>\r\n\
+  </RegistrationInfo>\r\n\
+  <Principals>\r\n\
+    <Principal id=\"Author\">\r\n\
+      <UserId>{u}</UserId>\r\n\
+      <LogonType>InteractiveToken</LogonType>\r\n\
+    </Principal>\r\n\
+  </Principals>\r\n\
+  <Settings>\r\n\
+    <AllowHardTerminate>false</AllowHardTerminate>\r\n\
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n\
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n\
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n\
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n\
+    <Priority>4</Priority>\r\n\
+    <IdleSettings>\r\n\
+      <StopOnIdleEnd>false</StopOnIdleEnd>\r\n\
+      <RestartOnIdle>false</RestartOnIdle>\r\n\
+    </IdleSettings>\r\n\
+  </Settings>\r\n\
+  <Triggers>\r\n\
+    <LogonTrigger>\r\n\
+      <Enabled>true</Enabled>\r\n\
+      <UserId>{u}</UserId>\r\n\
+    </LogonTrigger>\r\n\
+  </Triggers>\r\n\
+  <Actions Context=\"Author\">\r\n\
+    <Exec>\r\n\
+      <Command>{cmd}</Command>\r\n\
+      <Arguments>--boot</Arguments>\r\n\
+    </Exec>\r\n\
+  </Actions>\r\n\
+</Task>\r\n"
+    );
+    let mut bytes = Vec::with_capacity(2 + xml.len() * 2);
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    for unit in xml.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+fn schtasks(args: &[&str]) -> bool {
+    Command::new("schtasks.exe").args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).status().is_ok_and(|s| s.success())
+}
+fn create_task(exe_path: &Path) -> bool {
+    let user = user_id();
+    if user.is_empty() {
+        return false;
+    }
+    let tmp = std::env::temp_dir().join(format!("smooth-autostart-{}.xml", std::process::id()));
+    if std::fs::write(&tmp, task_xml(&user, exe_path)).is_err() {
+        return false;
+    }
+    let tn = task_name();
+    let tmp_s = tmp.to_string_lossy();
+    let ok = schtasks(&["/Create", "/TN", &tn, "/XML", &tmp_s, "/F"]);
+    let _ = std::fs::remove_file(&tmp);
+    ok
+}
+fn delete_task() {
+    let tn = task_name();
+    let _ = schtasks(&["/Delete", "/TN", &tn, "/F"]);
+}
+fn has_task() -> bool {
+    let tn = task_name();
+    schtasks(&["/Query", "/TN", &tn])
+}
+fn run_autostart_path() -> Option<PathBuf> {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
+    if off {
+        return None;
+    }
+    let raw = util::reg_text(HKEY_CURRENT_USER, RUN, APP)?;
+    let trimmed = raw.trim().trim_matches('"');
+    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+}
+
+pub fn autostart() -> bool {
+    has_task() || run_autostart_path().is_some()
 }
 pub fn set_autostart(on: bool) -> Done {
+    set_autostart_for(on, &exe())
+}
+fn set_autostart_for(on: bool, target: &Path) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        // Register an instant user-level Logon task in Task Scheduler to bypass Windows' 1-2 minute
+        // Run-key startup delay; fall back to HKCU\Run only if Task Scheduler refuses.
+        if create_task(target) {
+            util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+            Ok(())
+        } else {
+            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", target.display()))
+        }
     } else {
+        delete_task();
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
         Ok(())
+    }
+}
+/// Migrate an existing slow HKCU\Run entry (or an older task without the 3s DWM settle delay)
+/// to the fast Task Scheduler logon task.
+pub fn upgrade_autostart() {
+    if let Some(old_path) = run_autostart_path() {
+        let target = if old_path.is_file() { old_path } else { exe() };
+        if create_task(&target) {
+            util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+            util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+        }
+        return;
+    }
+    let tn = task_name();
+    let Ok(out) = Command::new("schtasks.exe").args(["/Query", "/TN", &tn, "/XML"]).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output() else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    if !text.contains("<Arguments>--boot</Arguments>") || text.contains("<Delay>PT3S</Delay>") {
+        let cmd = text.split_once("<Command>").and_then(|(_, rest)| rest.split_once("</Command>")).map(|(c, _)| PathBuf::from(c.trim().trim_matches('"'))).filter(|p| p.is_file()).unwrap_or_else(exe);
+        let _ = create_task(&cmd);
     }
 }
 
@@ -95,8 +238,8 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+        if autostart() {
+            let _ = set_autostart_for(true, &to);
         }
         Command::new(&to).spawn().map_err(wrong)?;
     }

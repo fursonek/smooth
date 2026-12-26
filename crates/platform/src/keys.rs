@@ -35,6 +35,9 @@ pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
+/// True while a full-screen game is in the foreground; lets game keys pass straight through
+/// without tearing down the hook thread, so minimising and immediately pressing Win never leaks.
+pub static GAME: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -245,6 +248,16 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
+                if GAME.load(Relaxed) {
+                    let vk = VIRTUAL_KEY(k.vkCode as u16);
+                    // Only check live fullscreen state when Win is touched; if the fullscreen
+                    // window was just minimised milliseconds ago, reclaim Win immediately.
+                    if matches!(vk, VK_LWIN | VK_RWIN) && crate::wins::fullscreen(crate::wins::foreground()).is_none() {
+                        GAME.store(false, Relaxed);
+                    } else {
+                        return CallNextHookEx(None, code, w, l);
+                    }
+                }
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let on = On { win: WIN.load(Relaxed), alt_tab: ALT_TAB.load(Relaxed), volume: VOLUME.load(Relaxed), clips: CLIPS.load(Relaxed), switching: SWITCHING.load(Relaxed) };
                 let v = STATE.with_borrow_mut(|(m, post)| {
@@ -318,6 +331,7 @@ pub fn stop() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         SWITCHING.store(false, Relaxed);
+        GAME.store(false, Relaxed);
     }
 }
 

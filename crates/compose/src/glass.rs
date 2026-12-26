@@ -102,6 +102,7 @@ pub struct Glass {
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
+    docked: Cell<bool>,
     lifted: Cell<f32>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
@@ -153,7 +154,7 @@ impl Glass {
         let line = c.CreateRoundedRectangleGeometry()?;
         line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
-        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 0.5, 0), Max(Min(g.r, g.h / 2) - 0.5, 0))"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
@@ -178,6 +179,7 @@ impl Glass {
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
+            docked: Cell::new(false),
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
@@ -337,6 +339,29 @@ impl Glass {
         self.fade_until.set(None);
         self.root.SetIsVisible(false)
     }
+    /// Fade the drop shadow (e.g. off when sitting on the full-width docked backdrop).
+    pub fn set_shadow(&self, to: f32, time: Duration) -> Result<()> {
+        fade(&self.shadow, None, to, time, Duration::ZERO)
+    }
+    /// Switch between floating glass and a subtle contoured pill over a shared blurred strip.
+    pub fn set_docked(&self, on: bool, time: Duration) -> Result<()> {
+        if self.docked.replace(on) == on {
+            return Ok(());
+        }
+        fade(&self.shadow, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO)?;
+        fade(&self.backdrop, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO)?;
+        fade(&self.tint, None, if on { 0.42 } else { 1.0 }, time, Duration::ZERO)?;
+        fade(&self.rim, None, 1.0, time, Duration::ZERO)
+    }
+    /// Smoothly fade the whole glass without scaling (for the full-width docked strip).
+    pub fn set_opacity(&self, to: f32, time: Duration) -> Result<()> {
+        if to > 0.0 {
+            self.visible.set(true);
+            self.fade_until.set(None);
+            self.root.SetIsVisible(true)?;
+        }
+        fade(&self.root, None, to, time, Duration::ZERO)
+    }
     /// Give way a little under the finger.
     pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {
         if self.pressed.replace(down) == down {
@@ -427,6 +452,27 @@ pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, dela
         a.InsertKeyFrame(0.0, f)?;
     }
     a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(&c)?)?;
+    a.SetDuration(span(time))?;
+    if !delay.is_zero() {
+        a.SetDelayTime(span(delay))?;
+        a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+    }
+    v.StartAnimation(h!("Opacity"), &a)
+}
+
+/// Fade out gently so moving visuals stay visible while they slide off screen.
+pub fn fade_out(v: &impl Interface, time: Duration, delay: Duration) -> Result<()> {
+    let v: Visual = v.cast()?;
+    if time.is_zero() {
+        v.SetOpacity(0.0)?;
+        return put(&v, h!("Opacity"), 0.0);
+    }
+    let c = v.Compositor()?;
+    let soft = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.2, Y: 1.0 })?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    a.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+    a.InsertKeyFrameWithEasingFunction(0.45, 0.85, &soft)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, 0.0, &soft)?;
     a.SetDuration(span(time))?;
     if !delay.is_zero() {
         a.SetDelayTime(span(delay))?;

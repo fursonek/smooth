@@ -8,12 +8,14 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
+use smooth_compose::Bitmap;
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, util, wins};
+use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -38,6 +40,18 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// A tile (app or folder) being dragged inside the Start menu.
+    StartTile {
+        slot: Slot,
+        key: String,
+        from_folder: Option<String>,
+        look: Rc<Bitmap>,
+        size: (f32, f32),
+        last_x: f32,
+        when: Instant,
+        speed: f32,
+        lean: f32,
+    },
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -126,6 +140,13 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    (slot, Some(key)) if far > APP_DRAG && self.screens[n].surface(*slot).is_some_and(|s| s.what == What::Start) => {
+                        let (slot, place) = (*slot, *place);
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.start_tile_drag(n, slot, key, x, y);
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
@@ -167,6 +188,7 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::StartTile { .. } => self.drag_start_tile(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -275,7 +297,7 @@ impl App {
             _ => None,
         };
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
+            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.shown.panel.as_ref().is_some_and(|p| crate::overlay::panel_island(&self.st, p).or_else(|| crate::overlay::panel_owner(&p.what)) == Some(i))));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
@@ -326,7 +348,7 @@ impl App {
             if self.soft {
                 self.close(false);
             }
-            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
+            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r, origin: None });
             self.dirty |= topic::VIEW;
         }
     }
@@ -348,7 +370,12 @@ impl App {
             // The menu was in the way of whatever is under it: this click only closed it.
             return;
         }
-        let Some((slot, place)) = hit else { return };
+        let Some((slot, place)) = hit else {
+            if button == Button::Right && self.screens[n].ctx.docked && crate::layout::dock_strip(&self.st, self.screens[n].ctx).contains(x, y) {
+                self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            }
+            return;
+        };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -466,6 +493,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::StartTile { .. } => self.drop_start_tile(true),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -494,6 +522,7 @@ impl App {
                     self.drop_app(n, &id);
                 }
             }
+            Grab::StartTile { .. } => self.drop_start_tile(false),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -542,6 +571,12 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::Shadow => self.set(|c| {
+                c.look.shadow = 1.5 * v;
+                if v > 0.0 {
+                    c.look.shadows = true;
+                }
+            }),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -578,6 +613,71 @@ impl App {
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
+        }
+    }
+    fn start_tile_drag(&mut self, n: usize, slot: Slot, key: String, x: f32, y: f32) {
+        let scale = self.screens[n].scale;
+        let (w, h) = (88.0f32, 88.0f32);
+        let (pw, ph) = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
+        let st = &self.st;
+        let bgra = match self.gfx.offscreen(pw, ph, scale, |p| crate::views::start::paint_drag_tile(p, st, &key, w, h)) {
+            Ok(b) => b,
+            Err(_) => return,
+        };
+        let from_folder = self.st.start_folder.clone();
+        self.st.start_drag = Some(StartDrag { key: key.clone(), from_folder: from_folder.clone(), target: None });
+        self.dirty |= topic::VIEW;
+        self.grab = Grab::StartTile { slot, key, from_folder, look: Bitmap::new(pw, ph, bgra), size: (w, h), last_x: x, when: Instant::now(), speed: 0.0, lean: 0.0 };
+        self.drag_start_tile(n, x, y);
+    }
+    fn drag_start_tile(&mut self, n: usize, x: f32, y: f32) {
+        let (slot, key, from_folder) = {
+            let Grab::StartTile { slot, key, from_folder, look, size, last_x, when, speed, lean, .. } = &mut self.grab else { return };
+            let secs = when.elapsed().as_secs_f32().max(0.001);
+            *speed += ((x - *last_x) / secs - *speed) * (secs / 0.05).min(1.0);
+            let next_lean = if self.motion.reduced { 0.0 } else { (*speed * -0.006).clamp(-8.0, 8.0) };
+            if (next_lean - *lean).abs() > 0.8 {
+                *lean = next_lean;
+            }
+            (*last_x, *when) = (x, Instant::now());
+            let _ = self.screens[n].hold(self.motion, look, *size, self.last, *lean);
+            (*slot, key.clone(), from_folder.clone())
+        };
+        let Some(s) = self.screens[n].surface(slot) else { return };
+        let body_spots = s.page.body_spots();
+        let tiles: Vec<(String, Rect)> = body_spots.iter().filter_map(|(r, sp)| Some((sp.drag.clone()?, r.offset(s.rect.x, s.rect.y)))).collect();
+        let back_rect = body_spots.iter().find_map(|(r, sp)| matches!(sp.act, Act::FolderOpen(None)).then(|| r.offset(s.rect.x, s.rect.y)));
+        let body_rect = s.page.body_area().map(|r| r.offset(s.rect.x, s.rect.y));
+        let target = crate::views::start::resolve_drop(&key, from_folder.as_deref(), &tiles, back_rect, body_rect, x, y);
+        if let Some(d) = self.st.start_drag.as_mut() {
+            if d.target != target {
+                d.target = target;
+                self.dirty |= topic::VIEW;
+            }
+        }
+    }
+    fn drop_start_tile(&mut self, apply: bool) {
+        for s in &mut self.screens {
+            s.let_go(self.motion, true);
+        }
+        let Some(drag) = self.st.start_drag.take() else { return };
+        self.dirty |= topic::VIEW;
+        if !apply || drag.target.is_none() {
+            return;
+        }
+        let mut pins = crate::views::start::pinned(&self.st);
+        let mut folders = crate::views::start::folders(&self.st).to_vec();
+        let (changed, close_folder) = crate::views::start::apply_drop(&mut pins, &mut folders, &drag, tr("New folder"));
+        if changed {
+            self.set(|c| {
+                c.bar.start_pins = Some(pins);
+                c.bar.start_folders = folders;
+            });
+            if close_folder {
+                self.st.start_folder = None;
+                self.st.folder_adding = false;
+                self.set_field(Some(Field::Search));
+            }
         }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
@@ -735,6 +835,11 @@ impl App {
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
+            VK_ESCAPE if matches!(self.grab, Grab::StartTile { .. }) => {
+                win::capture(None);
+                self.let_go();
+                return;
+            }
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
@@ -746,6 +851,19 @@ impl App {
                     Some(Field::WifiPassword) => {
                         self.set_field(None);
                         self.forget_password();
+                        self.dirty |= topic::VIEW;
+                    }
+                    Some(Field::FolderName) => {
+                        self.set_field(None);
+                        self.dirty |= topic::VIEW;
+                    }
+                    _ if self.panel() == Some(&What::Start) && self.st.start_folder.is_some() => {
+                        if self.st.folder_adding {
+                            self.st.folder_adding = false;
+                        } else {
+                            self.st.start_folder = None;
+                            self.set_field(Some(Field::Search));
+                        }
                         self.dirty |= topic::VIEW;
                     }
                     _ => self.close(true),
@@ -810,7 +928,7 @@ impl App {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
-        Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
+        Some((n, slot.or_else(|| crate::overlay::panel_island(&self.st, p).map(Slot::Bar))?))
     }
     /// Move the focus along the reading order.
     fn step(&mut self, by: isize) {
@@ -968,7 +1086,7 @@ impl App {
         };
         match k {
             Key::Win => {
-                if self.shown.panel.is_some() && !self.soft && self.panel() != Some(&What::Start) {
+                if self.shown.panel.is_some() && !self.soft && !matches!(self.panel(), Some(What::Start | What::Settings(_))) {
                     self.close(true)
                 } else {
                     toggle(self, What::Start)
@@ -1170,7 +1288,7 @@ impl App {
         let Some(s) = self.screens.iter().find(|s| s.m.id == id) else { return };
         let (ux, uy) = s.point(x - s.m.x, y - s.m.y);
         let side = if ux + 180.0 > s.ctx.w { -90.0 } else { 90.0 };
-        self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
+        self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0), origin: None });
         self.dirty |= topic::VIEW;
     }
 }

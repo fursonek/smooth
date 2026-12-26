@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
@@ -41,9 +41,9 @@ fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
 
 #[test]
 fn brightness_never_controls_a_different_screen() {
-    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::i18n::Locale::En, accent: None };
     let mut st = State::new(Default::default(), look);
-    let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0, docked: false };
     st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
     assert!(brightness(&st, ctx).is_none());
     st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
@@ -231,10 +231,10 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
     if let Some(b) = &st.battery {
-        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
+        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(st, b, &c, c.text));
         foot.cut_left(6.0);
         let left = b.minutes.map(|m| format!(" · {}", smooth_core::date::span(m as i64 * 60))).unwrap_or_default();
-        ui.text(&format!("{}%{left}", b.percent), foot, 12.5, 400, c.dim);
+        ui.text(&format!("{}%{left}", b.percent), foot, 12.5, 400, battery_color(st, b, &c, c.dim));
     } else if let Some(m) = st.in_use.microphone.first() {
         ui.p.icon(g::MIC, foot.cut_left(20.0), 14.0, c.warn);
         foot.cut_left(6.0);
@@ -314,7 +314,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
         ui.card(r);
         r = r.inset(16.0, 0.0);
         let ring = r.cut_left(44.0);
-        let col = if b.percent <= 15 && !b.plugged { c.bad } else { c.good };
+        let col = if b.percent <= 15 && !b.plugged { c.bad } else { battery_color(st, b, &c, c.good) };
         ui.p.ring(ring.cx(), ring.cy(), 18.0, 4.5, b.percent as f32 / 100.0, col, c.track);
         r.cut_left(12.0);
         ui.text(&format!("{}%", b.percent), rect(r.x, r.cy() - 21.0, r.w, 22.0), 17.0, 600, c.text);
@@ -470,9 +470,9 @@ mod tests {
 
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::i18n::Locale::En, accent: None };
         let mut st = State::new(Default::default(), look);
-        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0, docked: false };
         let closed = size(&st, ctx, Quick::Main);
         st.mixer = true;
         assert_eq!(size(&st, ctx, Quick::Main), closed);

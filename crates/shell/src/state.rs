@@ -61,6 +61,9 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    StartFolder(String),
+    StartFolderApp(String, String),
+    ToFolder(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -114,6 +117,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Renaming a Start menu folder.
+    FolderName,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +129,7 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    Shadow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +159,15 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    FolderOpen(Option<String>),
+    FolderNew(Option<String>),
+    FolderRename(String),
+    FolderDelete(String),
+    FolderAdd(String, String),
+    FolderRemove(String, String),
+    FolderToggleAdd,
+    FolderPickApp(String, String),
+    ImportStart,
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -218,6 +233,8 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    SettingsMinimize,
+    SettingsRestore,
     Quit,
     RestartExplorer,
 }
@@ -317,6 +334,30 @@ pub struct Shot {
     pub away: bool,
 }
 
+/// Where a dragged tile in the Start menu will land when released.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StartDrop {
+    /// Insert before/at this index in the active list (Pinned or open folder's apps).
+    Move(usize),
+    /// Drop an app into an existing folder (folder id).
+    IntoFolder(String),
+    /// Drop an app onto another app (target app id) to form a new folder with both.
+    MergeApps(String),
+    /// Drag an app out of an open folder back onto the main Pinned grid.
+    OutOfFolder,
+}
+
+/// Live drag state while moving an app or folder tile inside the Start menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StartDrag {
+    /// Entry being dragged: app id or `folder:<id>`.
+    pub key: String,
+    /// Open folder id when dragging from inside a folder.
+    pub from_folder: Option<String>,
+    /// Current resolved drop target under the pointer.
+    pub target: Option<StartDrop>,
+}
+
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
@@ -352,6 +393,9 @@ pub struct State {
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
+    /// Native Windows 11 Start menu pins and folders imported from `start2.bin`.
+    pub native_start_pins: Vec<String>,
+    pub native_start_folders: Vec<smooth_core::config::StartFolder>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
@@ -421,6 +465,85 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Open folder id inside Start, and whether the inline app picker is shown.
+    pub start_folder: Option<String>,
+    pub folder_adding: bool,
+    /// Active drag-and-drop operation inside the Start menu.
+    pub start_drag: Option<StartDrag>,
+    /// Live Phone Link companion state shown beside the Start menu.
+    pub phone: PhoneState,
+    /// Settings page currently minimised to the dock, if any.
+    pub settings_minimized: Option<Page>,
+}
+
+#[derive(Clone)]
+pub struct PhoneRecent {
+    pub kind: crate::phone::RecentKind,
+    pub title: String,
+    pub sub: String,
+    pub tip: String,
+    pub url: String,
+    pub round: bool,
+    pub thumb: Option<Rc<Bitmap>>,
+}
+
+#[derive(Clone)]
+pub struct PhoneState {
+    pub device_name: String,
+    pub connected: bool,
+    pub battery: Option<u8>,
+    pub bluetooth: bool,
+    pub screen_url: Option<String>,
+    pub screen_thumb: Option<Rc<Bitmap>>,
+    pub calls_url: String,
+    pub messages_url: String,
+    pub photos_url: String,
+    pub files_url: String,
+    pub open_url: String,
+    pub settings_url: String,
+    pub recent: Vec<PhoneRecent>,
+}
+
+impl Default for PhoneState {
+    fn default() -> Self {
+        let raw = crate::phone::RawPhone::default();
+        Self {
+            device_name: raw.device_name,
+            connected: false,
+            battery: None,
+            bluetooth: false,
+            screen_url: None,
+            screen_thumb: None,
+            calls_url: raw.calls_url,
+            messages_url: raw.messages_url,
+            photos_url: raw.photos_url,
+            files_url: raw.files_url,
+            open_url: raw.open_url,
+            settings_url: raw.settings_url,
+            recent: vec![],
+        }
+    }
+}
+
+impl PhoneState {
+    pub fn from_raw(raw: crate::phone::RawPhone) -> Self {
+        let to_bmp = |p: Option<Pixels>| p.map(|p| Bitmap::new(p.w, p.h, p.bgra));
+        Self {
+            device_name: raw.device_name,
+            connected: raw.connected,
+            battery: raw.battery,
+            bluetooth: raw.bluetooth,
+            screen_url: raw.screen_url,
+            screen_thumb: to_bmp(raw.screen_thumb),
+            calls_url: raw.calls_url,
+            messages_url: raw.messages_url,
+            photos_url: raw.photos_url,
+            files_url: raw.files_url,
+            open_url: raw.open_url,
+            settings_url: raw.settings_url,
+            recent: raw.recent.into_iter().map(|r| PhoneRecent { kind: r.kind, title: r.title, sub: r.sub, tip: r.tip, url: r.url, round: r.round, thumb: to_bmp(r.thumb) }).collect(),
+        }
+    }
 }
 
 impl State {
@@ -444,6 +567,8 @@ impl State {
             tasks: vec![],
             order: vec![],
             taskbar_pins: vec![],
+            native_start_pins: vec![],
+            native_start_folders: vec![],
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
@@ -501,6 +626,11 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            start_folder: None,
+            folder_adding: false,
+            start_drag: None,
+            phone: PhoneState::default(),
+            settings_minimized: None,
         }
     }
     pub fn today(&self) -> Date {
@@ -650,7 +780,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::i18n::Locale::En, accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
@@ -673,7 +803,7 @@ mod tests {
     }
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::i18n::Locale::En, accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {

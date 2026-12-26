@@ -10,8 +10,28 @@ use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
-/// The strip kept free for the bar.
+/// The strip kept free for the floating bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
+/// Docked bar height when a window is maximised — matches the standard Windows 11 taskbar (48 DIPs).
+pub const DOCK_H: f32 = 48.0;
+
+/// Height reserved along the edge for the bar.
+pub fn strip_h(st: &State) -> f32 {
+    if st.cfg.bar.fill_maximized {
+        DOCK_H
+    } else {
+        STRIP
+    }
+}
+
+/// Full-width strip along the bar edge, used for the blurred backdrop when a window is maximised.
+pub fn dock_strip(st: &State, ctx: Ctx) -> Rect {
+    if st.cfg.bar.edge == Edge::Bottom {
+        rect(0.0, ctx.h - DOCK_H, ctx.w, DOCK_H)
+    } else {
+        rect(0.0, 0.0, ctx.w, DOCK_H)
+    }
+}
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
@@ -25,7 +45,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
+        let extra = if st.settings_minimized.is_some() { bar::SLOT } else { 0.0 };
+        let (least, room) = (10.0 + bar::SLOT + extra, ctx.w - MARGIN * 2.0 - others);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -50,7 +71,19 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
+    // Keep islands on the exact same vertical centre line whether floating or maximised when
+    // `fill_maximized` is enabled, so maximising a window never jerks the dock vertically.
+    let line = if st.cfg.bar.fill_maximized || ctx.docked {
+        if bottom {
+            ctx.h - DOCK_H / 2.0
+        } else {
+            DOCK_H / 2.0
+        }
+    } else if bottom {
+        ctx.h - MARGIN - bar::PILL_H / 2.0
+    } else {
+        MARGIN + bar::PILL_H / 2.0
+    };
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {
@@ -78,15 +111,24 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
+    let edge_h = if st.cfg.bar.fill_maximized || ctx.docked { DOCK_H } else { MARGIN + bar::PILL_H };
+    let bottom = ctx.h - edge_h;
+    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(edge_h - 3.0) + gap };
+    rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+}
+/// A panel of size `s` centred horizontally above (or below) the bar.
+pub fn above_center(st: &State, ctx: Ctx, s: (f32, f32), gap: f32) -> Rect {
+    let x = ((ctx.w - s.0) / 2.0).round().clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
+    let edge_h = if st.cfg.bar.fill_maximized || ctx.docked { DOCK_H } else { MARGIN + bar::PILL_H };
+    let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - edge_h - gap - s.1 } else { edge_h + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
-        return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
+    let strip = if st.cfg.bar.fill_maximized || ctx.docked { DOCK_H } else { STRIP };
+    if if bottom { y > ctx.h - strip } else { y < strip } {
+        return above(st, ctx, rect(x, if bottom { ctx.h - strip } else { strip }, 0.0, 0.0), s, 4.0);
     }
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
@@ -100,8 +142,8 @@ mod tests {
     use super::*;
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::i18n::Locale::En, accent: None };
+        (Ctx { apps: 0, monitor: 0, w, h, docked: false }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
@@ -209,6 +251,22 @@ mod tests {
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.y >= MARGIN && r.bottom() < 720.0);
             let r = at(&st, ctx, x, 767.0, (200.0, 300.0));
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.bottom() <= ctx.h);
+        }
+    }
+    #[test]
+    fn docked_bar_keeps_islands_in_place_over_full_strip() {
+        let sh = shared();
+        for w in [1920.0, 2560.0, 1366.0] {
+            let (mut ctx, st) = screen(w, 1080.0);
+            let floating = islands(&st, &sh, &mut ctx, None);
+            ctx.docked = true;
+            let docked = islands(&st, &sh, &mut ctx, None);
+            let strip = dock_strip(&st, ctx);
+            assert_eq!((strip.x, strip.right(), strip.bottom(), strip.h), (0.0, w, 1080.0, DOCK_H));
+            assert_eq!(floating, docked, "bubbles must stay at exact same (x, y, w, h) with zero jump");
+            for (di, dr) in &docked {
+                assert!((dr.cy() - strip.cy()).abs() < 0.5, "bubble {di:?} must be vertically centred in strip: {dr:?} vs {strip:?}");
+            }
         }
     }
 }

@@ -69,11 +69,39 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
+            v.push(i(g::FOLDER, tr("Add to folder…"), Act::Open(What::Menu(Menu::ToFolder(id.clone())))));
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
             }
+            v
+        }
+        Menu::ToFolder(id) => {
+            let mut v = vec![];
+            for f in crate::views::start::folders(st) {
+                let inside = f.apps.iter().any(|a| a == id);
+                v.push(i(if inside { g::CHECK } else { g::FOLDER }, &f.name, if inside { Act::FolderRemove(f.id.clone(), id.clone()) } else { Act::FolderAdd(f.id.clone(), id.clone()) }));
+            }
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.push(i(g::ADD, tr("New folder"), Act::FolderNew(Some(id.clone()))));
+            v
+        }
+        Menu::StartFolder(fid) => vec![
+            i(g::FOLDER, tr("Open"), Act::FolderOpen(Some(fid.clone()))),
+            i(g::EDIT, tr("Rename"), Act::FolderRename(fid.clone())),
+            None,
+            bad(g::DELETE, tr("Delete folder"), Act::FolderDelete(fid.clone())),
+        ],
+        Menu::StartFolderApp(fid, id) => {
+            let [run, _, _] = search::with_app(st, id);
+            let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
+            v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            v.push(None);
+            v.push(i(g::BACK, tr("Remove from folder"), Act::FolderRemove(fid.clone(), id.clone())));
+            v.push(i(g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.clone(), false)));
             v
         }
         Menu::Uninstall(id) => {

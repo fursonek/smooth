@@ -10,6 +10,7 @@ mod install;
 mod jobs;
 mod layout;
 mod overlay;
+mod phone;
 mod pick;
 mod render;
 mod search;
@@ -54,9 +55,10 @@ fn main() {
         }
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    smooth_core::i18n::set_polish(util::system_look().polish);
+    smooth_core::i18n::set_locale(util::system_look().lang);
     match first {
         "" | "--try" => run(first == "--try"),
+        "--boot" => boot(),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -86,7 +88,40 @@ fn main() {
     }
 }
 
+/// Launched immediately at Windows logon: keeps the native Windows taskbar completely hidden
+/// while Explorer and DWM finish settling (~2.5 s), then hands off to normal Smooth startup.
+fn boot() {
+    taskbar::clear_shutdown();
+    let cfg = smooth_core::config::Config::load(&app::file("config.toml"));
+    let hide_bar = cfg.general.replace_taskbar;
+    let uptime_ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let just_booted = uptime_ms < 90_000 || taskbar::explorer_bars().is_empty();
+    if hide_bar && just_booted {
+        let started = Instant::now();
+        let mut seen_explorer: Option<Instant> = None;
+        let mut autohide_sent = false;
+        loop {
+            if taskbar::hide_native_now() {
+                if seen_explorer.is_none() {
+                    seen_explorer = Some(Instant::now());
+                }
+                if !autohide_sent {
+                    taskbar::ensure_autohide();
+                    autohide_sent = true;
+                }
+            }
+            let settled = seen_explorer.is_some_and(|t| t.elapsed() >= Duration::from_millis(2500));
+            if settled || started.elapsed() >= Duration::from_secs(8) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    run(false);
+}
+
 fn run(trial: bool) {
+    taskbar::clear_shutdown();
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
@@ -100,8 +135,6 @@ fn run(trial: bool) {
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
     if !trial {
-        // A copy that did not end properly may have left the taskbar hidden.
-        taskbar::give_back(PATIENCE);
         guard::start();
     }
     let before = std::panic::take_hook();

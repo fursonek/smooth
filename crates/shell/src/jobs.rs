@@ -47,8 +47,11 @@ pub enum Msg {
     AppsChanged,
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
+    /// Pinned apps and folders imported from the native Windows 11 Start menu.
+    StartPins(Vec<String>, Vec<smooth_core::config::StartFolder>),
     Name(String, String),
     Recent(Vec<(String, String)>),
+    Phone(crate::phone::RawPhone),
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
@@ -227,6 +230,9 @@ pub fn apps(link: &Link) {
         v.sort_by_key(|a| a.name.chars().flat_map(|c| smooth_core::search::fold(c).to_lowercase()).collect::<String>());
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
+            if let Some((pins, folders)) = os::apps::start_pins(&v, tr("Folder")) {
+                link.send(Msg::StartPins(pins, folders));
+            }
             link.send(Msg::Apps(v));
         }
     });
@@ -270,6 +276,10 @@ pub fn recent(link: &Link) {
     let link = link.clone();
     thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
 }
+pub fn phone(link: &Link) {
+    let link = link.clone();
+    thread("phone", move || link.send(Msg::Phone(crate::phone::read())));
+}
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
@@ -306,7 +316,7 @@ pub fn weather(link: &Link, t: &Town) {
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
-    let lang = if smooth_core::i18n::polish() { "pl" } else { "en" };
+    let lang = smooth_core::i18n::code();
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
