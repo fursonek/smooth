@@ -217,6 +217,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+            l.pick(tr("Alt+Tab frame"), tr("Speed of the selection frame in the switcher alone"), picks!(cfg.look.alt_tab_speed, look.alt_tab_speed; tr("Normal") => AltTabSpeed::Normal, tr("Fast") => AltTabSpeed::Fast, tr("Faster") => AltTabSpeed::Faster, tr("Instant") => AltTabSpeed::Instant));
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
