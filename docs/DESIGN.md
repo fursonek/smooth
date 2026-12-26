@@ -50,6 +50,9 @@ cheapest that still looks like glass) and *solid* (also used when Windows is tol
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 
+Behind the islands lies the *shelf*, one more piece of glass as wide as the screen, tinted almost solid (`Palette::shelf`). It is there only while
+space is reserved for the bar: then nothing but the wallpaper can be below it, and it may take the clicks beside the islands.
+
 ## Movement
 
 `motion` describes springs by angular frequency and damping, and keeps an exact model of each one that runs. When a movement is

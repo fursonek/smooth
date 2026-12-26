@@ -103,6 +103,7 @@ pub struct Glass {
     visible: Cell<bool>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
+    clear: Cell<bool>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -179,6 +180,7 @@ impl Glass {
             visible: Cell::new(false),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
+            clear: Cell::new(false),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
@@ -345,6 +347,14 @@ impl Glass {
         let r = self.target().rect;
         self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
+    }
+    /// Without a backdrop of its own: what lies below in the same window is seen through the tint. The live
+    /// backdrop only knows what is behind the window.
+    pub fn clear(&self, on: bool, time: Duration) -> Result<()> {
+        if self.clear.replace(on) == on {
+            return Ok(());
+        }
+        fade(&self.backdrop, None, !on as u8 as f32, time, Duration::ZERO)
     }
     /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
     pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {

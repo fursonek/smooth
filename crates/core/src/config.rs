@@ -179,6 +179,8 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// A quiet strip behind the islands instead of the bare wallpaper. Only where space is kept for the bar.
+    pub shelf: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -205,6 +207,13 @@ impl Bar {
                 self.order.insert(at, Island::Tray);
             }
         }
+    }
+}
+
+impl Bar {
+    /// Whether the space of the bar is its own, so that nothing but the wallpaper is behind it.
+    pub fn keeps_space(&self) -> bool {
+        self.reserve_space && self.hide == Hide::Never
     }
 }
 
@@ -330,6 +339,7 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
+            shelf: false,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,

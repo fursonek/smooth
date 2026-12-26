@@ -82,7 +82,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
-        "bar" => return Some(vec![]),
+        "bar" | "bar-strip" => {
+            st.cfg.bar.shelf = name == "bar-strip";
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -458,6 +461,10 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         }
         match list.first() {
             None => {
+                if st.cfg.bar.shelf {
+                    let t = st.pal.shelf().tint;
+                    p.fill_gradient(rect(0.0, h - layout::STRIP, w, layout::STRIP), 0.0, &[(0.0, t.0), (1.0, t.1)], true);
+                }
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
