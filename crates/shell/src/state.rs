@@ -20,6 +20,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// One row of a day's agenda: `(start, end, title, place, own_index, color, meeting_link)`.
+pub type AgendaItem = (i64, i64, String, String, Option<usize>, Option<Color>, String);
+
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -659,7 +662,7 @@ impl State {
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
     /// Events of one day, own and Google ones included: start, end, title, place, own index, color, meeting link.
-    pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>, Option<Color>, String)> {
+    pub fn agenda(&self, day: Date) -> Vec<AgendaItem> {
         let (a, b) = (day.at(0), day.add(1).at(0));
         let mut v: Vec<_> = self
             .events
