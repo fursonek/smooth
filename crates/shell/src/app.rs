@@ -602,6 +602,7 @@ impl App {
             Tick::Level => self.level(),
             Tick::Windows => {
                 self.windows();
+                self.refresh_kbd();
                 self.look_around();
             }
             Tick::Passing => {
@@ -1934,6 +1935,9 @@ impl App {
             if changed && self.st.cfg.alerts.kbd_pill {
                 self.st.kbd_until = Some(Instant::now() + Duration::from_millis(1200));
                 self.dirty |= topic::PILL;
+                for s in &self.screens {
+                    s.land(Island::Pill, self.motion);
+                }
             }
         }
     }

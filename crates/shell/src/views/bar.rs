@@ -712,11 +712,16 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Keyboard => {
             let code = st.kbd_lang.as_deref().unwrap_or("");
-            f.gap(16.0);
-            f.icon(g::KEYBOARD, 15.0, c.accent);
-            f.gap(9.0);
-            f.text(code, 14.0, 600, c.text);
-            f.gap(16.0);
+            f.gap(12.0);
+            f.icon(g::KEYBOARD, 15.0, c.dim);
+            f.gap(8.0);
+            let w = f.sh.measure(code, 12.5, 700, None).0.ceil() + 14.0;
+            f.add(w, |ui, r| {
+                let badge = rect(r.x, r.cy() - 12.0, r.w, 24.0);
+                ui.p.fill(badge, 8.0, c.accent.alpha(0.22));
+                ui.center(code, badge, 12.5, 700, c.accent);
+            });
+            f.gap(12.0);
         }
         Pill::Volume => {
             let v = if st.sound.muted { 0.0 } else { st.sound.volume };

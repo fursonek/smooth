@@ -18,6 +18,8 @@ pub enum Key {
     App(usize, bool),
     Quick,
     WinX,
+    /// Keyboard layout was switched (Win+Space or Alt+Shift).
+    LangSwitch,
     /// Win+N: the notifications in the home panel.
     Notifications,
     Tray,
@@ -336,7 +338,7 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
-/// Two-letter code of the foreground window's keyboard layout when more than one layout is installed.
+/// Two-letter code and short display name of the foreground window's keyboard layout when more than one layout is installed.
 pub fn keyboard_lang() -> Option<String> {
     unsafe {
         if GetKeyboardLayoutList(None) <= 1 {
@@ -352,6 +354,16 @@ pub fn keyboard_lang() -> Option<String> {
             return None;
         }
         Some(String::from_utf16_lossy(&buf[..n as usize - 1]).to_uppercase())
+    }
+}
+/// Ask the foreground window to switch to the next installed keyboard layout.
+pub fn next_keyboard_lang() {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            const INPUTLANGCHANGE_FORWARD: usize = 0x0002;
+            let _ = PostMessageW(Some(fg), WM_INPUTLANGCHANGEREQUEST, WPARAM(INPUTLANGCHANGE_FORWARD), LPARAM(0));
+        }
     }
 }
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?

@@ -1048,9 +1048,25 @@ impl App {
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::WinX => {
                 let mon = self.here();
-                let (x, y) = self.pointer();
-                let (sx, sy) = self.screens.iter().find(|s| s.m.id == mon).map_or((x as f32, y as f32), |s| s.point(x, y));
-                self.open_menu(What::Menu(Menu::WinX), mon, sx, sy);
+                let (x, y) = self
+                    .screens
+                    .iter()
+                    .find(|s| s.m.id == mon)
+                    .and_then(|s| {
+                        let r = s
+                            .bar
+                            .iter()
+                            .map(|b| b.1.rect)
+                            .reduce(|a, b| smooth_core::rect(a.x.min(b.x), a.y.min(b.y), a.right().max(b.right()) - a.x.min(b.x), a.bottom().max(b.bottom()) - a.y.min(b.y)))?;
+                        let y = if self.st.cfg.bar.edge == smooth_core::config::Edge::Bottom { r.y - 8.0 } else { r.bottom() + 8.0 };
+                        Some((r.x, y))
+                    })
+                    .unwrap_or((16.0, 16.0));
+                self.open_menu(What::Menu(Menu::WinX), mon, x, y);
+            }
+            Key::LangSwitch => {
+                keys::next_keyboard_lang();
+                self.after(Tick::Windows, 60);
             }
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
