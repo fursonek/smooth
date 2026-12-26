@@ -528,6 +528,7 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Slide::Brightness(m) => {
+                self.later(Tick::SliderSettled, 500);
                 for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
                     x.level = v;
                 }
@@ -1018,6 +1019,11 @@ impl App {
                         wins::begin_osd(true);
                     }
                     self.later(Tick::LockKey(k == Key::CapsLock), 35);
+                }
+            }
+            Key::Brightness(up) => {
+                if self.visible && !self.game && self.st.panel_available {
+                    let _ = self.to.light.send(smooth_platform::power::Cmd::StepPanel(up, self.link.post(crate::jobs::Msg::PanelResult)));
                 }
             }
             Key::VolumeUp => self.volume(2),

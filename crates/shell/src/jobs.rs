@@ -23,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 /// Everything that arrives from other threads.
 pub enum Msg {
     PanelBrightness(Option<u8>),
+    PanelResult(u8),
     Transfer(crate::productivity::Event),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),

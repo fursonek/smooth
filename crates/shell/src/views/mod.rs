@@ -139,6 +139,7 @@ pub fn key(st: &State, w: &What) -> Key {
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
+                Pill::Indicator(Indicator::Brightness(_)) => "brightness".into(),
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),

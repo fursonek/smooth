@@ -113,8 +113,44 @@ pub struct Screen {
 #[derive(Clone)]
 pub enum Cmd {
     SamplePanel(Post<Option<u8>>),
+    StepPanel(bool, Post<u8>),
     Refresh,
     Set(isize, f32),
+}
+
+fn next_level(p: u8, up: bool) -> u8 {
+    if up {
+        p.saturating_add(5).min(100)
+    } else {
+        p.saturating_sub(5)
+    }
+}
+
+fn step_panel(up: bool) -> Option<u8> {
+    let read = || panel(None).filter(|x| (0.0..=1.0).contains(x)).map(|v| (v * 100.).round() as u8);
+    let current = read()?;
+    let target = next_level(current, up);
+    if target == current {
+        return Some(current);
+    }
+    panel(Some(target as f32 / 100.))?;
+    // The LCD driver can return the pre-write value for several frames.
+    // Serialize repeats on this worker, never block the UI or the key hook.
+    for _ in 0..25 {
+        std::thread::sleep(std::time::Duration::from_millis(8));
+        if read() == Some(target) {
+            return Some(target);
+        }
+    }
+    read()
+}
+
+#[test]
+fn steps_are_five_points_and_stop_at_limits() {
+    for p in 0..=100 {
+        assert_eq!(next_level(p, true), (p + 5).min(100));
+        assert_eq!(next_level(p, false), p.saturating_sub(5));
+    }
 }
 
 const QUERY: u32 = 0x23_0498;
@@ -311,6 +347,11 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
             let (mut look, mut set) = (false, vec![]);
             for c in std::iter::once(first).chain(rx.try_iter()) {
                 match c {
+                    Cmd::StepPanel(up, reply) => {
+                        if let Some(actual) = step_panel(up) {
+                            reply(actual);
+                        }
+                    }
                     Cmd::SamplePanel(reply) => reply(panel(None).filter(|x| (0.0..=1.0).contains(x)).map(|v| (v * 100.).round() as u8)),
                     Cmd::Refresh => look = true,
                     Cmd::Set(m, v) => {

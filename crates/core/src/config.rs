@@ -159,6 +159,7 @@ pub struct General {
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
+    pub brightness_keys: u8,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
@@ -335,6 +336,7 @@ impl Default for General {
             win_key: true,
             alt_tab: true,
             media_keys: true,
+            brightness_keys: 1,
             clips_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,

@@ -429,6 +429,7 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub indicator: Option<(Indicator, Instant)>,
+    pub panel_available: bool,
     pub brightness_native: bool,
     pub brightness_baseline: Option<u8>,
     pub started: Instant,
@@ -520,6 +521,7 @@ impl State {
             code: None,
             shot: None,
             indicator: None,
+            panel_available: false,
             brightness_native: false,
             brightness_baseline: None,
             started: Instant::now(),
@@ -743,6 +745,13 @@ fn latest_indicator_expires_back_to_normal_pill() {
     let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
     let mut st = State::new(Default::default(), look);
     let base = st.pill();
+    let w = What::Island(smooth_core::config::Island::Pill);
+    let key = |st: &State| crate::views::key(st, &w);
+    let until = Instant::now() + std::time::Duration::from_secs(2);
+    st.indicator = Some((Indicator::Brightness(65), until));
+    let first = key(&st);
+    st.indicator = Some((Indicator::Brightness(70), until));
+    assert_eq!(crate::views::change(&first, &key(&st)), crate::views::Change::InPlace);
     for kind in [Indicator::Brightness(70), Indicator::Volume, Indicator::CapsLock(true), Indicator::NumLock(false)] {
         st.indicator = Some((kind, Instant::now() + std::time::Duration::from_secs(1)));
         assert_eq!(st.pill(), Pill::Indicator(kind));
