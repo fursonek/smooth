@@ -43,6 +43,8 @@ pub enum Msg {
     Icon(String, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
+    /// The name of an app that would not start.
+    LaunchFailed(String),
     Apps(Vec<os::apps::App>),
     /// Installed apps changed on this computer.
     AppsChanged,

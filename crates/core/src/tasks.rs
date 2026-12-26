@@ -130,6 +130,27 @@ pub struct Shortcut {
     pub file: String,
 }
 
+/// How an app id has to be started. Pins can carry any of these: a game link, a program or
+/// shortcut path, a package name with `!`, or a name only valid under the apps folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchKind {
+    Steam,
+    Path,
+    Package,
+    Folder,
+}
+pub fn launch_kind(id: &str) -> LaunchKind {
+    if id.starts_with("steam:") {
+        LaunchKind::Steam
+    } else if id.contains(":\\") || id.starts_with("\\\\") {
+        LaunchKind::Path
+    } else if id.contains('!') {
+        LaunchKind::Package
+    } else {
+        LaunchKind::Folder
+    }
+}
+
 /// The pins, with those that cannot be started exchanged for the app they stand for. That is a helper pinned
 /// from its window, or a name that only the shortcut on the taskbar uses. If the program is in no list of apps, it
 /// goes by its path, and if there is more to it than the program, by the shortcut. A pin that nobody recognises
@@ -144,7 +165,7 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> V
         let id = match app {
             Some(i) => apps[i].0,
             None if known || apps.is_empty() => p,
-            None if exe.is_empty() => shortcut.map_or(p, |s| &s.file),
+            None if exe.is_empty() => shortcut.map(|s| &s.file).filter(|f| !f.is_empty()).map_or(p, |f| f),
             None => exe,
         };
         let id = id.to_string();
@@ -235,6 +256,22 @@ impl DragHover {
 mod tests {
     use super::*;
 
+    #[test]
+    fn launch_kind_tells_pins_apart() {
+        assert_eq!(launch_kind("steam://rungameid/10"), LaunchKind::Steam);
+        assert_eq!(launch_kind(r"C:\Apps\thing.exe"), LaunchKind::Path);
+        assert_eq!(launch_kind(r"C:\Users\me\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Thing.lnk"), LaunchKind::Path);
+        assert_eq!(launch_kind(r"\\server\share\thing.exe"), LaunchKind::Path);
+        assert_eq!(launch_kind("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"), LaunchKind::Package);
+        assert_eq!(launch_kind(r"Discord Inc\Discord.lnk"), LaunchKind::Folder);
+        assert_eq!(launch_kind("com.squirrel.Discord.Discord"), LaunchKind::Folder);
+    }
+    #[test]
+    fn a_pin_never_mends_to_nothing() {
+        let shortcuts = vec![Shortcut { id: "helper".into(), program: String::new(), file: String::new() }];
+        let apps = [("known", r"C:\known.exe")];
+        assert_eq!(mend(&s(&["helper"]), &shortcuts, &apps), s(&["helper"]));
+    }
     #[test]
     fn drag_hover_dwell_state_machine() {
         let mut h = DragHover::default();

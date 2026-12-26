@@ -350,19 +350,39 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
 }
 
 pub fn launch(id: &str, admin: bool) -> bool {
-    if id.starts_with("steam:") {
-        return crate::util::open(id);
-    }
-    let direct = id.contains(":\\");
-    if admin && !direct {
-        // Only a real program can be started as administrator.
-        let (target, args) = behind(id);
-        if !target.is_empty() {
-            return crate::util::run(&target, &args, true);
+    use smooth_core::tasks::{launch_kind, LaunchKind};
+    match launch_kind(id) {
+        LaunchKind::Steam => crate::util::open(id),
+        LaunchKind::Path => crate::util::run(id, "", admin),
+        LaunchKind::Package if !admin => {
+            // A package starts through its activation manager; the folder name is the fallback.
+            let started = unsafe {
+                CoCreateInstance::<_, IApplicationActivationManager>(&ApplicationActivationManager, None, CLSCTX_ALL).and_then(|m| m.ActivateApplication(&HSTRING::from(id), None, AO_NONE)).is_ok()
+            };
+            started || crate::util::run(&format!("shell:AppsFolder\\{id}"), "", false)
         }
-        return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
+        LaunchKind::Package | LaunchKind::Folder => {
+            if admin {
+                // Only a real program can be started as administrator.
+                let (target, args) = behind(id);
+                if !target.is_empty() {
+                    return crate::util::run(&target, &args, true);
+                }
+                return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
+            }
+            if crate::util::run(&format!("shell:AppsFolder\\{id}"), "", false) {
+                return true;
+            }
+            // A pin can carry a name the folder does not know, although the shortcut behind it
+            // is real. Start that program with its arguments instead of doing nothing.
+            let (target, args) = behind(id);
+            if !target.is_empty() && crate::util::run(&target, &args, false) {
+                return true;
+            }
+            // Last resort: let Explorer resolve the folder name, as a double-click there would.
+            crate::util::run("explorer.exe", &format!("\"shell:AppsFolder\\{id}\""), false)
+        }
     }
-    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
 }
 
 /// What is pinned to the Windows taskbar, in its order.

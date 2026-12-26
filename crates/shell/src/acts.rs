@@ -487,8 +487,11 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
+        let (link, name) = (self.link.clone(), self.st.app_name(&id));
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            if !apps::launch(&id, admin) {
+                link.send(jobs::Msg::LaunchFailed(name));
+            }
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {
