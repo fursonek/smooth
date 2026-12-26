@@ -778,7 +778,16 @@ impl App {
                 }
                 return;
             }
-            VK_RETURN | VK_SPACE if self.focus.is_some() => return self.press_focus(false),
+            VK_SPACE if self.focus.is_some() => {
+                if let Some((w, slot, p)) = self.focus {
+                    let action = self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|(s, _)| s.act.clone());
+                    if let Some(Act::Reveal(path)) = action {
+                        return self.act(Act::Open(What::Preview(path)), self.keyboard());
+                    }
+                }
+                return self.press_focus(false);
+            }
+            VK_RETURN if self.focus.is_some() => return self.press_focus(false),
             VK_APPS | VK_F10 if (k == VK_APPS || shift) && !menu => return self.press_focus(true),
             _ => {}
         }

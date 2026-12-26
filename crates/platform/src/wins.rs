@@ -591,3 +591,71 @@ mod tests {
         assert!(!overlay_style(WS_EX_TOPMOST));
     }
 }
+
+pub fn snapshot(h: isize) -> Option<([i32; 4], bool)> {
+    unsafe {
+        let w = hwnd(h);
+        if IsIconic(w).as_bool() {
+            return None;
+        }
+        let mut r = RECT::default();
+        GetWindowRect(w, &mut r).ok()?;
+        Some(([r.left, r.top, r.right, r.bottom], IsZoomed(w).as_bool()))
+    }
+}
+
+fn work_area(m: HMONITOR) -> Option<Rect> {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(m, &mut info) }.as_bool().then(|| from(info.rcWork))
+}
+pub fn restore_rect(h: isize, [x, y, right, bottom]: [i32; 4], maximized: bool) -> bool {
+    let m = unsafe { MonitorFromRect(&RECT { left: x, top: y, right, bottom }, MONITOR_DEFAULTTONEAREST) };
+    let Some(a) = work_area(m) else { return false };
+    let w = (right.saturating_sub(x) as f32).max(120.).min(a.w);
+    let height = (bottom.saturating_sub(y) as f32).max(80.).min(a.h);
+    let place = rect((x as f32).max(a.x).min(a.right() - w), (y as f32).max(a.y).min(a.bottom() - height), w, height);
+    move_to(h, &Landing { monitor: id_of(m), seen: place, place, maximized })
+}
+pub fn snap(h: isize, zone: usize, split: u8, gap: u8) -> bool {
+    let m = unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST) };
+    let Some(a) = work_area(m) else { return false };
+    let seen = zone_rect(a, zone, split, gap);
+    let mut place = seen;
+    unsafe {
+        let mut outer = RECT::default();
+        let mut inner = RECT::default();
+        let w = hwnd(h);
+        if !IsZoomed(w).as_bool()
+            && !IsIconic(w).as_bool()
+            && GetWindowRect(w, &mut outer).is_ok()
+            && DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut inner as *mut _ as _, size_of::<RECT>() as u32).is_ok()
+        {
+            let (o, i) = (from(outer), from(inner));
+            place = rect(seen.x + o.x - i.x, seen.y + o.y - i.y, seen.w + o.w - i.w, seen.h + o.h - i.h);
+        }
+    }
+    move_to(h, &Landing { monitor: id_of(m), seen, place, maximized: false })
+}
+fn zone_rect(a: Rect, zone: usize, split: u8, gap: u8) -> Rect {
+    let x = split as f32 / 100.;
+    let (l, t, r, b) = match zone {
+        0 => (0., 0., x, 1.),
+        1 => (x, 0., 1., 1.),
+        2 => (0., 0., x, 0.5),
+        3 => (x, 0., 1., 0.5),
+        4 => (0., 0.5, x, 1.),
+        5 => (x, 0.5, 1., 1.),
+        6..=8 => ((zone - 6) as f32 / 3., 0., (zone - 5) as f32 / 3., 1.),
+        _ => (0.15, 0.1, 0.85, 0.9),
+    };
+    let g = gap as f32 / 2.;
+    rect(a.x + (a.w * l).round() + g, a.y + (a.h * t).round() + g, (a.w * r).round() - (a.w * l).round() - 2. * g, (a.h * b).round() - (a.h * t).round() - 2. * g)
+}
+#[test]
+fn zones_respect_secondary_monitors() {
+    let area = rect(-1500., 50., 1500., 900.);
+    let a = zone_rect(area, 0, 60, 8);
+    let b = zone_rect(area, 1, 60, 8);
+    assert_eq!((a.x, a.w, b.x - a.right(), b.right()), (-1496., 892., 8., -4.));
+    assert_eq!(zone_rect(area, 8, 50, 0).w, 500.);
+}

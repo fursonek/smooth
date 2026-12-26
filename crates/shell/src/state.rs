@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
+    Pad,
+    Preview(String),
     Island(Island),
     Home,
     Start,
@@ -59,6 +61,10 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Tools,
+    Folder(usize),
+    Assign(String),
+    Snap(isize),
     App(String),
     StartApp(String),
     /// Asks first: many uninstallers do not.
@@ -73,6 +79,8 @@ pub enum Menu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Productivity,
+    Downloads,
     General,
     Look,
     Bar,
@@ -86,7 +94,8 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Productivity, Page::Downloads, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,6 +108,11 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    Note(usize),
+    Exclude,
+    FolderName(usize),
+    ProfileName(usize),
+    Download,
     Search,
     Todo,
     Agenda,
@@ -142,6 +156,7 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Tool(crate::productivity::Action),
     Backup,
     Restore(bool),
     None,
@@ -339,6 +354,7 @@ pub enum Pill {
 
 pub struct State {
     pub cfg: Config,
+    pub tools: crate::productivity::Tools,
     pub look: os::util::SystemLook,
     pub pal: Palette,
     /// Taken from the wallpaper.
@@ -433,6 +449,7 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
+            tools: Default::default(),
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,

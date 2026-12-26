@@ -11,6 +11,8 @@ mod jobs;
 mod layout;
 mod overlay;
 mod pick;
+mod privacy;
+mod productivity;
 mod render;
 mod search;
 mod state;

@@ -413,3 +413,10 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
 }
+
+/// Invoke Task View through the normal Windows shortcut.
+pub fn task_view() {
+    unsafe {
+        SendInput(&[press(VK_LWIN, false), press(VK_TAB, false), press(VK_TAB, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
+    }
+}

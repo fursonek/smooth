@@ -19,6 +19,8 @@ const ROW_RADIUS: f32 = 14.0;
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
+        Page::Downloads => (g::DOWNLOAD, "Downloads"),
+        Page::Productivity => (g::FOLDER, "Productivity"),
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
@@ -44,7 +46,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(36.0).inset(0.0, 1.5);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
@@ -188,6 +190,62 @@ fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     match p {
+        Page::Productivity => {
+            use crate::productivity::Action;
+
+            l.section("Workspaces");
+            l.toggle("Dock shortcut", "Open folders and saved layouts", cfg.bar.tools, |c| c.bar.tools ^= true);
+            l.note("Save visible windows, then restore their positions from the dock folder. Minimized windows are skipped. Missing apps reopen where possible.");
+            for n in 0..3 {
+                let count = cfg.bar.profiles[n].len();
+                if let Some(q) = l.row(&cfg.bar.profile_names[n], &format!("{count} windows"), 260.) {
+                    let mut area = rect(q.right() - 260., q.cy() - 16., 260., 32.);
+                    if count > 0 {
+                        l.ui.button(area.cut_right(64.).inset(2., 0.), None, "Clear", Kind::Normal, Act::Tool(Action::Remove(n)));
+                        l.ui.button(area.cut_right(92.).inset(2., 0.), None, "Restore", Kind::Normal, Act::Tool(Action::Restore(n)));
+                    }
+                    l.ui.button(area.cut_right(100.).inset(2., 0.), None, if count > 0 { "Replace" } else { "Save" }, Kind::Normal, Act::Tool(Action::Capture(n)));
+                }
+            }
+            l.section("Window snapping");
+            l.note("Right-click a running app on the dock and choose Snap window. The front window of that app moves on its current display.");
+            l.pick("Left / right", "Also applies to quarters", picks!(cfg.bar.split,bar.split;"40/60"=>40,"50/50"=>50,"60/40"=>60,"70/30"=>70));
+            l.pick("Gap", "Pixels between windows", picks!(cfg.bar.gap,bar.gap;"None"=>0,"6"=>6,"12"=>12,"20"=>20));
+            l.section("Smart folders");
+            l.note("Right-click an app in Start or on the dock and select Smart folders to add or remove it. Each folder holds up to ten apps.");
+            for n in 0..3 {
+                l.field(&format!("Folder {}", n + 1), "", Field::FolderName(n), "Name");
+                for id in &cfg.bar.folders[n] {
+                    l.button(&st.app_name(id), "", "Remove", Act::Tool(Action::Assign(id.clone(), n)));
+                }
+            }
+            l.section("Workspace names");
+            for n in 0..3 {
+                l.field(&format!("Workspace {}", n + 1), "", Field::ProfileName(n), "Name");
+            }
+        }
+        Page::Downloads => {
+            use crate::productivity::Action;
+            let tools = &st.tools;
+            l.section("Downloads");
+            l.field("Direct link", "HTTPS only · one at a time", Field::Download, "https://…");
+            if tools.cancel.is_some() {
+                l.button("Transfer", &tools.status, "Cancel", Act::Tool(Action::Cancel));
+            } else {
+                l.button("Save to Downloads", &tools.status, "Download", Act::Tool(Action::Download));
+            }
+            if let Some(dir) = &tools.dir {
+                l.button("Downloads folder", "Files are never launched automatically", "Open", Act::Url(dir.clone()));
+            }
+            l.button("Recent files", "Latest 12 items, including browser downloads", "Refresh", Act::Tool(Action::Refresh));
+            for (name, size, path) in &tools.recent {
+                if let Some(q) = l.row(name, size, 172.) {
+                    let mut r = rect(q.right() - 172., q.cy() - 16., 172., 32.);
+                    l.ui.button(r.cut_left(96.).inset(2., 0.), None, "Preview", Kind::Normal, Act::Open(What::Preview(path.clone())));
+                    l.ui.button(r.inset(2., 0.), None, "Show", Kind::Normal, Act::Reveal(path.clone()));
+                }
+            }
+        }
         Page::General => {
             l.section(tr("Basics"));
             l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
@@ -479,6 +537,14 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
+            if st.tools.locked {
+                l.note("Saved history could not be opened. The original file is preserved. New items stay in memory.");
+            }
+            l.note("Windows protects the saved history index for your account. Captured images are separate PNG files. Login codes stay in memory for up to five minutes.");
+            l.toggle("Save copied images", "Turn off to skip new pictures and screenshots", cfg.feeds.pictures, |c| c.feeds.pictures ^= true);
+            l.field("Excluded apps", "Comma-separated executable names", Field::Exclude, "example.exe");
+            l.pick("Expire unpinned items", "Old items are removed each minute", picks!(cfg.feeds.retention,feeds.retention;"Never"=>0,"1 h"=>1,"1 day"=>24,"7 days"=>168));
+            l.button("Clear unpinned history", "Includes saved images", "Clear", Act::StashClear);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));

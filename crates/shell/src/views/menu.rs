@@ -1,4 +1,5 @@
 //! Right-click menus.
+use crate::productivity::Action;
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
@@ -31,12 +32,61 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::Tools => {
+            let mut v = vec![];
+            for n in 0..3 {
+                let label = format!("{}  ·  {}", st.cfg.bar.folder_names[n], st.cfg.bar.folders[n].len());
+                v.push(i(g::FOLDER, &label, Act::Open(What::Menu(Menu::Folder(n)))));
+            }
+            v.push(None);
+            for n in 0..3 {
+                if !st.cfg.bar.profiles[n].is_empty() {
+                    v.push(i(g::WINDOW, &format!("Restore {}", st.cfg.bar.profile_names[n]), Act::Tool(Action::Restore(n))));
+                }
+            }
+            v.push(i(g::EDIT, "Quick notes", Act::Open(What::Pad)));
+            v.push(i(g::WINDOW, "Virtual desktops", Act::Tool(Action::Desktops)));
+            v.push(i(g::DOWNLOAD, "Downloads", Act::Open(What::Settings(Page::Downloads))));
+            v.push(i(g::SETTINGS, "Manage workspaces", Act::Open(What::Settings(Page::Productivity))));
+            v
+        }
+        Menu::Assign(id) => (0..3)
+            .map(|n| {
+                let group = &st.cfg.bar.folders[n];
+                let remove = group.contains(id);
+                let label = if remove {
+                    "Remove from"
+                } else if group.len() >= 10 {
+                    "Full ·"
+                } else {
+                    "Add to"
+                };
+                i(if remove { g::UNPIN } else { g::ADD }, &format!("{} {}", label, st.cfg.bar.folder_names[n]), Act::Tool(Action::Assign(id.clone(), n)))
+            })
+            .collect(),
+        Menu::Folder(n) => {
+            let mut v = st.cfg.bar.folders[*n].iter().map(|id| i(g::APPS, &st.app_name(id), Act::App(id.clone()))).collect::<Vec<_>>();
+            if v.is_empty() {
+                v.push(i(QUESTION, "Right-click an app to add it", Act::None));
+            }
+            v.push(i(g::SETTINGS, "Manage folders", Act::Open(What::Settings(Page::Productivity))));
+            v
+        }
+        Menu::Snap(h) => ["Left", "Right", "Top left", "Top right", "Bottom left", "Bottom right", "First third", "Middle third", "Last third", "Centre"]
+            .iter()
+            .enumerate()
+            .map(|(n, label)| i(g::WINDOW, label, Act::Tool(Action::Snap(*h, n))))
+            .collect(),
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
             let open = windows > 0;
             let game = id.starts_with("steam:");
             let mut v = vec![];
+            if let Some(w) = st.windows_on(id, monitor).first() {
+                v.push(i(g::WINDOW, "Snap window…", Act::Open(What::Menu(Menu::Snap(w.hwnd)))));
+            }
+            v.push(i(g::FOLDER, "Smart folders…", Act::Open(What::Menu(Menu::Assign(id.clone())))));
             if open && !game {
                 v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
             } else if !open {
@@ -67,6 +117,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
+            v.push(i(g::FOLDER, "Smart folders…", Act::Open(What::Menu(Menu::Assign(id.clone())))));
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
@@ -82,7 +133,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
-            vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
+            vec![
+                i(g::WINDOW, "Preview", Act::Open(What::Preview(path.clone()))),
+                i(g::WINDOW, tr("Open"), Act::Url(path.clone())),
+                i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())),
+                i(g::COPY, tr("Copy the path"), Act::Copy(path.clone())),
+            ]
         }
         Menu::Bar => {
             let mut v = vec![];
@@ -91,6 +147,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                i(g::FOLDER, "Productivity", Act::Open(What::Menu(Menu::Tools))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),

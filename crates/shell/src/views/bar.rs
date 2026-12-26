@@ -463,6 +463,14 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
+    if st.cfg.bar.tools {
+        f.add(st.cfg.bar.slot as f32, |ui, r| {
+            ui.p.icon(if st.tools.cancel.is_some() { g::DOWNLOAD } else { g::FOLDER }, r, icon * 0.82, c.accent);
+            let s = ui.spot(r.center(38., 34.), "Productivity", 11., Act::Open(What::Menu(Menu::Tools)));
+            s.alt = Act::Open(What::Settings(Page::Productivity));
+            s.tip = Some("Folders, workspaces and downloads".into());
+        });
+    }
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {

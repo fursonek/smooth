@@ -191,6 +191,13 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub slot: u8,
+    pub tools: bool,
+    pub split: u8,
+    pub gap: u8,
+    pub folders: [Vec<String>; 3],
+    pub folder_names: [String; 3],
+    pub profiles: [Vec<Placement>; 3],
+    pub profile_names: [String; 3],
     pub corners: u8,
     pub zoom: u8,
     pub middle_click_closes: bool,
@@ -279,6 +286,9 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    pub pictures: bool,
+    pub exclude: String,
+    pub retention: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -350,6 +360,13 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             slot: 42,
+            tools: true,
+            split: 50,
+            gap: 6,
+            folders: Default::default(),
+            folder_names: ["Work".into(), "Media".into(), "Tools".into()],
+            profiles: Default::default(),
+            profile_names: ["Work".into(), "Study".into(), "Play".into()],
             corners: 32,
             zoom: 100,
             middle_click_closes: false,
@@ -390,7 +407,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, pictures: true, exclude: String::new(), retention: 0 }
     }
 }
 
@@ -444,6 +461,8 @@ impl Config {
         c
     }
     pub fn repair(&mut self) {
+        self.bar.split = self.bar.split.clamp(20, 80);
+        self.bar.gap = self.bar.gap.min(24);
         self.bar.slot = self.bar.slot.clamp(38, 56);
         self.bar.corners = self.bar.corners.clamp(4, 32);
         self.bar.zoom = self.bar.zoom.clamp(25, 100);
@@ -582,4 +601,22 @@ mod tests {
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
+}
+
+/// Saved outer rectangle and application identity. Window titles are never stored.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Placement {
+    pub id: String,
+    pub bounds: [i32; 4],
+    pub maximized: bool,
+}
+
+#[test]
+fn profile_roundtrip() {
+    let mut cfg = Config::parse("[bar]\nslot=50");
+    assert_eq!(cfg.bar.slot, 50);
+    cfg.bar.profiles[1].push(Placement { id: "Example".into(), bounds: [-1080, 0, 0, 720], maximized: false });
+    cfg.bar.folders[2].push("Example".into());
+    cfg.feeds.exclude = "Example.exe".into();
+    assert_eq!(Config::parse(&toml::to_string(&cfg).unwrap()), cfg);
 }

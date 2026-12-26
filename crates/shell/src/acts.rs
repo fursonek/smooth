@@ -32,6 +32,7 @@ impl App {
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::Tool(a) => self.tool(a),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -381,6 +382,11 @@ impl App {
                     Ok(cfg) => {
                         self.set(|c| *c = cfg);
                         let c = &self.st.cfg;
+                        for i in 0..3 {
+                            self.st.drafts.insert(Field::ProfileName(i), TextBox::new(&c.bar.profile_names[i]));
+                            self.st.drafts.insert(Field::FolderName(i), TextBox::new(&c.bar.folder_names[i]));
+                        }
+                        self.st.drafts.insert(Field::Exclude, TextBox::new(&c.feeds.exclude));
                         for (field, value) in [(Field::Accent, &c.look.accent), (Field::Font, &c.look.font), (Field::Name, &c.general.name), (Field::Github, &c.feeds.github)] {
                             self.st.drafts.insert(field, TextBox::new(value));
                         }
@@ -611,7 +617,9 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Accent | Field::Font | Field::Github => self.set_field(None),
+            Field::Note(_) => self.set_field(None),
+            Field::Download => self.tool(crate::productivity::Action::Download),
+            Field::Exclude | Field::ProfileName(_) | Field::FolderName(_) | Field::Name | Field::Accent | Field::Font | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -619,7 +627,16 @@ impl App {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();
         match f {
+            Field::Note(_) => {
+                let notes: [String; 3] = std::array::from_fn(|i| self.st.draft(Field::Note(i)).to_string());
+                if smooth_core::store::save(&crate::app::file("quick-notes.json"), &notes).is_err() {
+                    self.say("Could not save notes", "Check the Smooth data folder");
+                }
+            }
             Field::Name => self.set(|c| c.general.name = t),
+            Field::Exclude => self.set(|c| c.feeds.exclude = t),
+            Field::ProfileName(i) if !t.is_empty() => self.set(|c| c.bar.profile_names[i] = t.chars().take(32).collect()),
+            Field::FolderName(i) if !t.is_empty() => self.set(|c| c.bar.folder_names[i] = t.chars().take(32).collect()),
             Field::Accent => {
                 if t.is_empty() || t == "windows" || smooth_core::color::Color::parse(&t).is_some() {
                     self.set(|c| c.look.accent = t);

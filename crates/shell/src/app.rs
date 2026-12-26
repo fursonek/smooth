@@ -36,6 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Workspace,
     Devices,
     ChargeFrame,
     Minute,
@@ -129,7 +130,7 @@ pub struct Services {
     pub notes: Sender<notify::Cmd>,
     pub light: Sender<power::Cmd>,
     pub stats: Sender<Option<bool>>,
-    pub clips: Sender<()>,
+    pub clips: Sender<(bool, String)>,
     pub loader: Loader,
 }
 
@@ -242,7 +243,10 @@ impl App {
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
-        st.stash = store::load(&file("stash.json"));
+        match crate::privacy::load() {
+            Ok(data) => st.stash = data,
+            Err(_) => st.tools.locked = true,
+        }
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -528,7 +532,9 @@ impl App {
                     }
                 }
             }
+            Tick::Workspace => self.place_workspace(),
             Tick::Minute => {
+                self.expire_clips();
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
@@ -704,7 +710,7 @@ impl App {
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
-                    let _ = self.to.clips.send(());
+                    let _ = self.to.clips.send((self.st.cfg.feeds.pictures, self.st.cfg.feeds.exclude.clone()));
                 }
             }
             Ev::Settings(what) => {
@@ -951,6 +957,7 @@ impl App {
                 }
                 self.dirty |= topic::STATS;
             }
+            Msg::Transfer(e) => self.transfer_event(e),
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
@@ -1603,6 +1610,13 @@ impl App {
                     jobs::recent(&self.link);
                 }
             }
+            What::Pad => {
+                let notes: [String; 3] = store::load(&file("quick-notes.json"));
+                for (i, note) in notes.iter().enumerate() {
+                    self.st.drafts.entry(Field::Note(i)).or_insert_with(|| TextBox::new(note));
+                }
+            }
+            What::Preview(path) => self.preview_file(path.clone()),
             What::Clips => self.open_clips(),
             What::Home => {
                 self.st.day = self.st.today();
@@ -1634,8 +1648,16 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
-            What::Settings(_) => {
+            What::Settings(page) => {
+                if *page == Page::Downloads {
+                    self.refresh_downloads();
+                }
                 let c = &self.st.cfg;
+                for i in 0..3 {
+                    self.st.drafts.insert(Field::ProfileName(i), TextBox::new(&c.bar.profile_names[i]));
+                    self.st.drafts.insert(Field::FolderName(i), TextBox::new(&c.bar.folder_names[i]));
+                }
+                self.st.drafts.insert(Field::Exclude, TextBox::new(&c.feeds.exclude));
                 for (f, t) in [(Field::Accent, &c.look.accent), (Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
@@ -1740,7 +1762,9 @@ impl App {
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
-                self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
+                if self.st.cfg.feeds.clipboard {
+                    self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
+                }
                 self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
                 self.dirty |= topic::PILL;
                 return;
@@ -2070,7 +2094,7 @@ impl App {
             ok &= store::save(&file("events.json"), &st.own).is_ok();
         }
         if u.stash {
-            ok &= store::save(&file("stash.json"), &st.stash).is_ok();
+            ok &= !st.tools.locked && crate::privacy::save(&st.stash).is_ok();
         }
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();

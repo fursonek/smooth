@@ -37,6 +37,19 @@ fn status(code: u32) -> HRESULT {
 
 /// Not more than about `limit` bytes. `so_far` hears how many there are.
 pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    stream(url, |chunk| {
+        if out.len() + chunk.len() > limit {
+            return Err(E_INVALIDARG.into());
+        }
+        out.extend_from_slice(chunk);
+        so_far(out.len());
+        Ok(())
+    })?;
+    Ok(out)
+}
+/// Deliver an HTTPS response incrementally without holding an entire file in memory.
+pub fn stream(url: &str, mut write: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         let mut u = URL_COMPONENTS { dwStructSize: size_of::<URL_COMPONENTS>() as u32, dwHostNameLength: u32::MAX, dwUrlPathLength: u32::MAX, ..Default::default() };
@@ -60,17 +73,15 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         if code != 200 {
             return Err(Error::new(status(code), format!("HTTP {code}")));
         }
-        let mut out = vec![];
         let mut b = [0u8; 16384];
         loop {
             let mut n = 0;
             WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n)?;
-            if n == 0 || out.len() > limit {
+            if n == 0 {
                 break;
             }
-            out.extend_from_slice(&b[..n as usize]);
-            so_far(out.len());
+            write(&b[..n as usize])?;
         }
-        Ok(out)
+        Ok(())
     }
 }
