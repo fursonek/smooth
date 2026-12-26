@@ -36,25 +36,34 @@ fn page(p: Page) -> (char, &'static str) {
 pub fn draw(ui: &mut Ui, p: Page) {
     let c = ui.c;
     let mut a = ui.p.area();
-    let mut nav = a.cut_left(NAV).inset(12.0, 14.0);
-    let mut top = nav.cut_top(46.0);
+    // On a portrait screen keep room for the four placement choices, including after reserving a side.
+    let narrow = a.w < 680.0;
+    let mut nav = a.cut_left(if narrow { 64.0 } else { NAV }).inset(12.0, 14.0);
+    let mut top = nav.cut_top(if a.h < 440.0 { 28.0 } else { 46.0 });
     top.cut_left(8.0);
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
-    ui.text(smooth_core::APP, top, 15.0, 600, c.text);
+    if !narrow {
+        ui.text(smooth_core::APP, top, 15.0, 600, c.text);
+    }
     nav.cut_top(6.0);
+    let row = (nav.h / Page::ALL.len() as f32).min(40.0);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(row).inset(0.0, 1.5);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
         }
-        ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
+        let s = ui.spot(r, name, 12.0, Act::Open(What::Settings(x)));
+        s.role = Role::Radio(on);
+        s.tip = narrow.then(|| name.into());
         let mut q = r.inset(11.0, 0.0);
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
-        q.cut_left(11.0);
-        ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
+        if !narrow {
+            q.cut_left(11.0);
+            ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
+        }
         if x == Page::About && ui.st.update.newer().is_some() {
             ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
         }
@@ -86,6 +95,11 @@ struct List<'u, 'a, 'p> {
 }
 
 type Pick<'x> = (&'x str, bool, Change);
+
+pub(super) fn placements(current: Edge) -> [Pick<'static>; 4] {
+    [(tr("Bottom"), Edge::Bottom), (tr("Top"), Edge::Top), (tr("Left"), Edge::Left), (tr("Right"), Edge::Right)]
+        .map(|(name, edge)| (name, current == edge, Rc::new(move |c: &mut Config| c.bar.edge = edge) as Change))
+}
 
 impl List<'_, '_, '_> {
     fn section(&mut self, s: &str) {
@@ -126,9 +140,22 @@ impl List<'_, '_, '_> {
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
-        let Some(q) = self.row(title, sub, w) else { return };
-        let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
+        let room = self.a.w - 2.0 * ROW_PAD;
+        let width = w * items.len() as f32;
+        let r = if sub.is_empty() && room < 440.0 && width > room * 0.62 {
+            let card = self.a.cut_top(86.0).inset(0.0, 3.0);
+            if self.dry {
+                return;
+            }
+            self.ui.p.fill(card, ROW_RADIUS, self.ui.c.card);
+            let mut q = card.inset(ROW_PAD, 6.0);
+            self.ui.text(title, q.cut_top(30.0), 13.5, 400, self.ui.c.text);
+            q.cut_top(34.0)
+        } else {
+            let w = width.min(room * 0.62);
+            let Some(q) = self.row(title, sub, w) else { return };
+            rect(q.right() - w, q.cy() - 17.0, w, 34.0)
+        };
         let v: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
         let from = self.ui.out.spots.len();
         self.ui.segments(r, &v);
@@ -225,7 +252,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Bar => {
             l.section(tr("Position"));
-            l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.pick(tr("Place on the screen"), "", &placements(cfg.bar.edge));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
@@ -241,7 +268,7 @@ fn rows(l: &mut List, p: Page) {
                 picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
             );
             match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows leave room for it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
@@ -505,4 +532,26 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+#[test]
+fn each_placement_selects_just_one_edge_and_preserves_the_other_options() {
+    let mut cfg = Config::default();
+    cfg.bar.floating_panels = true;
+    cfg.bar.hide = Hide::Covered;
+    for &current in Edge::ALL {
+        cfg.bar.edge = current;
+        let choices = placements(current);
+        assert_eq!(choices.len(), Edge::ALL.len());
+        assert_eq!(choices.iter().filter(|c| c.1).count(), 1);
+        for ((name, selected, pick), &edge) in choices.into_iter().zip(Edge::ALL) {
+            assert!(!name.is_empty());
+            assert_eq!(selected, current == edge);
+            let mut changed = cfg.clone();
+            pick(&mut changed);
+            assert_eq!(changed.bar.edge, edge);
+            changed.bar.edge = current;
+            assert_eq!(changed, cfg);
+        }
+    }
 }

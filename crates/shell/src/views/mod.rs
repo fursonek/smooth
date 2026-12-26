@@ -144,7 +144,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
-        // The results are chrome, not a list, and the panel changes size: a page change.
+        // A search changes the panel size and replaces the pinned list with the results.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
@@ -169,7 +169,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
-        What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
+        What::Settings(_) => (settings::W.min(ctx.work.w - 24.0), settings::H.min(ctx.work.h - if st.cfg.bar.edge.vertical() { 24.0 } else { 90.0 })),
         What::Welcome(_) => welcome::SIZE,
     }
 }
@@ -184,9 +184,9 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 /// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
+pub fn radius(w: &What, r: smooth_core::Rect) -> f32 {
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
+        What::Island(_) => (r.w.min(r.h) / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -195,7 +195,25 @@ pub fn radius(w: &What, h: f32) -> f32 {
     }
 }
 
+/// On short displays give a fixed layout a viewport instead of cutting off the last controls.
+/// Views with a list of their own decide how much room to give it themselves.
+fn single_page(w: &What) -> bool {
+    use smooth_core::config::Island::*;
+    matches!(w, What::Menu(_) | What::Weather | What::Widget(Memory | Cpu | Disk | Network | Github | ScreenTime) | What::Welcome(_))
+}
+
 pub fn draw(ui: &mut Ui, w: &What) {
+    if single_page(w) {
+        let height = size(ui.st, ui.p.shared(), ui.ctx, w).1;
+        if height > ui.p.area().h + 0.5 {
+            ui.out.body = Some((ui.p.area(), height));
+            return;
+        }
+    }
+    page(ui, w);
+}
+
+fn page(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
@@ -224,6 +242,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
+        w if single_page(w) => page(ui, w),
         What::Home => home::body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),

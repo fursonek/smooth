@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -1152,6 +1152,11 @@ impl App {
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
         if same {
+            for screen in &mut self.screens {
+                if screen.update_work(&self.st) {
+                    self.dirty |= topic::VIEW;
+                }
+            }
             if self.gfx.recover() {
                 self.restyle();
             }
@@ -1215,7 +1220,7 @@ impl App {
     fn reserve(&mut self) {
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        let on = c.reserves_bar(self.run.trial);
         for s in &mut self.screens {
             s.reserve(&self.st, on);
         }
@@ -1408,18 +1413,19 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        let m = &s.m;
+        (util::monitor_at(x, y) == m.id).then(|| self.st.cfg.bar.edge.depth(rect(0.0, 0.0, m.w as f32, m.h as f32), (x - m.x) as f32, (y - m.y) as f32) as i32)
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
+        (util::monitor_at(x, y) == s.m.id).then(|| self.st.cfg.bar.edge.axes(x - s.m.x, y - s.m.y).0 as f32 / s.scale)
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
     }
     fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
+        self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale) || matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input)
     }
 
     fn power(&mut self) {

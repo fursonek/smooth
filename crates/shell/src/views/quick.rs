@@ -43,15 +43,15 @@ fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
 fn brightness_never_controls_a_different_screen() {
     let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
     let mut st = State::new(Default::default(), look);
-    let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let ctx = Ctx::new(1, 1920.0, 1080.0, 10);
     st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
     assert!(brightness(&st, ctx).is_none());
     st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
 }
 
-pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
-    let h = match q {
+fn height(st: &State, ctx: Ctx, q: Quick) -> f32 {
+    match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
@@ -61,14 +61,34 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
-    };
-    (W, h.min(ctx.h - 24.0))
+    }
+}
+
+pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
+    (W, height(st, ctx, q).min(ctx.work.h - 24.0))
+}
+
+/// When the shortcuts and tray cannot fit, scroll them together with the mixer.
+fn scroll_page(st: &State, ctx: Ctx, q: Quick) -> bool {
+    st.cfg.bar.edge.vertical() && matches!(q, Quick::Main | Quick::Power) && height(st, ctx, q) > ctx.work.h - 24.0
+}
+fn mixer_extra(st: &State) -> f32 {
+    if st.mixer {
+        (session_height(st) + 40.0 - 152.0).max(0.0)
+    } else {
+        0.0
+    }
 }
 
 pub fn draw(ui: &mut Ui, q: Quick) {
     let a = ui.p.area().inset(PAD, PAD);
+    if scroll_page(ui.st, ui.ctx, q) {
+        let extra = if q == Quick::Main { mixer_extra(ui.st) } else { 0.0 };
+        ui.out.body = Some((a, height(ui.st, ui.ctx, q) - PAD * 2.0 + extra));
+        return;
+    }
     match q {
-        Quick::Main => main(ui, a),
+        Quick::Main => main(ui, a, false),
         Quick::Tray => {
             let mut a = a;
             head(ui, &mut a, tr("Show on the bar"), None);
@@ -143,7 +163,7 @@ pub fn mode_name(m: Mode) -> &'static str {
     }
 }
 
-fn main(ui: &mut Ui, mut a: Rect) {
+fn main(ui: &mut Ui, mut a: Rect, scrolling: bool) {
     let (st, c) = (ui.st, ui.c);
     let n = &st.net;
     let row = a.cut_top(62.0).columns(2, 8.0);
@@ -204,11 +224,15 @@ fn main(ui: &mut Ui, mut a: Rect) {
     toggle.tip = Some(label.into());
 
     // Use the tile area so the volume control and the tray stay under the pointer.
-    let mut tiles = a.cut_top(152.0);
+    let mut tiles = a.cut_top(152.0 + if scrolling { mixer_extra(st) } else { 0.0 });
     if st.mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
-        ui.out.body = Some((tiles, session_height(st)));
+        if scrolling {
+            sessions(ui, tiles);
+        } else {
+            ui.out.body = Some((tiles, session_height(st)));
+        }
     } else {
         shortcuts(ui, tiles);
     }
@@ -423,7 +447,9 @@ pub fn body(ui: &mut Ui, q: Quick) {
             a.cut_top(4.0);
             sessions(ui, a);
         }
+        Quick::Main if scroll_page(st, ui.ctx, q) => main(ui, a, true),
         Quick::Main if st.mixer => sessions(ui, a),
+        Quick::Power => power(ui, a),
         _ => {}
     }
 }
@@ -472,7 +498,7 @@ mod tests {
     fn mixer_keeps_volume_and_tray_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
-        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx::new(1, 1920.0, 1080.0, 10);
         let closed = size(&st, ctx, Quick::Main);
         st.mixer = true;
         assert_eq!(size(&st, ctx, Quick::Main), closed);

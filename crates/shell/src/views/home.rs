@@ -38,7 +38,7 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+fn height(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
@@ -52,11 +52,35 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     }
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+    } else if st.cfg.bar.edge.vertical() {
+        y += PAD;
     }
-    (W, y.min(ctx.h - 24.0))
+    y
+}
+
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    (W, height(st).min(ctx.work.h - 24.0))
+}
+
+fn scroll_page(st: &State, ctx: Ctx) -> bool {
+    st.cfg.bar.edge.vertical() && height(st) > ctx.work.h - 24.0
+}
+
+fn list_height(st: &State, t: Tab) -> f32 {
+    (rows(st, t) as f32 * row_height(t) + if t == Tab::Todo { 42.0 } else { 34.0 }).max(LIST)
 }
 
 pub fn draw(ui: &mut Ui) {
+    // On a short screen the calendar has to be reachable too. Use one scroller, including the list.
+    if scroll_page(ui.st, ui.ctx) {
+        let extra = tab(ui.st).map_or(0.0, |t| list_height(ui.st, t) - LIST);
+        ui.out.body = Some((ui.p.area(), height(ui.st) + extra));
+    } else {
+        panel(ui, false);
+    }
+}
+
+fn panel(ui: &mut Ui, scrolling: bool) {
     let (st, c) = (ui.st, ui.c);
     let h = &st.cfg.home;
     let mut a = ui.p.area().inset(PAD, PAD);
@@ -100,7 +124,7 @@ pub fn draw(ui: &mut Ui) {
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
-        let mut list = a.cut_top(LIST);
+        let mut list = a.cut_top(if scrolling { list_height(st, on) } else { LIST });
         a.cut_top(10.0);
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
@@ -118,6 +142,8 @@ pub fn draw(ui: &mut Ui) {
                 }
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
+        } else if scrolling {
+            entries(ui, on, list);
         } else {
             let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
@@ -254,9 +280,15 @@ pub fn ago(st: &State, utc: i64) -> String {
 }
 
 pub fn body(ui: &mut Ui) {
+    if scroll_page(ui.st, ui.ctx) {
+        panel(ui, true);
+    } else if let Some(t) = tab(ui.st) {
+        entries(ui, t, ui.p.area());
+    }
+}
+
+fn entries(ui: &mut Ui, t: Tab, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let Some(t) = tab(st) else { return };
-    let mut a = ui.p.area();
     let h = row_height(t);
     match t {
         Tab::Stash => {

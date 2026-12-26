@@ -3,6 +3,7 @@
 //! Before anything is hidden the original state is written to a file. As long as that file
 //! exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
 use crate::util::data_dir;
+use smooth_core::config::Edge;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -194,12 +195,21 @@ impl Strip {
         });
         Strip { hwnd }
     }
-    pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
-        let (from, to) = if top { (m.y, m.y + height) } else { (m.y + m.h - height, m.y + m.h) };
-        let edge = if top { ABE_TOP } else { ABE_BOTTOM };
-        let strip = [self.hwnd as i64, edge as i64, m.x as i64, from as i64, (m.x + m.w) as i64, to as i64];
+    pub fn set(&self, m: &crate::util::Monitor, edge: Edge, thickness: i32) {
+        let strip = strip_request(self.hwnd, edge, (m.x, m.y, m.w, m.h), thickness);
         ask(move || send_out(strip));
     }
+}
+
+fn strip_request(hwnd: isize, edge: Edge, screen: (i32, i32, i32, i32), thickness: i32) -> [i64; 6] {
+    let (l, t, r, b) = edge.strip(screen, thickness);
+    let side = match edge {
+        Edge::Bottom => ABE_BOTTOM,
+        Edge::Top => ABE_TOP,
+        Edge::Left => ABE_LEFT,
+        Edge::Right => ABE_RIGHT,
+    };
+    [hwnd as i64, side as i64, l as i64, t as i64, r as i64, b as i64]
 }
 impl Drop for Strip {
     fn drop(&mut self) {
@@ -242,6 +252,15 @@ pub fn place(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn strip_messages_pair_the_appbar_edge_with_its_desktop_rectangle() {
+        let request = |edge| strip_request(42, edge, (-1280, -340, 1280, 960), 87);
+        assert_eq!(request(Edge::Left), [42, ABE_LEFT as i64, -1280, -340, -1193, 620]);
+        assert_eq!(request(Edge::Right), [42, ABE_RIGHT as i64, -87, -340, 0, 620]);
+        assert_eq!(request(Edge::Top), [42, ABE_TOP as i64, -1280, -340, 0, -253]);
+        assert_eq!(request(Edge::Bottom), [42, ABE_BOTTOM as i64, -1280, 533, 0, 620]);
+    }
+
     #[test]
     fn nobody_waits_for_an_explorer_that_does_not_answer() {
         let (tx, rx) = channel::<()>();

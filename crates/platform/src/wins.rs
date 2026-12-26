@@ -213,6 +213,14 @@ pub struct Landing {
 fn from(r: RECT) -> Rect {
     rect(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)
 }
+fn monitor_info(m: HMONITOR) -> Option<MONITORINFO> {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(m, &mut i).as_bool().then_some(i) }
+}
+/// Desktop pixels left for windows by the taskbar and other appbars.
+pub fn work_area(monitor: isize) -> Option<Rect> {
+    Some(from(monitor_info(HMONITOR(monitor as _))?.rcWork))
+}
 /// Where window `h` goes when it is dropped at that point of the desktop. A maximised one stays
 /// maximised and a full-screen one full-screen, so on the screen they are on they go nowhere.
 /// Others keep their size.
@@ -221,17 +229,13 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
         let w = hwnd(h);
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         GetWindowPlacement(w, &mut p).ok()?;
-        let info = |m: HMONITOR| {
-            let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            GetMonitorInfoW(m, &mut i).as_bool().then_some(i)
-        };
         let dpi = |m: HMONITOR| {
             let (mut x, mut y) = (96, 96);
             let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
             x as f32
         };
         let (was, to) = (MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST));
-        let (old, new) = (info(was)?, info(to)?);
+        let (old, new) = (monitor_info(was)?, monitor_info(to)?);
         let hidden = IsIconic(w).as_bool();
         let maximized = IsZoomed(w).as_bool() || hidden && p.flags.contains(WPF_RESTORETOMAXIMIZED);
         if maximized && !hidden && was == to {
