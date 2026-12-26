@@ -75,6 +75,7 @@ impl App {
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
+            Ev::Ime(ime) => self.ime(ime),
             _ => {}
         }
     }
@@ -641,10 +642,26 @@ impl App {
             _ => None,
         }
     }
+    fn composing(&self) -> bool {
+        self.st.field.and_then(|f| self.st.drafts.get(&f)).is_some_and(TextBox::composing)
+    }
+    fn cancel_ime(&mut self) {
+        if let Some(f) = self.st.field {
+            if let Some(t) = self.st.drafts.get_mut(&f) {
+                if t.preedit.take().is_some() {
+                    self.dirty |= topic::EDIT;
+                }
+            }
+        }
+        if let Some((n, _)) = self.front() {
+            win::cancel_ime(self.screens[n].input);
+        }
+    }
     pub fn set_field(&mut self, f: Option<Field>) {
         if self.st.field == f {
             return;
         }
+        self.cancel_ime();
         self.commit_field();
         self.st.field = f;
         if let Some(f) = f {
@@ -653,6 +670,9 @@ impl App {
         self.dirty |= topic::EDIT;
     }
     fn place_caret(&mut self, n: usize, slot: Slot, f: Field, x: f32, select: bool) {
+        if self.composing() {
+            self.cancel_ime();
+        }
         let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
         let sh = self.gfx.shared.clone();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
@@ -693,6 +713,37 @@ impl App {
         self.dirty |= topic::EDIT;
         self.st.drafts[&f].text != before
     }
+    pub fn ime(&mut self, ime: win::Ime) {
+        if self.shown.menu.is_some() {
+            return;
+        }
+        if self.st.field.is_none() {
+            self.set_field(self.home_field());
+        }
+        let Some(f) = self.st.field else { return };
+        self.show_focus(None);
+        match ime {
+            win::Ime::Preedit(s, cursor) => {
+                self.st.drafts.entry(f).or_default().set_preedit(&s, cursor);
+                self.dirty |= topic::EDIT;
+            }
+            win::Ime::Commit(s) => {
+                let changed = !s.is_empty();
+                self.st.drafts.entry(f).or_default().commit_preedit(&s);
+                self.dirty |= topic::EDIT;
+                if changed {
+                    self.edited(f);
+                }
+            }
+            win::Ime::End => {
+                if let Some(t) = self.st.drafts.get_mut(&f) {
+                    if t.preedit.take().is_some() {
+                        self.dirty |= topic::EDIT;
+                    }
+                }
+            }
+        }
+    }
     pub fn typed(&mut self, c: char) {
         if c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
@@ -728,6 +779,9 @@ impl App {
 
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
+        if self.composing() {
+            return;
+        }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
