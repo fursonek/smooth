@@ -46,6 +46,8 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    /// Activate an app or window after hovering over it during a drag.
+    DragActivate,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -224,6 +226,8 @@ pub struct App {
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
     pub taking: Option<crate::clips::Taking>,
+    /// Dwell state for activating an app or window preview during an external drag.
+    pub drag_hover: smooth_core::tasks::DragHover,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
     apps_at: Option<Instant>,
@@ -325,6 +329,7 @@ impl App {
             bubble: Default::default(),
             sketch: None,
             taking: None,
+            drag_hover: smooth_core::tasks::DragHover::default(),
             reveal: false,
             apps_at: None,
             apps_again: vec![],
@@ -612,6 +617,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::DragActivate => self.drag_activate(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -813,7 +819,7 @@ impl App {
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
-            Ev::Drag(h, at) => self.dragged(h, at),
+            Ev::Drag(h, at, storable) => self.dragged(h, at, storable),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
         }
