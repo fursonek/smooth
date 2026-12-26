@@ -23,6 +23,8 @@ cargo test --workspace
 
 - Logic belongs in `core`, with a test. A bug that can be tested gets a test that failed before the fix.
 - A change to a view comes with a picture: `smooth --render home out.png`, dark and light, and once with `pl`, since Polish texts are longer.
+  Add `edge=left` or `edge=right` to see the column, for example `smooth --render bar left.png edge=left` or
+  `smooth --render pill-timer timer.png edge=right light pl`.
 - Nothing may run while nothing happens. After a change to timers or animations, look at the processor time of an idle copy.
 - Anything near the taskbar must survive `taskkill /F` at any moment.
 - `unsafe` stays in `platform`, `compose` and the few window files of `shell`, close to the call that needs it.

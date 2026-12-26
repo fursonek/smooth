@@ -15,9 +15,8 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
 activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
-screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
-while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
-sides.
+screen, centred along the edge you choose. It can hide by itself, always or only while a window reaches it. Touch
+the edge of the screen and it comes out from under the pointer, spreading to both sides.
 
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
@@ -78,8 +77,14 @@ and values for screen readers, and no movement when Windows is told to show no a
 
 Each of these can be handed back to Windows in the settings.
 
-Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
-If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
+Choose *Settings → Bar → Place on the screen* for **Bottom** (the default), **Top**, **Left** or **Right**.
+On the left or right, drag apps and islands up and down. Point at a compact reading for details or click it to open its panel.
+On short screens, widgets give way to apps. Choose *More apps* and scroll to reach the rest.
+
+Panels open towards the middle of the screen, to the right of a left bar and to the left of a right bar.
+Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels without moving the icons.
+Turn it off to let the islands expand again. A notification normally opens sideways from the column and stays compact
+while a panel or menu is open.
 
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen.
