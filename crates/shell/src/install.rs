@@ -38,11 +38,84 @@ pub fn autostart() -> bool {
 pub fn set_autostart(on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\" --startup", exe().display()))?;
     } else {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+    }
+    // Keep the Startup Apps entry as a fallback on machines where Task Scheduler
+    // is restricted. Both entry points honor StartupApproved and the instance mutex.
+    if exe() == home().join("smooth.exe") || !on {
+        if let Err(e) = login_task(on) {
+            eprintln!("Smooth sign-in task: {e}");
+        }
+    }
+    Ok(())
+}
+
+fn task_xml(sid: &str, path: &str) -> String {
+    let command = path.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!(
+        r#"<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<RegistrationInfo><Description>Start Smooth at sign-in for this user. Managed by Smooth startup settings.</Description></RegistrationInfo>
+<Triggers><LogonTrigger><UserId>{sid}</UserId></LogonTrigger></Triggers>
+<Principals><Principal id="User"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>
+<Actions Context="User"><Exec><Command>{command}</Command><Arguments>--startup</Arguments></Exec></Actions>
+</Task>"#
+    )
+}
+
+fn login_task(on: bool) -> Done {
+    use windows::core::{BSTR, PWSTR};
+    use windows::Win32::{
+        Foundation::*,
+        Security::Authorization::ConvertSidToStringSidW,
+        Security::*,
+        System::{Com::*, TaskScheduler::*, Threading::*, Variant::VARIANT},
+    };
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+        let mut user = [0usize; 64];
+        let mut size = 0;
+        let result = GetTokenInformation(token, TokenUser, Some(user.as_mut_ptr().cast()), size_of_val(&user) as u32, &mut size);
+        let _ = CloseHandle(token);
+        result?;
+        let mut ptr = PWSTR::null();
+        ConvertSidToStringSidW((*user.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut ptr)?;
+        let sid = ptr.to_string();
+        let _ = LocalFree(Some(HLOCAL(ptr.0.cast())));
+        let sid = sid.map_err(wrong)?;
+        let name = BSTR::from(format!("Smooth sign-in - {sid}"));
+        let empty = VARIANT::default();
+        let service: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+        service.Connect(&empty, &empty, &empty, &empty)?;
+        let root = service.GetFolder(&BSTR::from(r"\"))?;
+        if on {
+            let xml = task_xml(&sid, &exe().to_string_lossy());
+            root.RegisterTask(&name, &BSTR::from(xml), TASK_CREATE_OR_UPDATE.0, &empty, &empty, TASK_LOGON_INTERACTIVE_TOKEN, &empty)?;
+        } else if root.GetTask(&name).is_ok() {
+            root.DeleteTask(&name, 0)?;
+        }
         Ok(())
     }
+}
+
+#[test]
+fn sign_in_is_interactive_and_battery_safe() {
+    let xml = task_xml("S-1-5-21-123", r"C:\A & B\smooth.exe");
+    assert!(xml.contains(r"<Command>C:\A &amp; B\smooth.exe</Command>"));
+    assert_eq!(xml.matches("<UserId>S-1-5-21-123</UserId>").count(), 2);
+    for value in ["InteractiveToken", "LeastPrivilege", "--startup", "DisallowStartIfOnBatteries>false", "StopIfGoingOnBatteries>false", "PT0S"] {
+        assert!(xml.contains(value));
+    }
+}
+
+pub fn configure_startup(on: bool) -> Done {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+    }
+    set_autostart(on)
 }
 
 fn folder(var: &str, rest: &str) -> PathBuf {
@@ -96,7 +169,7 @@ pub fn install(launch: bool) -> Done {
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\" --startup"))?;
         }
         if launch {
             Command::new(&to).spawn().map_err(wrong)?;
@@ -127,7 +200,7 @@ pub fn uninstall() -> Done {
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
     let _ = claude_undo();
-    set_autostart(false)?;
+    configure_startup(false)?;
     let _ = std::fs::remove_file(shortcut());
     if exe() == to {
         crate::update::clean();

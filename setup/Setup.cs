@@ -7,7 +7,7 @@ using System.Drawing;
 using Microsoft.Win32;
 using System.Security.Cryptography;
 [assembly: AssemblyTitle("Smooth Setup")]
-[assembly: AssemblyVersion("0.8.5.0")]
+[assembly: AssemblyVersion("0.8.6.0")]
 class Setup {
     const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string Approved = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
@@ -37,13 +37,7 @@ class Setup {
         }
     }
     static void SetStartup(bool enabled) {
-        using (var run=Registry.CurrentUser.CreateSubKey(Run)) {
-            if(enabled) run.SetValue("Smooth","\""+Installed+"\"",RegistryValueKind.String);
-            else run.DeleteValue("Smooth",false);
-        }
-        using(var key=Registry.CurrentUser.OpenSubKey(Approved,true)){
-            if(key!=null) key.DeleteValue("Smooth",false);
-        }
+        Execute(Installed, enabled ? "--startup-on" : "--startup-off");
         if(Startup()!=enabled) throw new Exception("Check Start with Windows in Smooth settings.");
     }
     static void Install(bool test,bool startup,bool backup,Action<int,string> report) {
@@ -111,7 +105,7 @@ class Setup {
             using(var h=new Font("Segoe UI",25*k,FontStyle.Bold,GraphicsUnit.Pixel))
             using(var t=new Font("Segoe UI",14*k,GraphicsUnit.Pixel)){
                 g.DrawString(upgrade?"Update Smooth":"Install Smooth",h,Brushes.White,91*k,32*k);
-                g.DrawString("Version 0.8.5     /     Windows 11 x64",t,Brushes.LightSteelBlue,93*k,72*k);
+                g.DrawString("Version 0.8.6     /     Windows 11 x64",t,Brushes.LightSteelBlue,93*k,72*k);
             }
         };
         TextAt(form,"Installation options",28,152,486,30,13,true,Ink);
@@ -131,7 +125,7 @@ class Setup {
         var status=TextAt(form,"Current user only   ·   No administrator access required",28,425,490,26,9,false,Dim);
         var source=new LinkLabel{Text="Source and GPL license",Left=30,Top=478,Width=218,Height=30,LinkColor=Blue,LinkBehavior=LinkBehavior.HoverUnderline};
         source.Click+=delegate{
-            using(var d=new SaveFileDialog{FileName="Smooth-0.8.5-source.zip",Filter="ZIP archive|*.zip"})
+            using(var d=new SaveFileDialog{FileName="Smooth-0.8.6-source.zip",Filter="ZIP archive|*.zip"})
                 if(d.ShowDialog(form)==DialogResult.OK)try{Extract("source.zip",d.FileName);}catch(Exception e){MessageBox.Show(form,e.Message);}
         };
         var cancel=new Button{Text="Cancel",Left=242,Top=466,Width=98,Height=44,FlatStyle=FlatStyle.Flat,ForeColor=Dim};

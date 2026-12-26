@@ -40,6 +40,7 @@ pub enum Tick {
     Osd(u8),
     RefreshBrightness,
     SliderSettled,
+    StartupCheck(u8),
     SampleBrightness,
     Workspace,
     Devices,
@@ -340,6 +341,9 @@ impl App {
             a.at(t, now);
         }
         a.after(Tick::SampleBrightness, 200);
+        if !run.trial && !run.hands_off {
+            a.after(Tick::StartupCheck(0), 1800);
+        }
         a.arrived();
         if (run.welcome || !a.st.cfg.general.welcomed) && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -563,6 +567,20 @@ impl App {
                 let _ = self.to.stats.send(top);
             }
             Tick::SliderSettled => {}
+            Tick::StartupCheck(n) => {
+                // Explorer can recreate its taskbar several times during sign-in.
+                if self.st.cfg.general.replace_taskbar && !self.game && self.visible {
+                    if taskbar::hidden() {
+                        taskbar::cover();
+                    } else {
+                        taskbar::hide();
+                    }
+                    self.sync_hardware_clip();
+                }
+                if n < 5 {
+                    self.after(Tick::StartupCheck(n + 1), 1500 << n);
+                }
+            }
             Tick::RefreshBrightness => {
                 let _ = self.to.light.send(power::Cmd::Refresh);
             }

@@ -59,7 +59,19 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_polish(util::system_look().polish);
     match first {
-        "" | "--try" | "--welcome" => run(first == "--try", first == "--welcome"),
+        "--startup-on" | "--startup-off" => end(install::configure_startup(first == "--startup-on")),
+        "--startup" => {
+            if !install::autostart() {
+                return;
+            }
+            // Wait only on sign-in. A late startup command must not open Settings over an existing instance.
+            let start = Instant::now();
+            while taskbar::explorer_bars().is_empty() && start.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            run(false, false, true);
+        }
+        "" | "--try" | "--welcome" => run(first == "--try", first == "--welcome", false),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -89,9 +101,12 @@ fn main() {
     }
 }
 
-fn run(trial: bool, welcome: bool) {
+fn run(trial: bool, welcome: bool, startup: bool) {
     let since = Instant::now();
     while !guard::alone() {
+        if startup {
+            return;
+        }
         // The other copy may be about to end. Then this one takes its place.
         match win::call(win::Call::Show) {
             Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,
