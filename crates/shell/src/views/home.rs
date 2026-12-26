@@ -131,7 +131,7 @@ pub fn draw(ui: &mut Ui) {
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
-    let tint = music_color(st);
+    let tint = music_color(st, c.accent);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);

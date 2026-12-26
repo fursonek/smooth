@@ -51,6 +51,10 @@ choice!(
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
+choice!(
+    /// Which colours the interface is made of: the wallpaper-tinted default, or the neutral glass theme.
+    Skin { Tinted, Glass }
+);
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
@@ -154,6 +158,7 @@ pub struct General {
 #[serde(default)]
 pub struct Look {
     pub theme: Theme,
+    pub skin: Skin,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
@@ -308,6 +313,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
+            skin: Skin::Tinted,
             glass: Glass::Live,
             tint: 0.62,
             accent: String::new(),
@@ -431,6 +437,10 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        if self.look.skin == Skin::Glass {
+            // The Glass skin is drawn by the live lens; wallpaper and solid would turn it off.
+            self.look.glass = Glass::Live;
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -456,6 +466,19 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glass_skin_keeps_the_live_background() {
+        let mut c = Config::default();
+        c.look.skin = Skin::Glass;
+        c.look.glass = Glass::Solid;
+        c.repair();
+        assert_eq!(c.look.glass, Glass::Live);
+        c.look.skin = Skin::Tinted;
+        c.look.glass = Glass::Solid;
+        c.repair();
+        assert_eq!(c.look.glass, Glass::Solid);
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

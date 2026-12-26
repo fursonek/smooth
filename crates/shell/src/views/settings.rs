@@ -135,6 +135,15 @@ impl List<'_, '_, '_> {
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
+    /// A choice the current mode fixes: shown muted and not clickable.
+    fn pick_locked(&mut self, title: &str, sub: &str, items: &[(&str, bool)]) {
+        let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
+        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        let Some(q) = self.row(title, sub, w) else { return };
+        let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
+        let v: Vec<_> = items.iter().map(|(l, on)| ((*l).to_string(), *on)).collect();
+        self.ui.segments_locked(r, &v);
+    }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
         if let Some(q) = self.row(title, sub, w) {
@@ -203,11 +212,16 @@ fn rows(l: &mut List, p: Page) {
         Page::Look => {
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
-            l.pick(
-                tr("Background"),
-                tr("Live blurs what is behind; wallpaper costs less"),
-                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
-            );
+            l.pick(tr("Palette"), tr("Tinted follows the wallpaper; Glass is the neutral glass look"), picks!(cfg.look.skin, look.skin; tr("Tinted") => Skin::Tinted, tr("Glass") => Skin::Glass));
+            if cfg.look.skin == Skin::Glass {
+                l.pick_locked(tr("Background"), tr("Glass uses the live background"), &[(tr("Live"), true), (tr("Wallpaper"), false), (tr("Solid"), false)]);
+            } else {
+                l.pick(
+                    tr("Background"),
+                    tr("Live blurs what is behind; wallpaper costs less"),
+                    picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
+                );
+            }
             if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);

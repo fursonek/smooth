@@ -3,6 +3,8 @@
 pub mod effect;
 pub mod gfx;
 pub mod glass;
+pub mod glass_ps;
+pub mod lens;
 pub mod painter;
 pub mod parts;
 pub mod play;

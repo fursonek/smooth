@@ -10,7 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::Color;
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -44,6 +44,8 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    /// Draw the glass theme's material.
+    Glass,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -338,6 +340,9 @@ impl App {
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
+        if a.screens.iter().any(|s| s.has_lens()) {
+            a.after(Tick::Glass, 8);
+        }
         Ok(a)
     }
 
@@ -585,6 +590,21 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::Glass => {
+                let now = Instant::now();
+                let mut any = false;
+                let mut changed = false;
+                for s in &mut self.screens {
+                    changed |= s.glass_tick(&self.st, now);
+                    any |= s.has_lens();
+                }
+                if changed {
+                    self.dirty |= topic::ALL;
+                }
+                if any {
+                    self.after(Tick::Glass, 8);
+                }
+            }
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
@@ -781,7 +801,33 @@ impl App {
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
+            Ev::Outside(x, y) => self.outside(x, y),
             e => self.input(e),
+        }
+    }
+
+    /// A button went down at screen point (`x`, `y`). On our own glass the press itself
+    /// answers; anywhere else (another program, the desktop) what is open closes, the way
+    /// losing the keyboard used to do it — except the desktop never takes the keyboard.
+    fn outside(&mut self, x: i32, y: i32) {
+        if self.shown.panel.is_none() && self.shown.menu.is_none() {
+            return;
+        }
+        // A tray app's own menu takes clicks outside us on purpose; the
+        // tray-menu state machine decides when Quick settings should close.
+        if self.tray_menu.is_some() {
+            return;
+        }
+        if let Some(n) = self.screens.iter().position(|s| x >= s.m.x && x < s.m.x + s.m.w && y >= s.m.y && y < s.m.y + s.m.h) {
+            let (lx, ly) = self.screens[n].point(x - self.screens[n].m.x, y - self.screens[n].m.y);
+            if self.screens[n].hit(&self.st, lx, ly).is_some() {
+                return;
+            }
+        }
+        if !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
+            self.close(false);
+        } else {
+            self.close_menu();
         }
     }
 
@@ -804,7 +850,7 @@ impl App {
             self.activated();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
-                if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                if self.tray_menu.as_ref().is_none_or(|menu| menu.input != s.input) {
                     s.raise();
                 }
             }
@@ -1165,7 +1211,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = crate::state::palette(&cfg.look, dark, accent);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1180,6 +1226,9 @@ impl App {
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
+        }
+        if self.screens.iter().any(|s| s.has_lens()) && !self.waiting(Tick::Glass) {
+            self.after(Tick::Glass, 8);
         }
         self.dirty = topic::ALL;
     }

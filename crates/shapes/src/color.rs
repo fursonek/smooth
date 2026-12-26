@@ -143,6 +143,8 @@ pub struct Palette {
     pub good: Color,
     pub warn: Color,
     pub bad: Color,
+    /// The neutral glass theme: glass bends what is behind it and catches a specular rim.
+    pub glass: bool,
 }
 
 impl Palette {
@@ -172,6 +174,7 @@ impl Palette {
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
+                glass: false,
             }
         } else {
             // White glass needs more body than black, or a dark wallpaper makes it look dirty.
@@ -200,8 +203,87 @@ impl Palette {
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
                 bad: rgb(0xdc2626),
+                glass: false,
             }
         }
+    }
+}
+
+impl Palette {
+    /// The neutral glass palette, ported from the Nex glass theme's design tokens.
+    /// No hue of the wallpaper enters it: greys, white-alpha inks and a near-white accent.
+    pub fn glass(dark: bool, strength: f32) -> Self {
+        let strength = strength.clamp(0.3, 0.95);
+        if dark {
+            let base = rgb(0x121212);
+            Self {
+                dark,
+                text: rgb(0xc8c8c8),
+                dim: rgb(0xb0b0b0),
+                faint: rgb(0x888888),
+                card: Color::WHITE.alpha(0.06),
+                track: Color::WHITE.alpha(0.12),
+                well: Color::WHITE.alpha(0.06),
+                raised: Color::WHITE.alpha(0.13),
+                glow: Color::WHITE.alpha(0.045),
+                line: Color::WHITE.alpha(0.08),
+                accent: rgb(0xededed),
+                on_accent: base,
+                tint: (base.alpha(strength), base.alpha((strength + 0.08).min(0.97))),
+                solid: base,
+                rim: Color::WHITE.alpha(0.32),
+                good: rgb(0x4ade80),
+                warn: rgb(0xfbbf24),
+                bad: rgb(0xe06a6a),
+                glass: true,
+            }
+        } else {
+            let base = rgb(0xfafafa);
+            Self {
+                dark,
+                text: rgb(0x373737),
+                dim: rgb(0x525252),
+                faint: rgb(0x737373),
+                card: Color::WHITE.alpha(0.46),
+                track: Color::BLACK.alpha(0.10),
+                well: Color::BLACK.alpha(0.045),
+                raised: Color::WHITE.alpha(0.88),
+                glow: Color::BLACK.alpha(0.035),
+                line: Color::BLACK.alpha(0.08),
+                accent: rgb(0x171717),
+                on_accent: base,
+                tint: (base.alpha(strength), rgb(0xededed).alpha((strength + 0.06).min(0.97))),
+                solid: base,
+                rim: Color::WHITE.alpha(0.65),
+                good: rgb(0x16a34a),
+                warn: rgb(0xb45309),
+                bad: rgb(0xb4342f),
+                glass: true,
+            }
+        }
+    }
+
+    /// Push the text inks toward white on dark glass or black on light glass,
+    /// as Nex's `--glass-ink` does: primary text at `amount`, dim at 95% and
+    /// faint at 92%. `0` keeps the palette's base tones. The dim/faint weights
+    /// are slightly stronger than Nex's 90/85% so all three clear 4.5:1 even
+    /// at the lowest allowed tint strength.
+    pub fn with_glass_ink(mut self, amount: f32) -> Self {
+        let amount = amount.clamp(0.0, 1.0);
+        let target = if self.dark { Color::WHITE } else { Color::BLACK };
+        self.text = self.text.mix(target, amount);
+        self.dim = self.dim.mix(target, amount * 0.95);
+        self.faint = self.faint.mix(target, amount * 0.92);
+        self
+    }
+
+    /// The subtle wash the live glass lens puts over its backdrop for this
+    /// palette. Much lighter than the legacy panel tint, especially on light
+    /// glass: a heavy white film was visible during a palette change on open.
+    /// The lower bounds keep text at 4.5:1 across the allowed tint range.
+    pub fn lens_wash(&self) -> Color {
+        let a = if self.dark { (self.tint.0.a * 0.16).clamp(0.08, 0.12) } else { (self.tint.0.a * 0.10).clamp(0.06, 0.10) };
+        self.tint.0.alpha(a)
     }
 }
 
@@ -233,6 +315,62 @@ mod tests {
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
     }
+    #[test]
+    fn glass_palette_keeps_its_neutral_ink_and_readable_contrast() {
+        for dark in [true, false] {
+            let p = Palette::glass(dark, 0.62);
+            assert!(p.text.contrast(p.solid) > 7.0);
+            assert!(p.on_accent.contrast(p.accent) > 3.0);
+            // The accent is neutral: its channels differ by nothing, unlike the tinted palette.
+            assert!((p.accent.r - p.accent.b).abs() < 1e-6);
+        }
+        let d = Palette::glass(true, 0.62);
+        assert_eq!(d.accent.hex(), "#ededed");
+        assert_eq!(d.on_accent.hex(), "#121212");
+        assert_eq!(d.text.hex(), "#c8c8c8");
+        let l = Palette::glass(false, 0.62);
+        assert_eq!(l.accent.hex(), "#171717");
+        assert_eq!(l.text.hex(), "#373737");
+        // The tint strength still moves the glass tint.
+        assert!(Palette::glass(true, 0.4).tint.0.a < Palette::glass(true, 0.8).tint.0.a);
+    }
+
+    #[test]
+    fn glass_ink_follows_the_backdrop_with_readable_text() {
+        for dark in [true, false] {
+            let base = Palette::glass(dark, 0.62);
+            assert_eq!(base.with_glass_ink(0.0), base);
+            let inked = base.with_glass_ink(1.0);
+            assert_eq!(inked.text, if dark { Color::WHITE } else { Color::BLACK });
+            assert!(inked.dim.contrast(inked.solid) > base.dim.contrast(base.solid));
+            assert!(inked.faint.contrast(inked.solid) > base.faint.contrast(base.solid));
+        }
+        let over = |bg: Color, top: Color| Color { r: top.r * top.a + bg.r * (1.0 - top.a), g: top.g * top.a + bg.g * (1.0 - top.a), b: top.b * top.a + bg.b * (1.0 - top.a), a: 1.0 };
+        for strength in [0.3, 0.62, 0.95] {
+            let glass = |dark: bool| {
+                let p = Palette::glass(dark, strength).with_glass_ink(1.0);
+                let tint = p.lens_wash();
+                (p, tint)
+            };
+            let (dark, dark_tint) = glass(true);
+            for i in 0..=47 {
+                let v = i as f32 / 100.0;
+                let surface = over(Color { r: v, g: v, b: v, a: 1.0 }, dark_tint);
+                for ink in [dark.text, dark.dim, dark.faint] {
+                    assert!(ink.contrast(surface) >= 4.5, "dark glass ink at strength {strength} backdrop {v}: {}", ink.contrast(surface));
+                }
+            }
+            let (light, light_tint) = glass(false);
+            for i in 47..=100 {
+                let v = i as f32 / 100.0;
+                let surface = over(Color { r: v, g: v, b: v, a: 1.0 }, light_tint);
+                for ink in [light.text, light.dim, light.faint] {
+                    assert!(ink.contrast(surface) >= 4.5, "light glass ink at strength {strength} backdrop {v}: {}", ink.contrast(surface));
+                }
+            }
+        }
+    }
+
     #[test]
     fn text_is_readable_on_every_accent() {
         for h in (0..360).step_by(15) {

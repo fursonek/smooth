@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Look, Skin};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -425,12 +425,27 @@ pub struct State {
     pub autostart: bool,
 }
 
+/// The colours for the chosen theme and skin.
+pub fn palette(look: &Look, dark: bool, accent: Color) -> Palette {
+    match look.skin {
+        Skin::Glass => Palette::glass(dark, look.tint),
+        Skin::Tinted => Palette::new(dark, accent, look.tint),
+    }
+}
+
 impl State {
+    /// The ordinary (non-glass) palette for the chosen theme. Used by Settings
+    /// so it stays readable while the glass skin is active.
+    pub fn system_palette(&self) -> Palette {
+        let accent = Color::parse(&self.cfg.look.accent).unwrap_or(self.accent);
+        Palette::new(self.pal.dark, accent, self.cfg.look.tint)
+    }
+
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
-            pal: Palette::new(true, accent, cfg.look.tint),
+            pal: palette(&cfg.look, true, accent),
             cfg,
             look,
             accent,
@@ -701,5 +716,14 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+
+    #[test]
+    fn settings_keeps_a_non_glass_palette_under_the_glass_skin() {
+        let mut cfg = Config::default();
+        cfg.look.skin = Skin::Glass;
+        let st = State::new(cfg, os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        assert!(st.pal.glass, "the shell palette is the glass one");
+        assert!(!st.system_palette().glass, "settings keep the ordinary theme palette");
     }
 }
