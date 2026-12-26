@@ -337,18 +337,35 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = format!("{} {}", month(st.day.m), st.day.y);
+    let use_j = smooth_core::i18n::jalali();
+    let title = if use_j {
+        let (jy, jm, _) = st.day.to_jalali();
+        format!("{} {}", smooth_core::i18n::jalali_month(jm), jy)
+    } else {
+        format!("{} {}", month(st.day.m), st.day.y)
+    };
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
     ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
     ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
     ui.text(&title, t, 14.0, 600, c.text);
 
-    let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
+    let first = if st.month {
+        if use_j {
+            let (_, _, jd) = st.day.to_jalali();
+            st.day.add(-(jd as i64 - 1))
+        } else {
+            smooth_core::date::Date::new(st.day.y, st.day.m, 1)
+        }
+    } else {
+        st.day
+    }
+    .week_start(monday);
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
     }
+    let cur_jm = st.day.to_jalali().1;
     for week in 0..weeks(st) {
         for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
@@ -359,14 +376,16 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             } else if d == today {
                 ui.p.stroke(q, 12.0, 1.5, c.accent);
             }
+            let same_month = if use_j { d.to_jalali().1 == cur_jm } else { d.m == st.day.m };
             let col = if on {
                 c.on_accent
-            } else if st.month && d.m != st.day.m {
+            } else if st.month && !same_month {
                 c.faint
             } else {
                 c.text
             };
-            ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
+            let day_num = if use_j { d.to_jalali().2 } else { d.d };
+            ui.center(&day_num.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
             for k in 0..st.agenda(d).len().min(3) {
                 let n = st.agenda(d).len().min(3) as f32;
                 ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });

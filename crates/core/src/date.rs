@@ -63,6 +63,30 @@ impl Date {
     pub fn of(secs: i64) -> Self {
         Self::from_days(secs.div_euclid(DAY))
     }
+    /// Gregorian -> Solar Hijri (Iranian / Jalali) conversion.
+    /// Returns `(year, month 1..=12, day 1..=31)`.
+    pub fn to_jalali(&self) -> (i32, u8, u8) {
+        let g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+        let gy = self.y as i64;
+        let gm = self.m as i64;
+        let gd = self.d as i64;
+        let gy2 = if gm > 2 { gy + 1 } else { gy };
+        let mut days = 355_666 + (365 * gy) + ((gy2 + 3) / 4) - ((gy2 + 99) / 100) + ((gy2 + 399) / 400) + gd + g_d_m[(gm - 1) as usize];
+        let mut jy = -1595 + 33 * (days / 12_053);
+        days %= 12_053;
+        jy += 4 * (days / 1_461);
+        days %= 1_461;
+        if days > 365 {
+            jy += (days - 1) / 365;
+            days = (days - 1) % 365;
+        }
+        let (jm, jd) = if days < 186 {
+            (1 + days / 31, 1 + (days % 31))
+        } else {
+            (7 + (days - 186) / 30, 1 + ((days - 186) % 30))
+        };
+        (jy as i32, jm as u8, jd as u8)
+    }
     pub fn key(&self) -> String {
         format!("{:04}-{:02}-{:02}", self.y, self.m, self.d)
     }
@@ -150,5 +174,12 @@ mod tests {
         assert_eq!(span(4 * 3600 + 13 * 60), "4h 13m");
         assert_eq!((span(0), span(4), span(59), span(61), exact(90)), ("0m".into(), "4s".into(), "59s".into(), "1m".into(), "1m 30s".into()));
         assert!(Date::parse("2026-02-30").is_none());
+    }
+
+    #[test]
+    fn converts_gregorian_dates_to_jalali() {
+        assert_eq!(Date::new(2026, 3, 21).to_jalali(), (1405, 1, 1));
+        assert_eq!(Date::new(2026, 12, 26).to_jalali(), (1405, 10, 5));
+        assert_eq!(Date::new(2025, 3, 20).to_jalali(), (1403, 12, 30));
     }
 }
