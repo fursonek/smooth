@@ -28,8 +28,8 @@ pub enum Key {
     Switch(bool),
     /// Alt released: go to the chosen window.
     SwitchDone,
-    /// A key pressed while the switcher is open.
-    SwitchKey(u16),
+    /// A key pressed while the switcher is open; true when Ctrl is held.
+    SwitchKey(u16, bool),
     VolumeUp,
     VolumeDown,
     Mute,
@@ -262,7 +262,8 @@ impl Machine {
         }
         if on.switching && self.alt {
             self.alt_kept = true;
-            return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
+            let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk, ctrl)) };
         }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
@@ -583,8 +584,21 @@ mod tests {
         assert_eq!(v[1].key, Some(Key::Switch(false)));
         let on = On { switching: true, ..ALL };
         let v = run(&mut m, &on, &[(TAB, false), (0x31, true), (ALT, false)]);
-        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(0x31)) });
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(0x31, false)) });
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+    }
+    #[test]
+    fn ctrl_w_while_switching_reaches_the_switcher_with_ctrl() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        const W: u16 = 0x57;
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(ALT, true), (TAB, true)]);
+        let on = On { switching: true, ..ALL };
+        let v = run(&mut m, &on, &[(CTRL, true), (W, true), (W, false), (CTRL, false), (ALT, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(W, true)) });
+        assert!(v[2].swallow, "repeats belong to the switcher");
+        assert_eq!(v[3], Verdict::default(), "Ctrl itself stays with Windows");
+        assert_eq!(v[4].key, Some(Key::SwitchDone));
     }
     #[test]
     fn releases_follow_their_presses() {
