@@ -39,6 +39,7 @@ pub enum Tick {
     Minute,
     Second,
     InputLayout,
+    InputLayoutSoon,
     Stats,
     /// Something the pill shows has run out.
     Pill,
@@ -535,6 +536,17 @@ impl App {
         }
     }
 
+    pub(crate) fn input_language_hint(&mut self) {
+        if self.st.cfg.bar.keyboard_layout && self.visible {
+            self.refresh_input_language();
+            // The low-level keyboard hook runs before Windows handles the original key. Read the
+            // actual foreground layout again after the key is delivered, then once more in case
+            // Windows applies it after the switcher's transition. There is no repeating timer.
+            self.after(Tick::InputLayoutSoon, 40);
+            self.later(Tick::InputLayout, 250);
+        }
+    }
+
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::Minute => {
@@ -550,7 +562,7 @@ impl App {
                 }
                 self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
             }
-            Tick::InputLayout => self.refresh_input_language(),
+            Tick::InputLayout | Tick::InputLayoutSoon => self.refresh_input_language(),
             Tick::Stats => {
                 let top = match self.shown.panel.as_ref().map(|p| &p.what) {
                     Some(What::Widget(Island::Memory)) => Some(true),
@@ -2026,6 +2038,7 @@ impl App {
                 self.input_language_changed();
             } else {
                 self.cancel(Tick::InputLayout);
+                self.cancel(Tick::InputLayoutSoon);
             }
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {

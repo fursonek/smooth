@@ -29,6 +29,8 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// A Windows input-language shortcut may have just run. Check the actual layout.
+    InputLayoutHint,
 }
 
 pub static WIN: AtomicBool = AtomicBool::new(false);
@@ -90,13 +92,14 @@ struct Machine {
     alt: bool,
     shift: bool,
     alt_kept: bool,
+    layout_hints: LayoutHints,
     down: [bool; 256],
     /// Keys whose press never got to Windows.
     eaten: [bool; 256],
 }
 impl Default for Machine {
     fn default() -> Self {
-        Self { win: false, used: false, kept: false, alt: false, shift: false, alt_kept: false, down: [false; 256], eaten: [false; 256] }
+        Self { win: false, used: false, kept: false, alt: false, shift: false, alt_kept: false, layout_hints: LayoutHints::default(), down: [false; 256], eaten: [false; 256] }
     }
 }
 #[derive(Debug, PartialEq, Default)]
@@ -120,6 +123,58 @@ struct Held {
     alt: bool,
     shift: bool,
     ctrl: bool,
+}
+
+/// A hint, not a keyboard-layout switch. Keep track of candidate modifier chords until their
+/// releases, since Windows can apply a layout on either press or release. No ordinary keys are
+/// recorded or reported by this detector and its result never decides whether a key is swallowed.
+#[derive(Debug, Default)]
+struct LayoutHints {
+    alt_shift: bool,
+    ctrl_shift: bool,
+    shift_pending: bool,
+    win_space: bool,
+}
+impl LayoutHints {
+    fn event(&mut self, vk: u16, down: bool, held: &Held) -> bool {
+        match VIRTUAL_KEY(vk) {
+            VK_LSHIFT | VK_RSHIFT | VK_SHIFT => {
+                self.alt_shift |= held.alt;
+                self.ctrl_shift |= held.ctrl;
+                self.shift_pending |= self.alt_shift || self.ctrl_shift;
+                if down {
+                    self.shift_pending
+                } else {
+                    std::mem::take(&mut self.shift_pending)
+                }
+            }
+            VK_LMENU | VK_RMENU | VK_MENU => {
+                self.alt_shift |= down && held.shift;
+                self.shift_pending |= down && held.shift;
+                if down {
+                    self.alt_shift
+                } else {
+                    std::mem::take(&mut self.alt_shift)
+                }
+            }
+            VK_LCONTROL | VK_RCONTROL | VK_CONTROL => {
+                self.ctrl_shift |= down && held.shift;
+                self.shift_pending |= down && held.shift;
+                if down {
+                    self.ctrl_shift
+                } else {
+                    std::mem::take(&mut self.ctrl_shift)
+                }
+            }
+            VK_SPACE if held.win => {
+                self.win_space = true;
+                true
+            }
+            VK_SPACE if !down => self.win_space,
+            VK_LWIN | VK_RWIN if !down => std::mem::take(&mut self.win_space),
+            _ => false,
+        }
+    }
 }
 
 impl Machine {
@@ -285,7 +340,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
-                    m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
+                    let modifiers = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
+                    let layout_hint = m.layout_hints.event(k.vkCode as u16, down, &modifiers);
+                    m.agree(k.vkCode as u16, modifiers);
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
                         SWITCHING.store(false, Relaxed);
@@ -294,6 +351,11 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         }
                     }
                     let v = m.step(k.vkCode as u16, down, &on);
+                    if layout_hint && !v.swallow {
+                        if let Some(p) = post.as_ref() {
+                            p(Key::InputLayoutHint);
+                        }
+                    }
                     if let (Some(key), Some(p)) = (v.key, post.as_ref()) {
                         // Before the shell gets to it, so the next key already goes to the switcher.
                         if matches!(key, Key::Switch(_)) {
@@ -387,6 +449,35 @@ mod tests {
         {
             assert!(run(&mut Machine::default(), &ALL, &keys).iter().all(|v| *v == Verdict::default()));
         }
+    }
+    #[test]
+    fn input_layout_hints_cover_chords_and_final_releases_without_ordinary_keys() {
+        let mut h = LayoutHints::default();
+        let none = Held { win: false, alt: false, shift: false, ctrl: false };
+        let alt = Held { alt: true, ..none };
+        let shift = Held { shift: true, ..none };
+        let both = Held { alt: true, shift: true, ..none };
+        assert!(!h.event(VK_LMENU.0, true, &none));
+        assert!(h.event(VK_LSHIFT.0, true, &alt));
+        assert!(!h.event(VK_A.0, true, &both));
+        assert!(h.event(VK_LSHIFT.0, false, &both));
+        assert!(h.event(VK_LMENU.0, false, &alt));
+        assert!(!h.event(VK_LMENU.0, true, &none));
+        assert!(!h.event(VK_LMENU.0, false, &alt));
+        // Reverse press order, and release the other modifier first.
+        let ctrl_shift = Held { ctrl: true, shift: true, ..none };
+        assert!(!h.event(VK_RSHIFT.0, true, &none));
+        assert!(h.event(VK_RCONTROL.0, true, &shift));
+        assert!(h.event(VK_RCONTROL.0, false, &ctrl_shift));
+        assert!(h.event(VK_RSHIFT.0, false, &shift));
+        // Win+Space completes on the Windows-key release even if Space was released earlier.
+        let win = Held { win: true, ..none };
+        assert!(!h.event(VK_LWIN.0, true, &none));
+        assert!(h.event(VK_SPACE.0, true, &win));
+        assert!(h.event(VK_SPACE.0, false, &win));
+        assert!(h.event(VK_LWIN.0, false, &win));
+        assert!(!h.event(VK_SPACE.0, true, &none));
+        assert!(!h.event(VK_SPACE.0, false, &none));
     }
     #[test]
     fn numbered_apps() {
