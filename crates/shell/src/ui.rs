@@ -292,7 +292,32 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
+        if items.is_empty() {
+            return;
+        }
+        let inner = r.inset(3.0, 3.0);
+        let gap = 3.0;
+        let n = items.len();
+        let avail = (inner.w - gap * (n - 1) as f32).max(0.0);
+        let eq_w = avail / n as f32;
+        let needs: Vec<f32> = items.iter().map(|(l, _, _)| self.p.measure(l, 12.5, 600) + 12.0).collect();
+        let cells = if needs.iter().all(|w| *w <= eq_w) {
+            inner.columns(n, gap)
+        } else {
+            let sum: f32 = needs.iter().sum();
+            let scale = if sum > 0.0 { avail / sum } else { 1.0 };
+            let mut x = inner.x;
+            needs
+                .iter()
+                .enumerate()
+                .map(|(i, nw)| {
+                    let cw = if i + 1 == n { (inner.right() - x).max(0.0) } else { (nw * scale).max(0.0) };
+                    let cell = rect(x, inner.y, cw, inner.h);
+                    x += cw + gap;
+                    cell
+                })
+                .collect()
+        };
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
                 self.p.fill(cell, 9.5, self.c.raised);
@@ -413,5 +438,5 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {u}", if smooth_core::i18n::polish() { s.replace('.', ",") } else { s })
+    format!("{} {u}", if smooth_core::i18n::lang().decimal_comma() { s.replace('.', ",") } else { s })
 }
