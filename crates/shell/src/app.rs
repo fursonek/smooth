@@ -42,6 +42,8 @@ pub enum Tick {
     /// Something the pill shows has run out.
     Pill,
     Windows,
+    Transition,
+    NativeMinimise,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -157,6 +159,9 @@ pub struct App {
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
     lister: wins::Lister,
+    pub transition: Option<crate::transition::Transition>,
+    pub minimized_frames: HashMap<isize, (u32, wins::WindowFrame)>,
+    pub native_minimise: Option<(isize, u32)>,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
@@ -191,7 +196,7 @@ pub struct App {
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
-    visible: bool,
+    pub visible: bool,
     listening: bool,
     used: (String, i64),
     /// The last notification shown, and when.
@@ -270,6 +275,9 @@ impl App {
             timers: vec![],
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
+            transition: None,
+            minimized_frames: HashMap::new(),
+            native_minimise: None,
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
@@ -549,6 +557,8 @@ impl App {
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
             Tick::Level => self.level(),
+            Tick::Transition => self.advance_transition(),
+            Tick::NativeMinimise => self.after_native_minimise(),
             Tick::Windows => {
                 self.windows();
                 self.look_around();
@@ -716,6 +726,9 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                if !on {
+                    self.stop_transition();
+                }
                 self.dirty |= topic::CLOCK;
             }
             Ev::Power => self.power(),
@@ -762,7 +775,7 @@ impl App {
             self.activated();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
-                if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                if self.tray_menu.as_ref().is_none_or(|menu| menu.input != s.input) {
                     s.raise();
                 }
             }
@@ -893,6 +906,11 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::Caption(h, down)) => self.caption_minimise(h, down),
+            Msg::Windows(wins::Change::Visibility(h, minimise)) => {
+                self.native_dock_feedback(h, minimise);
+                self.after(Tick::Windows, 40);
+            }
             Msg::Windows(wins::Change::Foreground) => self.tray_foreground(false),
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Taskbar) => {
@@ -1096,6 +1114,11 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        let animate = cfg.look.animate_windows(self.motion.reduced);
+        wins::CAPTIONS.store(animate, Relaxed);
+        if !animate {
+            self.stop_transition();
+        }
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1161,6 +1184,9 @@ impl App {
         let _ = self.to.light.send(power::Cmd::Refresh);
     }
     pub fn start_over(&mut self) {
+        self.stop_transition();
+        self.minimized_frames.clear();
+        self.native_minimise = None;
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1259,6 +1285,7 @@ impl App {
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let list = self.lister.list();
+        self.minimized_frames.retain(|h, _| list.iter().any(|w| w.hwnd == *h && w.minimized));
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
@@ -1929,7 +1956,17 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
-        if was.look != now.look || was.general.language != now.general.language {
+        if was.look.windows != now.look.windows {
+            self.stop_transition();
+        }
+        let mut previous_look = was.look.clone();
+        previous_look.shadow = now.look.shadow;
+        if was.look.shadow != now.look.shadow {
+            for screen in &mut self.screens {
+                screen.shadow_changed(&self.st);
+            }
+        }
+        if previous_look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
             }
@@ -2022,6 +2059,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.stop_transition();
         self.screen_time();
         self.save();
         audio::stop_listening();

@@ -10,11 +10,12 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Edge, Island};
+use smooth_core::window_motion::{Path, Travel};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
 use smooth_platform::util::Monitor;
-use smooth_platform::wins::Landing;
+use smooth_platform::wins::{Landing, WindowFrame};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -140,6 +141,7 @@ pub struct Overlay {
     bars: ContainerVisual,
     panels: ContainerVisual,
     touch: Touch,
+    dock_light: Touch,
     style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
@@ -194,6 +196,8 @@ impl Overlay {
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
+        let dock_light = Touch::new(gfx, (145.0 * scale, 92.0 * scale), glow.alpha(0.68))?;
+        root.Children()?.InsertAtTop(&dock_light.visual)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
@@ -206,6 +210,7 @@ impl Overlay {
             bars,
             panels,
             touch,
+            dock_light,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
@@ -236,10 +241,14 @@ impl Overlay {
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
-            1.0
-        } else {
-            0.55
+        st.cfg.look.shadow * if st.pal.dark { 1.0 } else { 0.55 }
+    }
+
+    pub fn shadow_changed(&mut self, st: &State) {
+        self.style.shadow_strength = Self::shadow(st);
+        let live = self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten());
+        for s in live.chain(self.leaving.iter().map(|(s, _)| s)) {
+            let _ = s.glass.shadow_strength(self.style.shadow_strength);
         }
     }
     /// Pixels of the window as units of the interface.
@@ -617,6 +626,66 @@ impl Overlay {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
 
+    /// If the icon has overflowed, use the button containing it. For a hidden bar
+    /// follow the icon's actual X coordinate to the screen edge.
+    pub fn dock_target(&self, app: &str, edge: Edge) -> Option<Rect> {
+        if self.kept_off {
+            return None;
+        }
+        let s = self.surface(Slot::Bar(Island::Apps))?;
+        let out = &s.page.out;
+        let r = out
+            .sprites
+            .iter()
+            .find(|sprite| sprite.key == app)
+            .map(|sprite| sprite.r)
+            .or_else(|| out.spots.iter().find(|spot| matches!(spot.act, Act::Toggle(What::Widget(Island::Apps)))).map(|spot| spot.r))
+            .unwrap_or_else(|| rect(s.rect.w * 0.5, s.rect.h * 0.5, 0.0, 0.0).center(22.0, 22.0));
+        let mut icon = r.offset(s.rect.x, s.rect.y).scale(self.scale);
+        if !self.side.shows(Island::Apps) {
+            icon.y = if edge == Edge::Bottom { self.m.h as f32 - icon.h * 0.5 } else { -icon.h * 0.5 };
+        }
+        Some(icon)
+    }
+
+    pub fn prepare_window_effect(&mut self, hwnd: isize, path: Path, frame: WindowFrame) -> bool {
+        let radius = if frame.maximized { 0.0 } else { 8.0 * self.m.scale };
+        !self.kept_off && self.thumbs.prepare(hwnd, frame.crop, radius, path.bands(frame.crop.h))
+    }
+
+    pub fn window_effect(&mut self, hwnd: isize, path: Path, travel: Travel, frame: WindowFrame) -> bool {
+        let radius = if frame.maximized { 0.0 } else { 8.0 * self.m.scale };
+        if self.kept_off || !self.thumbs.animate(hwnd, frame.crop, travel.time, radius, path.bands(frame.crop.h), |t, a, b| travel.section(path, t, a, b)) {
+            return false;
+        }
+        if self.side == Side::Gone {
+            win::visible(self.show, true);
+        }
+        if path.effect.curved() {
+            let _ = self.dock_light.dock(path.icon, travel.minimise, travel.time);
+        }
+        true
+    }
+
+    pub fn native_dock_light(&self, app: &str, edge: Edge, minimise: bool) {
+        if self.side.shows(Island::Apps) {
+            if let Some(icon) = self.dock_target(app, edge) {
+                let _ = self.dock_light.dock(icon, minimise, Duration::from_millis(170));
+            }
+        }
+    }
+
+    pub fn dissolve_window_effect(&self, time: Duration) -> bool {
+        self.thumbs.dissolve(time)
+    }
+
+    pub fn finish_window_effect(&mut self) {
+        self.thumbs.stop_animation();
+        if self.side == Side::Gone && self.hide_at.is_none() {
+            win::visible(self.show, false);
+        }
+    }
+
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
     pub fn magnify(&self, x: Option<f32>, motion: Motion) {
         let _ = match x {
@@ -839,7 +908,9 @@ impl Overlay {
         soon(self.fading_drags.iter().map(|f| f.1).min());
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
-            win::visible(self.show, false);
+            if !self.thumbs.animating() {
+                win::visible(self.show, false);
+            }
         }
         soon(self.hide_at);
         next
@@ -856,6 +927,7 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
+        self.thumbs.stop_animation();
         self.thumbs.clear();
         self.strip = None;
         crate::uia::forget(self.input);
