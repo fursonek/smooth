@@ -310,7 +310,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             if st.cfg.bar.keyboard_layout {
                 let label = if st.input_layout.is_empty() { "—" } else { &st.input_layout };
                 chunk(f, tr("Keyboard layout"), label.to_owned(), Act::None, &mut |f| {
-                    f.sized(label, "WWWW", 13.0, 600, c.text);
+                    // The status chunks already add spacing on both sides. Measure the actual label.
+                    f.text(label, 13.0, 600, c.text);
                 });
             }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
