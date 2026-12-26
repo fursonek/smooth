@@ -14,6 +14,7 @@
 @add_short = pon, wt, śr, czw, pt, sob, nd
 @add_joiners = o, w, we, na
 @add_at = o
+@add_year = r., roku
 @add_hours = godz, g, godzina, godzinę, godziny, godzin
 @add_minutes = minut, minuta, minutę, minuty
 @add_seconds = sek, sekund, sekunda, sekundę, sekundy

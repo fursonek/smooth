@@ -14,6 +14,7 @@
 @add_short = lun, mar, mer, gio, ven, sab, dom
 @add_joiners = alle, alle ore, ore, all', per, di
 @add_at = alle, alle ore, ore
+@add_date_joiners = il
 @add_hours = h, ora, ore
 @add_minutes = min, minuto, minuti
 @add_seconds = s, sec, secondo, secondi

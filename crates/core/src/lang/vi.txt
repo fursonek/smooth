@@ -15,6 +15,8 @@
 @add_short = t2, t3, t4, t5, t6, t7, cn
 @add_joiners = lúc, vào, vào lúc
 @add_at = lúc, vào lúc
+@add_date_joiners = ngày, vào ngày
+@add_of = năm
 @add_am = sáng
 @add_pm = chiều, tối
 @add_clock = h, giờ, g

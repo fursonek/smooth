@@ -12,6 +12,7 @@
 @add_after_tomorrow = übermorgen, uebermorgen
 @add_days = montag, mo | dienstag, di | mittwoch, mi | donnerstag, do | freitag, fr | samstag, sonnabend, sa | sonntag, so
 @add_short = mo, di, mi, do, fr, sa, so
+@add_months = jan | feb | mär, mrz | apr | | jun | jul | aug | sep, sept | okt | nov | dez
 @add_joiners = um, am, für
 @add_at = um
 @add_clock = uhr
