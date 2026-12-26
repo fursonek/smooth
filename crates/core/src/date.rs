@@ -88,6 +88,8 @@ pub fn clock(minutes: i64, h24: bool) -> String {
     let (h, m) = (minutes / 60 % 24, minutes % 60);
     if h24 {
         format!("{h}:{m:02}")
+    } else if crate::i18n::chinese() {
+        format!("{} {}:{m:02}", if h < 12 { "上午" } else { "下午" }, if h % 12 == 0 { 12 } else { h % 12 })
     } else {
         format!("{}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
     }
@@ -105,6 +107,9 @@ pub fn countdown(secs: i64) -> String {
 
 /// `4h 13m`, `8m`, `20s`.
 pub fn span(secs: i64) -> String {
+    if crate::i18n::chinese() {
+        return span_zh(secs);
+    }
     if (1..60).contains(&secs) {
         return format!("{secs}s");
     }
@@ -118,9 +123,24 @@ pub fn span(secs: i64) -> String {
     }
 }
 
+/// `4 小時 13 分`, `8 分鐘`, `20 秒`.
+fn span_zh(secs: i64) -> String {
+    if (1..60).contains(&secs) {
+        return format!("{secs} 秒");
+    }
+    let m = (secs.max(0) + 30) / 60;
+    match m {
+        1440.. => format!("{} 天 {} 小時", m / 1440, m / 60 % 24),
+        60.. if m % 60 == 0 => format!("{} 小時", m / 60),
+        60.. => format!("{} 小時 {} 分", m / 60, m % 60),
+        _ => format!("{m} 分鐘"),
+    }
+}
+
 /// The same without rounding, for what somebody has asked for: `1m 30s`.
 pub fn exact(secs: i64) -> String {
     match secs {
+        61..3600 if secs % 60 != 0 && crate::i18n::chinese() => format!("{} 分 {} 秒", secs / 60, secs % 60),
         61..3600 if secs % 60 != 0 => format!("{}m {}s", secs / 60, secs % 60),
         _ => span(secs),
     }
@@ -129,6 +149,10 @@ pub fn exact(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spans_in_chinese() {
+        assert_eq!([20, 480, 3600, 15180, 90000].map(span_zh), ["20 秒", "8 分鐘", "1 小時", "4 小時 13 分", "1 天 1 小時"].map(String::from));
+    }
     #[test]
     fn round_trips_and_weekdays() {
         for z in -200_000..200_000 {

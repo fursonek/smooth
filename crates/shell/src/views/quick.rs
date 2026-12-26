@@ -41,7 +41,7 @@ fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
 
 #[test]
 fn brightness_never_controls_a_different_screen() {
-    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, chinese: false, accent: None };
     let mut st = State::new(Default::default(), look);
     let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
@@ -323,7 +323,14 @@ fn power(ui: &mut Ui, mut a: Rect) {
         } else if b.plugged {
             tr("Plugged in").to_string()
         } else {
-            b.minutes.map_or(tr("On battery").to_string(), |m| format!("{} {}", smooth_core::date::span(m as i64 * 60), tr("left")))
+            b.minutes.map_or(tr("On battery").to_string(), |m| {
+                let time = smooth_core::date::span(m as i64 * 60);
+                if smooth_core::i18n::chinese() {
+                    format!("{} {time}", tr("left"))
+                } else {
+                    format!("{time} {}", tr("left"))
+                }
+            })
         };
         ui.text(&sub, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
     }
@@ -470,7 +477,7 @@ mod tests {
 
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, chinese: false, accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let closed = size(&st, ctx, Quick::Main);

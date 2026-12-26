@@ -10,13 +10,13 @@ pub struct Entry {
 }
 
 const DAYS: [&[&str]; 7] = [
-    &["monday", "mon", "poniedziałek", "poniedzialek", "pon"],
-    &["tuesday", "tue", "wtorek", "wt"],
-    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr"],
-    &["thursday", "thu", "czwartek", "czw"],
-    &["friday", "fri", "piątek", "piatek", "pt"],
-    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob"],
-    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
+    &["monday", "mon", "poniedziałek", "poniedzialek", "pon", "星期一", "週一"],
+    &["tuesday", "tue", "wtorek", "wt", "星期二", "週二"],
+    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr", "星期三", "週三"],
+    &["thursday", "thu", "czwartek", "czw", "星期四", "週四"],
+    &["friday", "fri", "piątek", "piatek", "pt", "星期五", "週五"],
+    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob", "星期六", "週六"],
+    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "星期日", "週日"],
 ];
 
 fn time(tok: &str) -> Option<i64> {
@@ -70,9 +70,9 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
         }
         if day == today {
             let hit = match low.as_str() {
-                "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
-                "tomorrow" | "jutro" => Some(today.add(1)),
-                "pojutrze" => Some(today.add(2)),
+                "today" | "今天" | "dzisiaj" | "dziś" | "dzis" => Some(today),
+                "tomorrow" | "明天" | "jutro" => Some(today.add(1)),
+                "pojutrze" | "後天" => Some(today.add(2)),
                 _ => DAYS.iter().position(|n| n.contains(&low.as_str())).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
                     today.add(if ahead == 0 { 7 } else { ahead })
@@ -113,9 +113,9 @@ pub fn duration(text: &str) -> Option<i64> {
             return Some(());
         }
         let k = match unit.as_str() {
-            "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
-            "m" | "min" | "mins" | "minutes" | "minut" => 60,
-            "s" | "sec" | "secs" | "sek" => 1,
+            "h" | "hr" | "hour" | "hours" | "godz" | "g" | "小時" | "時" => 3600,
+            "m" | "min" | "mins" | "minutes" | "minut" | "分鐘" | "分" => 60,
+            "s" | "sec" | "secs" | "sek" | "秒" => 1,
             _ => return None,
         };
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
@@ -148,6 +148,14 @@ const DAY_MAX: i64 = 86_400;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chinese_words() {
+        let today = Date::new(2026, 12, 24);
+        let e = parse("明天 看牙醫 15:30", today).unwrap();
+        assert_eq!((e.title.as_str(), e.day, e.minutes), ("看牙醫", today.add(1), Some(930)));
+        assert_eq!(parse("週六 午餐", today).unwrap().day, today.add(2));
+        assert_eq!((duration("10 分鐘"), duration("1 小時 30 分"), duration("90 秒")), (Some(600), Some(5400), Some(90)));
+    }
     #[test]
     fn understands() {
         let t = Date::new(2026, 12, 24); // Thursday

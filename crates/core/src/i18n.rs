@@ -1,35 +1,87 @@
 //! English is the source language; the key is the English text itself.
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
-static POLISH: AtomicBool = AtomicBool::new(false);
+const ENGLISH: u8 = 0;
+const POLISH: u8 = 1;
+const CHINESE: u8 = 2;
+static LANG: AtomicU8 = AtomicU8::new(ENGLISH);
 
+fn set(lang: u8) {
+    LANG.store(lang, Ordering::Relaxed);
+}
+pub fn set_english() {
+    set(ENGLISH);
+}
 pub fn set_polish(on: bool) {
-    POLISH.store(on, Ordering::Relaxed);
+    set(if on { POLISH } else { ENGLISH });
+}
+/// Traditional Chinese, as it is written in Taiwan.
+pub fn set_chinese() {
+    set(CHINESE);
 }
 pub fn polish() -> bool {
-    POLISH.load(Ordering::Relaxed)
+    LANG.load(Ordering::Relaxed) == POLISH
+}
+pub fn chinese() -> bool {
+    LANG.load(Ordering::Relaxed) == CHINESE
+}
+/// The language tag for fonts, so that Han characters get the shapes of the right region.
+pub fn tag() -> &'static str {
+    if chinese() {
+        "zh-TW"
+    } else {
+        ""
+    }
 }
 
-fn table() -> &'static HashMap<&'static str, &'static str> {
-    static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    T.get_or_init(|| include_str!("pl.txt").lines().filter_map(|l| l.split_once(" = ")).collect())
+type Table = HashMap<&'static str, &'static str>;
+fn read(text: &'static str) -> Table {
+    text.lines().filter_map(|l| l.split_once(" = ")).collect()
+}
+fn table() -> &'static Table {
+    static T: OnceLock<Table> = OnceLock::new();
+    T.get_or_init(|| read(include_str!("pl.txt")))
+}
+fn table_zh() -> &'static Table {
+    static T: OnceLock<Table> = OnceLock::new();
+    T.get_or_init(|| read(include_str!("zh-tw.txt")))
 }
 
 pub fn tr(en: &'static str) -> &'static str {
     if polish() {
         table().get(en).copied().unwrap_or(en)
+    } else if chinese() {
+        table_zh().get(en).copied().unwrap_or(en)
     } else {
         en
     }
 }
 pub fn known(en: &str) -> bool {
-    table().contains_key(en)
+    table().contains_key(en) && table_zh().contains_key(en)
+}
+
+/// What is counted, in Chinese: a measure word and the thing, after the number.
+fn counted_zh(many: &str) -> Option<&'static str> {
+    Some(match many {
+        "windows" => "個視窗",
+        "agents wait for you" => "個 AI 代理在等你",
+        "agents at work" => "個 AI 代理工作中",
+        "items" => "個項目",
+        "characters" => "個字元",
+        "days" => "天前",
+        "accounts with limits" => "個有額度資料的帳號",
+        "resets left to use" => "次重設可用",
+        _ => return None,
+    })
 }
 
 /// `n` of something, with Polish plural forms: `plural(5, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"])`.
 pub fn plural(n: u64, one: &str, many: &str, pl: [&str; 3]) -> String {
+    if let Some(what) = counted_zh(many).filter(|_| chinese()) {
+        return format!("{n} {what}");
+    }
     let word = if polish() {
         match (n, n % 10, n % 100) {
             (1, ..) => pl[0],
@@ -49,11 +101,15 @@ const MONTHS_PL: [&str; 12] = ["stycznia", "lutego", "marca", "kwietnia", "maja"
 const MONTHS_PL_NOM: [&str; 12] = ["Styczeń", "Luty", "Marzec", "Kwiecień", "Maj", "Czerwiec", "Lipiec", "Sierpień", "Wrzesień", "Październik", "Listopad", "Grudzień"];
 const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const DAYS_PL: [&str; 7] = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"];
+const DAYS_ZH: [&str; 7] = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"];
+const SHORT_ZH: [&str; 7] = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"];
 const SHORT_PL: [&str; 7] = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."];
 
 pub fn weekday(w: usize) -> &'static str {
     if polish() {
         DAYS_PL[w % 7]
+    } else if chinese() {
+        DAYS_ZH[w % 7]
     } else {
         DAYS[w % 7]
     }
@@ -61,6 +117,8 @@ pub fn weekday(w: usize) -> &'static str {
 pub fn weekday_short(w: usize) -> &'static str {
     if polish() {
         SHORT_PL[w % 7]
+    } else if chinese() {
+        SHORT_ZH[w % 7]
     } else {
         &DAYS[w % 7][..3]
     }
@@ -73,6 +131,26 @@ pub fn month(m: u8) -> &'static str {
         MONTHS[i]
     }
 }
+/// `December 2026` / `2026 年 12 月`.
+pub fn month_title(d: crate::date::Date) -> String {
+    if chinese() {
+        format!("{} 年 {} 月", d.y, d.m)
+    } else {
+        format!("{} {}", month(d.m), d.y)
+    }
+}
+/// The day on the bar: `Thu 24` / `12/24 週四`.
+pub fn short_date(d: crate::date::Date) -> String {
+    let w = weekday_short(d.weekday());
+    if chinese() {
+        format!("{}/{} {w}", d.m, d.d)
+    } else {
+        format!("{w} {}", d.d)
+    }
+}
+fn long_zh(d: crate::date::Date) -> String {
+    format!("{} 月 {} 日 {}", d.m, d.d, DAYS_ZH[d.weekday() % 7])
+}
 /// Polish names of days are written small, but not at the beginning of a line.
 pub fn capital(s: &str) -> String {
     let mut c = s.chars();
@@ -83,6 +161,8 @@ pub fn long_date(d: crate::date::Date) -> String {
     let i = (d.m.max(1) as usize - 1) % 12;
     if polish() {
         format!("{}, {} {}", weekday(d.weekday()), d.d, MONTHS_PL[i])
+    } else if chinese() {
+        long_zh(d)
     } else {
         format!("{}, {} {}", weekday(d.weekday()), MONTHS[i], d.d)
     }
@@ -91,6 +171,17 @@ pub fn long_date(d: crate::date::Date) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chinese_is_complete() {
+        let (pl, zh) = (table(), table_zh());
+        assert_eq!(include_str!("zh-tw.txt").lines().count(), zh.len());
+        for (en, t) in zh {
+            assert!(pl.contains_key(en), "{en}");
+            assert_eq!(en.matches("{}").count(), t.matches("{}").count(), "{en}");
+        }
+        assert_eq!(pl.len(), zh.len());
+        assert_eq!(long_zh(crate::date::Date::new(2026, 12, 24)), "12 月 24 日 星期四");
+    }
     #[test]
     fn plurals_and_dates() {
         let p = ["plik", "pliki", "plików"];
