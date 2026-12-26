@@ -143,6 +143,8 @@ mod tests {
         assert_eq!(find("Your login code is 482913").as_deref(), Some("482913"));
         assert_eq!(find("482 913 to Twój kod weryfikacyjny").as_deref(), Some("482913"));
         assert_eq!(find("Verification code: 7KQ2XM").as_deref(), Some("7KQ2XM"));
+        assert_eq!(find("校验码：7KQ2XM").as_deref(), Some("7KQ2XM"));
+        assert_eq!(find("您的登录验证码为 482913，5分钟内有效").as_deref(), Some("482913"));
         assert_eq!(find("Kod: 0042. Ważny 10 minut").as_deref(), Some("0042"));
         assert_eq!(find("G-123456 is your Google verification code").as_deref(), Some("123456"));
         for t in [
@@ -191,7 +193,14 @@ mod tests {
     }
     #[test]
     fn ignores() {
-        for t in ["Meeting at 14:30 in room 204512", "Your code review is ready, 2026", "Kod rabatowy na zakupy za 199,99 zł", "Login from 192.168.1.10", "Order #123456 login to view"] {
+        for t in [
+            "Meeting at 14:30 in room 204512",
+            "Your code review is ready, 2026",
+            "Kod rabatowy na zakupy za 199,99 zł",
+            "Login from 192.168.1.10",
+            "Order #123456 login to view",
+            "订单验证码已过期，请联系客服",
+        ] {
             assert_eq!(find(t), None, "{t}");
         }
     }
