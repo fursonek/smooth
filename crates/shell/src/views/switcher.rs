@@ -23,6 +23,20 @@ fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
     (cols, most, most / 1.6 + HEAD)
 }
 
+/// Navigate by tiles, independent of how many controls each tile contains.
+pub fn adjacent_row(n: usize, ctx: Ctx, selected: usize, down: bool) -> Option<usize> {
+    if selected >= n {
+        return None;
+    }
+    let cols = grid(n, ctx).0;
+    if down {
+        let next = (selected / cols + 1) * cols;
+        (next < n).then(|| (selected + cols).min(n - 1))
+    } else {
+        selected.checked_sub(cols)
+    }
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = st.switch.len();
     let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
@@ -58,10 +72,14 @@ pub fn draw(ui: &mut Ui) {
         let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
         s.role = Role::Radio(on);
         s.glow = None;
-        let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
-        ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
-        t.cut_left(7.0);
-        if i < 9 {
+        let mut t = rect(r.x + 6.0, r.y + 3.0, (r.w - 10.0).max(0.0), 26.0);
+        let close = t.cut_right(26.0);
+        ui.icon_button(close, g::CLOSE, &format!("{} {}", tr("Close"), win.title), Act::CloseWindow(*hwnd));
+        if t.w >= 25.0 {
+            ui.picture(&IconRef::App(id.clone()), t.cut_left(25.0).center(17.0, 17.0));
+            t.cut_left(4.0);
+        }
+        if i < 9 && t.w >= 18.0 {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
@@ -88,6 +106,18 @@ mod tests {
                 assert!(tw > 40.0, "{n} on {w}x{h}: {tw}");
             }
         }
+    }
+
+    #[test]
+    fn arrows_skip_close_buttons_and_handle_a_short_last_row() {
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        assert_eq!(grid(5, ctx).0, 3);
+        assert_eq!(adjacent_row(5, ctx, 0, true), Some(3));
+        assert_eq!(adjacent_row(5, ctx, 2, true), Some(4));
+        assert_eq!(adjacent_row(5, ctx, 4, false), Some(1));
+        assert_eq!(adjacent_row(5, ctx, 3, true), None);
+        assert_eq!(adjacent_row(5, ctx, 0, false), None);
+        assert_eq!(adjacent_row(0, ctx, 0, true), None);
     }
 
     #[test]

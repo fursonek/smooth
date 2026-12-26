@@ -38,6 +38,19 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// Remove a tile from both Alt+Tab lists. Keep the same window selected if it
+/// survives, otherwise prefer the following window and fall back to the last.
+pub fn remove_switch_window(all: &mut Vec<isize>, visible: &mut Vec<isize>, selected: &mut usize, hwnd: isize) -> bool {
+    let Some(i) = visible.iter().position(|h| *h == hwnd) else { return false };
+    visible.remove(i);
+    all.retain(|h| *h != hwnd);
+    if i < *selected {
+        *selected -= 1;
+    }
+    *selected = (*selected).min(visible.len().saturating_sub(1));
+    true
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -156,6 +169,25 @@ mod tests {
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
     }
+    #[test]
+    fn closing_filtered_windows_preserves_the_selection() {
+        let mut all = vec![1, 2, 3, 4, 5, 6];
+        let mut visible = vec![1, 3, 4, 6];
+        let mut selected = 1;
+        assert!(remove_switch_window(&mut all, &mut visible, &mut selected, 1));
+        assert_eq!(visible[selected], 3);
+        assert!(!remove_switch_window(&mut all, &mut visible, &mut selected, 1));
+        assert!(remove_switch_window(&mut all, &mut visible, &mut selected, 3));
+        assert_eq!(visible[selected], 4);
+        selected = 1;
+        assert!(remove_switch_window(&mut all, &mut visible, &mut selected, 6));
+        assert_eq!(visible[selected], 4);
+        assert!(remove_switch_window(&mut all, &mut visible, &mut selected, 4));
+        assert!(visible.is_empty());
+        assert_eq!(selected, 0);
+        assert_eq!(all, [2, 5]);
+    }
+
     #[test]
     fn a_message_shows_the_window_in_use() {
         assert_eq!(to_show(&[], 7), None);

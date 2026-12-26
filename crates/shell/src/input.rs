@@ -27,6 +27,7 @@ pub enum Grab {
         slot: Slot,
         place: Place,
         label: String,
+        window: Option<isize>,
         button: Button,
         x: f32,
         y: f32,
@@ -384,7 +385,7 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_target(&spot.act), button, x, y, drag: spot.drag.clone(), take: spot.take }
             }
         };
     }
@@ -422,13 +423,13 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, label, window, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
-                if hit != Some((slot, Some(place))) || spot.label != label {
+                if hit != Some((slot, Some(place))) || spot.label != label || window_target(&spot.act) != window {
                     return;
                 }
                 let at = At { monitor, slot, from, x, y };
@@ -455,7 +456,7 @@ impl App {
                     Button::Middle => match spot.act {
                         Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::App(id) => self.act(Act::NewWindow(id), at),
-                        Act::Window(w) => self.act(Act::CloseWindow(w), at),
+                        Act::Window(w) | Act::CloseWindow(w) => self.act(Act::CloseWindow(w), at),
                         _ => {}
                     },
                 }
@@ -997,7 +998,7 @@ impl App {
                 self.volume_shown();
             }
             Key::Switch(back) => {
-                if self.st.switch.is_empty() {
+                if self.switch_all.is_empty() {
                     self.windows();
                     self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
                     self.st.switch = self.switch_all.clone();
@@ -1045,14 +1046,10 @@ impl App {
             VK_ESCAPE => return self.end_switch(),
             VK_LEFT => return self.choose(-1),
             VK_RIGHT => return self.choose(1),
-            VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
+            VK_UP | VK_DOWN => return self.go_switcher(k == VK_DOWN),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
-                    wins::close(h);
-                    self.st.switch.retain(|x| *x != h);
-                    self.switch_all.retain(|x| *x != h);
-                    self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
-                    self.dirty |= topic::VIEW;
+                    self.close_switch_window(h);
                 }
                 return;
             }
@@ -1074,16 +1071,23 @@ impl App {
         }
         self.filter_switcher();
     }
+    /// Do not activate a closing window when Alt is released before Windows refreshes the list.
+    pub fn close_switch_window(&mut self, h: isize) {
+        if !smooth_core::tasks::remove_switch_window(&mut self.switch_all, &mut self.st.switch, &mut self.st.selected, h) {
+            return;
+        }
+        wins::close(h);
+        self.after(Tick::Windows, 200);
+        self.dirty |= topic::VIEW;
+        if self.switch_all.is_empty() {
+            self.end_switch();
+        }
+    }
+
     /// One row up or down.
-    fn go_switcher(&mut self, dy: f32) {
-        let Some((n, slot)) = self.front() else { return };
-        let Some(s) = self.screens[n].surface(slot) else { return };
-        let Some(here) = s.page.out.spots.get(self.st.selected).map(|s| s.r) else { return };
-        let best = s.page.out.spots.iter().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
-            let d = |r: &Rect| (r.y - here.y).abs() * 10.0 + (r.cx() - here.cx()).abs();
-            d(&a.1.r).total_cmp(&d(&b.1.r))
-        });
-        if let Some((i, _)) = best {
+    fn go_switcher(&mut self, down: bool) {
+        let Some((n, _)) = self.front() else { return };
+        if let Some(i) = crate::views::switcher::adjacent_row(self.st.switch.len(), self.screens[n].ctx, self.st.selected, down) {
             self.st.selected = i;
             self.dirty |= topic::VIEW;
         }
@@ -1172,6 +1176,14 @@ impl App {
         let side = if ux + 180.0 > s.ctx.w { -90.0 } else { 90.0 };
         self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
         self.dirty |= topic::VIEW;
+    }
+}
+
+/// Two different windows can have the same title when tiles move during a click.
+fn window_target(act: &Act) -> Option<isize> {
+    match act {
+        Act::Window(h) | Act::CloseWindow(h) => Some(*h),
+        _ => None,
     }
 }
 
