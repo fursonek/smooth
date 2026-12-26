@@ -425,6 +425,9 @@ impl App {
         }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
         if failed && self.gfx.recover() {
+            for s in &mut self.screens {
+                s.recover_thumbs();
+            }
             self.restyle();
             for s in &mut self.screens {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
@@ -1153,7 +1156,14 @@ impl App {
         };
         if same {
             if self.gfx.recover() {
+                for s in &mut self.screens {
+                    s.recover_thumbs();
+                }
                 self.restyle();
+            } else {
+                for s in &mut self.screens {
+                    s.check_thumbs();
+                }
             }
             return;
         }
