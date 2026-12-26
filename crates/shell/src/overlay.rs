@@ -236,7 +236,9 @@ impl Overlay {
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
+        if !st.cfg.look.shadows {
+            0.0
+        } else if st.pal.dark {
             1.0
         } else {
             0.55
