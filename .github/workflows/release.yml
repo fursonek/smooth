@@ -3,12 +3,16 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   release:
     runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     defaults:
       run:
         shell: bash
@@ -28,5 +32,14 @@ jobs:
       - run: cargo build --release --locked -p smooth-shell
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Path "target/release/smooth.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$PWD/SHA256SUMS.txt", "$hash  smooth.exe`n", [System.Text.UTF8Encoding]::new($false))
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: target/release/smooth.exe
       # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
-      - run: gh release create "$TAG" target/release/smooth.exe --verify-tag --title "Smooth ${TAG#v}" --notes-file notes.md
+      - run: gh release create "$TAG" target/release/smooth.exe SHA256SUMS.txt --verify-tag --title "Smooth ${TAG#v}" --notes-file notes.md
