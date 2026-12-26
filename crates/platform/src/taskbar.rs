@@ -40,6 +40,11 @@ pub fn explorer_bars() -> Vec<HWND> {
     out
 }
 
+/// The main taskbar of Explorer, or 0 while there is none. Another one than before means that Explorer has started again.
+pub fn explorer() -> isize {
+    explorer_bars().first().map_or(0, |h| crate::util::id(*h))
+}
+
 fn data(h: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, ..Default::default() }
 }
@@ -184,6 +189,8 @@ pub fn settle() {
 /// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
 pub struct Strip {
     hwnd: isize,
+    /// Where it was last asked to be. Asking again moves every maximised window there and back.
+    at: Option<[i64; 6]>,
 }
 impl Strip {
     pub fn new(hwnd: isize, message: u32) -> Strip {
@@ -192,13 +199,29 @@ impl Strip {
             d.uCallbackMessage = message;
             unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
         });
-        Strip { hwnd }
+        Strip { hwnd, at: None }
     }
-    pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
+    pub fn set(&mut self, m: &crate::util::Monitor, top: bool, height: i32) {
         let (from, to) = if top { (m.y, m.y + height) } else { (m.y + m.h - height, m.y + m.h) };
         let edge = if top { ABE_TOP } else { ABE_BOTTOM };
         let strip = [self.hwnd as i64, edge as i64, m.x as i64, from as i64, (m.x + m.w) as i64, to as i64];
-        ask(move || send_out(strip));
+        if self.at.replace(strip) != Some(strip) {
+            ask(move || send_out(strip));
+        }
+    }
+    /// Do maximised windows on this monitor really end where the strip begins? Explorer may have lost the request.
+    pub fn kept(&self, m: &crate::util::Monitor) -> bool {
+        let Some([_, edge, _, top, _, bottom]) = self.at else { return false };
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !unsafe { GetMonitorInfoW(HMONITOR(m.id as _), &mut i) }.as_bool() {
+            // The monitor is gone, and its strip goes with it.
+            return true;
+        }
+        if edge == ABE_TOP as i64 {
+            i.rcWork.top as i64 >= bottom
+        } else {
+            i.rcWork.bottom as i64 <= top
+        }
     }
 }
 impl Drop for Strip {

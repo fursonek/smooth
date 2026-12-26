@@ -8,8 +8,8 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
+use smooth_core::config::{Edge, Island, Shelf, ShelfForm, ShelfWhen};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -128,6 +128,17 @@ pub enum Slot {
     Bar(Island),
 }
 
+/// The glass behind the whole bar.
+struct Back {
+    glass: Glass,
+    carrier: Carrier,
+    /// Where it is, in units of the interface; `None` while it is away.
+    at: Option<Rect>,
+    /// What it was made to look like.
+    look: Shelf,
+    _wall: Option<Layer>,
+}
+
 pub struct Overlay {
     pub m: Monitor,
     pub scale: f32,
@@ -136,7 +147,8 @@ pub struct Overlay {
     pub input: isize,
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
-    /// The islands, and what opens above them.
+    /// What lies behind the bar, the islands, and what opens above them.
+    shelves: ContainerVisual,
     bars: ContainerVisual,
     panels: ContainerVisual,
     touch: Touch,
@@ -147,6 +159,7 @@ pub struct Overlay {
     thumbs_at: Option<Instant>,
     strip: Option<Strip>,
     pub bar: Vec<(Island, Surface)>,
+    back: Option<Back>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
@@ -189,10 +202,11 @@ impl Overlay {
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
         let root = c.CreateContainerVisual()?;
         target.SetRoot(&root)?;
-        let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        let (shelves, bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
         root.Children()?.InsertAtTop(&touch.visual)?;
+        root.Children()?.InsertAtTop(&shelves)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
@@ -203,6 +217,7 @@ impl Overlay {
             input,
             gfx: gfx.clone(),
             _target: target,
+            shelves,
             bars,
             panels,
             touch,
@@ -213,6 +228,7 @@ impl Overlay {
             thumbs_at: None,
             strip: None,
             bar: vec![],
+            back: None,
             carriers: vec![],
             pop: None,
             sheet: None,
@@ -249,18 +265,8 @@ impl Overlay {
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
-        let backdrop = match wall {
-            _ if solid => Backdrop::Solid,
-            Some(b) => {
-                let l = self.gfx.layer()?;
-                l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
-                l.stretch()?;
-                let brush = l.brush().cast()?;
-                self.wall = Some(l);
-                Backdrop::Wallpaper(brush)
-            }
-            None => Backdrop::Live,
-        };
+        let (backdrop, layer) = self.backdrop(solid, wall)?;
+        self.wall = layer.or(self.wall.take());
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
@@ -268,6 +274,81 @@ impl Overlay {
         }
         self.target = None;
         Ok(())
+    }
+
+    fn backdrop(&self, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<(Backdrop, Option<Layer>)> {
+        Ok(match wall {
+            _ if solid => (Backdrop::Solid, None),
+            Some(b) => {
+                let l = self.gfx.layer()?;
+                l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
+                l.stretch()?;
+                (Backdrop::Wallpaper(l.brush().cast()?), Some(l))
+            }
+            None => (Backdrop::Live, None),
+        })
+    }
+
+    /// Dress what lies behind the bar as the settings say; the other arguments are as in `restyle`.
+    pub fn restyle_shelf(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+        let look = st.cfg.shelf.clone();
+        if look.form == ShelfForm::Off {
+            if let Some(b) = self.back.take() {
+                self.shelves.Children()?.Remove(&b.carrier.visual)?;
+            }
+            self.mask(st);
+            return Ok(());
+        }
+        let (backdrop, layer) = self.backdrop(solid, wall)?;
+        let style = GlassStyle::new(&self.gfx, backdrop, self.scale, if look.shadow { Self::shadow(st) } else { 0.0 })?;
+        if self.back.is_none() {
+            let glass = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
+            let carrier = Carrier::new(&self.gfx, &glass)?;
+            carrier.stow()?;
+            glass.show()?;
+            self.shelves.Children()?.InsertAtTop(&carrier.visual)?;
+            self.back = Some(Back { glass, carrier, at: None, look: look.clone(), _wall: None });
+        }
+        let b = self.back.as_mut().unwrap();
+        b.glass.style(&style, &look.palette(&st.pal))?;
+        // A strip and a panel have nothing in common to glide between.
+        if b.look.form != look.form {
+            b.at = None;
+            b.carrier.stow()?;
+        }
+        (b.look, b._wall) = (look, layer);
+        self.lay_shelf(st, motion)
+    }
+    /// Put it where the bar is, or take it away with the bar.
+    fn lay_shelf(&mut self, st: &State, motion: Motion) -> Result<()> {
+        let Some(b) = &mut self.back else { return Ok(()) };
+        let open = || st.wins.iter().any(|w| w.monitor == self.m.id && !w.minimized);
+        let wanted = self.side == Side::Here && (b.look.when == ShelfWhen::Always || open());
+        let row = self.bar.iter().map(|b| (b.1.rect.x, b.1.rect.right())).reduce(|a, r| (a.0.min(r.0), a.1.max(r.1)));
+        let to = row.filter(|_| wanted).map(|row| layout::shelf(st, self.ctx, row));
+        let bottom = st.cfg.bar.edge == Edge::Bottom;
+        if let Some(r) = to {
+            // Beyond the edges of the screen, so that a strip has corners and a line only where it ends.
+            let seen = if b.look.form == ShelfForm::Strip {
+                let side = if b.look.round > 0.0 { 0.0 } else { 2.0 };
+                rect(r.x - side, if bottom { r.y } else { r.y - 40.0 }, r.w + 2.0 * side, r.h + 40.0)
+            } else {
+                r
+            };
+            b.glass.move_to(Shape { rect: px(seen, self.scale), radius: b.look.round * self.scale }, if b.at.is_some() { motion.retreat() } else { None })?;
+        }
+        let away = Away { x: 0.0, y: if bottom { 76.0 } else { -76.0 } * self.scale, scale: 1.0 };
+        match (b.at.is_some(), to.is_some()) {
+            (false, true) => b.carrier.enter(away, motion.retreat(), Duration::ZERO, motion.content_out())?,
+            (true, false) => b.carrier.leave(away, motion.sink(), Duration::ZERO, motion.popover())?,
+            _ => {}
+        }
+        b.at = to;
+        Ok(())
+    }
+    /// Is this point on what lies behind the bar?
+    pub fn on_shelf(&self, x: f32, y: f32) -> bool {
+        self.back.as_ref().and_then(|b| b.at).is_some_and(|r| r.contains(x, y))
     }
 
     /// Keep maximised windows off the bar.
@@ -286,6 +367,10 @@ impl Overlay {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
         }
+    }
+    /// The space for the bar is kept, or not wanted.
+    pub fn has_room(&self) -> bool {
+        self.strip.as_ref().is_none_or(|s| s.kept(&self.m))
     }
     pub fn forget_strip(&mut self) {
         self.strip = None;
@@ -427,6 +512,7 @@ impl Overlay {
         if self.cargo.is_none() {
             self.pictures(motion);
         }
+        self.lay_shelf(st, motion)?;
         self.mask(st);
         Ok(())
     }
@@ -532,6 +618,11 @@ impl Overlay {
             let strip = (2.0 * k).round().max(2.0) as i32;
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
+        }
+        if let Some(r) = self.back.as_ref().and_then(|b| b.at) {
+            // Clicks on it are not for the window below.
+            let r = px(r, k);
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
         for r in resting {
@@ -687,6 +778,7 @@ impl Overlay {
             self.alone = alone;
         }
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        let _ = self.lay_shelf(st, motion);
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));

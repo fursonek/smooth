@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, DesktopMark, DesktopTone, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, tr, weekday_short};
@@ -76,7 +76,11 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
-        s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
+        s.tip = match i {
+            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Desktop => Some(whole.0),
+            _ => None,
+        };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
@@ -135,8 +139,14 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Desktop => Some((if cleared(st) { tr("Bring the windows back") } else { tr("Show the desktop") }.into(), Act::Desktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
+}
+
+/// The button for the desktop has put everything away, and can bring it back.
+fn cleared(st: &State) -> bool {
+    st.put_away.iter().any(|h| st.wins.iter().any(|w| w.hwnd == *h)) && st.wins.iter().all(|w| w.minimized)
 }
 
 /// The AI accounts on the bar, each with the limit that stands for it.
@@ -255,6 +265,22 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+/// As round as the other islands. It lights up while the windows are away.
+fn desktop(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let away = cleared(st);
+    let col = if away || st.cfg.bar.desktop_tone == DesktopTone::Accent { c.accent } else { c.text };
+    match st.cfg.bar.desktop {
+        DesktopMark::Dots => f.add(f.h + 4.0, |ui, r| {
+            for x in [-8.0, 0.0, 8.0] {
+                ui.p.circle(r.cx() + x, r.cy(), 2.3, col);
+            }
+        }),
+        DesktopMark::Screen => f.add(f.h + 4.0, |ui, r| ui.p.icon(g::SCREEN, r, 16.0, col)),
+        DesktopMark::Line => f.add(22.0, |ui, r| ui.p.fill(r.center(3.0, 16.0), 1.5, col)),
+    }
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -262,6 +288,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Desktop => return desktop(f, st),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {

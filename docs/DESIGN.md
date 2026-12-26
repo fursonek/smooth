@@ -50,6 +50,10 @@ cheapest that still looks like glass) and *solid* (also used when Windows is tol
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 
+What lies behind the whole bar, if it is wanted, is one more `Glass` with settings of its own (`[shelf]`), below the islands. A strip ends
+where the space reserved for the bar does, and reaches beyond the edges of the screen, so that neither gap nor outline shows there. Clicks on
+it stay with the bar.
+
 ## Movement
 
 `motion` describes springs by angular frequency and damping, and keeps an exact model of each one that runs. When a movement is
@@ -157,7 +161,9 @@ goes, and a screenshot that nobody took flies back into the pill.
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
 
-The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
+The bar reserves its strip as an ordinary app bar, so maximised windows end above it. Every request makes all of them move, so the same
+one is not sent twice, and `TaskbarCreated` counts only if Explorer has a new taskbar: our tray host broadcasts it too. After each change of
+the work area Smooth looks whether the space is really there, and asks again if not. A bar that hides by itself reserves nothing.
 A second copy of the program (`--strip`, gone at once) says where the strip is: Windows hands the rectangle over in shared memory, but only
 between two processes, and the first `Shell_TrayWnd` it finds is our own.
 

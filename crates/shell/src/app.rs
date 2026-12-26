@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, ShelfForm, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -45,6 +45,8 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    /// Has Explorer kept the space for the bar?
+    Room,
     Tip,
     /// The pointer left a preview.
     Unhover,
@@ -198,6 +200,10 @@ pub struct App {
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
     failed: u32,
+    /// The taskbar of Explorer, to know when there is a new one.
+    explorer: isize,
+    /// How many times in a row the space for the bar was asked for in vain.
+    no_room: u32,
     pub tray_click: Option<(usize, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
@@ -296,6 +302,8 @@ impl App {
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
+            explorer: taskbar::explorer(),
+            no_room: 0,
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
@@ -567,6 +575,7 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover(),
+            Tick::Room => self.room(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -691,6 +700,10 @@ impl App {
                 }
             }
             Ev::Settings(what) => {
+                // SPI_SETWORKAREA
+                if what == 0x2f {
+                    self.later(Tick::Room, 700);
+                }
                 // SPI_SETDESKWALLPAPER
                 if what == 0x14 {
                     self.wallpaper();
@@ -720,6 +733,11 @@ impl App {
             }
             Ev::Power => self.power(),
             Ev::Explorer => {
+                // Our own tray host says the same thing to make programs send their icons, and every window of ours hears it.
+                let now = taskbar::explorer();
+                if now == 0 || std::mem::replace(&mut self.explorer, now) == now {
+                    return;
+                }
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
                     taskbar::cover_again();
@@ -727,6 +745,7 @@ impl App {
                 for s in &mut self.screens {
                     s.forget_strip();
                 }
+                self.no_room = 0;
                 self.reserve();
                 self.after(Tick::Cover, 1500);
             }
@@ -1111,10 +1130,24 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
+        self.restyle_shelf();
         self.dirty = topic::ALL;
     }
+    /// The same choices for what lies behind the bar, which has its own glass.
+    fn wallpaper_shelf(&self) -> bool {
+        let s = &self.st.cfg.shelf;
+        s.form != ShelfForm::Off && (s.glass == Glass::Wallpaper || (s.glass == Glass::Live && !util::win11()))
+    }
+    fn restyle_shelf(&mut self) {
+        let solid = !self.st.look.transparency || self.st.cfg.shelf.glass == Glass::Solid;
+        let use_wall = self.wallpaper_shelf();
+        for s in &mut self.screens {
+            let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
+            let _ = s.restyle_shelf(&self.st, self.motion, solid, wall);
+        }
+    }
     pub fn wallpaper(&self) {
-        let v = if self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
+        let v = if self.wallpaper_glass() || self.wallpaper_shelf() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
         let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
         jobs::wallpaper(&self.link, main, v);
     }
@@ -1218,6 +1251,23 @@ impl App {
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
+        }
+        if on {
+            self.later(Tick::Room, 1500);
+        }
+    }
+    /// See whether the space for the bar is there, and ask again if not: less and less often, and not for ever.
+    fn room(&mut self) {
+        const TRIES: u32 = 6;
+        if self.screens.iter().all(|s| s.has_room()) {
+            self.no_room = 0;
+        } else if self.no_room < TRIES {
+            self.no_room += 1;
+            for s in self.screens.iter_mut().filter(|s| !s.has_room()) {
+                s.forget_strip();
+            }
+            self.reserve();
+            self.later(Tick::Room, 1500 << self.no_room);
         }
     }
 
@@ -1938,6 +1988,12 @@ impl App {
                 self.wallpaper();
             }
             self.after(Tick::Restyle, 25);
+        }
+        if was.shelf != now.shelf {
+            if (was.shelf.form, was.shelf.glass) != (now.shelf.form, now.shelf.glass) {
+                self.wallpaper();
+            }
+            self.restyle_shelf();
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();

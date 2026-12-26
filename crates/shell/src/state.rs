@@ -124,6 +124,9 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    ShelfStrength,
+    ShelfRound,
+    ShelfWide,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +165,8 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     CloseWindow(isize),
+    /// Put all windows away, or bring them back.
+    Desktop,
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -344,6 +349,8 @@ pub struct State {
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
+    /// What the button for the desktop put away, front to back.
+    pub put_away: Vec<isize>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     pub names: HashMap<String, String>,
@@ -436,6 +443,7 @@ impl State {
             user: String::new(),
             apps: vec![],
             wins: vec![],
+            put_away: vec![],
             owner: Default::default(),
             names: Default::default(),
             active: 0,

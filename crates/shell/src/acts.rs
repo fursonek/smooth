@@ -10,6 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::tasks::Desk;
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -120,6 +121,23 @@ impl App {
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
+            }
+            Act::Desktop => {
+                self.close(false);
+                // Nobody tells us when they only change their order.
+                self.windows();
+                let windows: Vec<_> = self.st.wins.iter().map(|w| (w.hwnd, w.minimized)).collect();
+                match smooth_core::tasks::desktop(&windows, &self.st.put_away) {
+                    Desk::Clear(v) => {
+                        v.iter().for_each(|h| wins::minimize(*h));
+                        self.st.put_away = v;
+                    }
+                    Desk::Back(v) => {
+                        self.st.put_away.clear();
+                        wins::bring_back(v);
+                    }
+                }
+                self.after(Tick::Windows, 200);
             }
             Act::CloseWindow(h) => {
                 wins::close(h);
