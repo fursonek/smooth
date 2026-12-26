@@ -1088,7 +1088,7 @@ impl App {
                 self.choose(if back { -1 } else { 1 });
             }
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
-            Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
+            Key::SwitchKey(k, ctrl) => self.switch_key(VIRTUAL_KEY(k), ctrl),
             Key::SwitchDone => {
                 let to = self.st.switch.get(self.st.selected).copied();
                 self.end_switch(to.is_none());
@@ -1147,24 +1147,15 @@ impl App {
         self.st.switch.clear();
         self.switch_all.clear();
     }
-    fn switch_key(&mut self, k: VIRTUAL_KEY) {
+    fn switch_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) {
         let filter = !self.st.draft(Field::Filter).is_empty();
         match k {
             VK_ESCAPE => return self.end_switch(true),
             VK_LEFT => return self.choose(-1),
             VK_RIGHT => return self.choose(1),
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
-            VK_DELETE => {
-                if let Some(h) = self.st.switch.get(self.st.selected).copied() {
-                    wins::close(h);
-                    self.st.wins.retain(|x| x.hwnd != h);
-                    self.st.switch.retain(|x| *x != h);
-                    self.switch_all.retain(|x| *x != h);
-                    self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
-                    self.dirty |= topic::ALL;
-                }
-                return;
-            }
+            VK_DELETE => return self.close_chosen(),
+            VK_W if ctrl => return self.close_chosen(),
             VK_RETURN => return self.key(keys::Key::SwitchDone),
             VIRTUAL_KEY(0x31..=0x39) if !filter => {
                 let i = (k.0 - VK_1.0) as usize;
@@ -1182,6 +1173,17 @@ impl App {
             }
         }
         self.filter_switcher();
+    }
+    /// Close the chosen window and keep the selection on the nearest one left.
+    fn close_chosen(&mut self) {
+        if let Some(h) = self.st.switch.get(self.st.selected).copied() {
+            wins::close(h);
+            self.st.wins.retain(|x| x.hwnd != h);
+            self.st.switch.retain(|x| *x != h);
+            self.switch_all.retain(|x| *x != h);
+            self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+            self.dirty |= topic::ALL;
+        }
     }
     /// One row up or down.
     fn go_switcher(&mut self, dy: f32) {
