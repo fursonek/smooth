@@ -1,7 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
-use crate::overlay::{Cargo, Panel, Side, Slot};
+use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
@@ -133,7 +133,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.can_arrange(n, Slot::Bar(*i)) => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -579,6 +579,10 @@ impl App {
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
         }
+    }
+    /// Whether an island may be dragged to another place. The settings can stay open meanwhile: that is where one allows it.
+    fn can_arrange(&self, n: usize, slot: Slot) -> bool {
+        self.st.cfg.bar.draggable && self.screens[n].side == Side::Here && self.shown.panel.as_ref().is_none_or(|p| in_the_middle(&p.what)) && self.is_island(n, slot)
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
