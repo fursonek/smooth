@@ -656,8 +656,9 @@ impl App {
                 }
             }
             Tick::NightShow | Tick::NightKeep => {
-                if let Some(v) = self.st.night.and_then(|n| n.strength) {
-                    os::night::set_strength(v, t == Tick::NightShow);
+                if let Some(os::night::Night { on, strength: Some(v) }) = self.st.night {
+                    // While it is off, the colour would only flash up.
+                    os::night::set_strength(v, on && t == Tick::NightShow);
                 }
             }
             Tick::Rescan => {

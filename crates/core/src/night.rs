@@ -118,8 +118,8 @@ pub fn strength(settings: &[u8]) -> Option<f32> {
     let (_, body, parts) = open(settings)?;
     Some((WEAKEST - kelvin(body, &parts)?) / (WEAKEST - STRONGEST))
 }
-/// The record with another strength. The schedule in it stays as it is. A `preview` shows the colour at once, also while
-/// night light is off; Windows does the same as long as its slider is held.
+/// The record with another strength. The schedule in it stays as it is. A `preview` shows the colour at once, as
+/// Windows does while its slider is held. It does so even while night light is off.
 pub fn with_strength(settings: &[u8], to: f32, preview: bool, now: u64) -> Option<Vec<u8>> {
     let (written, old, parts) = open(settings)?;
     kelvin(old, &parts)?;
