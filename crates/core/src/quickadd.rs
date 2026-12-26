@@ -10,13 +10,13 @@ pub struct Entry {
 }
 
 const DAYS: [&[&str]; 7] = [
-    &["monday", "mon", "poniedziałek", "poniedzialek", "pon"],
-    &["tuesday", "tue", "wtorek", "wt"],
-    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr"],
-    &["thursday", "thu", "czwartek", "czw"],
-    &["friday", "fri", "piątek", "piatek", "pt"],
-    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob"],
-    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
+    &["monday", "mon", "poniedziałek", "poniedzialek", "pon", "pazartesi", "pzt"],
+    &["tuesday", "tue", "wtorek", "wt", "salı", "sali", "sal"],
+    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr", "çarşamba", "carsamba", "çar", "car"],
+    &["thursday", "thu", "czwartek", "czw", "perşembe", "persembe", "per"],
+    &["friday", "fri", "piątek", "piatek", "pt", "cuma", "cum"],
+    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob", "cumartesi", "cmt"],
+    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "pazar", "paz"],
 ];
 
 fn time(tok: &str) -> Option<i64> {
@@ -69,9 +69,17 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
             }
         }
         if day == today {
+            if matches!(low.as_str(), "öbür" | "obur" | "ertesi") {
+                if toks.get(i).is_some_and(|t| matches!(t.to_lowercase().as_str(), "gün" | "gun")) {
+                    i += 1;
+                }
+                day = today.add(2);
+                drop_joiner(&mut words);
+                continue;
+            }
             let hit = match low.as_str() {
-                "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
-                "tomorrow" | "jutro" => Some(today.add(1)),
+                "today" | "dzisiaj" | "dziś" | "dzis" | "bugün" | "bugun" => Some(today),
+                "tomorrow" | "jutro" | "yarın" | "yarin" => Some(today.add(1)),
                 "pojutrze" => Some(today.add(2)),
                 _ => DAYS.iter().position(|n| n.contains(&low.as_str())).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
@@ -83,6 +91,8 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
                 drop_joiner(&mut words);
                 continue;
             }
+        } else if matches!(low.as_str(), "günü" | "gunu") {
+            continue;
         }
         words.push(raw);
     }
@@ -91,7 +101,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
 }
 
 fn drop_joiner(words: &mut Vec<&str>) {
-    if words.last().is_some_and(|w| ["at", "on", "o", "w", "we", "na", "@"].contains(&w.to_lowercase().as_str())) {
+    if words.last().is_some_and(|w| ["at", "on", "o", "w", "we", "na", "saat", "@"].contains(&w.to_lowercase().as_str())) {
         words.pop();
     }
 }
@@ -113,9 +123,9 @@ pub fn duration(text: &str) -> Option<i64> {
             return Some(());
         }
         let k = match unit.as_str() {
-            "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
-            "m" | "min" | "mins" | "minutes" | "minut" => 60,
-            "s" | "sec" | "secs" | "sek" => 1,
+            "h" | "hr" | "hour" | "hours" | "godz" | "g" | "sa" | "saat" => 3600,
+            "m" | "min" | "mins" | "minutes" | "minut" | "dk" | "dakika" => 60,
+            "s" | "sec" | "secs" | "sek" | "sn" | "saniye" => 1,
             _ => return None,
         };
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
@@ -157,6 +167,9 @@ mod tests {
         assert_eq!(p("Dentysta jutro o 15:30"), Some(("Dentysta".into(), t.add(1), Some(930))));
         assert_eq!(p("Call Sam on Friday"), Some(("Call Sam".into(), t.add(1), None)));
         assert_eq!(p("Obiad w czwartek 12.00"), Some(("Obiad".into(), t.add(7), Some(720))));
+        assert_eq!(p("Dişçi yarın saat 15:30"), Some(("Dişçi".into(), t.add(1), Some(930))));
+        assert_eq!(p("Taksi cuma günü 09.15"), Some(("Taksi".into(), t.add(1), Some(555))));
+        assert_eq!(p("Öbür gün 10:00 kahve"), Some(("kahve".into(), t.add(2), Some(600))));
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
@@ -176,6 +189,9 @@ mod tests {
             ("99999999999999999999h", 0),
             ("1.5h", 5400),
             ("2,5 min", 150),
+            ("1 sa 30 dk", 5400),
+            ("45 dk", 2700),
+            ("30 sn", 30),
             ("0.5 h 10m", 2400),
             ("1..5h", 0),
             ("1.5", 0),

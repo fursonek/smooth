@@ -5,11 +5,12 @@ pub fn fold(c: char) -> char {
         'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
         'ć' | 'ç' | 'č' => 'c',
         'ę' | 'é' | 'è' | 'ê' | 'ë' | 'ě' => 'e',
-        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ğ' => 'g',
+        'í' | 'ì' | 'î' | 'ï' | 'ı' => 'i',
         'ł' => 'l',
         'ń' | 'ñ' | 'ň' => 'n',
         'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' => 'o',
-        'ś' | 'š' | 'ß' => 's',
+        'ś' | 'š' | 'ß' | 'ş' => 's',
         'ú' | 'ù' | 'û' | 'ü' | 'ů' => 'u',
         'ź' | 'ż' | 'ž' => 'z',
         'ý' | 'ÿ' => 'y',
@@ -124,11 +125,12 @@ mod tests {
     }
     #[test]
     fn ranks() {
-        let apps = ["Visual Studio Code", "Discord", "Disk Cleanup", "Microsoft Edge", "Settings", "Źródło", "Paint 3D", "Notepad++", "Steam"];
+        let apps = ["Visual Studio Code", "Discord", "Disk Cleanup", "Microsoft Edge", "Settings", "Źródło", "Işık", "Paint 3D", "Notepad++", "Steam"];
         assert_eq!(best("disc", &apps), Some("Discord"));
         assert_eq!(best("vsc", &apps), Some("Visual Studio Code"));
         assert_eq!(best("code", &apps), Some("Visual Studio Code"));
         assert_eq!(best("zrodlo", &apps), Some("Źródło"));
+        assert_eq!(best("isik", &apps), Some("Işık"));
         assert_eq!(best("edge mic", &apps), Some("Microsoft Edge"));
         assert_eq!(best("dscrd", &apps), Some("Discord"));
         assert_eq!(best("qqq", &apps), None);
