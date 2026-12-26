@@ -64,6 +64,7 @@ pub enum Tick {
     Switcher,
     Apps,
     Files,
+    Lookup,
     Towns,
     Rescan,
     Weather,
@@ -588,6 +589,7 @@ impl App {
                     self.after(Tick::Apps, ms);
                 }
             }
+            Tick::Lookup => self.lookup(),
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
@@ -983,6 +985,13 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
+            Msg::Rates(rates) => {
+                st.rates = crate::search::Lookup::finish(rates, Duration::from_secs(3600));
+                if smooth_core::currency::parse(st.draft(Field::Search)).is_some() {
+                    self.refresh_search();
+                    self.dirty |= topic::SEARCH;
+                }
+            }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
@@ -1234,6 +1243,21 @@ impl App {
         self.apps_again = vec![10_000, 4000];
         self.later(Tick::Apps, ms);
     }
+    pub fn lookup(&mut self) {
+        self.cancel(Tick::Lookup);
+        if self.panel() != Some(&What::Start) {
+            return;
+        }
+        let q = self.st.draft(Field::Search).trim();
+        if smooth_core::currency::parse(q).is_some() && self.st.rates.start() {
+            jobs::rates(&self.link);
+        } else {
+            return;
+        }
+        self.refresh_search();
+        self.dirty |= topic::SEARCH;
+    }
+
     fn refresh_search(&mut self) {
         if self.panel() != Some(&What::Start) {
             return;

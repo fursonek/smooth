@@ -1,9 +1,79 @@
 //! What typing in Start finds.
 use crate::state::*;
 use crate::ui::g;
+use smooth_core::currency;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
+use std::time::{Duration, Instant};
+
+// An explicit command outranks even a multi-word match on an app or window.
+const COMMAND_SCORE: i32 = i32::MAX;
+
+/// One outstanding request per service. Cache the table, never the user's query.
+pub enum Lookup<T> {
+    Empty,
+    Pending,
+    Ready(T, Instant),
+    Failed,
+}
+
+impl<T> Lookup<T> {
+    pub fn finish(value: Option<T>, ttl: Duration) -> Self {
+        value.map_or(Self::Failed, |v| Self::Ready(v, Instant::now() + ttl))
+    }
+
+    // Expire on a new query. A background app-list refresh must not
+    // replace a displayed answer with a loading row and no scheduled job.
+    pub fn expire(&mut self) {
+        if matches!(self, Self::Ready(_, until) if Instant::now() >= *until) {
+            *self = Self::Empty;
+        }
+    }
+
+    pub fn start(&mut self) -> bool {
+        self.expire();
+        if matches!(self, Self::Pending) || self.value().is_some() {
+            return false;
+        }
+        *self = Self::Pending;
+        true
+    }
+
+    fn value(&self) -> Option<&T> {
+        match self {
+            Self::Ready(v, _) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn status(&self, name: &str, icon: char) -> Hit {
+        let (sub, act) = if matches!(self, Self::Failed) { (tr("Could not connect"), Act::RetryLookup) } else { (tr("Loading…"), Act::Lookup) };
+        hit(name, sub, IconRef::Glyph(icon), tr("Result"), act, COMMAND_SCORE)
+    }
+}
+
+fn local_number(s: String) -> String {
+    if !smooth_core::i18n::polish() {
+        s
+    } else {
+        s.replace('.', ",")
+    }
+}
+
+fn command(st: &State, q: &str) -> Option<Hit> {
+    if let Some(c) = currency::parse(q) {
+        let name = tr("Currency converter");
+        let Some(rates) = st.rates.value() else { return Some(st.rates.status(name, g::CALC)) };
+        let Some(value) = rates.convert(&c) else {
+            return Some(hit(name, tr("Rate unavailable"), IconRef::Glyph(g::CALC), tr("Result"), Act::None, COMMAND_SCORE));
+        };
+        let amount = local_number(if value > 0.0 && value < 0.01 { calc::show(value) } else { format!("{value:.2}") });
+        let sub = format!("{} {} · {} {}", local_number(calc::show(c.amount)), c.from, tr("Bank of Russia"), rates.date);
+        return Some(hit(&format!("{amount} {}", c.to), &sub, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(amount), COMMAND_SCORE));
+    }
+    None
+}
 
 /// Pages of Windows settings people look for, with words they might type.
 const PAGES: &[(&str, &str, char)] = &[
@@ -105,6 +175,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let s = calc::show(x);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
+    v.extend(command(st, q));
     let words: Vec<&str> = q.split_whitespace().collect();
     if words.len() > 1 && ["timer", "minutnik"].contains(&words[0].to_lowercase().as_str()) {
         if let Some(s) = quickadd::duration(&words[1..].join(" ")) {
@@ -187,6 +258,18 @@ mod tests {
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
     }
+    #[test]
+    fn lookups_copy_results_and_reuse_the_latest_query() {
+        let mut st = state();
+        assert!(matches!(results(&st, "50 usd")[0].act, Act::Lookup));
+        let rates = currency::Rates::from_xml(r#"<ValCurs Date="01.02.2026"><Valute ID="a"><CharCode>USD</CharCode><Nominal>1</Nominal><Value>80</Value></Valute></ValCurs>"#).unwrap();
+        st.rates = Lookup::finish(Some(rates), Duration::from_secs(60));
+        let hits = refresh(&st, "2 usd", &[]);
+        assert_eq!(hits[0].title, "160.00 RUB");
+        assert!(matches!(&hits[0].act, Act::Copy(s) if s == "160.00"));
+        assert!(matches!(results(&st, "2 USD EUR")[0].act, Act::None));
+    }
+
     #[test]
     fn the_obvious_answer_comes_first() {
         let st = state();

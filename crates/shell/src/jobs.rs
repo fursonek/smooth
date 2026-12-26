@@ -50,6 +50,7 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
+    Rates(Option<smooth_core::currency::Rates>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
@@ -294,6 +295,14 @@ pub fn files(link: &Link, query: String) {
                 link.send(Msg::Files(query, hits));
             }
         }
+    });
+}
+
+pub fn rates(link: &Link) {
+    let link = link.clone();
+    thread("exchange-rates", move || {
+        let table = os::web::fetch("https://www.cbr.ru/scripts/XML_daily.asp", 256 * 1024, |_| {}).ok().and_then(|b| smooth_core::currency::Rates::from_xml(&String::from_utf8_lossy(&b)));
+        link.send(Msg::Rates(table));
     });
 }
 
