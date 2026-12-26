@@ -649,11 +649,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
         days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
     });
-    let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };
+    let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length, note: String::new() };
     let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };
     st.accounts = vec![
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
+        plan("antigravity", "Antigravity", "Antigravity", vec![win(&format!("Gemini · {}", tr("Week")), 23.4, 77400, 7 * 86400), win("Gemini · 5h", 0.0, 18000, 18000)], 0),
+        plan("deepseek", "DeepSeek", "DeepSeek", vec![Window { label: tr("Balance").into(), used: 0.0, resets_at: 0, length: 0, note: "¥159.93".into() }], 0),
     ];
     st.found = crate::jobs::Found { t3: Some(2), own: vec![] };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();

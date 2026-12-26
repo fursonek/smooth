@@ -111,6 +111,8 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    /// The key of a DeepSeek account.
+    DeepSeekKey,
     Filter,
     /// The search in what was copied.
     Clips,

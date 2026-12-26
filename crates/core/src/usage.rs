@@ -12,6 +12,8 @@ pub struct Window {
     /// Unix seconds; 0 when nobody said.
     pub resets_at: i64,
     pub length: i64,
+    /// Written out instead of a share, for a limit that is not one: the balance of a DeepSeek account.
+    pub note: String,
 }
 
 /// One account somewhere.
@@ -152,7 +154,7 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let limits = v.get("rate_limits")?;
     let win = |k: &str, length: i64| {
         let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length })
+        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length, note: String::new() })
     };
     let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
@@ -168,7 +170,7 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
             let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t)))?;
-            windows.push(Window { label: String::new(), used: num(w, &["used_percent", "usedPercent"])? as f32, resets_at, length: long });
+            windows.push(Window { label: String::new(), used: num(w, &["used_percent", "usedPercent"])? as f32, resets_at, length: long, note: String::new() });
         }
         (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
     })
@@ -193,6 +195,7 @@ pub fn t3(json: &str) -> Option<Plan> {
                 used: num(w, &["usedPercent"])? as f32,
                 resets_at: w.get("resetsAt").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["windowDurationMins"])),
+                note: String::new(),
             })
         })
         .collect();
@@ -240,6 +243,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
                 used: (num(w, &["used"])? / of * 100.0).clamp(0.0, 100.0) as f32,
                 resets_at: w.get("resets_at").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["minutes"])),
+                note: String::new(),
             })
         };
         let windows: Vec<_> = v.get("windows")?.as_array()?.iter().filter_map(one).collect();
@@ -249,11 +253,72 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
     list.iter().filter_map(plan).collect()
 }
 
+/// The balance of a DeepSeek account, from `GET https://api.deepseek.com/user/balance`. There is no
+/// total to measure it against, so the money itself is written out instead of a share.
+pub fn deepseek(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let info = v.get("balance_infos")?.as_array()?.first()?;
+    let money = |x: &Value| x.as_str().map(str::to_string).or_else(|| x.as_f64().map(|f| format!("{f:.2}")));
+    let total = money(info.get("total_balance")?)?;
+    let note = match info.get("currency").and_then(Value::as_str).unwrap_or_default() {
+        "CNY" => format!("¥{total}"),
+        "USD" => format!("${total}"),
+        "" => total,
+        c => format!("{total} {c}"),
+    };
+    Some(Plan {
+        id: "deepseek".into(),
+        name: "DeepSeek".into(),
+        maker: "DeepSeek".into(),
+        windows: vec![Window { label: crate::i18n::tr("Balance").into(), used: 0.0, resets_at: 0, length: 0, note }],
+        seen,
+        spare: 0,
+    })
+}
+
+/// The limits of an Antigravity account, from `agy usage --json`: every group of models has a
+/// five-hour and a weekly limit, both told as what is left of them.
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let groups = v.pointer("/command/data/groups")?.as_array()?;
+    let mut windows = vec![];
+    for g in groups {
+        let group = g
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .replace(" Models", "")
+            .replace(" models", "")
+            .replace(" and ", " & ");
+        for b in g.get("buckets")?.as_array()? {
+            let Some(left) = num(b, &["remaining_fraction"]) else { continue };
+            let window = b.get("window").and_then(Value::as_str).unwrap_or_default();
+            let length = match window {
+                "5h" => 5 * 3600,
+                "weekly" => 7 * DAY,
+                _ => 0,
+            };
+            let when = match window {
+                "weekly" => crate::i18n::tr("Week").to_string(),
+                other => other.to_string(),
+            };
+            windows.push(Window {
+                label: if group.is_empty() { when } else { format!("{group} · {when}") },
+                used: ((1.0 - left) * 100.0).clamp(0.0, 100.0) as f32,
+                resets_at: b.get("reset_time").and_then(moment).unwrap_or(0),
+                length,
+                note: String::new(),
+            });
+        }
+    }
+    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
-        Window { label: String::new(), used, resets_at, length }
+        Window { label: String::new(), used, resets_at, length, note: String::new() }
     }
     #[test]
     fn reads_claude() {
@@ -288,6 +353,32 @@ mod tests {
         assert_eq!(own(r#"{"accounts":[{"name":"A","windows":[{"used":300}]}]}"#, "f", 0)[0].windows[0].used, 100.0);
         assert_eq!(own(T3, "f", 0)[0].id, "cursor_work");
         assert!(own("{", "f", 0).is_empty() && own("{}", "f", 0).is_empty());
+    }
+    #[test]
+    fn reads_deepseek_balance() {
+        let p = deepseek(r#"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"159.93","granted_balance":"0.00","topped_up_balance":"159.93"}]}"#, 7).unwrap();
+        assert_eq!((p.id.as_str(), p.windows.len(), p.windows[0].note.as_str(), p.windows[0].used, p.windows[0].resets_at, p.seen), ("deepseek", 1, "¥159.93", 0.0, 0, 7));
+        assert_eq!(deepseek(r#"{"balance_infos":[{"currency":"USD","total_balance":3.5}]}"#, 0).unwrap().windows[0].note, "$3.50");
+        assert!(deepseek(r#"{"is_available":false,"balance_infos":[]}"#, 0).is_none());
+        assert!(deepseek("nope", 0).is_none());
+    }
+    #[test]
+    fn reads_antigravity_limits() {
+        let json = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.5,"reset_time":"1970-01-02T00:00:00Z"},{"window":"5h","remaining_fraction":1}]},
+            {"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":0.25},{"window":"5h","remaining_fraction":0.75}]}]}}}"#;
+        let p = antigravity(json, 3).unwrap();
+        assert_eq!((p.id.as_str(), p.windows.len()), ("antigravity", 4));
+        assert_eq!(p.windows[0].used, 50.0);
+        assert!(p.windows[0].label.starts_with("Gemini · "));
+        assert_eq!((p.windows[0].resets_at, p.windows[0].length), (DAY, 7 * DAY));
+        assert!(p.windows[1].label.ends_with(" · 5h"));
+        assert_eq!((p.windows[1].used, p.windows[1].length), (0.0, 18000));
+        assert!(p.windows[2].label.starts_with("Claude & GPT · "));
+        assert_eq!((p.windows[2].used, p.windows[2].resets_at), (75.0, 0));
+        assert_eq!(p.windows[3].used, 25.0);
+        assert!(antigravity(r#"{"command":{"data":{"groups":[]}}}"#, 0).is_none());
+        assert!(antigravity("nope", 0).is_none());
     }
     #[test]
     fn knows_moments() {

@@ -12,12 +12,15 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
@@ -389,6 +392,16 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.codex {
             all.extend(codex());
         }
+        if cfg.deepseek {
+            if let Some(p) = deepseek(&cfg) {
+                all.push(p);
+            }
+        }
+        if cfg.antigravity {
+            if let Some(p) = antigravity() {
+                all.push(p);
+            }
+        }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
@@ -451,6 +464,52 @@ fn codex() -> Option<Plan> {
         f.read_to_end(&mut b).ok()?;
         usage::codex(&String::from_utf8_lossy(&b), *at)
     })
+}
+
+/// The balance of a DeepSeek account, asked for at most every five minutes.
+fn deepseek(ai: &smooth_core::config::Ai) -> Option<Plan> {
+    let key = match ai.deepseek_key.trim() {
+        "" => std::env::var("DEEPSEEK_API_KEY").ok()?,
+        k => k.to_string(),
+    };
+    static KEPT: Mutex<Option<(String, Instant, Option<Plan>)>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((k, at, plan)) = kept.as_ref() {
+        if *k == key && at.elapsed().as_secs() < 290 {
+            return plan.clone();
+        }
+    }
+    let headers = format!("Authorization: Bearer {key}\r\nAccept: application/json\r\n");
+    let plan = os::web::get_with("https://api.deepseek.com/user/balance", &headers).ok().and_then(|t| usage::deepseek(&t, os::util::now()));
+    *kept = Some((key, Instant::now(), plan.clone()));
+    plan
+}
+
+/// The limits of Antigravity, asked from its CLI at most every five minutes.
+fn antigravity() -> Option<Plan> {
+    static KEPT: Mutex<Option<(Instant, Option<Plan>)>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((at, plan)) = kept.as_ref() {
+        if at.elapsed().as_secs() < 290 {
+            return plan.clone();
+        }
+    }
+    let plan = agy_path().and_then(|exe| {
+        let out = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
+        usage::antigravity(&String::from_utf8_lossy(&out.stdout), os::util::now())
+    });
+    *kept = Some((Instant::now(), plan.clone()));
+    plan
+}
+
+/// Where the Antigravity CLI keeps its program.
+fn agy_path() -> Option<PathBuf> {
+    let local = PathBuf::from(std::env::var_os("USERPROFILE")?).join(r".gemini\bin\agy.exe");
+    if local.is_file() {
+        return Some(local);
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join("agy.exe")).find(|p| p.is_file())
 }
 
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
