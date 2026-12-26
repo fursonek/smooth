@@ -27,6 +27,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
+            Island::Gpu => (360.0, (PAD * 2.0 + 122.0 + 60.0 + 64.0 + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
@@ -75,19 +76,70 @@ pub fn draw(ui: &mut Ui, w: &What) {
             big(ui, &mut a, v, tr("in use"));
             top(ui, a, true);
         }
-        Island::Cpu => {
-            title(ui, &mut a, tr("Processor"), "");
+        Island::Cpu | Island::Gpu => {
+            let gpu = i == Island::Gpu;
+            title(ui, &mut a, if gpu { tr("Graphics processor") } else { tr("Processor") }, "");
+            let load = if gpu {
+                let Some((_, v)) = st.stats.gpu.first() else {
+                    ui.center(tr("Not available"), a, 14.0, 400, c.dim);
+                    return;
+                };
+                *v
+            } else {
+                st.stats.cpu
+            };
             let mut r = a.cut_top(80.0);
             a.cut_top(12.0);
             ui.card(r);
             r = r.inset(14.0, 12.0);
-            ui.text(&percent(st.stats.cpu), r.cut_left(86.0), 26.0, 600, c.text);
-            let mut h: Vec<f32> = st.cpu.iter().copied().collect();
+            ui.text(&percent(load), r.cut_left(86.0), 26.0, 600, c.text);
+            let mut h: Vec<f32> = (if gpu { &st.gpu } else { &st.cpu }).iter().copied().collect();
             while h.len() < 60 {
                 h.insert(0, 0.0);
             }
-            ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
-            top(ui, a, false);
+            ui.p.chart(r, &h, 2.0, load_color(&c, load), true);
+            if gpu {
+                let info = &st.stats.gpu_details;
+                let mut device = a.cut_top(30.0);
+                if let Some(t) = info.temperature {
+                    ui.right(&format!("{t} °C"), device.cut_right(62.0), 13.0, 600, c.text);
+                }
+                ui.text(&info.name, device, 13.0, 600, c.text);
+                let mut mem = a.cut_top(30.0);
+                let usage = match info.used {
+                    Some(v) if info.total > 0 => format!("{} / {}", bytes(v), bytes(info.total)),
+                    Some(v) => bytes(v),
+                    None => tr("Not available").into(),
+                };
+                ui.right(&usage, mem.cut_right(182.0), 13.0, 600, c.text);
+                ui.text(tr("Video memory"), mem, 13.0, 400, c.dim);
+                for (name, value) in st.stats.gpu.iter().take(2) {
+                    let mut row = a.cut_top(32.0);
+                    ui.right(&percent(*value), row.cut_right(60.0), 13.0, 600, load_color(&c, *value));
+                    let label = match name.as_str() {
+                        "Copy" => tr("GPU copy"),
+                        "VideoDecode" => tr("Video decoding"),
+                        "VideoEncode" => tr("Video encoding"),
+                        "LegacyOverlay" => tr("Legacy overlay"),
+                        "Security" => tr("Security engine"),
+                        _ => name,
+                    };
+                    ui.text(label, row, 13.0, 400, c.text);
+                }
+                ui.text(tr("Top GPU apps"), a.cut_top(34.0), 12.5, 600, c.dim);
+                for (exe, value) in &info.apps {
+                    if a.h < 38.0 {
+                        break;
+                    }
+                    let mut row = a.cut_top(38.0);
+                    ui.picture(&IconRef::App(exe.clone()), row.cut_left(26.0).center(24.0, 24.0));
+                    row.cut_left(10.0);
+                    ui.right(&share(*value), row.cut_right(68.0), 12.5, 600, c.text);
+                    ui.text(&st.app_name(exe), row, 13.0, 400, c.text);
+                }
+            } else {
+                top(ui, a, false);
+            }
         }
         Island::Network => {
             title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
