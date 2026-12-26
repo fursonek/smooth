@@ -12,6 +12,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
+use smooth_core::plugins::{self, Id};
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
@@ -205,6 +206,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
+            Some(("widget", "plugin")) => What::Widget(Island::Plugin(st.plugins.first()?.0)),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
                 if mode != "music" {
@@ -664,6 +666,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
+    if let Some(id) = Id::new("builds") {
+        st.plugins = vec![(id, plugins::manifest(id, "name = \"Builds\"\nabout = \"What the build server is busy with\"\ncommand = [\"builds.exe\"]"))];
+        let said = r#"{"icon":"🔨","text":"2 builds","panel":[{"title":"smooth: main","sub":"Running for 3 minutes","id":"1"},{"title":"smooth: plugins","sub":"Failed","id":"2"},{"title":"All builds","url":"https://example.com"}]}"#;
+        st.faces = plugins::face(said).into_iter().map(|f| (id, Ok(f))).collect();
+    }
     st.towns = vec![];
     st
 }

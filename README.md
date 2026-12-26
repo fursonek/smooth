@@ -149,6 +149,7 @@ else talks to the network only once you switch it on:
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
+| Plugins | whatever the ones you switch on do; Smooth cannot know |
 
 Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
 a folder on your computer and nothing else. It can be switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the
@@ -169,6 +170,48 @@ can put a limit on the bar:
 
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
 may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
+
+## Plugins
+
+A plugin is a program that puts an island of its own on the bar. It says what to show, and Smooth paints it. **It is not locked in: it can
+do whatever you can on this computer**, so switch on only those you trust. None is on until you turn it on under *Settings → Bar → Plugins*.
+
+Each has a folder in `%LOCALAPPDATA%\Smooth\plugins`, whose name has only letters, digits, `-` and `_`. In it is a `plugin.toml`:
+
+```toml
+name = "Downloads"
+about = "How many files wait in Downloads"
+command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "main.ps1"]
+```
+
+The program runs in that folder, without a window. For each change it prints one line of JSON in UTF-8, as `main.ps1` does here:
+
+```powershell
+while ($true) {
+  $n = @(Get-ChildItem "$HOME\Downloads").Count
+  '{"icon":"\uE896","text":"' + $n + ' files"}'
+  Start-Sleep 60
+}
+```
+
+| | |
+|---|---|
+| `icon` | an emoji, or a glyph of Segoe Fluent Icons |
+| `text` | what the island says, up to 40 characters |
+| `panel` | rows of the panel a click opens, up to 50: `[{"title": "main", "sub": "Failed", "url": "https://…"}]` |
+
+Every line replaces the one before, and lines that are not such JSON are skipped. A row with a `url` opens that page; only `http://` and
+`https://` work. A row with an `id` instead sends `{"click":"that id"}` to the standard input of the plugin, and an island without a panel sends
+`{"click":""}`. Print at most ten lines a second, and flush after each one: many languages hold output back when no one is watching.
+
+To Smooth an idle plugin costs about 0.3 MB and no processor time. The program itself is another matter: PowerShell alone takes some 70 MB, so
+for something you keep on all day a small compiled program is the better choice.
+
+What a plugin writes to its error output is in `errors.txt` next to `plugin.toml`, and its panel shows the last line when it ends. Smooth does not
+start it again by itself. After a change to `plugin.toml`, switch it off and on.
+
+When you switch a plugin off or Smooth ends, it is ended **together with everything it started**. A program that should stay open, such as an
+editor, has to be started with `explorer.exe "path"` or the flag `CREATE_BREAKAWAY_FROM_JOB`.
 
 ## Known limits
 

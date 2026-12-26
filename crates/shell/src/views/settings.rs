@@ -167,8 +167,9 @@ macro_rules! picks {
     };
 }
 
-pub fn island_name(i: Island) -> &'static str {
+pub fn island_name(st: &State, i: Island) -> String {
     match i {
+        Island::Plugin(id) => st.plugin(id).map_or(id.name(), |m| &m.name),
         Island::Status => tr("Clock and status"),
         Island::Tray => tr("Tray icons"),
         Island::Pill => tr("Pill"),
@@ -182,6 +183,14 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
     }
+    .into()
+}
+
+/// The switch that puts an island on the bar.
+fn island(l: &mut List, i: Island, sub: &str) {
+    let st = l.ui.st;
+    let on = st.cfg.bar.order.contains(&i);
+    l.switch(&island_name(st, i), sub, on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
 }
 
 fn rows(l: &mut List, p: Page) {
@@ -249,12 +258,20 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
-                let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                island(l, i, "");
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
+            l.section(tr("Plugins"));
+            l.note(tr("Each is a program that can do whatever you can on this computer. Switch on only those you trust."));
+            for (id, p) in &st.plugins {
+                match p {
+                    Ok(m) => island(l, Island::Plugin(*id), &m.about),
+                    Err(wrong) => drop(l.row(id.name(), wrong, 0.0)),
+                }
+            }
+            l.button(tr("Plugins folder"), tr("Every plugin has a folder of its own here"), tr("Open"), Act::Url(crate::plugins::dir().to_string_lossy().into()));
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {

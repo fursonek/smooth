@@ -12,6 +12,7 @@ pub mod keys;
 pub mod media;
 pub mod net;
 pub mod notify;
+pub mod plugins;
 pub mod power;
 pub mod privacy;
 pub mod sqlite;

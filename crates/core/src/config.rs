@@ -105,9 +105,13 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    /// `plugin:name`, one island for each.
+    #[serde(untagged)]
+    Plugin(crate::plugins::Id),
 }
 
 impl Island {
+    /// All but the plugins.
     pub const ALL: &'static [Island] =
         &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
     /// The pill and the apps are the bar itself; the rest can be switched off.
@@ -493,6 +497,15 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn plugins_keep_their_place_on_the_bar() {
+        let c = Config::parse("[bar]\norder = [\"plugin:builds\", \"screen-time\", \"status\", \"pill\", \"apps\"]");
+        let builds = Island::Plugin(crate::plugins::Id::new("builds").unwrap());
+        assert_eq!(c.bar.order[..2], [builds, Island::ScreenTime]);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("\"plugin:builds\""), "{text}");
+        assert_eq!(Config::parse(&text), c);
     }
     #[test]
     fn one_bad_value_costs_one_value() {

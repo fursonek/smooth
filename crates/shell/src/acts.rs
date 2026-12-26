@@ -384,6 +384,8 @@ impl App {
                     crate::update::fetch(&self.link, r, self.run.trial);
                 }
             }
+            Act::Plugin(id, what) => self.click_plugin(id, &what),
+            Act::PluginRestart(id) => self.restart_plugin(id),
             Act::ColorPicker => {
                 self.close(false);
                 crate::pick::colour(&self.link);
