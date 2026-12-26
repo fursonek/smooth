@@ -276,8 +276,20 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
                 picked = Some(name(&all[(at + 1) % all.len()]));
             }
-            if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
+            if matches!(cmd, Cmd::Sessions | Cmd::Players | Cmd::Other) || watch.is_none() {
+                let is_playing = |s: &Session| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
                 let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+                // When the selected player is paused and another session is actively playing, follow the music.
+                let chosen = if cmd != Cmd::Other && !chosen.as_ref().is_some_and(is_playing) {
+                    if let Some(active) = all.iter().find(|s| is_playing(s)).cloned() {
+                        picked = Some(name(&active));
+                        Some(active)
+                    } else {
+                        chosen
+                    }
+                } else {
+                    chosen
+                };
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
