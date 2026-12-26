@@ -17,6 +17,12 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// How the islands share the edge. `Together`: one row, wherever `along` says. `AppsLeft`: the apps at the left end and
+    /// everything else at the right one. `AppsMiddle`: the apps in the middle, what comes before them in the order at the
+    /// left end and the rest at the right one.
+    Arrange { Together, AppsLeft, AppsMiddle }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -170,6 +176,9 @@ pub struct Look {
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    /// Where along the edge the row stands: 0 is the left end, 0.5 the middle, 1 the right end.
+    pub along: f32,
+    pub arrange: Arrange,
     pub order: Vec<Island>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
@@ -324,6 +333,8 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            along: 0.5,
+            arrange: Arrange::Together,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
@@ -432,6 +443,7 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.bar.along = if self.bar.along.is_finite() { self.bar.along.clamp(0.0, 1.0) } else { 0.5 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -456,6 +468,13 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_place_along_the_edge_is_kept_and_repaired() {
+        assert_eq!(Config::parse("").bar.along, 0.5, "who never moved the bar keeps it in the middle");
+        for (written, read) in [("0.2", 0.2), ("-3.0", 0.0), ("7.0", 1.0), ("nan", 0.5)] {
+            assert_eq!(Config::parse(&format!("[bar]\nalong = {written}")).bar.along, read);
+        }
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

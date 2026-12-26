@@ -226,6 +226,20 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.pick(
+                tr("Arrangement"),
+                tr("Like the Windows taskbar"),
+                picks!(cfg.bar.arrange, bar.arrange; tr("Together") => Arrange::Together, tr("Apps left") => Arrange::AppsLeft, tr("Apps centred") => Arrange::AppsMiddle),
+            );
+            match cfg.bar.arrange {
+                Arrange::Together => {
+                    if let Some(q) = l.row(tr("Along the edge"), tr("Or drag the bar while holding Ctrl"), 230.0) {
+                        l.ui.slider(rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0), cfg.bar.along, None, tr("Along the edge"), Slide::Along);
+                    }
+                }
+                Arrange::AppsMiddle => l.note(tr("Drag an island past the apps to move it to the other end.")),
+                Arrange::AppsLeft => {}
+            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
