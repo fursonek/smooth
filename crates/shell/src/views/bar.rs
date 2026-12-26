@@ -124,7 +124,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Media)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -305,7 +305,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+            chunk(f, tr("Calendar"), now, Act::Toggle(What::Calendar), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
@@ -766,10 +766,34 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn codes_are_split_in_half() {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn media_pill_opens_media_panel_not_home() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        assert!(matches!(whole(&st, Island::Pill).map(|(_, a)| a), Some(Act::Toggle(What::Home))));
+        st.track = Some(smooth_platform::media::Track {
+            app: "Chrome".into(),
+            title: "Video".into(),
+            artist: "Channel".into(),
+            cover: None,
+            playing: false,
+            position: 0.0,
+            duration: 60.0,
+            at: std::time::Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: true,
+            sources: 1,
+        });
+        assert!(matches!(whole(&st, Island::Pill).map(|(_, a)| a), Some(Act::Toggle(What::Media))));
     }
 }

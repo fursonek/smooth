@@ -136,6 +136,24 @@ impl App {
                 }
                 let _ = self.to.media.send(c);
             }
+            Act::MediaOpen => {
+                let Some(t) = self.st.track.clone() else { return };
+                let windows = self.st.wins.iter().map(|w| (w.hwnd, self.st.owner.get(&w.hwnd).map_or("", String::as_str), w.aumid.as_str(), w.exe.as_str(), w.title.as_str()));
+                if let Some(hwnd) = smooth_core::tasks::media_window(&t.app, &t.title, self.st.active, windows) {
+                    self.close(false);
+                    if let Some(id) = self.st.owner.get(&hwnd).cloned() {
+                        self.poke(&id, Poke::Hop(STEP));
+                    }
+                    wins::activate(hwnd);
+                    return;
+                }
+                let owner_wins = self.st.wins.iter().filter_map(|w| Some((self.st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+                if let Some(id) = smooth_core::tasks::media_owner(&t.app, owner_wins).map(str::to_string) {
+                    self.show(&id);
+                } else if !t.app.is_empty() {
+                    self.show(&t.app);
+                }
+            }
             Act::Timer(s) => self.timer(s, false),
             Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
             Act::TimerPause => {

@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    Calendar,
+    Media,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -163,6 +165,7 @@ pub enum Act {
     Window(isize),
     CloseWindow(isize),
     Media(os::media::Cmd),
+    MediaOpen,
     Timer(i64),
     Focus,
     TimerPause,

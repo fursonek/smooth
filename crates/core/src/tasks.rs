@@ -104,6 +104,40 @@ pub fn media_owner<'a>(source: &str, windows: impl Iterator<Item = (&'a str, &'a
     by_exe.all(|id| id == first).then_some(first)
 }
 
+/// Which window is playing a media session? Prefers a window of the player whose title names the
+/// track, then falls back to `to_show` among the player's windows.
+/// Each window supplies `(hwnd, task, app_id, exe, title)`.
+pub fn media_window<'a>(source: &str, title: &str, active: isize, windows: impl Iterator<Item = (isize, &'a str, &'a str, &'a str, &'a str)> + Clone) -> Option<isize> {
+    if source.is_empty() {
+        return None;
+    }
+    let same = |s: &str| source.eq_ignore_ascii_case(s);
+    let file = source.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"));
+    let mut matching: Vec<(isize, &str)> = windows.clone().filter(|(_, task, app, _, _)| same(app) || same(task)).map(|(h, _, _, _, t)| (h, t)).collect();
+    if matching.is_empty() {
+        matching = windows.clone().filter(|(_, _, _, exe, _)| same(exe) || file && exe.rsplit('\\').next().is_some_and(same)).map(|(h, _, _, _, t)| (h, t)).collect();
+    }
+    if matching.is_empty() {
+        fn stem(exe: &str) -> &str {
+            let name = exe.rsplit('\\').next().unwrap_or(exe);
+            name.rsplit_once('.').filter(|(_, ext)| ext.eq_ignore_ascii_case("exe")).map_or(name, |(s, _)| s)
+        }
+        matching = windows.filter(|(_, _, _, exe, _)| !exe.is_empty() && same(stem(exe))).map(|(h, _, _, _, t)| (h, t)).collect();
+    }
+    if matching.is_empty() {
+        return None;
+    }
+    let needle = title.trim().to_lowercase();
+    if !needle.is_empty() {
+        let titled: Vec<isize> = matching.iter().filter(|(_, t)| t.to_lowercase().contains(&needle)).map(|(h, _)| *h).collect();
+        if let Some(h) = to_show(&titled, active) {
+            return Some(h);
+        }
+    }
+    let hwnds: Vec<isize> = matching.into_iter().map(|(h, _)| h).collect();
+    to_show(&hwnds, active)
+}
+
 /// Something pinned to the Windows taskbar.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shortcut {
@@ -163,6 +197,22 @@ mod tests {
         // Already in front: that one stays, instead of the next one coming or it being put away.
         assert_eq!(to_show(&[1], 1), Some(1));
         assert_eq!(to_show(&[1, 2], 2), Some(2));
+    }
+    #[test]
+    fn media_window_prefers_matching_title_and_falls_back_to_player() {
+        let wins = [
+            (10, "ChromeA", "Chrome.A", r"C:\Apps\chrome.exe", "GitHub - Google Chrome"),
+            (20, "ChromeB", "Chrome.B", r"C:\Apps\chrome.exe", "Northern Lights - YouTube - Google Chrome"),
+            (30, "Spotify", "Spotify.App", r"C:\Apps\Spotify.exe", "Spotify"),
+        ];
+        let it = || wins.iter().copied();
+        assert_eq!(media_window("chrome.exe", "Northern Lights", 10, it()), Some(20));
+        assert_eq!(media_window("chrome.exe", "Background Tab Video", 99, it()), Some(10));
+        assert_eq!(media_window("chrome.exe", "Background Tab Video", 20, it()), Some(20));
+        assert_eq!(media_window("SPOTIFY.APP", "Another Song", 10, it()), Some(30));
+        assert_eq!(media_window("Chrome", "Northern Lights", 10, [(40, r"C:\Apps\chrome.exe", "", r"C:\Apps\chrome.exe", "Northern Lights - YouTube")].into_iter()), Some(40));
+        assert_eq!(media_window("vlc.exe", "Movie", 10, it()), None);
+        assert_eq!(media_window("", "Northern Lights", 10, it()), None);
     }
     #[test]
     fn pins_first_then_open_ones() {
