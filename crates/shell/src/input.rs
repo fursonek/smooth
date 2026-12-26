@@ -38,6 +38,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// A tray icon being dragged between the bar and the `^` overflow popup.
+    Tray(String),
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -133,6 +135,22 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
+                    (Slot::Pop, Some(key)) if far > APP_DRAG && key.starts_with("tray:") && matches!(self.panel(), Some(What::Quick(Quick::TrayGrid))) => {
+                        let pin_key = key.trim_start_matches("tray:").to_string();
+                        self.hide_tip();
+                        self.grab = Grab::Tray(pin_key.clone());
+                        if let Some(bmp) = self.st.tray.iter().position(|t| t.pin_key == pin_key).and_then(|i| self.st.icon(&format!("tray:{i}"))) {
+                            let _ = self.screens[n].hold(self.motion, &bmp, (28.0, 28.0), self.last, 0.0);
+                        }
+                    }
+                    (Slot::Bar(Island::Tray), Some(key)) if far > APP_DRAG && key.starts_with("tray:") => {
+                        let pin_key = key.trim_start_matches("tray:").to_string();
+                        self.hide_tip();
+                        self.grab = Grab::Tray(pin_key.clone());
+                        if let Some(bmp) = self.st.tray.iter().position(|t| t.pin_key == pin_key).and_then(|i| self.st.icon(&format!("tray:{i}"))) {
+                            let _ = self.screens[n].hold(self.motion, &bmp, (28.0, 28.0), self.last, 0.0);
+                        }
+                    }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
@@ -167,6 +185,11 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::Tray(key) => {
+                if let Some(bmp) = self.st.tray.iter().position(|t| t.pin_key == *key).and_then(|i| self.st.icon(&format!("tray:{i}"))) {
+                    let _ = self.screens[n].hold(self.motion, &bmp, (28.0, 28.0), self.last, 0.0);
+                }
+            }
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -466,6 +489,24 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::Tray(key) => {
+                for s in &mut self.screens {
+                    s.let_go(self.motion, true);
+                }
+                let already = self.st.cfg.bar.tray_pins.contains(&key);
+                if already {
+                    let on_bar = self.screens[n].surface(Slot::Bar(Island::Tray)).is_some_and(|b| (y - b.rect.cy()).abs() < 46.0);
+                    let in_popup = self.screens[n].surface(Slot::Pop).is_some_and(|p| x >= p.rect.x && x <= p.rect.right() && y >= p.rect.y && y <= p.rect.bottom());
+                    if !on_bar || in_popup {
+                        self.set(|c| c.bar.tray_pins.retain(|k| k != &key));
+                    }
+                } else {
+                    let outside = self.screens[n].surface(Slot::Pop).is_none_or(|p| x < p.rect.x || x > p.rect.right() || y < p.rect.y || y > p.rect.bottom());
+                    if outside {
+                        self.set(|c| c.bar.toggle_tray_pin(&key));
+                    }
+                }
+            }
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -492,6 +533,11 @@ impl App {
             Grab::App(id, win) => {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
+                }
+            }
+            Grab::Tray(_) => {
+                for s in &mut self.screens {
+                    s.let_go(self.motion, false);
                 }
             }
             Grab::Island(..) => {

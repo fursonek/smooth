@@ -17,6 +17,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Where hidden background tray icons are shown: Smooth's Quick Settings drawer or a Windows-style `^` overflow popup.
+    TrayMode { QuickSettings, Chevron }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -192,6 +196,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Where hidden background tray icons appear (original Quick Settings drawer or Windows-style `^` chevron flyout).
+    pub tray_mode: TrayMode,
 }
 
 impl Bar {
@@ -340,6 +346,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            tray_mode: TrayMode::QuickSettings,
         }
     }
 }

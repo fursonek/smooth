@@ -249,7 +249,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
         f.add(36.0, |ui, r| {
             let q = r.center(36.0, 32.0);
             ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
+            ui.spot(q, tr("Show hidden icons"), 11.0, Act::Open(What::Quick(Quick::TrayGrid)));
         });
     }
     f.gap(5.0);
@@ -277,6 +277,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
+            if st.cfg.bar.tray_mode == smooth_core::config::TrayMode::Chevron && st.tray.iter().any(|i| i.available()) {
+                let chev = if st.cfg.bar.edge == smooth_core::config::Edge::Bottom { g::UP } else { g::DOWN };
+                chunk(f, tr("Show hidden icons"), tr("Hidden tray icons").into(), Act::Toggle(What::Quick(Quick::TrayGrid)), &mut |f| {
+                    f.icon(chev, 13.0, c.dim);
+                });
+            }
             if let Some(w) = &st.weather {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
