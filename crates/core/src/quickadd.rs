@@ -265,7 +265,7 @@ pub fn timer(text: &str) -> Option<i64> {
         length(&[words(), vec![w]].concat(), long)
     })
 }
-/// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.
+/// `25`, `10m`, `1h 30m`, `90s`, `1:30`, `1:30:00` → seconds.
 pub fn duration(text: &str) -> Option<i64> {
     length(&words(), &narrow(text))
 }
@@ -274,8 +274,13 @@ fn length(say: Say, text: &str) -> Option<i64> {
     if let Ok(m) = t.parse::<i64>() {
         return (1..=1440).contains(&m).then(|| m * 60);
     }
-    if let Some((m, s)) = t.split_once(':') {
-        let v = m.trim().parse::<i64>().ok()?.checked_mul(60)?.checked_add(s.trim().parse().ok()?)?;
+    if t.contains(':') {
+        let parts = t.split(':').map(|p| p.trim().parse::<i64>().ok()).collect::<Option<Vec<_>>>()?;
+        let v = match parts[..] {
+            [m, s] => m.checked_mul(60)?.checked_add(s)?,
+            [h, m @ 0..60, s @ 0..60] => h.checked_mul(3600)?.checked_add(m * 60 + s)?,
+            _ => return None,
+        };
         return (v > 0 && v <= DAY_MAX).then_some(v);
     }
     let (mut total, mut num) = (0i64, String::new());
@@ -477,6 +482,11 @@ mod tests {
             ("1h30", 0),
             ("90s", 90),
             ("1:30", 90),
+            ("1:30:00", 5400),
+            ("0:01:05", 65),
+            ("1:90:00", 0),
+            ("1:2:3:4", 0),
+            ("99:00:00", 0),
             ("5 min", 300),
             ("0", 0),
             ("abc", 0),
@@ -509,6 +519,7 @@ mod tests {
             ("타이머 25", 1500),
             ("zamanlayıcı 90 sn", 90),
             ("hẹn giờ 5 phút", 300),
+            ("timer 1:30:00", 5400),
             ("timer", 0),
             ("timers 10", 0),
         ] {
