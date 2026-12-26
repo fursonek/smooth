@@ -147,6 +147,30 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
     (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
 }
 
+/// Is `aumid` a per-profile relaunch id of the app `id`? A browser gives the windows of a secondary profile an
+/// id of the app's own, with a dotted suffix: `Brave` becomes `Brave.Profile 2`. The default profile keeps the
+/// app's id whole, so it is not one of these.
+fn is_profile(id: &str, aumid: &str) -> bool {
+    let n = id.len();
+    aumid.len() > n && aumid.is_char_boundary(n) && aumid[..n].eq_ignore_ascii_case(id) && aumid.as_bytes()[n] == b'.'
+}
+
+/// The bar button a window belongs to. `apps` are `(id, program behind the shortcut)`; `aumid` and `exe` may be
+/// empty. Windows of one app share a button, with one exception: each browser profile keeps its own. A window
+/// whose relaunch id is the app's id with a dotted profile suffix is grouped under that whole id, so profiles stay
+/// apart even when none of them is pinned, while windows of the same profile share the same id and stay together.
+/// A profile pinned as its own shortcut still wins, and a program in no app list goes by its path as before.
+pub fn group_id(aumid: &str, exe: &str, shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> String {
+    if let Some(file) = own_shortcut(aumid, shortcuts, apps) {
+        return file.to_string();
+    }
+    if let Some(i) = match_app(aumid, exe, apps) {
+        let id = apps[i].0;
+        return if is_profile(id, aumid) { aumid } else { id }.to_string();
+    }
+    if exe.is_empty() { aumid } else { exe }.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +242,43 @@ mod tests {
         assert_eq!(own_shortcut("Browser", &shortcuts, &apps), None, "an app of its own");
         assert_eq!(own_shortcut("", &shortcuts, &apps), None);
         assert_eq!(own_shortcut("Browser.UserData.Profile3", &shortcuts, &apps), None);
+    }
+    #[test]
+    fn browser_profiles_are_their_own_button() {
+        let apps = [("Brave", r"C:\Brave\brave.exe"), ("Discord.Discord", r"C:\L\Discord\Update.exe")];
+        let gid = |aumid, exe| group_id(aumid, exe, &[], &apps);
+        // The default profile keeps the browser's own id; a secondary one is grouped under its full relaunch id.
+        assert_eq!(gid("Brave", r"C:\Brave\brave.exe"), "Brave");
+        assert_eq!(gid("Brave.Profile 2", r"C:\Brave\brave.exe"), "Brave.Profile 2");
+        // Two windows of the same profile share one button; two profiles get two.
+        assert_ne!(gid("Brave.Profile 2", r"C:\Brave\brave.exe"), gid("Brave.Profile 3", r"C:\Brave\brave.exe"));
+        assert_eq!(gid("Brave.Profile 2", r"C:\Brave\brave.exe"), gid("Brave.Profile 2", r"C:\Brave\brave.exe"));
+        // A browser with no relaunch id (one profile, or the id did not come through) stays whole, not split.
+        assert_eq!(gid("", r"C:\Brave\brave.exe"), "Brave");
+        // Other apps are untouched: a helper that belongs to its app does not look like a profile of it.
+        assert_eq!(gid("", r"C:\L\Discord\app-1.0\Discord.exe"), "Discord.Discord");
+        // A program in no app list still goes by its path, or its id when it has no path.
+        assert_eq!(gid("", r"C:\other.exe"), r"C:\other.exe");
+        assert_eq!(gid("Some.Store.App", ""), "Some.Store.App");
+    }
+    #[test]
+    fn a_pinned_profile_still_wins() {
+        let apps = [("Browser", r"C:\B\browser.exe")];
+        let shortcuts = [Shortcut { id: "Browser.UserData.Profile2".into(), program: String::new(), file: r"C:\Pins\2\Browser.lnk".into() }];
+        // With a per-profile pin the window belongs to that shortcut, as before; without one it falls back to the
+        // relaunch id so it is still kept apart.
+        assert_eq!(group_id("Browser.UserData.Profile2", r"C:\B\browser.exe", &shortcuts, &apps), r"C:\Pins\2\Browser.lnk");
+        assert_eq!(group_id("Browser.UserData.Profile3", r"C:\B\browser.exe", &shortcuts, &apps), "Browser.UserData.Profile3");
+    }
+    #[test]
+    fn a_profile_suffix_needs_a_dot() {
+        // Only a dotted suffix is a profile; a longer name that merely starts the same is a different app.
+        assert!(is_profile("Brave", "Brave.Profile 2"));
+        assert!(is_profile("Brave", "Brave.Default"));
+        assert!(!is_profile("Brave", "Brave"));
+        assert!(!is_profile("Chrome", "ChromeBeta"), "another install, not a profile");
+        assert!(!is_profile("Chrome", "ChromeBeta.Profile 1"), "the prefix must be the whole id");
+        assert!(!is_profile("Brave", ""));
     }
     #[test]
     fn pins_that_come_late_still_lead() {

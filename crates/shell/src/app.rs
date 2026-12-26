@@ -1271,16 +1271,7 @@ impl App {
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
         for w in &list {
-            let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
-            let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
-            let id = own.or_else(app).unwrap_or_else(|| {
-                // A pinned program that is not in the app list goes by its path.
-                if !w.exe.is_empty() {
-                    w.exe.clone()
-                } else {
-                    w.aumid.clone()
-                }
-            });
+            let id = smooth_core::tasks::group_id(&w.aumid, &w.exe, &st.shortcuts, &apps);
             owner.insert(w.hwnd, id);
         }
         let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();

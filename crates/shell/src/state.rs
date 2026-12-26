@@ -545,13 +545,18 @@ impl State {
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
     pub fn app_name(&self, id: &str) -> String {
-        if let Some(a) = self.app(id) {
+        if let Some(a) = self.base_app(id) {
             return a.name.clone();
         }
         self.names.get(id).cloned().unwrap_or_else(|| os::util::file_stem(id))
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
+    }
+    /// The installed app a bar id belongs to, following a browser profile's dotted suffix back to it
+    /// (`Brave.Profile 2` is the `Brave` app). The app itself when the id is its own.
+    pub fn base_app(&self, id: &str) -> Option<&os::apps::App> {
+        self.app(id).or_else(|| self.apps.iter().filter(|a| id.strip_prefix(a.id.as_str()).is_some_and(|r| r.starts_with('.'))).max_by_key(|a| a.id.len()))
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)

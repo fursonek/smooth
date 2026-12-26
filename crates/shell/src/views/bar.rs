@@ -475,7 +475,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
-            let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
+            // A browser profile has no icon of its own; it borrows the browser's.
+            let key = match st.cfg.bar.icons.get(&t.id) {
+                Some(k) => k.as_str(),
+                None => st.base_app(&t.id).map_or(t.id.as_str(), |a| a.id.as_str()),
+            };
             let draw = match ui.st.icon(key) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
