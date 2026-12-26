@@ -114,7 +114,7 @@ pub struct Shown {
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
-    /// An island under the pointer while it is being dragged, and the pointer's place.
+    /// An island under the pointer while it is being dragged, and its left `x`.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
 }
@@ -340,7 +340,7 @@ impl Overlay {
         }
         if let Some((i, x)) = shown.held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
-                p.1.x = x - p.1.w / 2.0;
+                p.1.x = x;
             }
         }
         let bottom = st.cfg.bar.edge == Edge::Bottom;

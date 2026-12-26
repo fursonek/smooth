@@ -206,6 +206,12 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Keep `Apps` centered and let all other islands be placed manually anywhere along the bar.
+    pub free_layout: bool,
+    /// Prevent islands from being dragged along the bar.
+    pub locked: bool,
+    /// Normalized horizontal positions (`0.0..=1.0`) for manually placed non-`Apps` islands.
+    pub positions: BTreeMap<Island, f32>,
 }
 
 impl Bar {
@@ -356,6 +362,9 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            free_layout: false,
+            locked: false,
+            positions: BTreeMap::new(),
         }
     }
 }
@@ -462,6 +471,11 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.bar.positions.remove(&Island::Apps);
+        self.bar.positions.retain(|_, v| v.is_finite());
+        for v in self.bar.positions.values_mut() {
+            *v = v.clamp(0.0, 1.0);
+        }
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -557,5 +571,30 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn manual_island_positions_round_trip_and_repair() {
+        let mut c = Config::default();
+        assert!(!c.bar.free_layout && !c.bar.locked && c.bar.positions.is_empty());
+        c.bar.free_layout = true;
+        c.bar.locked = true;
+        c.bar.positions.insert(Island::Cpu, 0.05);
+        c.bar.positions.insert(Island::Pill, 0.72);
+        c.bar.positions.insert(Island::ShowDesktop, 1.0);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert_eq!(Config::parse(&text), c);
+
+        let mut bad = Config::default();
+        bad.bar.positions.insert(Island::Apps, 0.2);
+        bad.bar.positions.insert(Island::Cpu, -0.5);
+        bad.bar.positions.insert(Island::Memory, 1.8);
+        bad.bar.positions.insert(Island::Disk, f32::NAN);
+        bad.bar.positions.insert(Island::Network, f32::INFINITY);
+        bad.repair();
+        assert!(!bad.bar.positions.contains_key(&Island::Apps));
+        assert!(!bad.bar.positions.contains_key(&Island::Disk));
+        assert!(!bad.bar.positions.contains_key(&Island::Network));
+        assert_eq!(bad.bar.positions.get(&Island::Cpu), Some(&0.0));
+        assert_eq!(bad.bar.positions.get(&Island::Memory), Some(&1.0));
     }
 }
