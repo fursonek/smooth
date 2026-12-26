@@ -55,7 +55,7 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+choice!(Lang { Auto, En, Pl, Ru });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -184,6 +184,8 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    /// Show which input language the foreground window is using.
+    pub keyboard_layout: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -334,6 +336,7 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            keyboard_layout: true,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -467,6 +470,13 @@ mod tests {
     }
 
     #[test]
+    fn russian_language_choice_survives_config_roundtrip() {
+        let c = Config::parse("[general]\nlanguage = \"ru\"");
+        assert_eq!(c.general.language, Lang::Ru);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).general.language, Lang::Ru);
+    }
+
+    #[test]
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
@@ -474,6 +484,14 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn keyboard_layout_is_enabled_for_existing_configs_and_can_be_hidden() {
+        assert!(Config::parse("[bar]\nall_screens = false").bar.keyboard_layout);
+        let c = Config::parse("[bar]\nkeyboard_layout = false");
+        assert!(!c.bar.keyboard_layout);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 

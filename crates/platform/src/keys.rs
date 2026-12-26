@@ -47,6 +47,38 @@ pub fn since_snip() -> Option<u64> {
     (t != 0).then(|| unsafe { GetTickCount64() }.saturating_sub(t) / 1000)
 }
 
+/// Read the input language of the foreground window, not of our own UI thread.
+/// Shell-language and activation notifications tell us when to check this value. Querying the
+/// foreground thread rather than trusting a notification’s layout also works when windows have
+/// different input languages. No extra keyboard hooks or shortcuts are needed.
+pub fn foreground_input_language() -> Option<u16> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let thread = GetWindowThreadProcessId(hwnd, None);
+        if thread == 0 {
+            return None;
+        }
+        let hkl = GetKeyboardLayout(thread);
+        // The low word of an HKL is its LANGID; the high word may designate a variant.
+        (!hkl.0.is_null()).then_some(hkl.0 as usize as u16)
+    }
+}
+
+/// Resolve a label only after the foreground input language has changed.
+pub fn input_language_label(lang: u16) -> String {
+    if matches!(lang & 0x03ff, 0x09 | 0x19) {
+        return smooth_core::input_language::label(lang, "");
+    }
+    let mut name = [0u16; 16];
+    use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME};
+    let len = unsafe { GetLocaleInfoW(u32::from(lang), LOCALE_SISO639LANGNAME, Some(&mut name)) };
+    let iso = if len > 0 { crate::util::text(&name) } else { String::new() };
+    smooth_core::input_language::label(lang, &iso)
+}
+
 /// What to do with one key event. No system calls, so it can be tested.
 #[derive(Debug)]
 struct Machine {
@@ -343,6 +375,17 @@ mod tests {
         // Win+E, Win+Shift+S
         for keys in [&[(LWIN, true), (0x45, true), (0x45, false), (LWIN, false)][..], &[(LWIN, true), (VK_LSHIFT.0, true), (0x53, true), (0x53, false), (VK_LSHIFT.0, false), (LWIN, false)]] {
             assert!(run(&mut Machine::default(), &ALL, keys).iter().all(|v| *v == Verdict::default()));
+        }
+    }
+    #[test]
+    fn input_switching_shortcuts_are_left_to_windows() {
+        let shift = VK_LSHIFT.0;
+        let ctrl = VK_LCONTROL.0;
+        let space = VK_SPACE.0;
+        for keys in
+            [[(ALT, true), (shift, true), (shift, false), (ALT, false)], [(LWIN, true), (space, true), (space, false), (LWIN, false)], [(ctrl, true), (shift, true), (shift, false), (ctrl, false)]]
+        {
+            assert!(run(&mut Machine::default(), &ALL, &keys).iter().all(|v| *v == Verdict::default()));
         }
     }
     #[test]

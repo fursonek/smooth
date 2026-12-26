@@ -38,6 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Tick {
     Minute,
     Second,
+    InputLayout,
     Stats,
     /// Something the pill shows has run out.
     Pill,
@@ -314,6 +315,8 @@ impl App {
         a.tidy();
         a.look();
         a.windows();
+        a.st.input_lang = keys::foreground_input_language();
+        a.st.input_layout = a.st.input_lang.map(keys::input_language_label).unwrap_or_default();
         a.build()?;
         a.take_over();
         // Everything else arrives while the bar is already there.
@@ -509,6 +512,29 @@ impl App {
         }
     }
 
+    fn refresh_input_language(&mut self) {
+        if !self.st.cfg.bar.keyboard_layout || !self.visible {
+            return;
+        }
+        let lang = keys::foreground_input_language();
+        if lang != self.st.input_lang {
+            self.st.input_lang = lang;
+            let label = lang.map(keys::input_language_label).unwrap_or_default();
+            if label != self.st.input_layout {
+                self.st.input_layout = label;
+                self.dirty |= topic::INPUT_LAYOUT;
+            }
+        }
+    }
+
+    fn input_language_changed(&mut self) {
+        if self.st.cfg.bar.keyboard_layout && self.visible {
+            self.refresh_input_language();
+            // Some shell notifications are sent before the new foreground thread or layout takes effect.
+            self.later(Tick::InputLayout, 120);
+        }
+    }
+
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::Minute => {
@@ -524,6 +550,7 @@ impl App {
                 }
                 self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
             }
+            Tick::InputLayout => self.refresh_input_language(),
             Tick::Stats => {
                 let top = match self.shown.panel.as_ref().map(|p| &p.what) {
                     Some(What::Widget(Island::Memory)) => Some(true),
@@ -563,6 +590,8 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::Look => {
+                // The existing two-second look is a fallback for missed shell messages; no extra idle timer.
+                self.refresh_input_language();
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
@@ -685,6 +714,7 @@ impl App {
                 }
             }
             Ev::Shell(code, h) => self.shell(code, h),
+            Ev::InputLanguage => self.input_language_changed(),
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
                     let _ = self.to.clips.send(());
@@ -706,6 +736,7 @@ impl App {
             }
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
+                self.input_language_changed();
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
@@ -716,6 +747,9 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                if on {
+                    self.input_language_changed();
+                }
                 self.dirty |= topic::CLOCK;
             }
             Ev::Power => self.power(),
@@ -746,6 +780,10 @@ impl App {
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
+        if code == HSHELL_LANGUAGE {
+            self.input_language_changed();
+            return;
+        }
         if code == FLASH && self.pass_to(h) {
             return;
         }
@@ -759,6 +797,7 @@ impl App {
             return;
         }
         if ACTIVATED.contains(&code) {
+            self.input_language_changed();
             self.activated();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
@@ -893,7 +932,10 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
-            Msg::Windows(wins::Change::Foreground) => self.tray_foreground(false),
+            Msg::Windows(wins::Change::Foreground) => {
+                self.input_language_changed();
+                self.tray_foreground(false);
+            }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
@@ -1071,10 +1113,9 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_polish(match cfg.general.language {
-            Lang::Auto => sys.polish,
-            Lang::En => false,
-            Lang::Pl => true,
+        smooth_core::i18n::set_language(match cfg.general.language {
+            Lang::Auto => sys.language,
+            lang => lang,
         });
         let dark = match cfg.look.theme {
             Theme::Dark => true,
@@ -1979,6 +2020,13 @@ impl App {
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
             self.later(Tick::Github, 0);
+        }
+        if was.bar.keyboard_layout != now.bar.keyboard_layout {
+            if now.bar.keyboard_layout {
+                self.input_language_changed();
+            } else {
+                self.cancel(Tick::InputLayout);
+            }
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();
