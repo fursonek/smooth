@@ -64,6 +64,10 @@ pub fn panel_owner(w: &What) -> Option<Island> {
 pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
 }
+/// whether an open panel stays while an island is dragged (the settings say how to arrange them, anything else is in the way)
+pub fn stays_while_arranging(w: &What) -> bool {
+    matches!(w, What::Settings(_) | What::Welcome(_))
+}
 
 /// How much of the bar a screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -996,6 +1000,15 @@ mod tests {
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
+        }
+    }
+    #[test]
+    fn islands_are_arranged_next_to_the_settings() {
+        for open in [What::Settings(Page::Bar), What::Settings(Page::General), What::Welcome(0)] {
+            assert!(stays_while_arranging(&open), "{open:?} has nothing to do with the bar");
+        }
+        for open in [What::Quick(Quick::Main), What::Home, What::Start, What::Widget(Island::Memory), What::Windows("app".into())] {
+            assert!(!stays_while_arranging(&open), "{open:?} makes way");
         }
     }
     #[test]
