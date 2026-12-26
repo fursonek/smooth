@@ -5,7 +5,7 @@ use crate::icons::BIG;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::{Align, TextStyle};
-use smooth_core::i18n::{plural, tr};
+use smooth_core::i18n::{plural, together, tr};
 use smooth_core::stash::{Sort, StashItem, StashKind};
 use smooth_core::{rect, Rect};
 
@@ -225,7 +225,7 @@ pub fn title(i: &StashItem) -> String {
 /// A few words more.
 pub fn about(i: &StashItem) -> String {
     match &i.kind {
-        StashKind::Image(_) => i.picture.map_or(String::new(), |p| format!("{} × {}", p.w, p.h)),
+        StashKind::Image(_) => i.picture.map_or(String::new(), |p| together(format!("{} × {}", p.w, p.h))),
         StashKind::Code { from, .. } => tr("Code from {}").replace("{}", from),
         StashKind::Text(t) => match t.chars().filter(|c| !c.is_whitespace()).count() {
             n if n > 60 && i.link().is_none() => plural(n as u64, "character", "characters"),

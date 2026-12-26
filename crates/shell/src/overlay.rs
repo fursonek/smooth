@@ -10,6 +10,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Edge, Island};
+use smooth_core::i18n::rtl;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -418,7 +419,12 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
-        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
+        let slots = [
+            (&mut self.pop, floating(&panel, false), edge),
+            (&mut self.sheet, floating(&panel, true), (0.5, 0.5)),
+            (&mut self.menu, menu, (if rtl() { 1.0 } else { 0.0 }, 0.0)),
+            (&mut self.tip, tip, edge),
+        ];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
@@ -621,8 +627,11 @@ impl Overlay {
     /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The button for the
     /// desktop has all of its corner.
     fn to_the_edge(&self, st: &State, i: Island, r: Rect) -> Rect {
-        let corner = i == Island::ShowDesktop && r.right() > self.ctx.w - layout::MARGIN - 1.0;
-        let r = if corner { rect(r.x, r.y, self.ctx.w - r.x, r.h) } else { r };
+        let r = match i {
+            Island::ShowDesktop if rtl() && r.x < layout::MARGIN + 1.0 => rect(0.0, r.y, r.right(), r.h),
+            Island::ShowDesktop if !rtl() && r.right() > self.ctx.w - layout::MARGIN - 1.0 => rect(r.x, r.y, self.ctx.w - r.x, r.h),
+            _ => r,
+        };
         match st.cfg.bar.edge {
             Edge::Bottom => rect(r.x, r.cy(), r.w, self.ctx.h - r.cy()),
             Edge::Top => rect(r.x, 0.0, r.w, r.cy()),
@@ -678,7 +687,7 @@ impl Overlay {
             let f = self.surface(s)?;
             let below = || {
                 let What::Island(i) = f.what else { return None };
-                self.to_the_edge(st, i, f.rect).contains(x, y).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
+                self.to_the_edge(st, i, f.rect).contains(x, y).then(|| ((x - f.rect.x).clamp(0.0, f.rect.w - 1.0), f.rect.h / 2.0))
             };
             let (lx, ly) = f.local(x, y).or_else(below)?;
             Some((s, f.page.hit(lx, ly)))
@@ -852,7 +861,8 @@ impl Overlay {
         let time = motion.flight();
         let k = self.scale;
         let pill = self.surface(Slot::Bar(Island::Pill)).filter(|s| !time.is_zero() && self.side.shows(Island::Pill) && matches!(s.what, What::Island(_)))?.rect;
-        let to = px(views::bar::shot_place(st)?.offset(pill.x, pill.y), k);
+        let place = views::bar::shot_place(st)?;
+        let to = px(if rtl() { place.mirror(pill.w) } else { place }.offset(pill.x, pill.y), k);
         // As large as the pointer can hold, and all of it on the screen.
         let w = (f.width * k).min(self.m.w as f32 / 3.0);
         let h = w * to.h / to.w;

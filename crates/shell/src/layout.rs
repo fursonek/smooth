@@ -4,6 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
+use smooth_core::i18n::rtl;
 use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -73,7 +74,12 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
-    placed.into_iter().map(place).collect()
+    let places = placed.into_iter().map(place);
+    if rtl() {
+        // The first island is where reading begins.
+        return places.map(|(i, r)| (i, r.mirror(ctx.w))).collect();
+    }
+    places.collect()
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -100,6 +106,8 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
         return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
     }
+    // It opens the way one reads.
+    let x = if rtl() { x - s.0 } else { x };
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }

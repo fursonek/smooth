@@ -2,7 +2,8 @@
 //!
 //! A language is one file in `lang/` plus one line in `LOCALES`. The file holds `@meta = value` lines (how the language
 //! names its days and months, which plural rule it follows) and `English = translation` lines. Forms of a number
-//! are a line with `one|many` as the key and one form per `|` as the value. The number goes in front, or where a form has `{}`.
+//! are a line with `one|many` as the key and one form per `|` as the value. The number goes in front, or where a form has `{}`;
+//! a form without it next to others that have it says the number in words.
 //!
 //! The `@add_` lines are what somebody writes in that language when they add an appointment or a timer: words or phrases with
 //! commas between them. They are understood next to the English ones.
@@ -30,6 +31,8 @@ enum Rule {
     Polish,
     /// 1 and 21, 2-4 and 22-24, the rest, with the teens as the rest.
     EastSlavic,
+    /// 0, 1, 2, then by the last two digits: 3-10, 11-99, the rest.
+    Arabic,
 }
 impl Rule {
     fn form(self, n: u64) -> usize {
@@ -46,6 +49,12 @@ impl Rule {
             (Rule::EastSlavic, 1, t) if t != 11 => 0,
             (Rule::Polish | Rule::EastSlavic, 2..=4, t) if !(12..=14).contains(&t) => 1,
             (Rule::Polish | Rule::EastSlavic, ..) => 2,
+            (Rule::Arabic, _, t) => match (n, t) {
+                (0..=2, _) => n as usize,
+                (_, 3..=10) => 3,
+                (_, 11..) => 4,
+                _ => 5,
+            },
         }
     }
     #[cfg(test)]
@@ -54,6 +63,7 @@ impl Rule {
             Rule::One => 1,
             Rule::OneOther | Rule::French => 2,
             Rule::Czech | Rule::Polish | Rule::EastSlavic => 3,
+            Rule::Arabic => 6,
         }
     }
 }
@@ -67,7 +77,7 @@ pub struct Words {
     pub after_tomorrow: Phrases,
     /// From Monday on.
     pub days: Vec<Phrases>,
-    /// Those of the days that are also ordinary words.
+    /// Those of the days and parts of the day that are also ordinary words.
     pub short: Phrases,
     /// Stand before a day or a time and go with it, such as "on".
     pub joiners: Phrases,
@@ -118,6 +128,8 @@ struct Head {
     /// What Windows calls it, such as `pl`, or `zh-TW` and `zh-HK`. The code, when the file does not say.
     tags: Vec<&'static str>,
     rule: Rule,
+    /// Written from right to left, so the whole interface is laid out that way.
+    rtl: bool,
     decimal_comma: bool,
     /// `{}%`, unless the sign stands elsewhere.
     percent: &'static str,
@@ -154,6 +166,7 @@ impl Head {
             name: "",
             tags: vec![],
             rule: Rule::OneOther,
+            rtl: false,
             decimal_comma: false,
             percent: "{}%",
             long_date: "{weekday}, {month} {day}",
@@ -176,9 +189,11 @@ impl Head {
                         "czech" => Rule::Czech,
                         "polish" => Rule::Polish,
                         "east-slavic" => Rule::EastSlavic,
+                        "arabic" => Rule::Arabic,
                         _ => Rule::OneOther,
                     }
                 }
+                "direction" => c.rtl = value == "rtl",
                 "decimal" => c.decimal_comma = value == ",",
                 "percent" => c.percent = value,
                 "long_date" => c.long_date = value,
@@ -238,7 +253,7 @@ macro_rules! languages {
     };
 }
 // English first, then by name. A new language is added here and gets its file in `lang/`.
-languages!("en" "cs" "de" "es" "fr" "it" "hu" "pl" "pt" "vi" "tr" "ru" "ja" "zh-cn" "zh-tw" "ko");
+languages!("en" "cs" "de" "es" "fr" "it" "hu" "pl" "pt" "vi" "tr" "ru" "ja" "zh-cn" "zh-tw" "ko" "ar");
 
 pub fn locales() -> &'static [Locale] {
     &LOCALES
@@ -290,6 +305,19 @@ pub fn resolve(setting: &str, system: &str) -> &'static str {
 pub fn decimal_comma() -> bool {
     current().head().decimal_comma
 }
+/// Whether the language in use is written from right to left.
+pub fn rtl() -> bool {
+    current().head().rtl
+}
+/// A number and its unit, such as `12 GB` or `50%`. Between words written from right to left the two would change places, so
+/// invisible signs around them keep them as they are.
+pub fn together(s: String) -> String {
+    if rtl() {
+        format!("\u{200e}{s}\u{200e}\u{200f}")
+    } else {
+        s
+    }
+}
 
 pub fn tr(en: &'static str) -> &'static str {
     current().texts().one.get(en).copied().unwrap_or(en)
@@ -307,16 +335,19 @@ pub fn words() -> Vec<&'static Words> {
 /// `1 file`, `2 files`: the forms of the language are under `one|many` in its file, English is used without them.
 pub fn plural(n: u64, one: &str, many: &str) -> String {
     let c = current();
-    let form = c.texts().forms.get(format!("{one}|{many}").as_str()).and_then(|f| f.get(c.head().rule.form(n)).copied());
+    let forms = c.texts().forms.get(format!("{one}|{many}").as_str());
+    let form = forms.and_then(|f| f.get(c.head().rule.form(n)).copied());
     match form.unwrap_or(if n == 1 { one } else { many }) {
         f if f.contains("{}") => f.replace("{}", &n.to_string()),
+        // Others say where the number goes, so this one says it in words: "two windows" is a single word in Arabic.
+        f if forms.is_some_and(|all| all.iter().any(|x| x.contains("{}"))) => f.into(),
         f => format!("{n} {f}"),
     }
 }
 
 /// `50%`, or `%50` in Turkish.
 pub fn percent(n: impl std::fmt::Display) -> String {
-    current().head().percent.replace("{}", &n.to_string())
+    together(current().head().percent.replace("{}", &n.to_string()))
 }
 
 /// A name from the list of the language, or from English where it has none.
@@ -431,6 +462,7 @@ mod tests {
             ("es-MX", "es"),
             ("de-AT", "de"),
             ("ja-JP", "ja"),
+            ("ar-AE", "ar"),
             ("sv-SE", "en"),
         ];
         for (name, code) in some {
@@ -459,7 +491,17 @@ mod tests {
         assert_eq!((percent(50), exact(90)), ("%50".into(), "1dk 30sn".into()));
         set_language("fr");
         assert_eq!([plural(0, "day", "days"), plural(1, "day", "days"), plural(2, "day", "days")], ["0 jour", "1 jour", "2 jours"].map(String::from));
+        set_language("ar");
+        assert!(rtl());
+        assert_eq!([long_date(d), month_year(d), percent(50), exact(90)], ["الخميس، 24 ديسمبر", "ديسمبر 2026", "\u{200e}50%\u{200e}\u{200f}", "1د 30ث"].map(String::from));
+        let f = |n| plural(n, "window", "windows");
+        assert_eq!(
+            [0, 1, 2, 3, 10, 11, 99, 100, 102, 103, 111].map(f),
+            ["لا نوافذ", "نافذة واحدة", "نافذتان", "3 نوافذ", "10 نوافذ", "11 نافذة", "99 نافذة", "100 نافذة", "102 نافذة", "103 نوافذ", "111 نافذة"].map(String::from)
+        );
         set_language("en");
+        assert!(!rtl());
+        assert_eq!(percent(50), "50%");
     }
     #[test]
     fn catalogs_are_whole() {
@@ -481,7 +523,7 @@ mod tests {
             assert!(["{month}", "{year}"].iter().all(|p| c.month_year.contains(p)), "{}: month_year", l.code);
             let w = &c.words;
             assert!(w.days.len() == 7 && w.days.iter().chain([&w.today, &w.tomorrow, &w.hours, &w.minutes, &w.seconds, &w.timer]).all(|p| !p.is_empty()), "{}: @add_", l.code);
-            assert!(w.short.iter().all(|s| w.days.iter().any(|d| d.contains(s))) && w.at.iter().all(|a| w.joiners.contains(a)), "{}: @add_short or @add_at", l.code);
+            assert!(w.short.iter().all(|s| w.days.iter().chain([&w.am, &w.pm]).any(|d| d.contains(s))) && w.at.iter().all(|a| w.joiners.contains(a)), "{}: @add_short or @add_at", l.code);
         }
         let first = find("pl").unwrap().texts();
         for l in LOCALES.iter().skip(1) {

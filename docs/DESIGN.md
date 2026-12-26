@@ -80,6 +80,10 @@ A view is a function `fn(&mut Ui)`. It draws itself and, in the same pass, recor
 accessible name, and things that must move (progress, wave, caret, running text). The record is then used for hit
 testing, keyboard focus, hover frames and screen readers. There is no tree of widgets that could disagree with the picture.
 
+For a language that is written from right to left the painter turns every place around, and so does the record when the view is done. Views go
+on counting from the left and need no second layout; behind `Ui::done` all places are real ones. What reads the same everywhere, such as the digits
+of a code or the keys of a player, goes through `Ui::fixed`.
+
 Everything that changes has a topic (a bit). A message sets bits, and a surface repaints if it cares about one of them. Long lists are
 painted in strips, only near what is visible.
 

@@ -39,11 +39,12 @@ A better translation is a change to one line in one file, and very welcome. Anot
 everything the others have. At the top of a file:
 
 - `@tags`: what Windows calls the language, such as `zh-TW|zh-HK`. Only needed when it is not the name of the file.
-- `@plural`: how many forms a number has: `one`, `one-other`, `french`, `czech`, `polish` or `east-slavic`. The texts with `one|many` as the key need as many forms.
-  The number goes in front, or where a form has `{}`.
+- `@plural`: how many forms a number has: `one`, `one-other`, `french`, `czech`, `polish`, `east-slavic` or `arabic`. The texts with `one|many` as the key need as
+  many forms. The number goes in front, or where a form has `{}`. A form without it next to others that have it says the number in words.
+- `@direction`: `rtl` for a language that is written from right to left. The whole interface is then laid out that way.
 - `@long_date`, `@month_year`, `@months` (as in a date), `@months_nominative` (on their own), `@days`, `@days_short`, `@units`.
 - `@add_…`: words that are understood when somebody adds an appointment or starts a timer, with commas between them. `@add_short` are those names of days
-  that are also ordinary words, `@add_joiners` the words in front of a day or a time ("on", "at"), `@add_at` those of them that only stand before a time.
+  and parts of the day that are also ordinary words, `@add_joiners` the words in front of a day or a time ("on", "at"), `@add_at` those of them that only stand before a time.
 
 Look at the result with `smooth --render settings-general out.png de`, and at narrow places such as `quick`, `home`, `settings-bar` and `settings-ai`.
 The command names the texts that were cut.

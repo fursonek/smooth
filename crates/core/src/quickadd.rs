@@ -29,6 +29,10 @@ fn phrase(say: Say, of: Of, low: &[String], at: usize) -> Option<usize> {
 fn means(say: Say, written: &str, word: &str) -> bool {
     written.strip_prefix(word).is_some_and(|end| end.is_empty() || has(say, |w| &w.particles, end))
 }
+/// Whether this part of the day is also an ordinary word, or stands for one.
+fn short(say: Say, word: &str) -> bool {
+    has(say, |w| &w.short, word) && (has(say, |w| &w.am, word) || has(say, |w| &w.pm, word))
+}
 /// How many of the last words are one of these phrases.
 fn ends_with(say: Say, of: Of, low: &[String]) -> usize {
     let fits = |p: &str| {
@@ -45,7 +49,7 @@ struct Time {
     pm: Option<bool>,
     /// Said to be a time by more than its digits.
     sure: bool,
-    /// Written like a price.
+    /// May be a price or a length just as well.
     dotted: bool,
     /// What follows the hour is a word for it, so minutes may still come.
     open: bool,
@@ -55,25 +59,30 @@ impl Time {
         // Some languages put an ending behind it: 15:30'da.
         let tok = tok.split_once(['\'', '’']).filter(|t| !t.1.is_empty() && t.1.chars().all(char::is_alphabetic)).map_or(tok, |t| t.0);
         let tok = say.iter().flat_map(|w| &w.particles).filter_map(|p| tok.strip_suffix(p)).min_by_key(|t| t.len()).unwrap_or(tok);
-        let cut = |of: Of| say.iter().flat_map(|w| of(w)).find_map(|p| tok.strip_suffix(p).or_else(|| tok.strip_prefix(p)));
-        let (body, pm) = match (cut(|w| &w.pm), cut(|w| &w.am)) {
-            (Some(t), _) => (t.trim(), Some(true)),
-            (_, Some(t)) => (t.trim(), Some(false)),
-            _ => (tok, None),
+        let cut = |of: Of| {
+            let mut all = say.iter().flat_map(|w| of(w));
+            all.find_map(|p| tok.strip_suffix(p).map(|t| (t, short(say, p))).or_else(|| tok.strip_prefix(p).filter(|_| !short(say, p)).map(|t| (t, false))))
         };
+        let (body, pm) = match (cut(|w| &w.pm), cut(|w| &w.am)) {
+            (Some(t), _) => (t, Some(true)),
+            (_, Some(t)) => (t, Some(false)),
+            _ => ((tok, false), None),
+        };
+        let (body, letter) = (body.0.trim(), body.1);
         let digits = body.bytes().take_while(u8::is_ascii_digit).count();
         let (h, rest) = body.split_at(digits);
-        let mut t = Time { h: h.parse().ok().filter(|_| digits <= 2)?, m: None, pm, sure: pm.is_some(), dotted: false, open: false };
+        let mut t = Time { h: h.parse().ok().filter(|_| digits <= 2)?, m: None, pm, sure: pm.is_some(), dotted: letter, open: false };
         if rest.is_empty() {
             return Some(t);
         }
         t.sure = true;
         if let Some(m) = rest.strip_prefix([':', '.']) {
             t.m = Some(m.parse().ok().filter(|_| m.len() == 2)?);
-            t.dotted = rest.starts_with('.') && pm.is_none();
+            t.dotted = rest.starts_with('.') && (pm.is_none() || letter);
             return Some(t);
         }
         let m = say.iter().flat_map(|w| &w.clock).filter_map(|c| rest.strip_prefix(c)).min_by_key(|m| m.len())?;
+        t.dotted = false;
         t.open = m.is_empty();
         t.m = if m.is_empty() { None } else { Some(minutes(say, m)?) };
         Some(t)
@@ -101,6 +110,10 @@ fn minutes(say: Say, m: &str) -> Option<i64> {
 fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
     // The part of the day and how many words it takes: "pm", "de la tarde".
     let half = |i: usize| {
+        // One letter only says it behind the number: "م 3" is no hour.
+        if i == at && low.get(i).is_some_and(|w| short(say, w)) {
+            return None;
+        }
         let pm = phrase(say, |w| &w.pm, low, i).map(|n| (true, n));
         pm.or_else(|| Some((false, phrase(say, |w| &w.am, low, i)?)))
     };
@@ -123,7 +136,9 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
     let after = half(i).filter(|_| before.is_none() && t.pm.is_none());
     i += after.map_or(0, |h| h.1);
     t.pm = t.pm.or(before.or(after).map(|h| h.0));
-    t.dotted &= t.pm.is_none();
+    // "8 م" may be eight in the evening or eight metres, "8:30 م" is a time.
+    let letter = after.is_some() && short(say, &low[i - 1]);
+    t.dotted = if letter { t.dotted || !t.sure } else { t.dotted && before.is_none() && after.is_none() };
     (t.sure || t.pm.is_some()).then_some(())?;
     Some((t.minutes()?, i - at, t.dotted))
 }
@@ -196,7 +211,7 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
         text = narrow(&text).split_whitespace().map(|p| apart(w, p) + " ").collect();
     }
     let toks: Vec<&str> = text.split_whitespace().collect();
-    let low: Vec<String> = toks.iter().map(|t| t.trim_matches([',', ';']).to_lowercase()).collect();
+    let low: Vec<String> = toks.iter().map(|t| digits(&narrow(t.trim_matches([',', ';', '،']))).to_lowercase()).collect();
     let mut day = None;
     let mut minutes = None;
     // The places of the words that make the title.
@@ -241,7 +256,7 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
         words.push(i);
         i += 1;
     }
-    let title = words.iter().map(|i| toks[*i]).collect::<Vec<_>>().join(" ").trim_matches([',', ' ']).to_string();
+    let title = words.iter().map(|i| toks[*i]).collect::<Vec<_>>().join(" ").trim_matches([',', '،', ' ']).to_string();
     (!title.is_empty()).then_some(Entry { title, day: day.unwrap_or(page), minutes })
 }
 
@@ -254,9 +269,13 @@ fn narrow(text: &str) -> String {
     };
     text.chars().map(one).collect()
 }
+/// The digits of an Arabic keyboard as ordinary ones.
+fn digits(text: &str) -> String {
+    text.chars().map(|c| if matches!(c, '٠'..='٩') { char::from(b'0' + (c as u32 - '٠' as u32) as u8) } else { c }).collect()
+}
 /// `timer 25`, `minutnik 1h 30m`, `10分タイマー` → seconds. The word may be of any language, nothing else is written like this.
 pub fn timer(text: &str) -> Option<i64> {
-    let text = narrow(text.trim()).to_lowercase();
+    let text = digits(&narrow(text.trim())).to_lowercase();
     locales().iter().map(Locale::words).find_map(|w| {
         let long = w.timer.iter().find_map(|t| {
             let behind = text.strip_prefix(t).filter(|r| w.no_spaces || r.starts_with(char::is_whitespace));
@@ -267,7 +286,7 @@ pub fn timer(text: &str) -> Option<i64> {
 }
 /// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.
 pub fn duration(text: &str) -> Option<i64> {
-    length(&words(), &narrow(text))
+    length(&words(), &digits(&narrow(text)))
 }
 fn length(say: Say, text: &str) -> Option<i64> {
     let t = text.trim().to_lowercase();
@@ -444,6 +463,21 @@ mod tests {
             ("ja", "午後３時に電話", "電話", 0, Some(900)),
             ("ja", "明日の会議の資料", "明日の会議の資料", 0, None),
             ("ja", "今日中に返事", "今日中に返事", 0, None),
+            ("ar", "طبيب الأسنان غدًا الساعة 15:30", "طبيب الأسنان", 1, Some(930)),
+            ("ar", "غداء يوم السبت، ١٣:٠٠", "غداء", 2, Some(780)),
+            ("ar", "اجتماع غرفة ٥ بعد غد 9 صباحًا", "اجتماع غرفة ٥", 2, Some(540)),
+            ("ar", "عشاء الساعة 8 مساءً", "عشاء", 0, Some(1200)),
+            ("ar", "عشاء 8:30 م", "عشاء", 0, Some(1230)),
+            ("ar", "عشاء غدًا ٨ م", "عشاء", 1, Some(1200)),
+            ("ar", "عشاء الساعة 8م", "عشاء", 0, Some(1200)),
+            ("ar", "درس غد 3 فجرًا", "درس", 1, Some(180)),
+            ("ar", "اتصال في يوم الجمعة 3 بعد الظهر", "اتصال", 1, Some(900)),
+            ("ar", "قراءة ص 5", "قراءة ص 5", 0, None),
+            ("ar", "الدرس ٣ ص ٢٠", "الدرس ٣ ص ٢٠", 0, None),
+            ("ar", "شراء سلك 3م", "شراء سلك 3م", 0, None),
+            ("ar", "قماش 1.50 م", "قماش 1.50 م", 0, None),
+            ("ar", "ملف م3", "ملف م3", 0, None),
+            ("ar", "شراء تذكرتين", "شراء تذكرتين", 0, None),
         ];
         let wrong = all.iter().filter_map(|(code, text, title, ahead, time)| {
             let e = read(&say(&["en", code]), text, t, t)?;
@@ -509,6 +543,9 @@ mod tests {
             ("타이머 25", 1500),
             ("zamanlayıcı 90 sn", 90),
             ("hẹn giờ 5 phút", 300),
+            ("مؤقت ١٠ دقائق", 600),
+            ("مؤقت 1س 30د", 5400),
+            ("المؤقت 30 ثوانٍ", 30),
             ("timer", 0),
             ("timers 10", 0),
         ] {

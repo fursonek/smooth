@@ -336,7 +336,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                     p.inner(rect(0.0, 0.0, r.w, r.h), |p| {
                         let mut ui = Ui::new(p, &st, ctx);
                         views::draw(&mut ui, &what);
-                        out = ui.out;
+                        out = ui.done();
                     });
                     if let Some((a, h)) = out.body {
                         p.clip(a);

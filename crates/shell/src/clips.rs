@@ -13,7 +13,7 @@ use crate::win;
 use smooth_compose::Bitmap;
 use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{rtl, tr};
 use smooth_core::rect;
 use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
 use smooth_platform::image::Pixels;
@@ -190,8 +190,13 @@ impl App {
             // The last row may be a short one.
             VK_DOWN if at / row < last / row => (at + row).min(last),
             VK_UP | VK_DOWN => at,
-            VK_LEFT if grid => at.saturating_sub(1),
-            VK_RIGHT if grid => (at + 1).min(last),
+            VK_LEFT | VK_RIGHT if grid => {
+                if (k == VK_RIGHT) != rtl() {
+                    (at + 1).min(last)
+                } else {
+                    at.saturating_sub(1)
+                }
+            }
             VK_PRIOR => at.saturating_sub(row * clips::PAGE),
             VK_NEXT => (at + row * clips::PAGE).min(last),
             VK_HOME if ctrl => 0,

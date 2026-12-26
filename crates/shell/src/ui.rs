@@ -172,6 +172,18 @@ pub struct Out {
     pub edits: Vec<(Field, Rect, f32)>,
 }
 
+impl Out {
+    /// The same on a page of width `w` that is laid out from right to left.
+    fn mirror(&mut self, w: f32) {
+        let spots = self.spots.iter_mut().map(|s| &mut s.r);
+        let moving = self.sprites.iter_mut().map(|s| &mut s.r).chain(self.thumbs.iter_mut().map(|t| &mut t.1));
+        let single = [self.body.as_mut().map(|b| &mut b.0), self.caret.as_mut(), self.ring.as_mut().map(|r| &mut r.0), self.wave.as_mut().map(|w| &mut w.0), self.marquee.as_mut().map(|m| &mut m.0)];
+        for r in spots.chain(moving).chain(self.edits.iter_mut().map(|e| &mut e.1)).chain(single.into_iter().flatten()) {
+            *r = r.mirror(w);
+        }
+    }
+}
+
 pub struct Ui<'a, 'p> {
     pub p: &'a mut Painter<'p>,
     pub st: &'a State,
@@ -199,7 +211,24 @@ pub enum Kind {
 
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
+        p.mirror(smooth_core::i18n::rtl());
         Ui { p, st, c: st.pal, out: Out::default(), ctx }
+    }
+    /// What the view declared, where it is on the page. Until then all places count from the side where reading begins.
+    pub fn done(self) -> Out {
+        let mut out = self.out;
+        if self.p.mirrored() {
+            out.mirror(self.p.size.0);
+        }
+        out
+    }
+    /// A place inside `all` that is the same in every language: the digits of a code, the keys of a player.
+    pub fn fixed(&self, r: Rect, all: Rect) -> Rect {
+        if self.p.mirrored() {
+            r.offset(all.x + all.right() - r.x - r.right(), 0.0)
+        } else {
+            r
+        }
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
@@ -327,17 +356,24 @@ impl<'a, 'p> Ui<'a, 'p> {
         if shown.is_empty() {
             self.text(placeholder, a, size, 400, self.c.faint);
         }
+        // From where the text begins in the field, which is the right edge in a mirrored layout.
+        let (sh, rtl) = (self.p.shared(), self.p.rtl(&shown));
         let x = |at: usize| {
-            let prefix: String = shown.chars().take(at).collect();
-            self.p.measure(&prefix, size, 400)
+            let left = sh.caret_at(&shown, size, 400, at, rtl);
+            if self.p.mirrored() {
+                self.p.measure(&shown, size, 400) - left
+            } else {
+                left
+            }
         };
+        let between = |a: usize, b: usize| (x(a).min(x(b)), x(a).max(x(b)));
         let caret = x(if on { t.display_caret() } else { t.caret });
-        let preedit = on.then(|| t.preedit_range()).flatten().map(|(l, r)| (x(l), x(r)));
+        let preedit = on.then(|| t.preedit_range()).flatten().map(|(l, r)| between(l, r));
         let marked = if preedit.is_some() {
             None
         } else {
             let m = t.selection();
-            (m.0 != m.1).then(|| (x(m.0), x(m.1)))
+            (m.0 != m.1).then(|| between(m.0, m.1))
         };
         // Keep the caret in view.
         let shift = (caret - a.w + 4.0).max(0.0);
@@ -426,5 +462,5 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+    smooth_core::i18n::together(format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u)))
 }

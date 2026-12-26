@@ -120,7 +120,7 @@ impl Body {
                 p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
                     let mut ui = Ui::new(p, cx.st, cx.ctx);
                     views::body(&mut ui, w);
-                    *out = ui.out;
+                    *out = ui.done();
                 })
             })?;
             if fresh {
@@ -181,12 +181,13 @@ impl Body {
     fn limit(&self) -> f32 {
         (self.total - self.area.h).max(0.0)
     }
-    /// Put the mark on the right edge where the scrolling has got to.
+    /// Put the mark on the far edge where the scrolling has got to.
     fn mark(&self, k: f32, spring: Option<Spring>) -> Result<()> {
         let h = (self.area.h * self.area.h / self.total.max(1.0)).max(24.0);
         let y = (self.area.h - h) * self.scroll / self.limit().max(1.0);
         self.thumb.SetSize(Vector2 { X: (3.0 * k).round(), Y: h * k })?;
-        glide(&self.thumb, ((self.area.w - 4.0) * k).round(), y * k, spring)
+        let x = if smooth_core::i18n::rtl() { 1.0 } else { self.area.w - 4.0 };
+        glide(&self.thumb, (x * k).round(), y * k, spring)
     }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
         let to = to.clamp(0.0, self.limit());
@@ -318,7 +319,7 @@ impl Page {
         self.chrome.paint(at.w, at.h, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
             views::draw(&mut ui, w);
-            out = ui.out;
+            out = ui.done();
         })?;
         self.out = out;
         self.parts(cx)?;
@@ -414,7 +415,7 @@ impl Page {
                     if let Some(m) = self.marquee.take() {
                         self.drop_part(&m.2.visual);
                     }
-                    let m = Marquee::new(cx.gfx, r, k, &t, s)?;
+                    let m = Marquee::new(cx.gfx, r, k, &t, s, smooth_core::i18n::rtl() && smooth_compose::painter::reads_rtl(&t))?;
                     kids.InsertAtTop(&m.visual)?;
                     self.marquee = Some((r, t, m));
                 }
