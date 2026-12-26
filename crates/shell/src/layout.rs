@@ -1,5 +1,5 @@
 //! Where the islands of one screen go.
-use crate::state::State;
+use crate::state::{Pill, State};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
@@ -21,6 +21,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    // A panel that grows out of the pill brings it back for as long as it is open.
+    if st.cfg.bar.hide_idle_pill && st.pill() == Pill::Idle && grown.is_none_or(|(i, _)| i != Island::Pill) {
+        items.retain(|i| i.kind != Island::Pill);
+    }
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -131,6 +135,34 @@ mod tests {
         }
         let width = bar::size(&st, &sh, ctx, Island::Tray).0;
         assert!(width > 42.0 && width <= ctx.w * 0.2);
+    }
+
+    #[test]
+    fn an_idle_pill_can_stay_away() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let mut shown = |st: &State, grown| islands(st, &sh, &mut ctx, grown).iter().any(|i| i.0 == Island::Pill);
+        assert!(shown(&st, None));
+        st.cfg.bar.hide_idle_pill = true;
+        assert!(!shown(&st, None));
+        assert!(!shown(&st, Some((Island::Status, (384.0, 500.0)))));
+        assert!(shown(&st, Some((Island::Pill, (456.0, 700.0)))));
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        assert!(shown(&st, None));
+    }
+
+    #[test]
+    fn a_text_of_ones_own_replaces_the_greeting() {
+        let sh = shared();
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        let width = |st: &State| bar::size(st, &sh, ctx, Island::Pill).0;
+        let greeting = width(&st);
+        st.cfg.bar.pill_text = "  ".into();
+        assert_eq!(width(&st), greeting);
+        st.cfg.bar.pill_text = "Hi".into();
+        assert!(width(&st) < greeting);
+        st.cfg.bar.pill_text = "long ".repeat(200);
+        assert!(width(&st) < 400.0);
     }
 
     #[test]

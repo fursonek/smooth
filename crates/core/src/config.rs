@@ -177,6 +177,10 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    /// Leave the pill out of the row while it would only greet.
+    pub hide_idle_pill: bool,
+    /// What the pill says at rest; empty for the greeting.
+    pub pill_text: String,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
@@ -329,6 +333,8 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            hide_idle_pill: false,
+            pill_text: String::new(),
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
@@ -464,6 +470,14 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn the_idle_pill_stays_unless_told_otherwise() {
+        let mut c = Config::default();
+        assert!(!c.bar.hide_idle_pill);
+        c.bar.hide_idle_pill = true;
+        assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.hide_idle_pill);
     }
 
     #[test]

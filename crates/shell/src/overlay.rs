@@ -617,6 +617,11 @@ impl Overlay {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
 
+    /// Where things that belong to the pill open from. The apps stand in for it while it is not on the bar.
+    pub fn pill_or_apps(&self) -> Option<Rect> {
+        self.island(Island::Pill).or_else(|| self.island(Island::Apps))
+    }
+
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
     pub fn magnify(&self, x: Option<f32>, motion: Motion) {
         let _ = match x {

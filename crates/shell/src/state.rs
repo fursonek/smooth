@@ -110,6 +110,7 @@ pub enum Field {
     /// A file or address with limits.
     Limits,
     Name,
+    PillText,
     Font,
     Filter,
     /// The search in what was copied.
