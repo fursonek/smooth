@@ -50,13 +50,14 @@ impl Carrier {
         scale(&self.visual, start(from.scale), 1.0, on, after)?;
         fade(&self.visual, start(0.0), 1.0, time, after)
     }
-    /// Go there and disappear.
+    /// Go there, and disappear only on the last part of the way: fading starts fast, and would hide the rest.
     pub fn leave(&self, to: Away, on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
         self.gone.set(Some(Instant::now() + after + time));
         go(&self.visual, h!("Offset.X"), None, to.x, on, after)?;
         go(&self.visual, h!("Offset.Y"), None, to.y, on, after)?;
         scale(&self.visual, None, to.scale, on, after)?;
-        fade(&self.visual, None, 0.0, time, after)
+        let seen = time.mul_f32(0.45);
+        fade(&self.visual, None, 0.0, time - seen, after + seen)
     }
 }
 
