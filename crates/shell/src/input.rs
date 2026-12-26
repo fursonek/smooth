@@ -12,6 +12,7 @@ use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
+use smooth_core::peek::{step, Over, Step, Target};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -49,6 +50,8 @@ const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+/// How long the pointer rests on a preview or on the desktop button before the windows step aside.
+const PEEK: u64 = 400;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -295,6 +298,49 @@ impl App {
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
+        match step(self.peeked, self.peek_over()) {
+            Step::Keep => {}
+            Step::Wait => self.later(Tick::Peek, PEEK),
+            Step::Show(t) => self.peek(Some(t)),
+            Step::End => self.peek(None),
+        }
+    }
+    /// Where the pointer is among the previews of an app's windows or on the desktop button, if it is there at all.
+    fn peek_over(&self) -> Over {
+        let free = matches!(self.grab, Grab::None) && self.shown.menu.is_none() && !self.run.hands_off;
+        if !self.st.cfg.bar.peek || !free {
+            return Over::Elsewhere;
+        }
+        let (win, place) = match self.hover {
+            Some((_, Slot::Bar(Island::Desktop), _)) => return Over::On(Target::Desktop),
+            Some((win, Slot::Pop, place)) if matches!(self.panel(), Some(What::Windows(_))) => (win, place),
+            _ => return Over::Elsewhere,
+        };
+        let spot = self.index(win).zip(place).and_then(|(n, p)| self.screens[n].spot(Slot::Pop, p));
+        match spot.map(|(s, _)| &s.act) {
+            Some(Act::Window(h) | Act::CloseWindow(h)) if self.st.wins.iter().any(|w| w.hwnd == *h) => Over::On(Target::Window(*h)),
+            _ => Over::Between,
+        }
+    }
+    /// The window that is shown has gone, or the pointer has without a word.
+    pub fn peek_lost(&self) -> bool {
+        self.peeked.is_some_and(|t| self.peek_over() == Over::Elsewhere || matches!(t, Target::Window(h) if !self.st.wins.iter().any(|w| w.hwnd == h)))
+    }
+    /// The pointer has rested there for long enough.
+    pub fn peek_now(&mut self) {
+        if let Over::On(t) = self.peek_over() {
+            self.peek(Some(t));
+        }
+    }
+    /// Show this and make the windows step aside for it, or let them all come back.
+    pub fn peek(&mut self, to: Option<Target>) {
+        self.cancel(Tick::Peek);
+        if to != self.peeked {
+            // What the pointer is on stays in front of what it shows.
+            let above = self.hover.and_then(|h| self.index(h.0)).map_or(0, |n| self.screens[n].show);
+            wins::peek(to, above);
+            self.peeked = to;
+        }
     }
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
@@ -341,6 +387,8 @@ impl App {
         let (x, y) = self.screens[n].point(x, y);
         self.point(n, Some((x, y)));
         self.hide_tip();
+        // A click wants the window, or to take its picture along: either way the looking is over.
+        self.peek(None);
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
         if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {

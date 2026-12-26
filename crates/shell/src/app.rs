@@ -48,6 +48,8 @@ pub enum Tick {
     Tip,
     /// The pointer left a preview.
     Unhover,
+    /// The pointer has rested on a preview or on the desktop button: let the windows step aside.
+    Peek,
     /// Nothing has come of what was started.
     Passing,
     /// Put what was chosen where the user was writing.
@@ -179,6 +181,8 @@ pub struct App {
     pub focus_name: String,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// What the windows have stepped aside for.
+    pub peeked: Option<smooth_core::peek::Target>,
     /// Whose keyboard it was before a panel took it.
     before: isize,
     active: bool,
@@ -283,6 +287,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            peeked: None,
             before: 0,
             passing: None,
             active: false,
@@ -403,6 +408,10 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        // Whatever took the preview away (a click, a key, the window closing), the desktop comes back with it.
+        if self.peek_lost() {
+            self.peek(None);
+        }
         if self.dirty != 0 {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
@@ -568,6 +577,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
+            Tick::Peek => self.peek_now(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -2022,6 +2032,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.peek(None);
         self.screen_time();
         self.save();
         audio::stop_listening();
