@@ -269,17 +269,120 @@ impl App {
             }
             Act::Connect(ssid, ask) => {
                 if ask {
+                    if self.panel() != Some(&What::Quick(Quick::Wifi)) {
+                        self.open(What::Quick(Quick::Wifi), Some(at.monitor), None);
+                    }
+                    self.st.peek = false;
                     self.st.drafts.insert(Field::WifiPassword, TextBox::default());
                     self.st.wifi_ask = Some(ssid);
                     self.set_field(Some(Field::WifiPassword));
                     self.dirty |= topic::VIEW;
                 } else {
                     self.st.wifi_ask = None;
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, None));
+                    self.join(ssid, None);
                 }
             }
             Act::Disconnect => {
                 let _ = self.to.net.send(net::Cmd::Disconnect);
+            }
+            Act::Forget(ssid) => {
+                let _ = self.to.net.send(net::Cmd::Forget(ssid));
+                if self.panel() == Some(&What::Quick(Quick::Network)) {
+                    self.open(What::Quick(Quick::Wifi), Some(at.monitor), None);
+                }
+            }
+            Act::Network(ssid) => {
+                self.st.wifi_at = ssid;
+                self.open(What::Quick(Quick::Network), Some(at.monitor), None);
+            }
+            Act::AutoJoin(ssid, on) => {
+                if let Some(i) = &mut self.st.net.info {
+                    i.auto = Some(on);
+                }
+                let _ = self.to.net.send(net::Cmd::Auto(ssid, on));
+                self.dirty |= topic::NET;
+            }
+            Act::Peek => {
+                self.st.peek ^= true;
+                self.dirty |= topic::EDIT;
+            }
+            Act::SavedPassword => {
+                let _ = self.to.net.send(net::Cmd::Password);
+            }
+            Act::Dns(name, servers) => self.dns(name, &servers),
+            Act::Device(id, on) => {
+                // At once, so that it is seen to be under way.
+                (self.st.net.pairing, self.st.net.missed) = (Some((id.clone(), on)), None);
+                let _ = self.to.net.send(net::Cmd::Device(id, on));
+                self.dirty |= topic::NET;
+            }
+            Act::DevicePage(id) => {
+                self.st.device_at = id;
+                self.open(What::Quick(Quick::Device), Some(at.monitor), None);
+            }
+            Act::Pair(id) => {
+                (self.st.net.pairing, self.st.net.missed, self.st.net.seeking) = (Some((id.clone(), true)), None, false);
+                let _ = self.to.net.send(net::Cmd::Pair(id));
+                self.dirty |= topic::NET;
+                // What it asks is shown there.
+                if self.panel() == Some(&What::Quick(Quick::Device)) {
+                    self.open(What::Quick(Quick::Bluetooth), Some(at.monitor), None);
+                }
+            }
+            Act::PairAnswer(yes) => {
+                self.st.net.pin = None;
+                let _ = self.to.net.send(net::Cmd::Answer(yes));
+                self.dirty |= topic::NET;
+            }
+            Act::ForgetDevice(id) => {
+                self.st.net.devices.retain(|d| d.id != id);
+                let _ = self.to.net.send(net::Cmd::ForgetDevice(id));
+                self.dirty |= topic::NET;
+                if self.panel() == Some(&What::Quick(Quick::Device)) {
+                    self.open(What::Quick(Quick::Bluetooth), Some(at.monitor), None);
+                }
+            }
+            Act::Scan => {
+                if self.panel() == Some(&What::Quick(Quick::Bluetooth)) {
+                    self.st.net.seeking = true;
+                    let _ = self.to.net.send(net::Cmd::Seek(true));
+                } else {
+                    self.st.scanning = true;
+                    let _ = self.to.net.send(net::Cmd::Scan);
+                    // Windows takes some seconds to look around.
+                    self.later(Tick::Rescan, 4000);
+                }
+                self.dirty |= topic::NET;
+            }
+            Act::WindowsDark(on) => {
+                self.st.look.dark = on;
+                self.dirty |= topic::VIEW;
+                util::thread("dark", move || util::set_dark(on));
+            }
+            Act::Awake(on) => {
+                self.st.awake = on;
+                util::keep_awake(on);
+                self.dirty |= topic::VIEW;
+            }
+            Act::TileOn(t, on) => self.set(|c| {
+                c.quick.tiles.retain(|x| *x != t);
+                if on {
+                    c.quick.tiles.push(t);
+                }
+            }),
+            Act::TileMove(t, by) => self.set(|c| {
+                let v = &mut c.quick.tiles;
+                if let Some(i) = v.iter().position(|x| *x == t) {
+                    let to = i.saturating_add_signed(by).min(v.len() - 1);
+                    v.remove(i);
+                    v.insert(to, t);
+                }
+            }),
+            Act::ChooseTown(on) => {
+                self.st.choosing_town = on;
+                self.new_town();
+                self.set_field(on.then_some(Field::Town));
+                self.dirty |= topic::VIEW;
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
@@ -356,7 +459,9 @@ impl App {
                 }
             }
             Act::Town(t) => {
-                self.st.drafts.insert(Field::Town, TextBox::default());
+                self.new_town();
+                self.st.choosing_town = false;
+                self.dirty |= topic::VIEW;
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
@@ -501,6 +606,17 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    fn join(&mut self, ssid: String, password: Option<String>) {
+        // At once, so that it is seen to be under way.
+        (self.st.net.joining, self.st.net.failed) = (Some(ssid.clone()), None);
+        let _ = self.to.net.send(net::Cmd::Connect(ssid, password));
+        self.dirty |= topic::NET;
+    }
+    fn dns(&mut self, name: String, servers: &[std::net::IpAddr]) {
+        if let Some(i) = self.st.net.info.as_ref().and_then(|i| i.interface) {
+            crate::jobs::dns(&self.link, i, name, servers);
+        }
+    }
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -539,15 +655,24 @@ impl App {
             }
             Field::WifiPassword => {
                 if let Some(ssid) = self.st.wifi_ask.take() {
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(self.st.draft(f).to_string())));
+                    self.join(ssid, Some(self.st.draft(f).to_string()));
                 }
                 clear(self);
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
             }
+            Field::Dns => match smooth_platform::dns::parse(&text) {
+                Some(v) => {
+                    self.set_field(None);
+                    self.dns(tr("your own servers").into(), &v);
+                }
+                None => self.say(tr("These are not addresses of servers"), "1.1.1.1, 8.8.8.8"),
+            },
             Field::Town => {
                 if let Some(t) = self.st.towns.first().cloned() {
-                    clear(self);
+                    self.new_town();
+                    self.st.choosing_town = false;
+                    self.dirty |= topic::VIEW;
                     self.set_field(None);
                     self.set(|c| c.weather.town = Some(t));
                 }

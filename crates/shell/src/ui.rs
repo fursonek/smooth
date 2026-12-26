@@ -83,6 +83,14 @@ pub mod g {
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
     pub const EDIT: char = '\u{E70F}';
+    pub const EYE: char = '\u{E7B3}';
+    pub const REFRESH: char = '\u{E72C}';
+    pub const HALF: char = '\u{E793}';
+    pub const CUP: char = '\u{EC32}';
+    pub const TASKS: char = '\u{E9D9}';
+    pub const TERMINAL: char = '\u{E756}';
+    pub const HOTSPOT: char = '\u{E88A}';
+    pub const VPN: char = '\u{E705}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
@@ -164,6 +172,8 @@ pub struct Out {
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// Rings that turn while something is under way.
+    pub spins: Vec<(Rect, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
@@ -238,6 +248,10 @@ impl<'a, 'p> Ui<'a, 'p> {
             pic: None,
         });
         self.out.spots.last_mut().unwrap()
+    }
+    /// Something is under way here.
+    pub fn busy(&mut self, r: Rect) {
+        self.out.spins.push((r, self.c.accent));
     }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);
@@ -320,7 +334,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = self.st.dots(f);
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(t.text.clone());
         if shown.is_empty() {

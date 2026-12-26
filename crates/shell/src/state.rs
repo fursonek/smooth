@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Tile};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -34,6 +34,8 @@ pub enum What {
     /// A new version, and what is new in it.
     Update,
     Switcher,
+    /// The day: timer, lists and calendar.
+    Day,
     Quick(Quick),
     Widget(Island),
     Weather,
@@ -52,9 +54,15 @@ pub enum Quick {
     Main,
     Tray,
     Wifi,
+    /// One network: `State::wifi_at`.
+    Network,
     Bluetooth,
+    /// One paired device: `State::device_at`.
+    Device,
     Sound,
     Power,
+    /// Choose the small tiles.
+    Tiles,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +77,11 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    Wifi(String),
+    /// A Bluetooth device, by its number: a paired one, or one that is only near.
+    Device(String),
+    Near(String),
+    Tile(Tile),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +117,8 @@ pub enum Field {
     Agenda,
     Timer,
     WifiPassword,
+    /// Servers of one's own choice.
+    Dns,
     Town,
     Github,
     Calendar,
@@ -197,6 +212,33 @@ pub enum Act {
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
+    Forget(String),
+    /// Show everything about this network.
+    Network(String),
+    AutoJoin(String, bool),
+    /// Show what is typed as a password, or hide it.
+    Peek,
+    /// The same for a saved one.
+    SavedPassword,
+    /// The servers with these addresses, under this name.
+    Dns(String, Vec<std::net::IpAddr>),
+    /// Connect a Bluetooth device, or let it go.
+    Device(String, bool),
+    /// Show everything about this one.
+    DevicePage(String),
+    Pair(String),
+    /// Whether the numbers on both devices are the same.
+    PairAnswer(bool),
+    ForgetDevice(String),
+    /// Look around for networks or devices, whichever is on show.
+    Scan,
+    WindowsDark(bool),
+    Awake(bool),
+    TileOn(Tile, bool),
+    /// Move it by so many places.
+    TileMove(Tile, isize),
+    /// Choose another town, or go back to the weather.
+    ChooseTown(bool),
     Output(String),
     Mixer,
     Mute,
@@ -415,6 +457,19 @@ pub struct State {
     pub selected: usize,
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
+    /// The network that is being looked at.
+    pub wifi_at: String,
+    /// The password being typed can be read.
+    pub peek: bool,
+    /// The Bluetooth device that is being looked at.
+    pub device_at: String,
+    /// Networks are being looked for because somebody asked.
+    pub scanning: bool,
+    /// The panel of the weather shows towns to choose from; an answer is on its way.
+    pub choosing_town: bool,
+    pub asking_towns: bool,
+    /// The screen is kept on.
+    pub awake: bool,
     pub switch: Vec<isize>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
@@ -496,6 +551,13 @@ impl State {
             selected: 0,
             screen_day: 0,
             wifi_ask: None,
+            wifi_at: String::new(),
+            peek: false,
+            device_at: String::new(),
+            scanning: false,
+            choosing_town: false,
+            asking_towns: false,
+            awake: false,
             switch: vec![],
             monitor: 0,
             main: 0,
@@ -516,6 +578,10 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    /// Is this field to be shown as dots?
+    pub fn dots(&self, f: Field) -> bool {
+        f == Field::WifiPassword && !self.peek
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())

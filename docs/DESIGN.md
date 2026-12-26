@@ -117,6 +117,24 @@ not return within the time Windows allows, it would be removed without notice, s
 its idea of the held keys with the real one, since key releases disappear behind the lock screen and administrator prompts. And a release always
 goes where its press went: if Windows saw Ctrl go down and not come up, it would stay down for every program.
 
+## DNS
+
+Reading the settings of a connection is free, changing them takes an administrator. So the program starts a second copy of itself with
+`--dns <connection> <addresses>`, for which Windows asks, and which takes nothing but a number and addresses (`jobs::choose_dns`). The
+servers are set for the network, not for the adapter, so any other network goes on using its own.
+
+## Bluetooth
+
+`pair.rs` looks for devices with a `DeviceWatcher`, only while the page is open: it slows down music, so it starts by itself only if nothing is
+connected. Windows ends each search after half a minute. A device that shows a number is held back (`Question`) until somebody has compared
+it; leaving the page says no. A device is often there twice, once as low energy; the list shows it once, forgetting removes both.
+
+`Out::spins` declares rings that turn. The compositor turns them, and one that is declared again just goes on.
+
+## Quiet
+
+"Quiet" also sets do not disturb in Windows (`quiet.rs`). There is no documented call for that; if it fails, only our own alerts are quiet.
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,
