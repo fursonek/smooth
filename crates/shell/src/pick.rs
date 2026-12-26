@@ -117,3 +117,32 @@ pub fn colour(link: &Link) {
         STATE.store(IDLE, SeqCst);
     });
 }
+
+/// Common dialogs run in a dedicated STA so the bar remains responsive.
+pub fn settings_file(save: bool) -> Result<Option<std::path::PathBuf>> {
+    unsafe {
+        CoUninitialize();
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let d: IFileDialog = if save {
+            let f: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)?;
+            f.SetFileName(w!("Smooth-config.toml"))?;
+            f.cast()?
+        } else {
+            let f: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+            f.cast()?
+        };
+        let name = HSTRING::from(tr("Smooth configuration"));
+        d.SetTitle(&HSTRING::from(tr(if save { "Export settings" } else { "Import settings" })))?;
+        d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT | if save { FOS_OVERWRITEPROMPT } else { FOS_FILEMUSTEXIST })?;
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.toml") }])?;
+        d.SetDefaultExtension(w!("toml"))?;
+        if let Err(e) = d.Show(None) {
+            if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+                return Ok(None);
+            }
+            return Err(e);
+        }
+        let path = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        Ok(Some(smooth_platform::util::take(path).into()))
+    }
+}

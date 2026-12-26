@@ -2,3 +2,8 @@
 *.pdb
 /out/
 /crates/shell/assets/providers/
+
+/config.toml
+/Smooth-config.toml
+/config.*.toml
+/config-sync.json

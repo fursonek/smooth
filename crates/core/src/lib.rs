@@ -18,6 +18,7 @@ pub mod store;
 pub mod subscription;
 pub mod tasks;
 pub mod toast;
+pub mod transfer;
 pub mod tray_menu;
 pub mod usage;
 

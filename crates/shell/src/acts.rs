@@ -369,6 +369,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::RefreshTripo => self.refresh_tripo(),
+            Act::Manage(action) => self.manage(action),
             Act::SubscriptionCycle(index, cycle) => {
                 let Some((id, _)) = self.st.subscriptions.get(index).cloned() else { return };
                 self.set_field(None);

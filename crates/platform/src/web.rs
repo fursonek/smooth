@@ -74,3 +74,49 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         Ok(out)
     }
 }
+
+/// Authenticated settings transfers are restricted to the GitHub API. Never follow
+/// redirects, expose credentials to a proxy challenge or pass them on a command line.
+pub fn github_api(method: &str, path: &str, token: &str, body: &[u8]) -> Result<(u32, Vec<u8>)> {
+    if !matches!(method, "GET" | "POST" | "PUT")
+        || !path.starts_with('/')
+        || path.starts_with("//")
+        || !path.bytes().all(|c| c.is_ascii_alphanumeric() || b"/-_.".contains(&c))
+        || token.is_empty()
+        || !token.bytes().all(|c| c.is_ascii_graphic())
+        || body.len() > 1 << 20
+    {
+        return Err(E_INVALIDARG.into());
+    }
+    unsafe {
+        let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
+        let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        WinHttpSetTimeouts(s.0, 5000, 6000, 10000, 16000)?;
+        let c = Handle::new(WinHttpConnect(s.0, w!("api.github.com"), 443, 0))?;
+        let r = Handle::new(WinHttpOpenRequest(c.0, &HSTRING::from(method), &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE | WINHTTP_FLAG_REFRESH))?;
+        let flags = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+        WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&flags.to_ne_bytes()))?;
+        let headers: Vec<u16> = format!("Accept: application/vnd.github+json\r\nContent-Type: application/json\r\nAuthorization: Bearer {token}\r\n").encode_utf16().collect();
+        let n = body.len() as u32;
+        WinHttpSendRequest(r.0, Some(&headers), (!body.is_empty()).then_some(body.as_ptr().cast()), n, n, 0)?;
+        WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
+        let (mut code, mut len) = (0u32, 4u32);
+        WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut len, std::ptr::null_mut())?;
+        let mut result = Vec::new();
+        if matches!(code, 200 | 201) {
+            let mut chunk = [0u8; 16384];
+            loop {
+                let mut read = 0;
+                WinHttpReadData(r.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read)?;
+                if read == 0 {
+                    break;
+                }
+                if result.len() + read as usize > 2 << 20 {
+                    return Err(E_INVALIDARG.into());
+                }
+                result.extend_from_slice(&chunk[..read as usize]);
+            }
+        }
+        Ok((code, result))
+    }
+}

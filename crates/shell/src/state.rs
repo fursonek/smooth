@@ -83,10 +83,11 @@ pub enum Page {
     Ai,
     Feeds,
     Privacy,
+    Manage,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::Manage, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -217,6 +218,7 @@ pub enum Act {
     ClaudeSetup,
     RefreshTripo,
     SubscriptionCycle(usize, smooth_core::subscription::Cycle),
+    Manage(crate::manage::Action),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -398,6 +400,7 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub agy: crate::agy::Poll,
     pub tripo: crate::tripo::Studio,
+    pub manager: crate::manage::Manager,
     /// Stable slots for the lifetime of the settings page, even across usage refreshes.
     pub subscriptions: Vec<(String, String)>,
     pub found: crate::jobs::Found,
@@ -487,6 +490,7 @@ impl State {
             accounts: vec![],
             agy: Default::default(),
             tripo: Default::default(),
+            manager: Default::default(),
             subscriptions: vec![],
             found: Default::default(),
             github: vec![],

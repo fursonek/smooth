@@ -6,6 +6,18 @@
 
 v0.5.0 新增托盘图标固定、分屏显示应用、浮动面板、应用图标大小、中键关闭应用、音量合成器入口、预览媒体控制、磁盘活动率和跟随 Windows 强调色。升级时先退出旧版，再用新版 `Smooth-ZH.exe` 替换原文件。已有设置和订阅日期会保留。
 
+### 配置管理与跨电脑同步
+
+打开 **设置 → 配置管理**。首次使用 GitHub 同步时，在两台电脑上安装带 [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager) 的 [Git for Windows](https://gitforwindows.org/)，并登录同一个 GitHub 账号。如果还没有登录，可以在终端中运行 `git credential-manager github login`。离线导入和导出无需安装 Git。
+
+1. 在原电脑点击 **连接 GitHub**，核对显示的账号和仓库，再点 **上传 → 确认上传**。首次上传会创建本人账号下的私有仓库 `smooth-config`，配置文件名为 `config.toml`。
+2. 在另一台电脑启动同版 Smooth，打开 **配置管理 → 连接 GitHub → 下载 → 应用配置**。已有配置会自动备份。需要撤销时选择 **上一份配置 → 恢复**。
+3. 同步由手动操作触发。下次在另一台电脑更改设置前先下载，改完再上传。如果云端版本在上次同步后改变，请先下载核对。两边都改过时先导出本机副本，避免丢失修改。同步按整份配置替换。
+
+离线迁移时点击 **导出** 保存 TOML 文件，再在另一台电脑点击 **导入**。也可选择旧版自动生成的完整 `config.toml`。请只导入可信来源的文件。
+
+配置包含界面、应用固定顺序、快捷键、天气位置、账号显示偏好与订阅日期，可能包含应用路径等个人信息。请保持仓库私有。同步使用 GitHub 的 [Contents API](https://docs.github.com/en/rest/repos/contents) 并保留 Git 版本历史。登录凭据、剪贴板、私人日历地址、自定义额度来源及对应账号配置、自选图标文件和开机启动状态不会迁移。Tripo、Antigravity 与 Magpie 仍需在各台电脑分别登录或配置。
+
 ### 在 Windows 11 x64 上构建
 
 安装 Rust 和 Visual Studio C++ 构建工具。在仓库根目录用 PowerShell 运行以下命令。

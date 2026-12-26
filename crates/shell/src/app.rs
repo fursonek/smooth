@@ -240,6 +240,7 @@ impl App {
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.tripo.load();
+        st.manager.init();
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
@@ -1029,6 +1030,7 @@ impl App {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
+            Msg::SettingsTransfer(before, result) => self.transfer_done(before, result),
             Msg::Tripo(result) => {
                 st.tripo.finish(result, util::now());
                 if result.is_ok() && store::save(&file("tripo-cn.json"), &st.tripo.reading).is_err() {

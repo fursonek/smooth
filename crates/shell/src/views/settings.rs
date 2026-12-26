@@ -29,6 +29,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
+        Page::Manage => (g::FOLDER, tr("Configuration")),
         Page::About => (g::INFO, tr("About")),
     }
 }
@@ -536,6 +537,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
+        Page::Manage => management(l),
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
@@ -604,4 +606,123 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+fn management(l: &mut List) {
+    use crate::manage::Action::*;
+    let m = &l.ui.st.manager;
+    if let Some(p) = &m.pending {
+        let (title, sub, confirm) = match p.action {
+            Upload => {
+                let Some(remote) = m.remote.as_ref() else { return };
+                let note = if remote.needs_repo() {
+                    tr("Create a private repository and upload settings?")
+                } else if remote.revision.is_none() {
+                    tr("Upload this computer's settings?")
+                } else {
+                    tr("Replace the settings on GitHub with this computer's copy?")
+                };
+                (remote.name(), note, tr("Confirm upload"))
+            }
+            Download => (tr("Apply settings from GitHub?").to_owned(), tr("The current settings will be backed up first."), tr("Apply settings")),
+            Restore => (tr("Restore previous settings?").to_owned(), tr("The current settings will become the next backup."), tr("Restore")),
+            _ => (tr("Import this file?").to_owned(), tr("The current settings will be backed up first."), tr("Import")),
+        };
+        l.section(tr("Confirm change"));
+        l.row(&title, sub, 0.0);
+        if p.action == Download {
+            if let Some(r) = &m.remote {
+                l.note(&r.name());
+            }
+        }
+        let q = l.a.cut_top(47.0);
+        if !l.dry {
+            let mut q = q.inset(0.0, 6.0);
+            let w = l.ui.p.measure(confirm, 13.0, 600) + 38.0;
+            l.ui.button(q.cut_right(w), None, confirm, Kind::Primary, Act::Manage(Confirm));
+            q.cut_right(8.0);
+            let w = l.ui.p.measure(tr("Cancel"), 13.0, 600) + 32.0;
+            l.ui.button(q.cut_right(w), None, tr("Cancel"), Kind::Normal, Act::Manage(Cancel));
+        }
+        transfer_notes(l);
+        return;
+    }
+    l.section(tr("Private GitHub sync"));
+    let (target, status, label) = if let Some(r) = &m.remote {
+        (
+            r.name(),
+            if r.needs_repo() {
+                tr("Create the private repository on first upload")
+            } else if r.revision.is_some() {
+                tr("Private repository with saved settings")
+            } else {
+                tr("No configuration on GitHub yet.")
+            },
+            tr("Reconnect"),
+        )
+    } else {
+        (tr("GitHub account").to_owned(), tr("Use Git Credential Manager from Git for Windows"), tr("Connect to GitHub"))
+    };
+    if let Some(action) = m.busy {
+        let message = match action {
+            Connect => tr("Connecting to GitHub…"),
+            Upload => tr("Uploading settings…"),
+            Download => tr("Downloading settings…"),
+            Export => tr("Exporting settings…"),
+            _ => tr("Reading settings…"),
+        };
+        l.row(message, &target, 0.0);
+        return;
+    }
+    l.button(&target, status, label, Act::Manage(Connect));
+    if let Some(r) = &m.remote {
+        let mut buttons = vec![];
+        if m.can_upload() {
+            buttons.push((tr("Upload"), g::UPLOAD, Upload));
+        }
+        if r.revision.is_some() {
+            buttons.push((tr("Download"), g::DOWNLOAD, Download));
+        }
+        transfer_buttons(l, tr("Sync settings"), if m.can_upload() { tr("Upload here and download on another PC") } else { tr("GitHub has changed since the last sync. Download first.") }, &buttons);
+    } else {
+        l.note(tr("Connect to use your own private smooth-config repository. Sync runs only when you choose it."));
+    }
+    l.section(tr("Local files"));
+    transfer_buttons(l, tr("Smooth configuration"), tr("Transfer settings as a TOML file"), &[(tr("Export"), g::UPLOAD, Export), (tr("Import"), g::DOWNLOAD, Import)]);
+    if m.backup {
+        l.button(tr("Previous settings"), tr("Saved before the last import or restore"), tr("Restore"), Act::Manage(Restore));
+    } else {
+        l.row(tr("Previous settings"), tr("A backup will be created before settings are replaced."), 0.0);
+    }
+    if !m.notice.is_empty() {
+        let q = l.a.cut_top(35.0).inset(5.0, 0.0);
+        if !l.dry {
+            let color = if m.error {
+                l.ui.c.bad
+            } else if m.changed {
+                l.ui.c.warn
+            } else {
+                l.ui.c.good
+            };
+            l.ui.text(tr(m.notice), q, 12.5, 600, color);
+        }
+    }
+    transfer_notes(l);
+}
+
+fn transfer_notes(l: &mut List) {
+    l.section(tr("What is transferred"));
+    l.note(tr("Includes layout, shortcuts, weather location, AI preferences and subscription dates."));
+    l.note(tr("Sign-ins, clipboard history, private feed URLs, custom icon files and Windows startup stay on this PC."));
+}
+fn transfer_buttons(l: &mut List, title: &str, sub: &str, choices: &[(&str, char, crate::manage::Action)]) {
+    let widths: Vec<f32> = choices.iter().map(|(label, _, _)| (l.ui.p.measure(label, 13.0, 600) + 48.0).max(86.0)).collect();
+    let total = widths.iter().sum::<f32>() + 8.0 * (choices.len() - 1) as f32;
+    if let Some(q) = l.row(title, sub, total) {
+        let mut x = q.right() - total;
+        for ((label, icon, action), w) in choices.iter().zip(widths) {
+            l.ui.button(rect(x, q.cy() - 16.0, w, 32.0), Some(*icon), label, Kind::Normal, Act::Manage(*action)).detail = title.into();
+            x += w + 8.0;
+        }
+    }
 }
