@@ -2,7 +2,9 @@
 
 [下载 Windows 11 x64 便携版](https://github.com/sev7eny/smooth/releases/latest) · 在 **Assets** 中选择 **Smooth-ZH.exe**。
 
-本分支基于 [fursonek/smooth 的 be7aef9](https://github.com/fursonek/smooth/tree/be7aef921b107c618b62210fbd76c1c06670ed2e)。保留英文与波兰文，新增简体中文、Antigravity 额度和 Magpie 多账号 Codex 额度。悬浮栏的圆环显示服务图标，设置行高亮与卡片对齐，退出键盘焦点后清除白框，悬浮栏采用更柔和的阴影。
+本分支基于 [fursonek/smooth v0.5.0](https://github.com/fursonek/smooth/releases/tag/v0.5.0)。保留英文与波兰文，新增简体中文、Antigravity 额度和 Magpie 多账号 Codex 额度。悬浮栏的圆环显示服务图标，设置行高亮与卡片对齐，退出键盘焦点后清除白框，悬浮栏采用更柔和的阴影。
+
+v0.5.0 新增托盘图标固定、分屏显示应用、浮动面板、应用图标大小、中键关闭应用、音量合成器入口、预览媒体控制、磁盘活动率和跟随 Windows 强调色。升级时先退出旧版，再用新版 `Smooth-ZH.exe` 替换原文件。已有设置和订阅日期会保留。
 
 ### 在 Windows 11 x64 上构建
 
@@ -40,8 +42,8 @@
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.4, early.** It runs, and it is careful with your taskbar, but it has been used on very few computers so
-> far. `smooth --try` starts it next to the normal taskbar and changes nothing.
+> **State: 0.5, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
 ## What it does
 
@@ -51,6 +53,10 @@ previews that can be dragged to where the window should go, a program that wants
 screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
+
+Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
+player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
+to hide these controls.
 
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
@@ -101,13 +107,21 @@ and values for screen readers, and no movement when Windows is told to show no a
 | <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
-| middle click on an app | new window |
+| middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
-| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon ends its program |
+| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 
 Each of these can be handed back to Windows in the settings.
 
-To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*.
+Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
+If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
+
+To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
+whether each shows all open apps or only those with a window on that screen.
+
+To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
+You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
+Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
 
 ## Your taskbar always comes back
 
