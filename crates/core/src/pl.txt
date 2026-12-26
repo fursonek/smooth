@@ -215,6 +215,7 @@ Processor = Procesor
 Disks = Dyski
 Screen time = Czas przed ekranem
 Wallpaper = Tapeta
+Show desktop = Pokaż pulpit
 Basics = Podstawy
 Language = Język
 Automatic = Automatycznie
