@@ -5,7 +5,7 @@ use crate::Post;
 use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -188,6 +188,26 @@ pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
         let open = GetGUIThreadInfo(GetWindowThreadProcessId(hwnd(h), None), &mut i).is_ok() && (i.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE)).0 != 0;
         open || !known(h) && IsWindowVisible(hwnd(h)).as_bool() && !IsIconic(hwnd(h)).as_bool()
     }
+}
+fn menu_class(class: &str) -> bool {
+    matches!(class, "#32768" | "Xaml_WindowedPopupClass" | "Microsoft.UI.Content.PopupWindowSiteBridge")
+}
+/// The lowest visible menu, including submenus and windowed XAML flyouts. Placing an overlay
+/// behind it keeps every menu above both the drawing window and the window that takes clicks.
+pub fn menu() -> Option<isize> {
+    unsafe extern "system" fn find(h: HWND, l: LPARAM) -> BOOL {
+        unsafe {
+            if IsWindowVisible(h).as_bool() && menu_class(&class(h)) && !cloaked(h) {
+                *(l.0 as *mut Option<isize>) = Some(id(h));
+            }
+        }
+        true.into()
+    }
+    let mut last = None;
+    unsafe {
+        let _ = EnumWindows(Some(find), LPARAM(&mut last as *mut _ as isize));
+    }
+    last
 }
 /// The window itself, or the main one if it is a dialog of it.
 pub fn root_owner(h: isize) -> isize {
@@ -535,6 +555,8 @@ pub enum Change {
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// A menu or windowed flyout opened or closed, without necessarily changing focus.
+    Menu,
 }
 
 /// Report `Change::Moved` as well.
@@ -547,15 +569,18 @@ thread_local! {
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static MENUS: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
 }
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
 pub fn watch(post: Post<Change>) {
     unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
-        if obj != OBJID_WINDOW.0 || child != 0 || h.is_invalid() {
+        let menu_event = matches!(ev, EVENT_SYSTEM_MENUPOPUPSTART | EVENT_SYSTEM_MENUPOPUPEND);
+        if !menu_event && (obj != OBJID_WINDOW.0 || child != 0 || h.is_invalid()) {
             return;
         }
         let what = match ev {
+            EVENT_SYSTEM_MENUPOPUPSTART | EVENT_SYSTEM_MENUPOPUPEND => Change::Menu,
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
                 Change::Foreground
@@ -570,19 +595,35 @@ pub fn watch(post: Post<Change>) {
                 MOVED.set(Some(now));
                 Change::Moved
             }
-            EVENT_OBJECT_SHOW => {
-                match class(h).as_str() {
-                    "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
-                    ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
-                    _ => return,
+            EVENT_OBJECT_SHOW | EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY => {
+                let class = class(h);
+                let menu = MENUS.with_borrow_mut(|menus| {
+                    if ev == EVENT_OBJECT_SHOW && menu_class(&class) {
+                        menus.insert(id(h));
+                        true
+                    } else {
+                        menus.remove(&id(h)) || menu_class(&class)
+                    }
+                });
+                if menu {
+                    Change::Menu
+                } else {
+                    if ev != EVENT_OBJECT_SHOW {
+                        return;
+                    }
+                    match class.as_str() {
+                        "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
+                        ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
+                        _ => return,
+                    }
+                    // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
+                    let now = Instant::now();
+                    if SHOWN.get().is_some_and(|t| now - t < MOVES) {
+                        return;
+                    }
+                    SHOWN.set(Some(now));
+                    Change::Taskbar
                 }
-                // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
-                let now = Instant::now();
-                if SHOWN.get().is_some_and(|t| now - t < MOVES) {
-                    return;
-                }
-                SHOWN.set(Some(now));
-                Change::Taskbar
             }
             _ => Change::List,
         };
@@ -617,7 +658,8 @@ pub fn watch(post: Post<Change>) {
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-            (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+            (EVENT_SYSTEM_MENUPOPUPSTART, EVENT_SYSTEM_MENUPOPUPEND),
+            (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }

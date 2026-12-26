@@ -988,6 +988,11 @@ impl App {
                     self.after(Tick::Windows, 40);
                 }
             }
+            Msg::Windows(wins::Change::Menu) => {
+                for s in &self.screens {
+                    s.raise();
+                }
+            }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;

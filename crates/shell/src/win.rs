@@ -366,10 +366,16 @@ pub fn visible(h: isize, on: bool) {
     unsafe {
         let _ = ShowWindow(hwnd(h), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
     }
+    if on {
+        raise(h);
+    }
 }
 pub fn raise(h: isize) {
     unsafe {
-        let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        // A XAML menu need not be topmost. Insert behind it rather than raising it or its app;
+        // when the last menu closes we return to the topmost group.
+        let after = smooth_platform::wins::menu().map(hwnd).unwrap_or(HWND_TOPMOST);
+        let _ = SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
 pub fn destroy(h: isize) {
@@ -500,6 +506,86 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    unsafe extern "system" fn test_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(h, m, w, l) }
+    }
+
+    #[test]
+    fn menus_stay_above_drawing_and_input_windows() -> Result<()> {
+        struct Window(HWND);
+        impl Drop for Window {
+            fn drop(&mut self) {
+                destroy(id(self.0));
+            }
+        }
+        unsafe {
+            let hi = GetModuleHandleW(None)?;
+            let classes = [w!("SmoothMenuLayerTest"), w!("Xaml_WindowedPopupClass"), w!("Microsoft.UI.Content.PopupWindowSiteBridge")];
+            for name in classes {
+                assert_ne!(RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(test_proc), hInstance: hi.into(), lpszClassName: name, ..Default::default() }), 0);
+            }
+            // Off screen, never activated, and independent of the user's running Smooth instance.
+            let make = |name, ex| -> Result<Window> {
+                Ok(Window(CreateWindowExW(ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name, w!(""), WS_POPUP, -32000, -32000, 50, 50, None, None, Some(hi.into()), None)?))
+            };
+            let show = make(classes[0], WS_EX_TOPMOST)?;
+            let input = make(classes[0], WS_EX_TOPMOST)?;
+            let menu = make(classes[1], WINDOW_EX_STYLE::default())?;
+            let submenu = make(classes[2], WS_EX_TOPMOST)?;
+            let front = GetForegroundWindow();
+            let below = |h: HWND, above: HWND| {
+                let mut next = GetWindow(h, GW_HWNDPREV).ok();
+                while let Some(h) = next {
+                    if h == above {
+                        return;
+                    }
+                    next = GetWindow(h, GW_HWNDPREV).ok();
+                }
+                panic!("{h:?} must stay below {above:?}");
+            };
+            let restack = || {
+                raise(id(show.0));
+                raise(id(input.0));
+                // Other processes may insert their own overlays between ours.
+                below(show.0, input.0);
+                assert_eq!(GetForegroundWindow(), front, "restacking never takes focus");
+            };
+            visible(id(show.0), true);
+            visible(id(input.0), true);
+            let _ = ShowWindow(menu.0, SW_SHOWNOACTIVATE);
+            restack();
+            below(input.0, menu.0);
+            assert_eq!(GetWindowLongW(input.0, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0, 0, "a non-topmost menu still wins");
+
+            let _ = ShowWindow(submenu.0, SW_SHOWNOACTIVATE);
+            restack();
+            below(input.0, menu.0);
+            below(input.0, submenu.0);
+            // Closing a submenu must leave its parent accessible.
+            let _ = ShowWindow(submenu.0, SW_HIDE);
+            restack();
+            below(input.0, menu.0);
+            // Showing an overlay again must obey the same order as an ordinary raise.
+            visible(id(show.0), false);
+            visible(id(show.0), true);
+            visible(id(input.0), true);
+            below(input.0, menu.0);
+
+            let _ = ShowWindow(menu.0, SW_HIDE);
+            restack();
+            for w in [show.0, input.0] {
+                assert_ne!(GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0, 0, "closing the last menu restores the overlay");
+            }
+            // A topmost menu on its own must also win, without changing its own styles.
+            let _ = ShowWindow(submenu.0, SW_SHOWNOACTIVATE);
+            restack();
+            below(input.0, submenu.0);
+            assert_ne!(GetWindowLongW(submenu.0, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0, 0);
+            Ok(())
+        }
+    }
+
     #[test]
     fn utf16_cursor_handles_cjk_and_surrogates() {
         assert_eq!(utf16_to_char_offset("hai'hao", 3), 3);
