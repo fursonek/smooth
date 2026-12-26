@@ -137,11 +137,9 @@ impl Machine {
                     }
                 } else {
                     self.win = false;
-                    if !self.used && (on.win || self.kept) {
+                    if !self.used && on.win && !self.kept {
                         out.mask = true;
-                        if !self.kept {
-                            out.key = Some(Key::Win);
-                        }
+                        out.key = Some(Key::Win);
                     }
                 }
                 return out;
@@ -202,7 +200,7 @@ impl Machine {
                 };
                 if let Some(k) = k {
                     self.kept = true;
-                    return Verdict { swallow: true, mask: false, key: (down && !was).then_some(k) };
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
                 }
             }
             if down {
@@ -348,9 +346,9 @@ mod tests {
     #[test]
     fn numbered_apps() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x33, true), (0x33, true), (0x33, false), (LWIN, false)]);
-        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::App(2, false)) });
         assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
-        assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
+        assert_eq!(v[4], Verdict { swallow: false, mask: false, key: None }, "start must not open afterwards");
     }
     #[test]
     fn what_was_copied() {
@@ -359,9 +357,9 @@ mod tests {
         // With and without the Windows key itself; neither opens the Start menu of Windows afterwards.
         for on in [ALL, On { win: false, ..ALL }] {
             let v = run(&mut Machine::default(), &on, &press);
-            assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::Clips) });
+            assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Clips) });
             assert_eq!((v[2].key, v[2].swallow, v[3].swallow), (None, true, true));
-            assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None });
+            assert_eq!(v[4], Verdict { swallow: false, mask: false, key: None });
         }
         // Otherwise the list of Windows opens, and Win+Shift+V is somebody else's.
         for (on, keys) in [(On { clips: false, ..ALL }, &press[..]), (ALL, &[(LWIN, true), (VK_LSHIFT.0, true), (V, true), (V, false)])] {
