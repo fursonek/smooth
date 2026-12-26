@@ -383,7 +383,8 @@ pub fn agents(link: &Link) {
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
-pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
+/// When `force` is true (e.g. opening the AI limits panel), cached CLI results older than 15s are refreshed.
+pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, force: bool) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
         let f = claude_file();
@@ -394,7 +395,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         let agy = find_agy();
         if cfg.antigravity {
             if let Some(exe) = &agy {
-                all.extend(antigravity(exe));
+                all.extend(antigravity(exe, force));
             }
         }
         let files = t3_files();
@@ -420,7 +421,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            "antigravity" => 2,
+            id if id == "antigravity" || id.starts_with("antigravity:") => 2,
             _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         link.send(Msg::Limits(all, found));
@@ -444,8 +445,8 @@ fn find_agy() -> Option<PathBuf> {
     let default = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"agy\bin\agy.exe"));
     in_path.chain(default).find(|p| p.is_file())
 }
-/// Ask `agy usage --json` at most every five minutes (or retry after 30s on failure).
-fn antigravity(exe: &std::path::Path) -> Option<Plan> {
+/// Ask `agy usage --json` at most every five minutes, or sooner after a window resets / on explicit open.
+fn antigravity(exe: &std::path::Path, force: bool) -> Vec<Plan> {
     use std::io::Read;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -453,19 +454,22 @@ fn antigravity(exe: &std::path::Path) -> Option<Plan> {
     struct Cache {
         at: Instant,
         ttl: u64,
-        plan: Option<Plan>,
+        plans: Vec<Plan>,
     }
     static KEPT: Mutex<Option<Cache>> = Mutex::new(None);
     static BUSY: AtomicBool = AtomicBool::new(false);
+    let now = os::util::now();
     let last = {
         let g = KEPT.lock().unwrap();
         if let Some(c) = g.as_ref() {
-            if c.at.elapsed().as_secs() < c.ttl {
-                return c.plan.clone();
+            let reset_passed = c.plans.iter().flat_map(|p| &p.windows).any(|w| w.resets_at > 0 && now >= w.resets_at);
+            let ttl = if force || reset_passed { c.ttl.min(15) } else { c.ttl };
+            if c.at.elapsed().as_secs() < ttl {
+                return c.plans.clone();
             }
-            c.plan.clone()
+            c.plans.clone()
         } else {
-            None
+            vec![]
         }
     };
     // At most one `agy` process at a time; concurrent callers reuse the last reading.
@@ -479,10 +483,12 @@ fn antigravity(exe: &std::path::Path) -> Option<Plan> {
         }
     }
     let _guard = Guard;
-    let fresh = (|| -> Option<Plan> {
-        let mut child = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    let fresh = (|| -> Vec<Plan> {
+        let Ok(mut child) = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn() else {
+            return vec![];
+        };
         // Drain stdout concurrently so output larger than the 4 KB pipe buffer cannot deadlock `try_wait`.
-        let mut stdout = child.stdout.take()?;
+        let Some(mut stdout) = child.stdout.take() else { return vec![] };
         let reader = std::thread::spawn(move || {
             let mut buf = Vec::new();
             let _ = stdout.read_to_end(&mut buf);
@@ -501,14 +507,15 @@ fn antigravity(exe: &std::path::Path) -> Option<Plan> {
             }
         };
         let bytes = reader.join().unwrap_or_default();
-        ok.then(|| usage::antigravity(&String::from_utf8_lossy(&bytes), os::util::now())).flatten()
+        if ok {
+            usage::antigravity(&String::from_utf8_lossy(&bytes), os::util::now())
+        } else {
+            vec![]
+        }
     })();
-    let (ttl, plan) = match fresh {
-        Some(p) => (290, Some(p)),
-        None => (30, last),
-    };
-    *KEPT.lock().unwrap() = Some(Cache { at: Instant::now(), ttl, plan: plan.clone() });
-    plan
+    let (ttl, plans) = if !fresh.is_empty() { (290, fresh) } else { (30, last) };
+    *KEPT.lock().unwrap() = Some(Cache { at: Instant::now(), ttl, plans: plans.clone() });
+    plans
 }
 
 fn codex() -> Option<Plan> {

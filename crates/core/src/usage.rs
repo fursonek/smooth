@@ -175,46 +175,53 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
 }
 
 /// Output of `agy usage --json` from the Google Antigravity CLI.
-pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
-    let v: Value = serde_json::from_str(json).ok()?;
+/// Each quota group becomes its own plan under `maker = "Antigravity"` so independent model pools
+/// (e.g. Gemini vs. Claude and GPT) can be placed on the bar or in the panel separately.
+pub fn antigravity(json: &str, seen: i64) -> Vec<Plan> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
     if v.get("status").and_then(Value::as_str).is_some_and(|s| s != "SUCCESS") {
-        return None;
+        return vec![];
     }
-    let groups = v.pointer("/command/data/groups").or_else(|| v.get("groups"))?.as_array()?;
+    let Some(groups) = v.pointer("/command/data/groups").or_else(|| v.get("groups")).and_then(Value::as_array) else {
+        return vec![];
+    };
     let multi = groups.len() > 1;
-    let mut windows = vec![];
+    let mut plans = vec![];
     for g in groups {
         let raw_name = g.get("name").and_then(Value::as_str).unwrap_or_default().trim();
-        let group = raw_name.strip_suffix(" Models").or_else(|| raw_name.strip_suffix(" models")).unwrap_or(raw_name);
+        let group = raw_name.strip_suffix(" Models").or_else(|| raw_name.strip_suffix(" models")).unwrap_or(raw_name).trim();
         let Some(buckets) = g.get("buckets").and_then(Value::as_array) else { continue };
-        let mut group_wins: Vec<Window> = buckets
+        let mut windows: Vec<Window> = buckets
             .iter()
             .filter_map(|b| {
                 let rem = num(b, &["remaining_fraction", "remainingFraction"])?;
                 let used = ((1.0 - rem) * 100.0).clamp(0.0, 100.0) as f32;
                 let resets_at = b.get("reset_time").or_else(|| b.get("resetTime")).and_then(moment).unwrap_or(0);
-                let win = b.get("window").and_then(Value::as_str).unwrap_or_default();
-                let (len, short) = match win {
-                    "5h" => (5 * 3600, "5h"),
-                    "daily" => (DAY, "1d"),
-                    "weekly" => (7 * DAY, "7d"),
-                    "monthly" => (30 * DAY, "30d"),
-                    _ => (0, win),
+                let len = match b.get("window").and_then(Value::as_str).unwrap_or_default() {
+                    "5h" => 5 * 3600,
+                    "daily" => DAY,
+                    "weekly" => 7 * DAY,
+                    "monthly" => 30 * DAY,
+                    _ => 0,
                 };
-                let label = if !multi || group.is_empty() {
-                    String::new()
-                } else if buckets.len() > 1 && !short.is_empty() {
-                    format!("{group} · {short}")
-                } else {
-                    group.into()
-                };
-                Some(Window { label, used, resets_at, length: len })
+                Some(Window { label: String::new(), used, resets_at, length: len })
             })
             .collect();
-        group_wins.sort_by_key(|w| w.length);
-        windows.extend(group_wins);
+        if windows.is_empty() {
+            continue;
+        }
+        windows.sort_by_key(|w| w.length);
+        let (id, name) = if multi && !group.is_empty() {
+            let slug: String =
+                group.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect::<String>().split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+            let id = if slug.is_empty() { format!("antigravity:{}", plans.len()) } else { format!("antigravity:{slug}") };
+            (id, group.to_string())
+        } else {
+            ("antigravity".into(), "Antigravity".into())
+        };
+        plans.push(Plan { id, name, maker: "Antigravity".into(), windows, seen, spare: 0 });
     }
-    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
+    plans
 }
 
 /// One of the files in which T3 Code keeps what it knows about a provider.
@@ -317,25 +324,29 @@ mod tests {
                 {"id":"3p-5h","window":"5h","remaining_fraction":1}
             ]}
         ]}}}"#;
-        let p = antigravity(j, 42).unwrap();
-        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("antigravity", "Antigravity", "Antigravity", 42));
-        assert_eq!(p.windows.len(), 4);
-        assert_eq!(p.windows[0].label, "Gemini · 5h");
-        assert!((p.windows[0].used - 54.0).abs() < 0.01);
-        assert_eq!(p.windows[0].length, 5 * 3600);
-        assert_eq!(p.windows[1].label, "Gemini · 7d");
-        assert!((p.windows[1].used - 59.0).abs() < 0.01);
-        assert_eq!(p.windows[1].length, 7 * DAY);
-        assert_eq!(p.windows[2].label, "Claude and GPT · 5h");
-        assert_eq!(p.windows[2].used, 0.0);
-        assert_eq!(p.windows[2].resets_at, 0);
-        // Single group uses plain Session/Week labels.
-        let one = antigravity(r#"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.25}]}]}}}"#, 0).unwrap();
-        assert_eq!(one.windows, [win(75.0, 0, 5 * 3600)]);
+        let plans = antigravity(j, 42);
+        assert_eq!(plans.len(), 2);
+        assert_eq!((plans[0].id.as_str(), plans[0].name.as_str(), plans[0].maker.as_str(), plans[0].seen), ("antigravity:gemini", "Gemini", "Antigravity", 42));
+        assert_eq!(plans[0].windows.len(), 2);
+        assert_eq!(plans[0].windows[0].label, "");
+        assert!((plans[0].windows[0].used - 54.0).abs() < 0.01);
+        assert_eq!(plans[0].windows[0].length, 5 * 3600);
+        assert!((plans[0].windows[1].used - 59.0).abs() < 0.01);
+        assert_eq!(plans[0].windows[1].length, 7 * DAY);
+        assert_eq!((plans[1].id.as_str(), plans[1].name.as_str(), plans[1].maker.as_str()), ("antigravity:claude-and-gpt", "Claude and GPT", "Antigravity"));
+        assert_eq!(plans[1].windows[0].used, 0.0);
+        assert_eq!(plans[1].windows[0].resets_at, 0);
+        // First group lands on the bar by default; second waits in the panel.
+        assert_eq!(seats(&Ai::default(), &plans), [Seat::Bar, Seat::Panel]);
+        // Single group uses plain "Antigravity" id and name.
+        let one = antigravity(r#"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.25}]}]}}}"#, 0);
+        assert_eq!(one.len(), 1);
+        assert_eq!((one[0].id.as_str(), one[0].name.as_str()), ("antigravity", "Antigravity"));
+        assert_eq!(one[0].windows, [win(75.0, 0, 5 * 3600)]);
         for bad in
             ["", "{}", r#"{"status":"ERROR","command":{"data":{"groups":[{"buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}"#, r#"{"status":"SUCCESS","command":{"data":{"groups":[]}}}"#]
         {
-            assert_eq!(antigravity(bad, 0), None, "{bad}");
+            assert!(antigravity(bad, 0).is_empty(), "{bad}");
         }
     }
     #[test]
