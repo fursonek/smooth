@@ -233,9 +233,15 @@ pub fn apps(link: &Link) {
         // Quick to read, so the bar does not wait for the list of apps to have its pins.
         link.send(Msg::Pins(os::apps::taskbar_pins()));
         let mut v = os::apps::installed();
-        for g in os::apps::steam() {
+        let games = os::apps::steam();
+        fn key(a: &os::apps::App) -> (&str, &str) {
+            (&a.id, &a.name)
+        }
+        let shortcuts = smooth_core::tasks::steam_shortcuts(v.iter().map(key), games.iter().map(key));
+        for (g, shortcut) in games.into_iter().zip(shortcuts) {
             // Keep the Start shortcut and let the manifest supply the game folder.
-            if let Some(a) = v.iter_mut().find(|a| smooth_core::tasks::same_steam_game(&a.id, &a.name, &g.id, &g.name)) {
+            if let Some(i) = shortcut {
+                let a = &mut v[i];
                 if a.id == g.id && a.place.is_empty() {
                     a.place = g.place;
                 }

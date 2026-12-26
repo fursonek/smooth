@@ -192,6 +192,7 @@ fn steam_libs() -> Vec<PathBuf> {
 pub fn steam() -> Vec<App> {
     use smooth_core::feeds::vdf;
     let mut out: Vec<App> = vec![];
+    let mut seen = std::collections::HashSet::new();
     for l in steam_libs() {
         for f in std::fs::read_dir(l.join("steamapps")).into_iter().flatten().flatten() {
             let n = f.file_name().to_string_lossy().into_owned();
@@ -200,12 +201,13 @@ pub fn steam() -> Vec<App> {
             }
             let Ok(t) = std::fs::read_to_string(f.path()) else { continue };
             if let (Some(id), Some(name)) = (vdf(&t, "appid").first(), vdf(&t, "name").first()) {
+                if name.starts_with("Steamworks") || !seen.insert(id.to_string()) {
+                    continue;
+                }
                 let place = vdf(&t, "installdir").first().map(|d| l.join("steamapps/common").join(d).to_string_lossy().replace('/', "\\")).unwrap_or_default();
                 let remove = Remove::Steam(id.to_string());
                 let id = format!("{STEAM}{id}");
-                if !name.starts_with("Steamworks") && !out.iter().any(|a| a.id == id) {
-                    out.push(App { id, name: name.to_string(), place, remove, ..Default::default() });
-                }
+                out.push(App { id, name: name.to_string(), place, remove, ..Default::default() });
             }
         }
     }

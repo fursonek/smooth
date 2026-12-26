@@ -54,14 +54,23 @@ pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
 }
 
-/// Whether a Start shortcut already lists a game found in a Steam library.
-pub fn same_steam_game(id: &str, name: &str, game_id: &str, game_name: &str) -> bool {
-    // The shortcut and the manifest can differ in punctuation or trailing spaces.
-    if id.starts_with("steam://rungameid/") {
-        id == game_id
-    } else {
-        name == game_name
+/// First Start shortcut for each Steam manifest. Both lists supply (id, name).
+pub fn steam_shortcuts<'a>(apps: impl Iterator<Item = (&'a str, &'a str)>, games: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<Option<usize>> {
+    let mut games = games.peekable();
+    if games.peek().is_none() {
+        return vec![];
     }
+    let mut ids = std::collections::HashMap::new();
+    let mut names = std::collections::HashMap::new();
+    for (i, (id, name)) in apps.enumerate() {
+        if id.starts_with("steam://rungameid/") {
+            ids.entry(id).or_insert(i);
+        } else {
+            names.entry(name).or_insert(i);
+        }
+    }
+    // Either kind can match. Keep the earlier shortcut, as a scan in Start order would.
+    games.map(|(id, name)| ids.get(id).into_iter().chain(names.get(name)).min().copied()).collect()
 }
 
 /// Finds the installed app a window belongs to. `apps` are `(id, program behind the shortcut)`.
@@ -172,20 +181,21 @@ mod tests {
         t.iter().map(|t| t.id.as_str()).collect()
     }
     #[test]
-    fn steam_shortcuts_can_have_different_titles() {
+    fn steam_shortcuts_match_by_id_or_by_name_for_ordinary_links() {
         let id = "steam://rungameid/10";
-        assert!(same_steam_game(id, "Game", id, "Game "));
-        assert!(same_steam_game(id, "Game Edition", id, "Game: Edition"));
+        let other = "steam://rungameid/20";
+        let apps = [(id, "Game"), ("Shortcut", "Other")];
+        let games = [(id, "Game "), (id, "Game: Edition"), (other, "Game"), (other, "Other"), (other, "Missing")];
+        assert_eq!(steam_shortcuts(apps.into_iter(), games.into_iter()), [Some(0), Some(0), None, Some(1), None]);
     }
     #[test]
-    fn steam_games_can_share_a_title() {
-        assert!(!same_steam_game("steam://rungameid/10", "Game", "steam://rungameid/20", "Game"));
-    }
-    #[test]
-    fn shortcuts_without_a_steam_id_still_match_by_name() {
+    fn the_first_matching_shortcut_wins() {
         let id = "steam://rungameid/10";
-        assert!(same_steam_game("Shortcut", "Game", id, "Game"));
-        assert!(!same_steam_game("Shortcut", "Other", id, "Game"));
+        let game = (id, "Game");
+        let link = ("Shortcut", "Game");
+        for apps in [[link, game, game], [game, link, link], [link, link, game], [game, game, link]] {
+            assert_eq!(steam_shortcuts(apps.into_iter(), std::iter::once(game)), [Some(0)]);
+        }
     }
     #[test]
     fn a_message_shows_the_window_in_use() {
