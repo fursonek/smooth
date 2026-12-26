@@ -44,9 +44,14 @@ pub struct Cargo {
     pub to: Option<Landing>,
 }
 
+/// Whether to anchor this panel to its button and leave the bar in place.
+pub fn floats(st: &State, w: &What) -> bool {
+    (st.cfg.bar.floating_panels && panel_owner(w).is_some()) || (w == &What::Start && st.cfg.bar.start_at_button)
+}
+
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
+    if floats(st, w) {
         None
     } else {
         panel_owner(w)
@@ -390,7 +395,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if floats(st, w) => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -880,6 +885,16 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }
+    }
+    #[test]
+    fn start_can_float_at_its_button_while_other_panels_still_expand() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let cfg = smooth_core::config::Config::parse("[bar]\nstart_at_button = true");
+        let st = State::new(cfg, look);
+        assert_eq!(grows_from(&st, &What::Start), None);
+        assert_eq!(grows_from(&st, &What::Home), Some(Island::Pill));
+        assert_eq!(grows_from(&st, &What::Clips), Some(Island::Pill));
+        assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), Some(Island::Status));
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

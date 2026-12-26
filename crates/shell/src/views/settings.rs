@@ -235,6 +235,12 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
+            if !cfg.bar.floating_panels {
+                l.toggle(tr("Open Start at its button"), tr("Keep other panels in their islands"), cfg.bar.start_at_button, |c| c.bar.start_at_button ^= true);
+            }
+            if !cfg.general.win_key && (cfg.bar.start_at_button || cfg.bar.floating_panels) {
+                l.note(tr("For Start and Win+1–9, turn on Windows key under Shortcuts."));
+            }
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the edge of the screen to bring it back"),
