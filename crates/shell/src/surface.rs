@@ -737,6 +737,14 @@ impl Page {
             None => Ok(()),
         }
     }
+    /// Scroll the body so that `p` is visible (used when a text field gets keyboard focus).
+    pub fn show_place(&mut self, cx: &Cx, w: &What, p: Place) -> Result<()> {
+        let Some(r) = self.spot(p).map(|s| s.r) else { return Ok(()) };
+        match (p, &mut self.body) {
+            (Place::Body(_), Some(b)) => b.show(cx, w, r),
+            _ => Ok(()),
+        }
+    }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
     pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));

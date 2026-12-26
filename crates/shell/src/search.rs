@@ -160,8 +160,11 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some(u) = search::as_url(q) {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
-    let e = st.cfg.search.engine;
-    v.push(hit(q, &format!("{} {}", tr("Search with"), e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
+    let (name, url) = match st.cfg.search.active_custom() {
+        Some(e) => (if e.name.is_empty() { e.url.as_str() } else { e.name.as_str() }, smooth_core::config::format_engine_url(&e.url, q)),
+        None => (st.cfg.search.engine.name(), st.cfg.search.engine.url(q)),
+    };
+    v.push(hit(q, &format!("{} {name}", tr("Search with")), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
     sort(&mut v);
     v
 }
@@ -258,5 +261,18 @@ mod tests {
         let after = refresh(&st, "notep", &prev);
         assert!(!after.iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "notepad")));
         assert!(after.iter().any(|h| matches!(&h.icon, IconRef::File(p) if p == r"C:\notes.txt")));
+    }
+    #[test]
+    fn custom_search_engine_is_used_and_falls_back() {
+        let mut st = state();
+        st.cfg.search.add_custom(smooth_core::config::parse_custom_engine("Qwant | https://www.qwant.com/?q={q}").unwrap());
+        let hit = results(&st, "rust lang").into_iter().find(|h| h.kind == tr("Web")).unwrap();
+        assert_eq!(hit.sub, "Search with Qwant");
+        assert!(matches!(hit.act, Act::Url(u) if u == "https://www.qwant.com/?q=rust%20lang"));
+
+        st.cfg.search.remove_custom("https://www.qwant.com/?q={q}");
+        let fallback = results(&st, "rust lang").into_iter().find(|h| h.kind == tr("Web")).unwrap();
+        assert_eq!(fallback.sub, "Search with Google");
+        assert!(matches!(fallback.act, Act::Url(u) if u == "https://www.google.com/search?q=rust%20lang"));
     }
 }

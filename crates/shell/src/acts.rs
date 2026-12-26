@@ -510,6 +510,21 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::SearchEngine => {
+                if text.is_empty() {
+                    return;
+                }
+                match smooth_core::config::parse_custom_engine_input(&text) {
+                    Ok((engine, explicit_name)) => {
+                        clear(self);
+                        self.set_field(None);
+                        self.set(move |c| c.search.add_custom_with_name(engine, explicit_name));
+                    }
+                    Err(smooth_core::config::EngineError::NotHttps) => self.say(tr("Only addresses that start with https:// work"), ""),
+                    Err(smooth_core::config::EngineError::MissingPlaceholder) => self.say(tr("Include {q} or %s where the search goes"), ""),
+                    Err(smooth_core::config::EngineError::InvalidUrl) => self.say(tr("That address is not valid"), ""),
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 let Some(e) = quickadd::parse(&text, today) else { return };

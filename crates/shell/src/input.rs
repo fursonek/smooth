@@ -862,6 +862,7 @@ impl App {
         if let Some(Act::Field(f)) = act {
             // A field shows its own caret.
             self.show_focus(None);
+            let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.show_place(cx, &s.what.clone(), p));
             self.set_field(Some(f));
             return;
         }

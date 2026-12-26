@@ -119,6 +119,9 @@ fn typed_text() {
     feed(&["yt lo fi", "github.com/x?a=b", "wiki Łódź"], |t| {
         let _ = (search::score(t, "Visual Studio Code"), search::score("code", t), search::shortcut(t), search::as_url(t), search::encode(t));
     });
+    feed(&["Qwant | https://www.qwant.com/?q={q}", "https://kagi.com/search?q=%s", "https://searx.example.org:8443/search?q={q}"], |t| {
+        let _ = (config::validate_engine_url(t), config::parse_custom_engine(t), config::engine_name_from_url(t), config::format_engine_url(t, "Łódź %s {q}"));
+    });
     let text = toml_of(&config::Config::default());
     feed(&[&text], |t| {
         let c = config::Config::parse(t);

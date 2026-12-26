@@ -232,14 +232,305 @@ pub struct WeatherCfg {
     pub units: Units,
 }
 
+const MAX_ENGINE_URL: usize = 2048;
+const MAX_ENGINE_NAME: usize = 64;
+
+/// A user-defined web search engine.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomEngine {
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngineError {
+    NotHttps,
+    MissingPlaceholder,
+    InvalidUrl,
+}
+
+fn de_custom_engines<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<CustomEngine>, D::Error> {
+    let items: Vec<toml::Value> = Vec::deserialize(d)?;
+    Ok(items.into_iter().filter_map(|v| v.try_into::<CustomEngine>().ok()).collect())
+}
+
+fn has_non_https_scheme(s: &str) -> bool {
+    let head = match s.find(['/', '?', '#', '|']) {
+        Some(i) => &s[..i],
+        None => s,
+    };
+    let Some((scheme, rest)) = head.split_once(':') else { return false };
+    let mut bytes = scheme.bytes();
+    let Some(first) = bytes.next() else { return false };
+    if !(first.is_ascii_alphabetic() && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-') && !scheme.eq_ignore_ascii_case("https")) {
+        return false;
+    }
+    // Distinguish `http://…|…` or `javascript:alert(1)` from a named entry like `My:Search | https://…`.
+    !rest.chars().any(char::is_whitespace)
+}
+
+fn looks_like_scheme(s: &str) -> bool {
+    s.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) || has_non_https_scheme(s)
+}
+
+fn is_valid_domain_labels(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && host.split('.').all(|label| !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-') && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
+fn parse_port(p: &str) -> Result<u16, EngineError> {
+    if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(EngineError::InvalidUrl);
+    }
+    let n = p.parse::<u16>().map_err(|_| EngineError::InvalidUrl)?;
+    if n == 0 {
+        return Err(EngineError::InvalidUrl);
+    }
+    Ok(n)
+}
+
+fn parse_canonical_host_port(host_port: &str) -> Result<(String, Option<u16>), EngineError> {
+    if let Some(after_open) = host_port.strip_prefix('[') {
+        let Some((ip_str, rest)) = after_open.split_once(']') else { return Err(EngineError::InvalidUrl) };
+        let ip: std::net::Ipv6Addr = ip_str.parse().map_err(|_| EngineError::InvalidUrl)?;
+        let port = match rest {
+            "" => None,
+            r => Some(parse_port(r.strip_prefix(':').ok_or(EngineError::InvalidUrl)?)?),
+        };
+        return Ok((format!("[{ip}]"), port));
+    }
+    let (host, port) = match host_port.split_once(':') {
+        Some((h, p)) => (h, Some(parse_port(p)?)),
+        None => (host_port, None),
+    };
+    if !is_valid_domain_labels(host) {
+        return Err(EngineError::InvalidUrl);
+    }
+    let host = host.to_ascii_lowercase();
+    let last_label = host.rsplit('.').next().unwrap_or("");
+    if !last_label.is_empty() && last_label.bytes().all(|b| b.is_ascii_digit()) {
+        // Numeric final label must be a strict IPv4 address (rejects 999.999.999.999, 127.1, 01.2.3.4).
+        let ip: std::net::Ipv4Addr = host.parse().map_err(|_| EngineError::InvalidUrl)?;
+        return Ok((ip.to_string(), port));
+    }
+    if host != "localhost" && !host.contains('.') {
+        return Err(EngineError::InvalidUrl);
+    }
+    Ok((host, port))
+}
+
+fn valid_percent_escapes(tail: &str) -> bool {
+    let b = tail.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            if i + 1 < b.len() && b[i + 1] == b's' {
+                i += 2;
+                continue;
+            }
+            if i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit() {
+                i += 3;
+                continue;
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Validates and normalizes an `https://` search URL template containing exactly one `{q}` or `%s` after the host.
+pub fn validate_engine_url(raw: &str) -> Result<String, EngineError> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > MAX_ENGINE_URL || s.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '\\') {
+        return Err(EngineError::InvalidUrl);
+    }
+    let rest = if let Some(after) = s.get(..8).filter(|p| p.eq_ignore_ascii_case("https://")).and_then(|_| s.get(8..)) {
+        after
+    } else if has_non_https_scheme(s) {
+        return Err(EngineError::NotHttps);
+    } else {
+        return Err(EngineError::InvalidUrl);
+    };
+    let (host_port, tail) = match rest.find(['/', '?', '#']) {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    let (host, port) = parse_canonical_host_port(host_port)?;
+    let placeholders = tail.matches("{q}").count() + tail.matches("%s").count();
+    if placeholders == 0 {
+        return Err(EngineError::MissingPlaceholder);
+    }
+    if placeholders > 1 || !valid_percent_escapes(tail) {
+        return Err(EngineError::InvalidUrl);
+    }
+    Ok(match port {
+        Some(p) if p != 443 => format!("https://{host}:{p}{tail}"),
+        _ => format!("https://{host}{tail}"),
+    })
+}
+
+fn is_hidden_or_bidi(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+fn clean_name(raw: &str) -> String {
+    let mut out = String::new();
+    let mut count = 0usize;
+    for c in raw.trim().chars().filter(|c| !is_hidden_or_bidi(*c)) {
+        if out.is_empty() && c.is_whitespace() {
+            continue;
+        }
+        if count >= MAX_ENGINE_NAME {
+            break;
+        }
+        out.push(c);
+        count += 1;
+    }
+    while out.ends_with(char::is_whitespace) {
+        out.pop();
+    }
+    out
+}
+
+/// Extracts a clean display domain from a search URL template (stripping port and leading `www.`).
+pub fn engine_name_from_url(url: &str) -> String {
+    let trimmed = url.trim();
+    let rest = trimmed.get(..8).filter(|p| p.eq_ignore_ascii_case("https://")).and_then(|_| trimmed.get(8..)).unwrap_or(trimmed);
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(after) = host_port.strip_prefix('[') {
+        match after.split_once(']') {
+            Some((ip, _)) => format!("[{}]", ip.to_ascii_lowercase()),
+            None => host_port.to_ascii_lowercase(),
+        }
+    } else {
+        host_port.split(':').next().unwrap_or("").to_ascii_lowercase()
+    };
+    clean_name(host.strip_prefix("www.").unwrap_or(&host))
+}
+
+fn sanitize_engine_name(raw: &str, url: &str) -> String {
+    let clean = clean_name(raw);
+    if clean.is_empty() {
+        engine_name_from_url(url)
+    } else {
+        clean
+    }
+}
+
+/// Parses either a bare template URL (`https://www.qwant.com/?q={q}`) or `Name | https://…`.
+/// If the trimmed input already begins with a scheme, it is parsed exclusively as a bare URL.
+/// Returns `(entry, explicit_name)`.
+pub fn parse_custom_engine_input(raw: &str) -> Result<(CustomEngine, bool), EngineError> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err(EngineError::InvalidUrl);
+    }
+    let (raw_name, raw_url) = if looks_like_scheme(s) {
+        ("", s)
+    } else if let Some((n, u)) = s.split_once('|') {
+        let (n, u) = (n.trim(), u.trim());
+        if looks_like_scheme(u) {
+            (n, u)
+        } else {
+            ("", s)
+        }
+    } else {
+        ("", s)
+    };
+    let url = validate_engine_url(raw_url)?;
+    let explicit = clean_name(raw_name);
+    let has_explicit = !explicit.is_empty();
+    let name = if has_explicit { explicit } else { engine_name_from_url(&url) };
+    Ok((CustomEngine { name, url }, has_explicit))
+}
+
+/// Parses either a bare template URL (`https://www.qwant.com/?q={q}`) or `Name | https://…`.
+pub fn parse_custom_engine(raw: &str) -> Result<CustomEngine, EngineError> {
+    parse_custom_engine_input(raw).map(|(e, _)| e)
+}
+
+/// Substitutes a percent-encoded query into the single supported placeholder (`{q}` or `%s`).
+pub fn format_engine_url(template: &str, query: &str) -> String {
+    let enc = crate::search::encode(query);
+    if template.contains("{q}") {
+        template.replacen("{q}", &enc, 1)
+    } else {
+        template.replacen("%s", &enc, 1)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchCfg {
     pub engine: Engine,
+    #[serde(default, deserialize_with = "de_custom_engines")]
+    pub custom_engines: Vec<CustomEngine>,
+    /// Active custom engine (matched by URL or name); empty uses `engine`.
+    pub custom_engine: String,
     pub files: bool,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+}
+
+impl SearchCfg {
+    pub fn active_custom(&self) -> Option<&CustomEngine> {
+        if self.custom_engine.is_empty() {
+            return None;
+        }
+        if let Ok(canon) = validate_engine_url(&self.custom_engine) {
+            return self.custom_engines.iter().find(|e| validate_engine_url(&e.url).ok().as_deref() == Some(canon.as_str()));
+        }
+        let target = self.custom_engine.trim().to_lowercase();
+        if target.is_empty() {
+            return None;
+        }
+        self.custom_engines.iter().find(|e| validate_engine_url(&e.url).is_ok() && e.name.to_lowercase() == target)
+    }
+    pub fn active_name(&self) -> &str {
+        match self.active_custom() {
+            Some(e) if !e.name.is_empty() => &e.name,
+            Some(e) => &e.url,
+            None => self.engine.name(),
+        }
+    }
+    pub fn active_url(&self, q: &str) -> String {
+        match self.active_custom() {
+            Some(e) => format_engine_url(&e.url, q),
+            None => self.engine.url(q),
+        }
+    }
+    pub fn add_custom(&mut self, entry: CustomEngine) {
+        let explicit = !clean_name(&entry.name).is_empty();
+        self.add_custom_with_name(entry, explicit);
+    }
+    pub fn add_custom_with_name(&mut self, entry: CustomEngine, explicit_name: bool) {
+        let Ok(url) = validate_engine_url(&entry.url) else { return };
+        let name = sanitize_engine_name(&entry.name, &url);
+        if let Some(existing) = self.custom_engines.iter_mut().find(|e| validate_engine_url(&e.url).ok().as_deref() == Some(url.as_str())) {
+            existing.url = url.clone();
+            if explicit_name {
+                existing.name = name;
+            }
+        } else {
+            self.custom_engines.push(CustomEngine { name, url: url.clone() });
+        }
+        self.custom_engine = url;
+    }
+    pub fn remove_custom(&mut self, url: &str) {
+        let target = validate_engine_url(url).unwrap_or_else(|_| url.trim().to_string());
+        let active_key = self.active_custom().map(|e| validate_engine_url(&e.url).unwrap_or_else(|_| e.url.trim().to_string()));
+        let before = self.custom_engines.len();
+        self.custom_engines.retain(|e| validate_engine_url(&e.url).unwrap_or_else(|_| e.url.trim().to_string()) != target);
+        if (self.custom_engines.len() != before && active_key.as_deref() == Some(target.as_str())) || (!self.custom_engine.is_empty() && self.active_custom().is_none()) {
+            self.custom_engine.clear();
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -355,7 +646,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, custom_engines: vec![], custom_engine: String::new(), files: true, recent: true, all_apps: true }
     }
 }
 impl Default for Alerts {
@@ -438,6 +729,25 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        // Validate and sanitize every entry first, resolving a name-based `custom_engine`
+        // before deduplicating so an alias on a duplicate URL still binds to its canonical URL.
+        let mut active_canon = if self.search.custom_engine.is_empty() { None } else { validate_engine_url(&self.search.custom_engine).ok() };
+        let target_name = if !self.search.custom_engine.is_empty() && active_canon.is_none() { Some(clean_name(&self.search.custom_engine).to_lowercase()) } else { None };
+        let mut seen_urls = std::collections::HashSet::new();
+        self.search.custom_engines.retain_mut(|e| {
+            let Ok(url) = validate_engine_url(&e.url) else { return false };
+            let name = sanitize_engine_name(&e.name, &url);
+            if active_canon.is_none() && target_name.as_deref().is_some_and(|t| !t.is_empty() && name.to_lowercase() == t) {
+                active_canon = Some(url.clone());
+            }
+            if !seen_urls.insert(url.clone()) {
+                return false;
+            }
+            e.url = url;
+            e.name = name;
+            true
+        });
+        self.search.custom_engine = active_canon.filter(|u| seen_urls.contains(u)).unwrap_or_default();
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -522,5 +832,230 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn search_backwards_compatible_and_round_trip() {
+        let old = Config::parse("[search]\nengine = \"duck-duck-go\"\n");
+        assert_eq!(old.search.engine, Engine::DuckDuckGo);
+        assert!(old.search.custom_engines.is_empty());
+        assert!(old.search.custom_engine.is_empty());
+        assert_eq!(old.search.active_name(), "DuckDuckGo");
+        assert_eq!(old.search.active_url("rust lang"), "https://duckduckgo.com/?q=rust%20lang");
+
+        let mut c = Config::default();
+        c.search.add_custom(parse_custom_engine("Qwant | https://www.qwant.com/?q={q}").unwrap());
+        c.search.custom_engines.push(parse_custom_engine("https://kagi.com/search?q=%s").unwrap());
+        let parsed = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(parsed.search, c.search);
+        assert_eq!(parsed.search.active_name(), "Qwant");
+        assert_eq!(parsed.search.active_url("a&b"), "https://www.qwant.com/?q=a%26b");
+    }
+    #[test]
+    fn validates_engine_urls_strictly() {
+        assert_eq!(validate_engine_url("  https://www.qwant.com/?q={q}  "), Ok("https://www.qwant.com/?q={q}".into()));
+        assert_eq!(validate_engine_url("  https://www.qwant.com/?q={q}\n"), Ok("https://www.qwant.com/?q={q}".into()));
+        assert_eq!(validate_engine_url("HTTPS://KAGI.COM:443/search?q=%s"), Ok("https://kagi.com/search?q=%s".into()));
+        assert_eq!(validate_engine_url("https://searx.example.org:8443/search?q={q}&lang=en%2DUS"), Ok("https://searx.example.org:8443/search?q={q}&lang=en%2DUS".into()));
+        assert_eq!(validate_engine_url("https://localhost:8443/search?q={q}"), Ok("https://localhost:8443/search?q={q}".into()));
+        assert_eq!(validate_engine_url("https://127.0.0.1:8443/search?q={q}"), Ok("https://127.0.0.1:8443/search?q={q}".into()));
+        assert_eq!(validate_engine_url("https://[0:0:0:0:0:0:0:1]:443/search?q={q}"), Ok("https://[::1]/search?q={q}".into()));
+        assert_eq!(validate_engine_url("https://[::1]:8443/search?q=%s"), Ok("https://[::1]:8443/search?q=%s".into()));
+
+        for bad_scheme in [
+            "http://www.qwant.com/?q={q}",
+            "javascript:alert({q})",
+            "file:///C:/index.html?q={q}",
+            "data:text/html,{q}",
+            "ms-settings:display?q={q}",
+            "ftp://example.com/?q={q}",
+            "http://first.example/?q={q}|https://second.example/?q={q}",
+        ] {
+            assert_eq!(validate_engine_url(bad_scheme), Err(EngineError::NotHttps), "{bad_scheme}");
+        }
+        for missing in ["https://www.qwant.com/", "https://www.qwant.com", "https://example.com/search?lang=en"] {
+            assert_eq!(validate_engine_url(missing), Err(EngineError::MissingPlaceholder), "{missing}");
+        }
+        let too_long = format!("https://example.com/?q={{q}}&p={}", "a".repeat(MAX_ENGINE_URL));
+        let long_label = format!("https://{}.example.com/?q={{q}}", "a".repeat(64));
+        let long_host = format!("https://{}.com/?q={{q}}", vec!["a".repeat(60); 5].join("."));
+        for invalid in [
+            "",
+            "   ",
+            "https://google.com@evil.com/?q={q}",
+            "https://{q}.evil.com/",
+            "https://%s.evil.com/",
+            "https:///?q={q}",
+            "https://.example.com/?q={q}",
+            "https://example.com./?q={q}",
+            "https://example..com/?q={q}",
+            "https://-bad.com/?q={q}",
+            "https://example.com:0/?q={q}",
+            "https://example.com:65536/?q={q}",
+            "https://example.com:80:80/?q={q}",
+            "https://example.com/?q={q} extra",
+            "https://example.com/?q={q}\nx",
+            "https://example.com/?q={q}\rx",
+            "https://example.com/?q={q}\u{0}",
+            "https://example.com/?q=\"{q}\"",
+            "https://example.com/?q={q}&a=b\\c",
+            "https://example.com/?q={q}&bad=%2",
+            "https://example.com/?q={q}&bad=%ZZ",
+            "https://example.com/?q={q}%",
+            "https://example.com/?q={q}&b={q}",
+            "https://example.com/?q=%s&b=%s",
+            "https://example.com/?q={q}&s=%s",
+            "https://999.999.999.999/?q={q}",
+            "https://127.1/?q={q}",
+            "https://01.2.3.4/?q={q}",
+            "https://[not-ipv6]/?q={q}",
+            "https://[::1/?q={q}",
+            "https://intranet/?q={q}",
+            "not-a-url",
+            "://example.com/?q={q}",
+            "https://example.com\\@evil.com/?q={q}",
+            &too_long,
+            &long_label,
+            &long_host,
+        ] {
+            assert_eq!(validate_engine_url(invalid), Err(EngineError::InvalidUrl), "{invalid:?}");
+        }
+    }
+    #[test]
+    fn parses_custom_engine_formats_and_names() {
+        assert_eq!(parse_custom_engine_input("https://www.qwant.com/?q={q}"), Ok((CustomEngine { name: "qwant.com".into(), url: "https://www.qwant.com/?q={q}".into() }, false)));
+        assert_eq!(parse_custom_engine_input("  Qwant  |  https://www.qwant.com/?q={q}  "), Ok((CustomEngine { name: "Qwant".into(), url: "https://www.qwant.com/?q={q}".into() }, true)));
+        assert_eq!(
+            parse_custom_engine_input(" | https://search.brave.com:8443/search?q=%s"),
+            Ok((CustomEngine { name: "search.brave.com".into(), url: "https://search.brave.com:8443/search?q=%s".into() }, false))
+        );
+        assert_eq!(
+            parse_custom_engine_input("https://example.com/search?q={q}|lang:en"),
+            Ok((CustomEngine { name: "example.com".into(), url: "https://example.com/search?q={q}|lang:en".into() }, false))
+        );
+        assert_eq!(parse_custom_engine_input("https://first.example/search?q={q}|https://second.example/?q={q}"), Err(EngineError::InvalidUrl));
+        assert_eq!(parse_custom_engine_input("http://first.example/search?q={q}|https://second.example/?q={q}"), Err(EngineError::NotHttps));
+        assert_eq!(parse_custom_engine_input("My:Search | https://kagi.com/search?q=%s").unwrap().0.name, "My:Search");
+        assert_eq!(parse_custom_engine("Evil | http://evil.com/?q={q}"), Err(EngineError::NotHttps));
+        assert_eq!(engine_name_from_url("https://[::1]:8443/search?q={q}"), "[::1]");
+
+        let clean = parse_custom_engine("My\0\n\u{202E}\u{2066}Engine\u{2069} | https://kagi.com/search?q=%s").unwrap();
+        assert_eq!(clean.name, "MyEngine");
+        let all_hidden = parse_custom_engine_input("\u{202E}\u{200F}\u{061C}\0 | https://kagi.com/search?q=%s").unwrap();
+        assert_eq!(all_hidden, (CustomEngine { name: "kagi.com".into(), url: "https://kagi.com/search?q=%s".into() }, false));
+        let long = parse_custom_engine(&format!("{} | https://kagi.com/search?q=%s", "ą".repeat(100))).unwrap();
+        assert_eq!(long.name.chars().count(), MAX_ENGINE_NAME);
+        let long_domain = format!("https://{}.{}.com/?q={{q}}", "a".repeat(50), "b".repeat(50));
+        assert_eq!(engine_name_from_url(&long_domain).chars().count(), MAX_ENGINE_NAME);
+    }
+    #[test]
+    fn formats_urls_without_double_substitution() {
+        assert_eq!(format_engine_url("https://www.qwant.com/?q={q}", "Łódź a&b=c"), "https://www.qwant.com/?q=%C5%81%C3%B3d%C5%BA%20a%26b%3Dc");
+        assert_eq!(format_engine_url("https://www.qwant.com/?q={q}", "%s and {q}"), "https://www.qwant.com/?q=%25s%20and%20%7Bq%7D");
+        assert_eq!(format_engine_url("https://kagi.com/search?q=%s", "{q} %s"), "https://kagi.com/search?q=%7Bq%7D%20%25s");
+    }
+    #[test]
+    fn active_selection_dedup_remove_and_repair() {
+        let mut s = SearchCfg::default();
+        let (qwant, ex) = parse_custom_engine_input("Qwant | https://www.qwant.com/?q={q}").unwrap();
+        s.add_custom_with_name(qwant, ex);
+        // Re-adding bare URL preserves the custom name.
+        let (bare, ex) = parse_custom_engine_input("https://WWW.QWANT.COM:443/?q={q}").unwrap();
+        s.add_custom_with_name(bare, ex);
+        assert_eq!(s.custom_engines.len(), 1);
+        assert_eq!(s.active_name(), "Qwant");
+
+        // Re-adding with an explicit name updates it.
+        let (renamed, ex) = parse_custom_engine_input("Qwant Web | https://WWW.QWANT.COM/?q={q}").unwrap();
+        s.add_custom_with_name(renamed, ex);
+        assert_eq!(s.active_name(), "Qwant Web");
+
+        // Name match still works for hand-edited config.toml.
+        s.custom_engine = "qwant web".into();
+        assert_eq!(s.active_name(), "Qwant Web");
+
+        // Adding another engine with the same name keeps distinct URLs and selects the right one.
+        let (kagi, ex) = parse_custom_engine_input("Qwant Web | https://kagi.com/search?q=%s").unwrap();
+        s.add_custom_with_name(kagi, ex);
+        let (c, ex) = parse_custom_engine_input("Mojeek | https://www.mojeek.com/search?q={q}").unwrap();
+        s.add_custom_with_name(c, ex);
+        assert_eq!(s.custom_engines.len(), 3);
+
+        // Removing by URL is idempotent and never deletes the next engine.
+        s.remove_custom("https://kagi.com:443/search?q=%s");
+        s.remove_custom("https://kagi.com/search?q=%s");
+        assert_eq!(s.custom_engines.len(), 2);
+        assert_eq!(s.custom_engines[1].name, "Mojeek");
+        assert_eq!(s.active_url("test"), "https://www.mojeek.com/search?q=test");
+
+        // Removing the active engine falls back to the built-in engine.
+        s.remove_custom("https://www.mojeek.com/search?q={q}");
+        assert!(s.custom_engine.is_empty());
+        assert_eq!(s.active_name(), "Google");
+        assert_eq!(s.active_url("test"), Engine::Google.url("test"));
+
+        // Repair preserves active engine across case, whitespace, and :443 normalization.
+        let norm = Config::parse(
+            r#"[search]
+custom_engine = "  HTTPS://KAGI.COM:443/search?q=%s  "
+custom_engines = [{ name = "Kagi", url = "HTTPS://KAGI.COM/search?q=%s" }]
+"#,
+        );
+        assert_eq!(norm.search.custom_engine, "https://kagi.com/search?q=%s");
+        assert_eq!(norm.search.active_name(), "Kagi");
+
+        // Repair preserves active engine when selected by name in hand-edited TOML.
+        let by_name = Config::parse(
+            r#"[search]
+custom_engine = " kagi "
+custom_engines = [{ name = "Kagi", url = "https://kagi.com/search?q=%s" }]
+"#,
+        );
+        assert_eq!(by_name.search.custom_engine, "https://kagi.com/search?q=%s");
+        assert_eq!(by_name.search.active_name(), "Kagi");
+
+        // Repair preserves active engine when an alias name sits on a deduplicated URL.
+        let by_dup_alias = Config::parse(
+            r#"[search]
+custom_engine = "Alias"
+custom_engines = [
+    { name = "Original", url = "https://example.com/?q={q}" },
+    { name = "Alias", url = "https://EXAMPLE.COM:443/?q={q}" },
+]
+"#,
+        );
+        assert_eq!(by_dup_alias.search.custom_engines, vec![CustomEngine { name: "Original".into(), url: "https://example.com/?q={q}".into() }]);
+        assert_eq!(by_dup_alias.search.custom_engine, "https://example.com/?q={q}");
+        assert_eq!(by_dup_alias.search.active_name(), "Original");
+
+        // Repair drops invalid/duplicate URLs, fills blank names, clears dangling active.
+        let repaired = Config::parse(
+            r#"[search]
+engine = "bing"
+custom_engine = "missing"
+custom_engines = [
+    { name = "", url = "https://www.qwant.com/?q={q}" },
+    { url = "https://kagi.com/search?q=%s" },
+    { name = "Dup", url = "https://WWW.QWANT.COM:443/?q={q}" },
+    { name = "Evil", url = "http://evil.com/?q={q}" },
+    { name = "Bad", url = "https://{q}.evil.com/" },
+    { name = "BadType", url = 123 },
+    "stray-string",
+]
+"#,
+        );
+        assert_eq!(repaired.search.engine, Engine::Bing);
+        assert_eq!(
+            repaired.search.custom_engines,
+            vec![CustomEngine { name: "qwant.com".into(), url: "https://www.qwant.com/?q={q}".into() }, CustomEngine { name: "kagi.com".into(), url: "https://kagi.com/search?q=%s".into() },]
+        );
+        assert!(repaired.search.custom_engine.is_empty());
+        assert_eq!(repaired.search.active_name(), "Bing");
+    }
+    #[test]
+    fn bad_custom_engines_type_preserves_other_search_fields() {
+        let c = Config::parse("[search]\nengine = \"brave\"\nfiles = false\nrecent = false\nall_apps = false\ncustom_engines = \"nope\"\n");
+        assert_eq!(c.search.engine, Engine::Brave);
+        assert!(!c.search.files && !c.search.recent && !c.search.all_apps);
+        assert!(c.search.custom_engines.is_empty());
     }
 }

@@ -142,6 +142,19 @@ impl List<'_, '_, '_> {
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
     }
+    fn two_buttons(&mut self, title: &str, sub: &str, first: (&str, Kind, Role, Act), second: (&str, Kind, Role, Act)) {
+        let w1 = self.ui.p.measure(first.0, 13.0, 600) + 32.0;
+        let w2 = self.ui.p.measure(second.0, 13.0, 600) + 32.0;
+        let gap = 8.0;
+        let total = w1 + gap + w2;
+        if let Some(q) = self.row(title, sub, total) {
+            let x = q.right() - total;
+            let s1 = self.ui.button(rect(x, q.cy() - 16.0, w1, 32.0), None, first.0, first.1, first.3);
+            (s1.role, s1.detail) = (first.2, title.into());
+            let s2 = self.ui.button(rect(x + w1 + gap, q.cy() - 16.0, w2, 32.0), None, second.0, second.1, second.3);
+            (s2.role, s2.detail) = (second.2, title.into());
+        }
+    }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
@@ -285,11 +298,36 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Search => {
             l.section(tr("Search"));
-            l.pick(
-                tr("Search the web with"),
-                "",
-                picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
-            );
+            let active_url = cfg.search.active_custom().map(|e| e.url.as_str());
+            let custom = active_url.is_some();
+            let builtins: Vec<Pick> = Engine::ALL
+                .iter()
+                .copied()
+                .map(|e| {
+                    (
+                        e.name(),
+                        !custom && cfg.search.engine == e,
+                        Rc::new(move |c: &mut Config| {
+                            c.search.engine = e;
+                            c.search.custom_engine.clear();
+                        }) as Change,
+                    )
+                })
+                .collect();
+            l.pick(tr("Search the web with"), "", &builtins);
+            for e in &cfg.search.custom_engines {
+                let active = active_url == Some(e.url.as_str());
+                let use_key = e.url.clone();
+                let rm_key = e.url.clone();
+                let use_btn = if active {
+                    (tr("Active"), Kind::Primary, Role::Radio(true), Act::None)
+                } else {
+                    (tr("Use"), Kind::Normal, Role::Radio(false), Act::Set(Rc::new(move |c| c.search.custom_engine = use_key.clone())))
+                };
+                let rm_btn = (tr("Remove"), Kind::Normal, Role::Button, Act::Set(Rc::new(move |c| c.search.remove_custom(&rm_key))));
+                l.two_buttons(&e.name, display_url(&e.url), use_btn, rm_btn);
+            }
+            l.field(tr("Add a search engine"), tr("Address with {q} or %s, or Name | https://…"), Field::SearchEngine, "https://www.qwant.com/?q={q}");
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
@@ -500,6 +538,10 @@ fn accent(l: &mut List) {
         };
         l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
     }
+}
+
+fn display_url(u: &str) -> &str {
+    u.strip_prefix("https://").unwrap_or(u)
 }
 
 fn short_url(u: &str) -> String {

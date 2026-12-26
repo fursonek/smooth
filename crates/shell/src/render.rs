@@ -137,6 +137,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Settings(Page::About)
         }
+        "settings-search-custom" => {
+            st.cfg.search.custom_engines = vec![
+                smooth_core::config::CustomEngine { name: "Qwant".into(), url: "https://www.qwant.com/?q={q}".into() },
+                smooth_core::config::CustomEngine { name: "Kagi".into(), url: "https://kagi.com/search?q=%s".into() },
+            ];
+            st.cfg.search.custom_engine = "https://www.qwant.com/?q={q}".into();
+            What::Settings(Page::Search)
+        }
         "newer" => {
             st.update = new_version(true);
             What::Home
