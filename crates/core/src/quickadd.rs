@@ -137,6 +137,85 @@ fn means_day(say: Say, low: &[String], at: usize, n: usize) -> bool {
     let rest = at + n;
     at > 0 && low[at - 1] != "the" && (rest == low.len() || time_at(say, low, rest).is_some_and(|t| rest + t.1 == low.len()))
 }
+/// The month a word begins with, such as the `1月` of `1月5日`, or all of the words from `at` on, and how many those are.
+fn month_at(say: Say, low: &[String], at: usize) -> Option<(u8, usize)> {
+    // "mar" is March in English, but Tuesday in Spanish.
+    if say.iter().flat_map(|w| &w.days).any(|d| d.contains(&low[at].as_str())) {
+        return None;
+    }
+    let fits = |name: &str| {
+        let n = name.split(' ').count();
+        // An ending may stand behind it: 5 Ocak'ta.
+        let bare = |w: &str, part: &str| means(say, w, part) || w.split_once(['\'', '’']).is_some_and(|(w, end)| w == part && end.chars().all(char::is_alphabetic));
+        (at + n <= low.len() && name.split(' ').zip(&low[at..]).all(|(part, w)| bare(w, part))).then_some(n)
+    };
+    let months = say.iter().flat_map(|w| w.months.iter().zip(1..));
+    months.flat_map(|(names, m)| names.iter().map(move |n| (n, m))).filter_map(|(name, m)| Some((m, fits(name)?))).max_by_key(|m| m.1)
+}
+/// `5`, `5.`, `5th`, `5日`: the day of a month, and whether more than its digits says so.
+fn day_number(say: Say, word: &str) -> Option<(u8, bool)> {
+    let digits = word.bytes().take_while(u8::is_ascii_digit).count();
+    let (n, end) = word.split_at(digits);
+    let n = n.parse().ok().filter(|n| digits <= 2 && (1..=31).contains(n))?;
+    let sure = say.iter().flat_map(|w| &w.ordinals).any(|o| means(say, end, o));
+    (sure || end.is_empty() || end == ".").then_some((n, sure))
+}
+/// `2027-01-05`, `1月5日`, `2027年1月5日`: a year if there is one, the month and the day.
+fn date_in_one(say: Say, word: &str) -> Option<(Option<i32>, u8, u8)> {
+    if word.len() == 10 {
+        if let Some(d) = Date::parse(word) {
+            return Some((Some(d.y), d.m, d.d));
+        }
+    }
+    let (year, rest) = match word.split_once(['年', '년']) {
+        Some((y, rest)) => (Some(y.parse().ok().filter(|_| y.len() == 4)?), rest),
+        None => (None, word),
+    };
+    let months = say.iter().flat_map(|w| w.months.iter().zip(1..)).flat_map(|(names, m)| names.iter().map(move |n| (n, m)));
+    months.filter(|(name, _)| name.starts_with(|c: char| c.is_ascii_digit())).find_map(|(name, m)| {
+        let (d, sure) = day_number(say, rest.strip_prefix(name.as_str())?)?;
+        sure.then_some((year, m, d))
+    })
+}
+/// A date that begins at this word, and how many words it takes: "Jan 5", "the 5th of January 2027", "5. Januar".
+fn date_at(say: Say, low: &[String], at: usize, today: Date) -> Option<(Date, usize)> {
+    let valid = |y: i32, m: u8, d: u8| Some(Date::new(y, m, d)).filter(|x| d <= x.month_len());
+    // Without a year it is the next one, which for February 29 can be some years ahead.
+    let next = |m: u8, d: u8| (today.y..=today.y + 8).filter_map(|y| valid(y, m, d)).find(|x| *x >= today);
+    if let Some((y, m, d)) = date_in_one(say, low.get(at)?) {
+        return Some((y.map_or_else(|| next(m, d), |y| valid(y, m, d))?, 1));
+    }
+    if low[at] == "the" {
+        day_number(say, low.get(at + 1)?)?;
+        return date_at(say, low, at + 1, today).map(|(d, n)| (d, n + 1));
+    }
+    let of = |i: usize| i + low.get(i).is_some_and(|w| has(say, |s| &s.of, w)) as usize;
+    let (m, d, mut end) = if let Some((d, _)) = day_number(say, &low[at]) {
+        let i = of(at + 1);
+        let (m, n) = (i < low.len()).then(|| month_at(say, low, i))??;
+        (m, d, i + n)
+    } else {
+        // "The May 5 report" is about something else.
+        let (m, n) = month_at(say, low, at).filter(|_| at == 0 || low[at - 1] != "the")?;
+        let (d, sure) = day_number(say, low.get(at + n)?)?;
+        let end = at + n + 1;
+        // "May 5 pm" is an hour, but "1월 5일 오후 3시" is a day with one behind it.
+        let hour = [phrase(say, |w| &w.am, low, end), phrase(say, |w| &w.pm, low, end)].iter().any(Option::is_some);
+        if !sure && hour && time_at(say, low, end).is_none() {
+            return None;
+        }
+        (m, d, end)
+    };
+    // Far from now it is a number of something.
+    let year = |i: usize| low.get(i).filter(|w| w.len() == 4)?.parse::<i32>().ok().filter(|y| (today.y - 1..=today.y + 10).contains(y));
+    let day = if let Some(y) = year(of(end)) {
+        end = of(end) + 1;
+        valid(y, m, d)
+    } else {
+        next(m, d)
+    };
+    Some((day?, end - at))
+}
 /// A day that begins at this word, and how many words it takes.
 fn day_at(say: Say, low: &[String], at: usize, today: Date) -> Option<(Date, usize)> {
     let near: [(Of, i64); 3] = [(|w| &w.today, 0), (|w| &w.tomorrow, 1), (|w| &w.after_tomorrow, 2)];
@@ -147,10 +226,14 @@ fn day_at(say: Say, low: &[String], at: usize, today: Date) -> Option<(Date, usi
         if has(say, |w| &w.short, &low[at]) && !means_day(say, low, at, n) {
             return None;
         }
+        // "Tuesday, January 5" is one day.
+        if let Some((d, more)) = date_at(say, low, at + n, today) {
+            return Some((d, n + more));
+        }
         let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
         Some((today.add(if ahead == 0 { 7 } else { ahead }), n))
     });
-    near.chain(named).max_by_key(|d| d.1)
+    near.chain(named).chain(date_at(say, low, at, today)).max_by_key(|d| d.1)
 }
 
 /// Puts spaces behind a day and a time that some languages write together with the rest: `明日の15時に歯医者`, `明天下午3点看牙医`.
@@ -162,13 +245,19 @@ fn apart(w: &'static Words, part: &str) -> String {
     loop {
         let days = [&w.today, &w.tomorrow, &w.after_tomorrow].into_iter().chain(&w.days).flatten();
         let day = days.filter(|d| rest.starts_with(**d)).map(|d| d.len()).max();
+        // The longest one: `1月5日`, `2027年12月24日`.
+        let date = || {
+            let ends = rest.char_indices().map(|(i, c)| i + c.len_utf8()).take(11);
+            let ends = ends.filter(|end| !w.particles.iter().any(|p| rest[..*end].ends_with(p)));
+            ends.filter(|end| date_in_one(&[w], &rest[..*end]).is_some()).last()
+        };
         let time = || {
             let from = half(rest).unwrap_or(0);
             let ends = rest.char_indices().map(|(i, c)| i + c.len_utf8()).filter(|end| *end > from).take(9);
             let ends = ends.filter(|end| !w.particles.iter().any(|p| rest[..*end].ends_with(p)));
             ends.filter(|end| Time::read(&[w], &rest[..*end]).is_some_and(|t| t.sure && t.h < 24)).last()
         };
-        let Some(end) = day.or_else(time) else { break };
+        let Some(end) = day.or_else(date).or_else(time) else { break };
         let goes_on = |t: &str| t.starts_with(|c: char| c.is_ascii_digit()) || half(t).is_some();
         let mut tail = &rest[end..];
         // `明日の15時` is one time, but `明日の会議の資料` is about the meeting.
@@ -449,6 +538,54 @@ mod tests {
             let e = read(&say(&["en", code]), text, t, t)?;
             let got = (e.title.as_str(), e.day.days() - t.days(), e.minutes);
             (got != (*title, *ahead, *time)).then(|| format!("{code}: {text} -> {got:?}"))
+        });
+        assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
+    }
+    #[test]
+    fn dates() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let all = [
+            ("en", "Dentist Jan 5 3pm", "Dentist", "2027-01-05", Some(900)),
+            ("en", "Dentist 3pm on January 5th", "Dentist", "2027-01-05", Some(900)),
+            ("en", "Dentist on the 5th of January at 15:30", "Dentist", "2027-01-05", Some(930)),
+            ("en", "Party 31 Dec", "Party", "2026-12-31", None),
+            ("en", "Party Dec 24", "Party", "2026-12-24", None),
+            ("en", "Party Dec 23", "Party", "2027-12-23", None),
+            ("en", "Trip May 5, 2028", "Trip", "2028-05-05", None),
+            ("en", "Trip 2027-05-05 9:00", "Trip", "2027-05-05", Some(540)),
+            ("en", "Dentist Tuesday, January 5", "Dentist", "2027-01-05", None),
+            ("en", "Birthday Feb 29", "Birthday", "2028-02-29", None),
+            ("en", "Jan 5 dentist", "dentist", "2027-01-05", None),
+            // Not dates.
+            ("en", "Call May", "Call May", "2026-12-24", None),
+            ("en", "Party Feb 30", "Party Feb 30", "2026-12-24", None),
+            ("en", "Call May 5 pm", "Call May", "2026-12-24", Some(1020)),
+            ("en", "Read the May 5 report", "Read the May 5 report", "2026-12-24", None),
+            ("en", "Trip 2027-13-05", "Trip 2027-13-05", "2026-12-24", None),
+            ("de", "Zahnarzt am 5. Januar um 15 Uhr", "Zahnarzt", "2027-01-05", Some(900)),
+            ("fr", "Dentiste le 1er février à 15h30", "Dentiste", "2027-02-01", Some(930)),
+            ("es", "Dentista el 5 de enero de 2028 a las 15:30", "Dentista", "2028-01-05", Some(930)),
+            ("es", "Cena mar 20:00", "Cena", "2026-12-29", Some(1200)),
+            ("it", "Dentista il 5 gennaio alle 15:30", "Dentista", "2027-01-05", Some(930)),
+            ("pt", "Dentista no dia 5 de março às 9h", "Dentista", "2027-03-05", Some(540)),
+            ("pl", "Dentysta 5 stycznia o 15:30", "Dentysta", "2027-01-05", Some(930)),
+            ("cs", "Zubař 5. ledna v 15:30", "Zubař", "2027-01-05", Some(930)),
+            ("hu", "Fogorvos január 5-én 15:30", "Fogorvos", "2027-01-05", Some(930)),
+            ("tr", "Dişçi 5 Ocak'ta 15:30", "Dişçi", "2027-01-05", Some(930)),
+            ("ru", "Стоматолог 5 января в 15:30", "Стоматолог", "2027-01-05", Some(930)),
+            ("vi", "Nha sĩ vào ngày 5 tháng 12 lúc 15h30", "Nha sĩ", "2027-12-05", Some(930)),
+            ("ko", "1월 5일 오후 3시 치과", "치과", "2027-01-05", Some(900)),
+            ("ko", "1월5일에 치과", "치과", "2027-01-05", None),
+            ("ja", "1月5日15時に歯医者", "歯医者", "2027-01-05", Some(900)),
+            ("ja", "12月31日に買い物", "買い物", "2026-12-31", None),
+            ("ja", "1月5日中に返事", "1月5日中に返事", "2026-12-24", None),
+            ("zh-cn", "1月5号下午3点看牙医", "看牙医", "2027-01-05", Some(900)),
+            ("zh-tw", "2028年1月5日 看牙醫", "看牙醫", "2028-01-05", None),
+        ];
+        let wrong = all.iter().filter_map(|(code, text, title, day, time)| {
+            let e = read(&say(&["en", code]), text, t, t)?;
+            let got = (e.title.as_str(), e.day.key(), e.minutes);
+            (got != (*title, day.to_string(), *time)).then(|| format!("{code}: {text} -> {got:?}"))
         });
         assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
     }

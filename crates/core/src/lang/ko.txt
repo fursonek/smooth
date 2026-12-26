@@ -12,6 +12,7 @@
 @add_tomorrow = 내일
 @add_after_tomorrow = 모레
 @add_days = 월요일 | 화요일 | 수요일 | 목요일 | 금요일 | 토요일 | 일요일
+@add_ordinals = 일
 @add_am = 오전, 아침
 @add_pm = 오후, 저녁
 @add_clock = 시

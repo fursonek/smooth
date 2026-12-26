@@ -13,7 +13,8 @@
 @add_after_tomorrow = depois de amanhã, depois de amanha
 @add_days = segunda-feira, segunda, seg | terça-feira, terca-feira, terça, terca, ter | quarta-feira, quarta, qua | quinta-feira, quinta, qui | sexta-feira, sexta, sex | sábado, sabado, sáb | domingo, dom
 @add_short = segunda, terça, terca, quarta, quinta, sexta, seg, ter, qua, qui, sex, sáb, dom
-@add_joiners = às, as, à, na, no, para, nesta, neste
+@add_of = de
+@add_joiners = às, as, à, na, no, no dia, dia, para, nesta, neste
 @add_at = às, as, à
 @add_am = da manhã, da manha
 @add_pm = da tarde, da noite

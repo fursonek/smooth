@@ -69,6 +69,12 @@ pub struct Words {
     pub days: Vec<Phrases>,
     /// Those of the days that are also ordinary words.
     pub short: Phrases,
+    /// From January on, in small letters: the names of the language, and what `@add_months` has besides them.
+    pub months: Vec<Vec<String>>,
+    /// Written behind the number of a day, such as `th` in `5th`.
+    pub ordinals: Phrases,
+    /// Between the day and the month, or the month and the year: `5 de enero`.
+    pub of: Phrases,
     /// Stand before a day or a time and go with it, such as "on".
     pub joiners: Phrases,
     /// Those of them that only stand before a time.
@@ -95,6 +101,9 @@ impl Words {
             "after_tomorrow" => &mut self.after_tomorrow,
             "days" => return self.days = value.split('|').map(list).collect(),
             "short" => &mut self.short,
+            "months" => return self.months = value.split('|').map(|m| list(m).into_iter().map(str::to_string).collect()).collect(),
+            "ordinals" => &mut self.ordinals,
+            "of" => &mut self.of,
             "joiners" => &mut self.joiners,
             "at" => &mut self.at,
             "am" => &mut self.am,
@@ -193,6 +202,13 @@ impl Head {
                         c.words.set(k, value);
                     }
                 }
+            }
+        }
+        c.words.months.resize(12, vec![]);
+        for (i, name) in c.months.iter().enumerate().chain(c.months_nominative.iter().enumerate()) {
+            let name = name.to_lowercase();
+            if let Some(all) = c.words.months.get_mut(i).filter(|m| !m.contains(&name)) {
+                all.push(name);
             }
         }
         c
@@ -482,6 +498,7 @@ mod tests {
             let w = &c.words;
             assert!(w.days.len() == 7 && w.days.iter().chain([&w.today, &w.tomorrow, &w.hours, &w.minutes, &w.seconds, &w.timer]).all(|p| !p.is_empty()), "{}: @add_", l.code);
             assert!(w.short.iter().all(|s| w.days.iter().any(|d| d.contains(s))) && w.at.iter().all(|a| w.joiners.contains(a)), "{}: @add_short or @add_at", l.code);
+            assert_eq!(w.months.len(), 12, "{}: @add_months", l.code);
         }
         let first = find("pl").unwrap().texts();
         for l in LOCALES.iter().skip(1) {

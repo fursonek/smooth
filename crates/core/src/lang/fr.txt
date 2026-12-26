@@ -12,6 +12,7 @@
 @add_after_tomorrow = après-demain, apres-demain
 @add_days = lundi, lun | mardi, mar | mercredi, mer | jeudi, jeu | vendredi, ven | samedi, sam | dimanche, dim
 @add_short = lun, mar, mer, jeu, ven, sam, dim
+@add_ordinals = er
 @add_joiners = à, a, le, ce
 @add_at = à, a
 @add_clock = h, heures, heure
