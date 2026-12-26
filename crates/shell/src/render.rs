@@ -215,6 +215,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
+            Some(("island", i)) => What::Island(island(i)?),
             Some(("pill", mode)) => {
                 if mode != "music" {
                     st.track = None;
@@ -592,7 +593,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let bt = |n: &str, connected, battery, kind| os::net::Bluetooth { name: n.into(), connected, battery, kind };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
@@ -604,7 +605,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
         failed: Some("Harbour Guest".into()),
-        devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
+        devices: vec![
+            bt("Headphones", true, Some(80), os::net::DeviceKind::Headphones),
+            bt("MX Master 3S", true, Some(22), os::net::DeviceKind::Mouse),
+            bt("Keyboard", false, None, os::net::DeviceKind::Keyboard),
+        ],
     };
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });

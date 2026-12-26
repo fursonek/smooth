@@ -279,8 +279,14 @@ impl App {
                 self.dirty |= topic::NET;
             }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
+            Act::RefreshBluetooth => self.later(Tick::Bluetooth, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
+                if !on {
+                    self.st.net.devices.clear();
+                } else {
+                    self.later(Tick::Bluetooth, 1500);
+                }
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }

@@ -66,6 +66,7 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    Bluetooth,
     Weather,
     Calendars,
     Github,
@@ -233,6 +234,7 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    bt_fetched: bool,
     quit: bool,
 }
 
@@ -330,6 +332,7 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            bt_fetched: false,
             quit: false,
         };
         a.tidy();
@@ -485,6 +488,12 @@ impl App {
         crate::uia::publish(self);
     }
 
+    fn bt_needed(&self) -> (bool, bool) {
+        let panel = matches!(self.panel(), Some(What::Widget(Island::Bluetooth) | What::Quick(Quick::Bluetooth)));
+        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here) && self.st.cfg.bar.order.contains(&Island::Bluetooth);
+        (panel, bar)
+    }
+
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
@@ -508,6 +517,21 @@ impl App {
             );
         } else if !stats {
             self.cancel(Tick::Stats);
+        }
+        let (bt_panel, bt_bar) = self.bt_needed();
+        if bt_panel || bt_bar {
+            if !self.waiting(Tick::Bluetooth) {
+                let ms = if !self.bt_fetched {
+                    0
+                } else if bt_panel {
+                    10_000
+                } else {
+                    30_000
+                };
+                self.after(Tick::Bluetooth, ms);
+            }
+        } else {
+            self.cancel(Tick::Bluetooth);
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -645,13 +669,20 @@ impl App {
                 }
             }
             Tick::Rescan => {
-                let cmd = match self.panel() {
-                    Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
-                    Some(What::Quick(Quick::Bluetooth)) => net::Cmd::Devices,
-                    _ => return,
-                };
-                let _ = self.to.net.send(cmd);
+                if self.panel() != Some(&What::Quick(Quick::Wifi)) {
+                    return;
+                }
+                let _ = self.to.net.send(net::Cmd::Scan);
                 self.after(Tick::Rescan, 10_000);
+            }
+            Tick::Bluetooth => {
+                let (bt_panel, bt_bar) = self.bt_needed();
+                if !bt_panel && !bt_bar {
+                    return;
+                }
+                self.bt_fetched = true;
+                let _ = self.to.net.send(net::Cmd::Devices);
+                self.after(Tick::Bluetooth, if bt_panel { 10_000 } else { 30_000 });
             }
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
@@ -770,6 +801,12 @@ impl App {
                 self.after(Tick::Display, 400);
             }
             Ev::Display => self.after(Tick::Display, 400),
+            Ev::Devices => {
+                let (bt_panel, bt_bar) = self.bt_needed();
+                if bt_panel || bt_bar {
+                    self.later(Tick::Bluetooth, 1500);
+                }
+            }
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
@@ -777,6 +814,11 @@ impl App {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
+                self.bt_fetched = false;
+                let (bt_panel, bt_bar) = self.bt_needed();
+                if bt_panel || bt_bar {
+                    self.later(Tick::Bluetooth, 3000);
+                }
                 self.power();
                 self.refresh_power();
             }
@@ -1713,9 +1755,13 @@ impl App {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
-                    Quick::Wifi | Quick::Bluetooth => {
+                    Quick::Wifi => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);
+                    }
+                    Quick::Bluetooth => {
+                        self.forget_password();
+                        self.later(Tick::Bluetooth, 0);
                     }
                     Quick::Main => {
                         let _ = self.to.net.send(net::Cmd::Refresh);
@@ -1723,6 +1769,7 @@ impl App {
                     _ => {}
                 }
             }
+            What::Widget(Island::Bluetooth) => self.later(Tick::Bluetooth, 0),
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
@@ -2178,6 +2225,9 @@ impl App {
         }
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
+        }
+        if !was.bar.order.contains(&Island::Bluetooth) && now.bar.order.contains(&Island::Bluetooth) {
+            self.later(Tick::Bluetooth, 0);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);

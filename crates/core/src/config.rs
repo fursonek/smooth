@@ -99,6 +99,7 @@ pub enum Island {
     Cpu,
     Disk,
     Network,
+    Bluetooth,
     Ai,
     Github,
     ScreenTime,
@@ -116,6 +117,7 @@ impl Island {
         Island::Cpu,
         Island::Disk,
         Island::Network,
+        Island::Bluetooth,
         Island::Ai,
         Island::Github,
         Island::ScreenTime,
@@ -501,6 +503,16 @@ mod tests {
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn bluetooth_island_round_trips() {
+        let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\", \"bluetooth\"]");
+        assert!(c.bar.order.contains(&Island::Bluetooth));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.order.retain(|i| *i != Island::Bluetooth);
+        assert!(!c.bar.order.contains(&Island::Bluetooth));
+        assert!(!Config::default().bar.order.contains(&Island::Bluetooth));
     }
 
     #[test]

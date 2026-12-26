@@ -22,12 +22,8 @@ pub struct Wifi {
     /// What Windows calls it; not always the name of the network.
     pub profile: String,
 }
-#[derive(Clone, Debug, PartialEq, Default)]
-pub struct Bluetooth {
-    pub name: String,
-    pub connected: bool,
-    pub battery: Option<u8>,
-}
+use smooth_core::bluetooth::RawDevice;
+pub use smooth_core::bluetooth::{Bluetooth, DeviceKind};
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
     pub online: bool,
@@ -286,47 +282,55 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
 
 fn paired() -> Vec<Bluetooth> {
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+    const AEP_CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
+    const CONTAINER: &HSTRING = h!("System.Devices.ContainerId");
+    // DEVPKEY_Bluetooth_ClassOfDevice
+    const COD: &HSTRING = h!("{2BD67D8B-8BEB-48D5-87E0-6CDA3428040A} 10");
+    const APPEARANCE: &HSTRING = h!("System.Devices.Aep.Bluetooth.Le.Appearance");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
-    let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+    let prop_u128 = |props: &windows_collections::IMapView<HSTRING, windows::core::IInspectable>, key: &HSTRING| -> Option<u128> {
+        let g = props.Lookup(key).ok()?.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok()?;
+        let id = g.to_u128();
+        (id != 0).then_some(id)
+    };
+    let ask = |selector: Result<HSTRING>| -> Result<Vec<RawDevice>> {
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), AEP_CONTAINER.clone(), CONTAINER.clone(), COD.clone(), APPEARANCE.clone(), BATTERY.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
-                let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
+                let p = d.Properties().ok()?;
+                let connected = p.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
+                let container = prop_u128(&p, AEP_CONTAINER).or_else(|| prop_u128(&p, CONTAINER));
+                let cod = p.Lookup(COD).ok().and_then(|v| v.cast::<windows::Foundation::IReference<u32>>().ok()?.Value().ok());
+                let appearance = p.Lookup(APPEARANCE).ok().and_then(|v| v.cast::<windows::Foundation::IReference<u16>>().ok()?.Value().ok());
+                let battery = p.Lookup(BATTERY).ok().and_then(|v| v.cast::<windows::Foundation::IReference<u8>>().ok()?.Value().ok());
+                Some(RawDevice { name: d.Name().ok()?.to_string(), connected, battery, container, cod, appearance })
             })
             .collect())
     };
-    let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
-    for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
-        match out.iter_mut().find(|o| o.name == d.name) {
-            Some(o) => o.connected |= d.connected,
-            None => out.push(d),
-        }
-    }
-    // Battery levels hang on a driver-level device with a similar name.
-    if out.iter().any(|d| d.connected) {
-        let levels = || -> Result<Vec<(String, u8)>> {
-            let props: windows_collections::IIterable<HSTRING> = vec![BATTERY.clone()].into();
+    let classic = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
+    let le = ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
+    // Battery levels hang on a driver-level device sharing the same container ID or a similar name.
+    let levels = if classic.iter().chain(&le).any(|d| d.connected) {
+        let query = || -> Result<Vec<(String, Option<u128>, u8)>> {
+            let props: windows_collections::IIterable<HSTRING> = vec![BATTERY.clone(), CONTAINER.clone()].into();
             let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(h!("System.Devices.DeviceInstanceId:~<\"BTH\""), &props, DeviceInformationKind::Device)?.join()?;
             Ok(all
                 .into_iter()
                 .filter_map(|d| {
-                    let v = d.Properties().ok()?.Lookup(BATTERY).ok()?.cast::<windows::Foundation::IReference<u8>>().ok()?.Value().ok()?;
-                    Some((d.Name().ok()?.to_string(), v))
+                    let p = d.Properties().ok()?;
+                    let v = p.Lookup(BATTERY).ok()?.cast::<windows::Foundation::IReference<u8>>().ok()?.Value().ok()?;
+                    let container = prop_u128(&p, CONTAINER);
+                    Some((d.Name().ok()?.to_string(), container, v))
                 })
                 .collect())
         };
-        for (name, v) in levels().unwrap_or_default() {
-            if let Some(d) = out.iter_mut().find(|d| d.connected && name.starts_with(&d.name)) {
-                d.battery = Some(v.min(100));
-            }
-        }
-    }
-    out.retain(|d| !d.name.is_empty());
-    out.sort_by_key(|d| (!d.connected, d.name.to_lowercase()));
-    out
+        query().unwrap_or_default()
+    } else {
+        vec![]
+    };
+    smooth_core::bluetooth::merge_and_match(classic, le, &levels)
 }
 
 pub fn start(post: Post<Net>) -> Sender<Cmd> {
@@ -352,6 +356,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut net = Net::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
+        let mut was_bt = false;
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
@@ -411,9 +416,15 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
             }
             net.scanning = pending.is_some();
-            if devices {
-                net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
+            let bt_on = net.bluetooth == Some(true);
+            if !bt_on {
+                net.devices.clear();
+            } else if devices {
+                net.devices = paired();
+            } else if !was_bt {
+                later(&own, 1500, Cmd::Devices);
             }
+            was_bt = bt_on;
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());
                 post(net.clone());

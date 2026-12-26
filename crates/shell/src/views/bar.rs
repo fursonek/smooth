@@ -78,6 +78,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Bluetooth if !s.detail.is_empty() => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -96,6 +97,21 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
+        Island::Bluetooth => match st.net.bluetooth {
+            Some(false) => tr("Off").into(),
+            None => tr("Not available").into(),
+            Some(true) => st
+                .net
+                .devices
+                .iter()
+                .filter(|d| d.connected)
+                .map(|d| match d.battery {
+                    Some(p) => format!("{} {}", d.name, smooth_core::i18n::percent(p)),
+                    None => d.name.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        },
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
@@ -135,6 +151,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
+        Island::Bluetooth => Some(("Bluetooth".into(), Act::Toggle(What::Widget(Island::Bluetooth)))),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
@@ -166,6 +183,33 @@ pub fn load_color(c: &Palette, v: f32) -> Color {
 pub fn load_track(c: &Palette, v: f32) -> Color {
     if v > 0.8 {
         load_color(c, v).alpha(0.3)
+    } else {
+        c.track
+    }
+}
+pub fn device_glyph(k: smooth_core::bluetooth::DeviceKind) -> char {
+    use smooth_core::bluetooth::DeviceKind::*;
+    match k {
+        Headphones => g::HEADPHONES,
+        Speaker => g::SPEAKER,
+        Keyboard => g::KEYBOARD,
+        Mouse => g::MOUSE,
+        Gamepad => g::GAMEPAD,
+        Phone => g::PHONE,
+        Other => g::BLUETOOTH,
+    }
+}
+pub fn battery_color(c: &Palette, percent: u8) -> Color {
+    use smooth_core::bluetooth::Level::*;
+    match smooth_core::bluetooth::level(percent) {
+        Critical => c.bad,
+        Low => c.warn,
+        Normal => c.accent,
+    }
+}
+pub fn battery_track(c: &Palette, percent: u8) -> Color {
+    if percent <= 25 {
+        battery_color(c, percent).alpha(0.3)
     } else {
         c.track
     }
@@ -370,6 +414,42 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(4.0);
                 f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
+            }
+        }
+        Island::Bluetooth => {
+            let (shown, more) = smooth_core::bluetooth::bar_devices(&st.net.devices, 3);
+            if !shown.is_empty() {
+                for (n, d) in shown.iter().enumerate() {
+                    if n > 0 {
+                        f.gap(10.0);
+                    }
+                    let p = d.battery.unwrap_or(0);
+                    let glyph = device_glyph(d.kind);
+                    let fg = battery_color(&c, p);
+                    let trk = battery_track(&c, p);
+                    f.add(24.0, |ui, r| {
+                        ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, p as f32 / 100.0, fg, trk);
+                        ui.p.icon(glyph, r, 10.0, if p <= 25 { fg } else { c.dim });
+                    });
+                    f.gap(6.0);
+                    f.sized(&smooth_core::i18n::percent(p), "88%", 13.0, 600, if p <= 25 { fg } else { c.text });
+                }
+                if more > 0 {
+                    f.gap(8.0);
+                    f.text(&format!("+{more}"), 12.0, 600, c.dim);
+                }
+            } else if st.net.bluetooth == Some(false) {
+                f.icon(g::BLUETOOTH, 14.0, c.dim);
+                f.gap(7.0);
+                f.text(tr("Off"), 12.5, 400, c.dim);
+            } else if st.net.devices.iter().any(|d| d.connected) {
+                f.icon(g::BLUETOOTH, 14.0, c.accent);
+                f.gap(7.0);
+                f.text(tr("Connected"), 12.5, 400, c.dim);
+            } else {
+                f.icon(g::BLUETOOTH, 14.0, c.dim);
+                f.gap(7.0);
+                f.text("Bluetooth", 12.5, 400, c.dim);
             }
         }
         Island::Ai => {
@@ -777,6 +857,24 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn bluetooth_island_opens_widget_and_summarises_devices() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        assert!(matches!(whole(&st, Island::Bluetooth), Some((_, Act::Toggle(What::Widget(Island::Bluetooth))))));
+        assert_eq!(detail(&st, Island::Bluetooth), "Not available");
+        st.net.bluetooth = Some(false);
+        assert_eq!(detail(&st, Island::Bluetooth), "Off");
+        st.net.bluetooth = Some(true);
+        st.net.devices = vec![
+            smooth_platform::net::Bluetooth { name: "Headphones".into(), connected: true, battery: Some(80), kind: smooth_core::bluetooth::DeviceKind::Headphones },
+            smooth_platform::net::Bluetooth { name: "Trackpad".into(), connected: true, battery: None, kind: smooth_core::bluetooth::DeviceKind::Mouse },
+            smooth_platform::net::Bluetooth { name: "Keyboard".into(), connected: false, battery: Some(50), kind: smooth_core::bluetooth::DeviceKind::Keyboard },
+        ];
+        assert_eq!(detail(&st, Island::Bluetooth), "Headphones 80%, Trackpad");
     }
 
     #[test]

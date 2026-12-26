@@ -29,6 +29,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
+            Island::Bluetooth => {
+                let on = st.net.bluetooth == Some(true);
+                let body = if !on || st.net.devices.is_empty() { 150.0 } else { bt_height(st) };
+                (350.0, (PAD * 2.0 + 40.0 + body + 44.0).min(max).min(520.0))
+            }
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
@@ -110,6 +115,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.text(&speed(v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
             }
         }
+        Island::Bluetooth => bluetooth(ui, a),
         Island::Disk => {
             title(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
@@ -515,9 +521,71 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     }
 }
 
-pub fn body(ui: &mut Ui, w: &What) {
+fn bt_height(st: &State) -> f32 {
+    st.net.devices.iter().map(|d| if d.connected && d.battery.is_some() { 72.0 } else { 52.0 }).sum()
+}
+
+fn bluetooth(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
+    let on = st.net.bluetooth == Some(true);
+    let mut h = a.cut_top(34.0);
+    a.cut_top(6.0);
+    if let Some(bt) = st.net.bluetooth {
+        ui.toggle(h.cut_right(46.0), 0.0, 12.0, bt, "Bluetooth", Act::Bluetooth(!bt));
+    }
+    ui.text("Bluetooth", h, 15.0, 600, ui.c.text);
+
+    let mut foot = a.cut_bottom(34.0);
+    a.cut_bottom(10.0);
+    if on {
+        let refresh = foot.cut_left(128.0);
+        foot.cut_left(8.0);
+        ui.button(refresh, Some(g::REFRESH), tr("Refresh"), Kind::Normal, Act::RefreshBluetooth);
+    }
+    ui.button(foot, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:bluetooth".into()));
+
+    match st.net.bluetooth {
+        None => ui.empty(a, g::BLUETOOTH, tr("Not available"), ""),
+        Some(false) => ui.empty(a, g::BLUETOOTH, tr("Bluetooth is off"), ""),
+        Some(true) if st.net.devices.is_empty() => ui.empty(a, g::BLUETOOTH, tr("No paired devices"), ""),
+        Some(true) => ui.out.body = Some((a, bt_height(st))),
+    }
+}
+
+pub fn body(ui: &mut Ui, w: &What) {
+    let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Bluetooth) {
+        for d in &st.net.devices {
+            if let (true, Some(p)) = (d.connected, d.battery) {
+                let r = a.cut_top(72.0).inset(0.0, 4.0);
+                ui.card(r);
+                let mut q = r.inset(14.0, 11.0);
+                let mut t = q.cut_top(22.0);
+                let col = battery_color(&c, p);
+                ui.p.icon(device_glyph(d.kind), t.cut_left(20.0), 15.0, col);
+                t.cut_left(8.0);
+                let label = smooth_core::i18n::percent(p);
+                let pw = ui.p.measure(&label, 13.0, 600) + 4.0;
+                ui.right(&label, t.cut_right(pw), 13.0, 600, if p <= 25 { col } else { c.text });
+                ui.text(&d.name, t, 13.0, 600, c.text);
+                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
+                ui.p.fill(b, 3.5, battery_track(&c, p));
+                if p > 0 {
+                    ui.p.fill(rect(b.x, b.y, (b.w * p as f32 / 100.0).max(7.0), b.h), 3.5, col);
+                }
+            } else {
+                let r = a.cut_top(52.0).inset(0.0, 3.0);
+                ui.card(r);
+                let mut q = r.inset(14.0, 0.0);
+                ui.p.icon(device_glyph(d.kind), q.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
+                q.cut_left(10.0);
+                ui.text(&d.name, rect(q.x, q.y + 6.0, q.w, 19.0), 13.0, 600, c.text);
+                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(q.x, q.y + 24.0, q.w, 16.0), 11.5, 400, c.dim);
+            }
+        }
+        return;
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
