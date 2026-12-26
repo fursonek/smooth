@@ -1,4 +1,5 @@
 Windows did not allow it = Windows na to nie pozwolił
+Unknown option: = Nieznana opcja:
 Copied = Skopiowano
 That did not work = Nie udało się
 Connected. The limits appear after its next answer. = Połączono. Limity pojawią się po jego następnej odpowiedzi.
