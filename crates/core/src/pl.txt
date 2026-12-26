@@ -273,6 +273,17 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Pigułka i tak wysuwa się przy powiadomieniach, kodach i zmianie głośności.
 Islands = Wyspy
 Drag islands along the bar to arrange them. = Przeciągaj wyspy wzdłuż paska, żeby je ułożyć.
+System icons = Ikony systemowe
+Network icon = Ikona sieci
+Volume icon = Ikona głośności
+Battery icon = Ikona baterii
+When low = Gdy słaba
+Low is {} or less, while it is not charging = Słaba to {} lub mniej, gdy się nie ładuje
+Microphone in use = Mikrofon w użyciu
+Shown while a program is listening = Widoczna, gdy jakiś program słucha
+Camera in use = Kamera w użyciu
+Shown while a program is watching = Widoczna, gdy jakiś program patrzy
+With no network, volume or battery beside the clock, right-click the bar to open the quick settings. = Gdy obok zegara nie ma sieci, głośności ani baterii, szybkie ustawienia otworzysz, klikając pasek prawym przyciskiem myszy.
 Magnify icons = Powiększaj ikony
 Middle-click to close an app = Zamykaj aplikację środkowym przyciskiem myszy
 Closes all its windows instead of opening a new one = Zamyka wszystkie jej okna zamiast otwierać nowe
