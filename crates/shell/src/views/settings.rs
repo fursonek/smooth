@@ -22,6 +22,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
+        Page::Islands => (g::WINDOW, tr("Islands")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -43,8 +44,9 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
+    let step = (nav.h / Page::ALL.len() as f32).min(40.0);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(step).inset(0.0, 1.5);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
@@ -223,6 +225,7 @@ fn rows(l: &mut List, p: Page) {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }
         }
+        Page::Islands => islands(l),
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
@@ -242,19 +245,12 @@ fn rows(l: &mut List, p: Page) {
             );
             match cfg.bar.hide {
                 Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+                _ if !cfg.bar.enabled(Island::Pill) => {}
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
-            l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
+            l.button(tr("Islands"), tr("Visibility, order and greeting"), tr("Arrange islands"), Act::Open(What::Settings(Page::Islands)));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
-                let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
-            }
-            if cfg.bar.order.contains(&Island::Disk) {
-                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
-            }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
@@ -403,8 +399,8 @@ fn rows(l: &mut List, p: Page) {
             );
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
-            let on = cfg.bar.order.contains(&Island::Ai);
-            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
+            let on = cfg.bar.enabled(Island::Ai);
+            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| c.bar.show(Island::Ai, !on))));
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
@@ -463,6 +459,139 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
     }
+}
+
+fn island_icon(i: Island) -> char {
+    match i {
+        Island::Status => g::CLOCK,
+        Island::Pill => g::HOME,
+        Island::Apps => g::APPS,
+        Island::Memory => g::MEMORY,
+        Island::Cpu => g::CPU,
+        Island::Disk => g::DISK,
+        Island::Network => g::NETWORK,
+        Island::Ai => g::BOLT,
+        Island::Github => g::CODE,
+        Island::ScreenTime => g::TIMER,
+        Island::Wallpaper => g::PICTURE,
+        Island::Tray => g::PIN,
+    }
+}
+
+/// Diagram of the configured order, including the pill when it is waiting for a notification.
+fn preview(l: &mut List, active: &[Island]) {
+    use smooth_core::layout::{aligned, Item};
+    let area = l.a.cut_top(64.0).inset(0.0, 4.0);
+    if l.dry {
+        return;
+    }
+    let ui = &mut l.ui;
+    let c = ui.c;
+    ui.p.fill(area, 16.0, c.well);
+    if active.is_empty() {
+        ui.center(tr("Reopen Smooth to get back to settings."), area, 12.0, 400, c.dim);
+        return;
+    }
+    let gap = 5.0;
+    let space = area.w - 28.0;
+    let mut items: Vec<_> = active.iter().map(|&kind| Item { kind, w: ui.p.measure(island_name(kind), 12.0, 600).ceil() + 45.0 }).collect();
+    let labels = items.iter().map(|p| p.w + gap).sum::<f32>() - gap <= space;
+    if !labels {
+        let step = (space / active.len() as f32 - gap).min(40.0);
+        for p in &mut items {
+            p.w = step;
+        }
+    }
+    for p in aligned(&items, area.w, gap, 14.0, ui.st.cfg.bar.align) {
+        let r = rect(area.x + p.x, area.cy() - 15.0, p.w, 30.0);
+        let accent = p.kind == Island::Apps;
+        ui.p.fill(r, 14.0, if accent { c.accent } else { c.raised });
+        let fg = if accent { c.on_accent } else { c.text };
+        let name = island_name(p.kind);
+        let icon = if labels {
+            let mut q = r.inset(10.0, 0.0);
+            let icon = q.cut_left(16.0);
+            q.cut_left(7.0);
+            ui.text(name, q, 12.0, 600, fg);
+            icon
+        } else {
+            r
+        };
+        ui.p.icon(island_icon(p.kind), icon, 14.0, fg);
+        let spot = ui.spot(r, name, 13.0, Act::Open(What::Menu(Menu::Preview(p.kind))));
+        spot.tip = (!labels).then(|| name.into());
+        spot.alt = spot.act.clone();
+    }
+}
+
+fn islands(l: &mut List) {
+    let bar = &l.ui.st.cfg.bar;
+    let active: Vec<_> = bar.visible().filter(|&i| i != Island::Tray || !bar.tray_pins.is_empty()).collect();
+    let hidden: Vec<_> = Island::ALL.iter().copied().filter(|&i| i != Island::Tray && !bar.enabled(i)).collect();
+    let c = l.ui.c;
+    preview(l, &active);
+    l.pick(tr("Alignment"), "", picks!(bar.align, bar.align; tr("Left") => BarAlign::Left, tr("Centre") => BarAlign::Center, tr("Right") => BarAlign::Right, tr("Split") => BarAlign::Split));
+    let buttons = l.a.cut_top(44.0).inset(0.0, 4.0).columns(3, 8.0);
+    if !l.dry {
+        for (r, (label, action)) in buttons.into_iter().zip([(tr("Apps on the left"), Bar::apps_left as fn(&mut Bar)), (tr("Minimal"), Bar::minimal), (tr("Reset layout"), Bar::reset_layout)]) {
+            l.ui.button(r, None, label, Kind::Normal, Act::Set(Rc::new(move |cfg| action(&mut cfg.bar))));
+        }
+    }
+    if bar.enabled(Island::Pill) {
+        l.toggle(tr("Show greeting"), tr("When off, the idle pill disappears"), bar.greeting, |cfg| cfg.bar.greeting ^= true);
+    }
+    if bar.enabled(Island::Disk) {
+        l.pick(tr("On the disk island"), "", picks!(bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+    }
+    if !active.is_empty() {
+        l.section(tr("On the bar"));
+        for (n, &i) in active.iter().enumerate() {
+            let row = l.a.cut_top(44.0).inset(0.0, 2.0);
+            if l.dry {
+                continue;
+            }
+            let name = island_name(i);
+            l.ui.p.fill(row, 13.0, c.card);
+            let mut q = row.inset(15.0, 0.0);
+            l.ui.p.icon(island_icon(i), q.cut_left(20.0), 15.0, c.accent);
+            q.cut_left(12.0);
+            let switch = q.cut_right(50.0);
+            q.cut_right(12.0);
+            let right = q.cut_right(38.0);
+            let left = q.cut_right(38.0);
+            l.ui.text(name, q, 13.5, 400, c.text);
+            for (r, glyph, label, forward, enabled) in [(left, g::LEFT, tr("Move left"), false, n > 0), (right, g::RIGHT, tr("Move right"), true, n + 1 < active.len())] {
+                if enabled {
+                    let s = l.ui.icon_button(r.center(34.0, 34.0), glyph, label, Act::Set(Rc::new(move |cfg| cfg.bar.shift(i, forward))));
+                    s.detail = name.into();
+                    s.tip = Some(label.into());
+                } else {
+                    l.ui.p.icon(glyph, r, 15.0, c.faint.alpha(0.35));
+                }
+            }
+            l.ui.toggle(switch, 0.0, ROW_RADIUS, true, name, Act::Set(Rc::new(move |cfg| cfg.bar.show(i, false))));
+        }
+    }
+    if !hidden.is_empty() {
+        l.section(tr("Hidden from the bar"));
+        for pair in hidden.chunks(2) {
+            let row = l.a.cut_top(44.0).inset(0.0, 2.0);
+            if l.dry {
+                continue;
+            }
+            for (&i, r) in pair.iter().zip(row.columns(2, 8.0)) {
+                l.ui.p.fill(r, 13.0, c.card);
+                let mut q = r.inset(14.0, 0.0);
+                l.ui.p.icon(island_icon(i), q.cut_left(20.0), 15.0, c.dim);
+                q.cut_left(10.0);
+                q.cut_right(48.0);
+                l.ui.text(island_name(i), q, 13.0, 400, c.dim);
+                l.ui.toggle(r, 14.0, ROW_RADIUS, false, island_name(i), Act::Set(Rc::new(move |cfg| cfg.bar.show(i, true))));
+            }
+        }
+    }
+    l.a.cut_top(8.0);
+    l.note(tr("Drag the Start button to move the whole apps island. Drag individual icons to reorder apps."));
 }
 
 /// Limits from anywhere, in the format of `usage::own`.

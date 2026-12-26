@@ -3,10 +3,12 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::Island;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use std::rc::Rc;
 
 struct Item {
     glyph: char,
@@ -84,14 +86,36 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
-        Menu::Bar => {
-            let mut v = vec![];
+        Menu::Bar(island) | Menu::Preview(island) => {
+            let id = *island;
+            let bar = &st.cfg.bar;
+            let mut v = vec![Some(Item { glyph: QUESTION, label: super::settings::island_name(id).into(), act: Act::None, bad: false })];
+            if bar.visible().next() != Some(id) {
+                v.push(i(g::LEFT, tr("Move left"), Act::Set(Rc::new(move |c| c.bar.shift(id, false)))));
+            }
+            if bar.visible().last() != Some(id) {
+                v.push(i(g::RIGHT, tr("Move right"), Act::Set(Rc::new(move |c| c.bar.shift(id, true)))));
+            }
+            if id == Island::Apps {
+                v.push(i(g::APPS, tr("Apps on the left"), Act::Set(Rc::new(|c| c.bar.apps_left()))));
+            }
+            if id == Island::Pill {
+                let label = if bar.greeting { tr("Hide greeting") } else { tr("Show greeting") };
+                v.push(i(g::PERSON, label, Act::Set(Rc::new(|c| c.bar.greeting ^= true))));
+            }
+            v.push(i(g::HIDE, tr("Hide this island"), Act::Set(Rc::new(move |c| c.bar.show(id, false)))));
+            if matches!(m, Menu::Preview(_)) {
+                return v;
+            }
+            v.push(i(g::APPS, tr("Arrange islands"), Act::Open(What::Settings(Page::Islands))));
+            v.push(None);
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v.extend([i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None]);
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(g::HOME, tr("Home panel"), Act::Open(What::Home)),
+                i(g::SETTINGS, tr("Quick settings"), Act::Open(What::Quick(Quick::Main))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
@@ -173,5 +197,30 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_only_offers_local_changes_and_valid_directions() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let st = State::new(Default::default(), look);
+        let active: Vec<_> = st.cfg.bar.visible().collect();
+        assert!(active.len() > 1);
+        for (index, &id) in active.iter().enumerate() {
+            let preview = items(&st, 0, &Menu::Preview(id));
+            assert!(preview.iter().flatten().all(|i| matches!(i.act, Act::None | Act::Set(_))));
+            let has = |glyph| preview.iter().flatten().any(|i| i.glyph == glyph);
+            assert_eq!(has(g::LEFT), index > 0);
+            assert_eq!(has(g::RIGHT), index + 1 < active.len());
+            assert_eq!(has(g::PERSON), id == Island::Pill);
+            let menu = items(&st, 0, &Menu::Bar(id));
+            assert!(menu.iter().flatten().any(|i| matches!(i.act, Act::Open(What::Settings(Page::Islands)))));
+            assert!(menu.windows(2).all(|pair| pair.iter().any(Option::is_some)));
+            assert!(menu.first().unwrap().is_some() && menu.last().unwrap().is_some());
+        }
     }
 }

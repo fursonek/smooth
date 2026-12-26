@@ -133,7 +133,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -352,7 +352,9 @@ impl App {
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
-                self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+                if let Slot::Bar(i) = slot {
+                    self.open_menu(What::Menu(Menu::Bar(i)), self.screens[n].m.id, x, y);
+                }
             } else {
                 self.set_field(self.home_field());
             }
@@ -441,7 +443,7 @@ impl App {
                             self.dirty |= topic::SEARCH;
                         }
                         let act = match (&spot.alt, slot) {
-                            (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
+                            (Act::None, Slot::Bar(i)) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar(i))),
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
                                 let pid = smooth_platform::tray::owner_pid(icon);
@@ -581,16 +583,17 @@ impl App {
         }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((i, x));
+        self.shown.held = Some((self.screens[n].m.id, i, x));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
-        let mut order = self.st.cfg.bar.order.clone();
-        order.retain(|o| *o != i);
-        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
-        order.insert(at, i);
-        if order != self.st.cfg.bar.order {
-            self.set(|c| c.bar.order = order);
+        // Only reorder the islands on this screen. A hidden or idle one keeps its slot.
+        let bar = &self.screens[n].bar;
+        let Some(from) = bar.iter().position(|b| b.0 == i) else { return };
+        let centres: Vec<_> = bar.iter().map(|b| b.1.rect.cx()).collect();
+        let to = smooth_core::layout::drop_index(&centres, from, x);
+        if from != to {
+            let mut moved: Vec<_> = bar.iter().map(|b| b.0).collect();
+            smooth_core::layout::move_item(&mut moved, from, to);
+            self.set(|c| c.bar.reorder(&moved));
         }
     }
 

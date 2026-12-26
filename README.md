@@ -81,6 +81,10 @@ Each of these can be handed back to Windows in the settings.
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
 
+In *Settings → Islands*, choose which islands to show and how to align them. *Split* puts the first island on the left
+and the others on the right. Drag the Start button to move the apps together, or drag an icon to move just that app.
+Turn off *Show greeting* to hide the pill while it is idle. If you hide every island, open Smooth again to reach settings.
+
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen.
 

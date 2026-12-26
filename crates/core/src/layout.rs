@@ -1,5 +1,6 @@
-//! Where the islands go: side by side, the whole row in the middle of the screen.
+//! Where the islands go on the screen.
 
+use crate::config::BarAlign;
 use crate::{rect, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +24,24 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     for i in items {
         out.push(Placed { kind: i.kind, x, w: i.w });
         x += i.w + gap;
+    }
+    out
+}
+
+/// Split keeps the first island on the left and the rest together on the right.
+pub fn aligned<K: Copy>(items: &[Item<K>], width: f32, gap: f32, margin: f32, align: BarAlign) -> Vec<Placed<K>> {
+    let mut out = row(items, width, gap);
+    if let (Some(first), Some(last)) = (out.first(), out.last()) {
+        let left = margin - first.x;
+        let right = width - margin - last.x - last.w;
+        for (n, p) in out.iter_mut().enumerate() {
+            p.x += match align {
+                BarAlign::Center => 0.0,
+                BarAlign::Left => left,
+                BarAlign::Split if n == 0 => left,
+                BarAlign::Right | BarAlign::Split => right,
+            };
+        }
     }
     out
 }
@@ -116,6 +135,18 @@ mod tests {
             assert!(even(&p) && p.len() == items.len(), "{p:?}");
             assert!((p[0].x - (1920.0 - last.x - last.w)).abs() <= 1.0, "{p:?}");
         }
+    }
+    #[test]
+    fn alignment_respects_margins_and_order() {
+        use BarAlign::*;
+        let items = [Item { kind: 0, w: 100.0 }, Item { kind: 1, w: 50.0 }, Item { kind: 2, w: 30.0 }];
+        let xs = |align| aligned(&items, 400.0, 8.0, 8.0, align).into_iter().map(|p| p.x).collect::<Vec<_>>();
+        assert_eq!(xs(Left), [8.0, 116.0, 174.0]);
+        assert_eq!(xs(Center), [102.0, 210.0, 268.0]);
+        assert_eq!(xs(Right), [196.0, 304.0, 362.0]);
+        assert_eq!(xs(Split), [8.0, 304.0, 362.0]);
+        assert!(aligned(&items[..0], 400.0, 8.0, 8.0, Split).is_empty());
+        assert_eq!(aligned(&items[..1], 400.0, 8.0, 8.0, Split)[0].x, 8.0);
     }
     #[test]
     fn neighbours_step_back_from_the_one_that_grows() {

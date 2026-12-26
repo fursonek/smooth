@@ -16,6 +16,7 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(BarAlign { Center, Left, Right, Split });
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -110,7 +111,7 @@ pub enum Island {
 impl Island {
     pub const ALL: &'static [Island] =
         &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
-    /// The pill and the apps are the bar itself; the rest can be switched off.
+    /// Keep the main controls ahead of optional widgets on a narrow display.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
     }
@@ -170,7 +171,11 @@ pub struct Look {
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    /// Also remembers the positions of islands the user switched off.
     pub order: Vec<Island>,
+    pub hidden_islands: Vec<Island>,
+    pub align: BarAlign,
+    pub greeting: bool,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -325,6 +330,9 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            hidden_islands: vec![],
+            align: BarAlign::Center,
+            greeting: true,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -343,6 +351,64 @@ impl Default for Bar {
         }
     }
 }
+impl Bar {
+    pub fn enabled(&self, i: Island) -> bool {
+        self.order.contains(&i) && !self.hidden_islands.contains(&i)
+    }
+
+    pub fn visible(&self) -> impl Iterator<Item = Island> + '_ {
+        self.order.iter().copied().filter(|i| !self.hidden_islands.contains(i))
+    }
+
+    pub fn show(&mut self, i: Island, on: bool) {
+        if on {
+            self.hidden_islands.retain(|x| *x != i);
+            if !self.order.contains(&i) {
+                self.order.push(i);
+            }
+        } else if self.enabled(i) {
+            self.hidden_islands.push(i);
+        }
+    }
+
+    /// Update only the slots that were on the screen where the drag started.
+    pub fn reorder(&mut self, moved: &[Island]) {
+        let slots = self.order.iter_mut().filter(|id| moved.contains(id));
+        for (slot, id) in slots.zip(moved) {
+            *slot = *id;
+        }
+    }
+
+    /// Move past the next enabled island, keeping hidden positions intact.
+    pub fn shift(&mut self, i: Island, right: bool) {
+        let Some(at) = self.order.iter().position(|x| *x == i) else { return };
+        let neighbour = if right { (at + 1..self.order.len()).find(|&n| self.enabled(self.order[n])) } else { (0..at).rev().find(|&n| self.enabled(self.order[n])) };
+        if let Some(to) = neighbour.filter(|_| self.enabled(i)) {
+            self.order.swap(at, to);
+        }
+    }
+
+    pub fn apps_left(&mut self) {
+        self.show(Island::Apps, true);
+        self.order.retain(|i| *i != Island::Apps);
+        self.order.insert(0, Island::Apps);
+        self.align = BarAlign::Split;
+    }
+
+    pub fn minimal(&mut self) {
+        self.order = vec![Island::Apps, Island::Pill, Island::Status];
+        self.hidden_islands = vec![Island::Pill];
+        self.align = BarAlign::Center;
+    }
+
+    pub fn reset_layout(&mut self) {
+        self.order = Self::default().order;
+        self.hidden_islands.clear();
+        self.align = BarAlign::Center;
+        self.greeting = true;
+    }
+}
+
 impl Default for Home {
     fn default() -> Self {
         Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
@@ -431,6 +497,8 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        seen.clear();
+        self.bar.hidden_islands.retain(|i| self.bar.order.contains(i) && seen.insert(*i));
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -516,6 +584,49 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn dragging_leaves_hidden_idle_and_overflow_slots_alone() {
+        use Island::*;
+        let mut bar = Bar { order: vec![Cpu, Status, Pill, Memory, Apps, Ai], ..Default::default() };
+        bar.greeting = false;
+        bar.show(Memory, false);
+        bar.reorder(&[Apps, Ai, Status]);
+        assert_eq!(bar.order, [Cpu, Apps, Pill, Memory, Ai, Status]);
+        assert!(!bar.enabled(Memory));
+    }
+
+    #[test]
+    fn layout_controls_preserve_user_settings() {
+        use Island::*;
+        let mut c = Config::parse("[bar]\norder = ['status','pill','apps','cpu']\nedge = 'top'\npins = ['editor']");
+        assert_eq!(c.bar.align, BarAlign::Center);
+        assert!(c.bar.greeting);
+        c.bar.show(Pill, false);
+        c.bar.shift(Apps, false);
+        assert_eq!(c.bar.visible().collect::<Vec<_>>(), [Apps, Status, Cpu]);
+        c.bar.show(Pill, true);
+        assert_eq!(c.bar.order, [Apps, Pill, Status, Cpu]);
+        c.bar.shift(Apps, true);
+        c.bar.show(Cpu, false);
+        c.bar.apps_left();
+        assert_eq!(c.bar.visible().collect::<Vec<_>>(), [Apps, Pill, Status]);
+        assert_eq!(c.bar.align, BarAlign::Split);
+        c.bar.greeting = false;
+        for &i in Island::ALL {
+            c.bar.show(i, false);
+        }
+        c.repair();
+        assert_eq!(c.bar.visible().count(), 0);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.minimal();
+        c.repair();
+        assert_eq!(c.bar.visible().collect::<Vec<_>>(), [Apps, Status]);
+        c.bar.reset_layout();
+        assert_eq!(c.bar.order, Bar::default().order);
+        assert!(c.bar.greeting && c.bar.hidden_islands.is_empty());
+        assert_eq!(c.bar.edge, Edge::Top);
+        assert_eq!(c.bar.pins, Some(vec!["editor".into()]));
     }
     #[test]
     fn values_are_clamped() {
