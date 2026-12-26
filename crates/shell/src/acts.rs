@@ -124,6 +124,11 @@ impl App {
             }
             Act::CloseWindow(h) => {
                 wins::close(h);
+                self.st.wins.retain(|x| x.hwnd != h);
+                self.st.switch.retain(|x| *x != h);
+                self.switch_all.retain(|x| *x != h);
+                self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+                self.dirty |= topic::ALL;
                 self.after(Tick::Windows, 200);
             }
 
@@ -210,7 +215,7 @@ impl App {
             }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesClear => {
-                let _ = self.to.notes.send(notify::Cmd::Clear);
+                self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
@@ -473,7 +478,7 @@ impl App {
     }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
-            let _ = self.to.notes.send(notify::Cmd::Remove(id));
+            self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {

@@ -372,6 +372,10 @@ impl App {
         if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
             self.keep_open(h);
         }
+        // Back from another window to one of ours that stayed open.
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+            self.keep_open(h);
+        }
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
@@ -1036,7 +1040,18 @@ impl App {
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
+            Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
+            Key::Notifications => {
+                if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
+                    self.set_field(None);
+                    self.st.tab = Tab::Notes;
+                    self.open(What::Home, Some(self.here()), None);
+                } else {
+                    self.st.tab = Tab::Notes;
+                    toggle(self, What::Home, false);
+                }
+            }
             Key::Tray => {
                 self.open(What::Quick(Quick::Main), Some(self.here()), None);
                 // The icons only have places once Quick settings has been painted.
@@ -1109,10 +1124,11 @@ impl App {
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
                     wins::close(h);
+                    self.st.wins.retain(|x| x.hwnd != h);
                     self.st.switch.retain(|x| *x != h);
                     self.switch_all.retain(|x| *x != h);
                     self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
-                    self.dirty |= topic::VIEW;
+                    self.dirty |= topic::ALL;
                 }
                 return;
             }
@@ -1170,6 +1186,10 @@ impl App {
         self.soft = false;
         self.cancel(Tick::Unhover);
         if !self.run.hands_off {
+            let front = wins::foreground();
+            if !self.screens.iter().any(|s| s.input == front) {
+                self.before = front;
+            }
             win::focus(h);
         }
     }

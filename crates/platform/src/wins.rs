@@ -176,6 +176,19 @@ pub fn icon(h: isize) -> Option<Pixels> {
 pub fn foreground() -> isize {
     unsafe { id(GetForegroundWindow()) }
 }
+/// Does the program in front show a menu? `known` are the windows on the taskbar, which are none.
+pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
+    let h = foreground();
+    if process == 0 || pid(hwnd(h)) != process {
+        return false;
+    }
+    unsafe {
+        // An ordinary menu belongs to a window that stays hidden, others are a window themselves.
+        let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let open = GetGUIThreadInfo(GetWindowThreadProcessId(hwnd(h), None), &mut i).is_ok() && (i.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE)).0 != 0;
+        open || !known(h) && IsWindowVisible(hwnd(h)).as_bool() && !IsIconic(hwnd(h)).as_bool()
+    }
+}
 /// The window itself, or the main one if it is a dialog of it.
 pub fn root_owner(h: isize) -> isize {
     unsafe { id(GetAncestor(hwnd(h), GA_ROOTOWNER)) }

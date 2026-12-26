@@ -490,6 +490,7 @@ impl Overlay {
                 s.glass.pop_out(motion.popover())?;
                 self.leaving.push((s, None));
                 self.thumbs.clear();
+                self.thumbs_for.clear();
             }
             (None, None) => {}
         }
