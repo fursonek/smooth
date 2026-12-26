@@ -26,6 +26,14 @@ const HINTS: &[&str] = &[
     "codice",
     "bestätigung",
     "bestatigung",
+    "验证码",
+    "校验码",
+    "动态码",
+    "确认码",
+    "安全码",
+    "登录码",
+    "一次性密码",
+    "动态口令",
 ];
 
 fn plausible(tok: &str) -> bool {
@@ -84,6 +92,9 @@ mod tests {
         assert_eq!(find("Verification code: 7KQ2XM").as_deref(), Some("7KQ2XM"));
         assert_eq!(find("Kod: 0042. Ważny 10 minut").as_deref(), Some("0042"));
         assert_eq!(find("G-123456 is your Google verification code").as_deref(), Some("123456"));
+        assert_eq!(find("【示例】您的验证码为 482913，5 分钟内有效").as_deref(), Some("482913"));
+        assert_eq!(find("登录校验码：7KQ2XM").as_deref(), Some("7KQ2XM"));
+        assert_eq!(find("您的登录验证码是 482 913").as_deref(), Some("482913"));
     }
     #[test]
     fn ignores() {

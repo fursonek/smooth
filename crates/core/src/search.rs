@@ -88,8 +88,8 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     let (name, base) = match key.to_lowercase().as_str() {
         "yt" => ("YouTube", "https://www.youtube.com/results?search_query="),
         "gh" => ("GitHub", "https://github.com/search?q="),
-        "wiki" | "w" => ("Wikipedia", "https://en.wikipedia.org/w/index.php?search="),
-        "maps" => ("Google Maps", "https://www.google.com/maps/search/"),
+        "wiki" | "w" | "维基" => ("Wikipedia", if crate::i18n::chinese() { "https://zh.wikipedia.org/w/index.php?search=" } else { "https://en.wikipedia.org/w/index.php?search=" }),
+        "maps" | "地图" => ("Google Maps", "https://www.google.com/maps/search/"),
         "so" => ("Stack Overflow", "https://stackoverflow.com/search?q="),
         "crates" => ("crates.io", "https://crates.io/search?q="),
         _ => return None,

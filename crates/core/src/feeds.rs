@@ -25,6 +25,87 @@ pub fn towns(json: &str) -> Vec<Town> {
         })
         .collect()
 }
+pub fn contains_han(text: &str) -> bool {
+    text.chars().any(|c| matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF))
+}
+/// The queries worth sending for a Chinese place name: the input itself, then its last administrative part
+/// (`甲省乙市丙县` → `丙县`), or what follows the last such part (`乙市丙` → `丙`).
+pub fn place_queries(q: &str) -> Vec<String> {
+    let q = q.trim();
+    let mut out = vec![q.to_string()];
+    if !contains_han(q) {
+        return out;
+    }
+    let compact: String = q.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut start = 0;
+    let mut last: Option<String> = None;
+    for (i, c) in compact.char_indices() {
+        if matches!(c, '省' | '市' | '县' | '区' | '州' | '盟' | '旗' | '镇' | '乡') {
+            // `甲市乙市` ends with one city's name, not a separate `市`.
+            if c == '州' && compact[i + c.len_utf8()..].starts_with('市') {
+                continue;
+            }
+            let end = i + c.len_utf8();
+            last = Some(compact[start..end].to_string());
+            start = end;
+        }
+    }
+    let mut push = |x: &str| {
+        let x = x.trim();
+        if !x.is_empty() && !out.iter().any(|y| y == x) {
+            out.push(x.to_string());
+        }
+    };
+    if start > 0 && compact.len() - start >= 4 {
+        push(&compact[start..]);
+    }
+    if let Some(x) = last {
+        push(&x);
+    }
+    if start == 0 && compact != q {
+        push(&compact);
+    }
+    out
+}
+/// Photon's (OpenStreetMap) answer for a town search, with places first and the same place once.
+pub fn photon_towns(json: &str) -> Vec<Town> {
+    let v: Value = serde_json::from_str(json).unwrap_or_default();
+    let s = |x: &Value, k: &str| x.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut rows: Vec<(u8, String, Town)> = v["features"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            let p = &f["properties"];
+            let name = s(p, "name");
+            if name.is_empty() {
+                return None;
+            }
+            let lat = f.pointer("/geometry/coordinates/1").and_then(Value::as_f64)?;
+            let lon = f.pointer("/geometry/coordinates/0").and_then(Value::as_f64)?;
+            let state = s(p, "state");
+            let mut parts: Vec<String> = Vec::new();
+            for key in ["state", "county", "city"] {
+                let x = s(p, key);
+                if !x.is_empty() && x != name && !parts.contains(&x) {
+                    parts.push(x);
+                }
+            }
+            let rank = match s(p, "osm_value").as_str() {
+                "city" | "municipality" => 0,
+                "town" | "borough" => 1,
+                "county" | "district" => 2,
+                "region" | "state" | "province" => 3,
+                "village" | "hamlet" | "locality" => 4,
+                _ => 5,
+            };
+            Some((rank, state, Town { name, region: parts.join(", "), lat, lon }))
+        })
+        .collect();
+    rows.sort_by_key(|r| r.0);
+    let mut seen = std::collections::HashSet::new();
+    rows.into_iter().filter_map(|(_, state, t)| seen.insert((t.name.clone(), state)).then_some(t)).collect()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sky {
@@ -146,6 +227,23 @@ mod tests {
         );
         assert_eq!(t[1].region, "Ontario, Canada");
         assert!(towns("{}").is_empty() && towns("x").is_empty());
+    }
+    #[test]
+    fn picks_chinese_places() {
+        assert_eq!(place_queries("甲省乙市丙县"), ["甲省乙市丙县", "丙县"]);
+        assert_eq!(place_queries("乙市丙"), ["乙市丙", "丙", "乙市"]);
+        assert_eq!(place_queries("Example"), ["Example"]);
+        let t = photon_towns(
+            r#"{"features":[
+              {"properties":{"name":"丙县","state":"甲省","osm_value":"county"},"geometry":{"coordinates":[10.0,20.0]}},
+              {"properties":{"name":"丙县","state":"甲省","osm_value":"city"},"geometry":{"coordinates":[10.5,20.5]}},
+              {"properties":{"name":"丙","state":"丁自治区","city":"戊市","osm_value":"village"},"geometry":{"coordinates":[30.0,40.0]}}
+            ]}"#,
+        );
+        assert_eq!(t.len(), 2);
+        assert_eq!((t[0].name.as_str(), t[0].region.as_str(), t[0].lat, t[0].lon), ("丙县", "甲省", 20.5, 10.5));
+        assert_eq!(t[1].region, "丁自治区, 戊市");
+        assert!(photon_towns("{}").is_empty());
     }
     #[test]
     fn reads_weather() {

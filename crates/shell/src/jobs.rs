@@ -306,10 +306,38 @@ pub fn weather(link: &Link, t: &Town) {
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
-    let lang = if smooth_core::i18n::polish() { "pl" } else { "en" };
-    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
+    let lang = if smooth_core::i18n::chinese() {
+        "zh"
+    } else if smooth_core::i18n::polish() {
+        "pl"
+    } else {
+        "en"
+    };
+    let name = name.trim().to_string();
+    let han = feeds::contains_han(&name);
+    let queries = feeds::place_queries(&name);
     let link = link.clone();
-    thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+    thread("towns", move || {
+        let mut list = Vec::new();
+        // Open-Meteo stores many Chinese counties only under their pinyin name, so a Chinese name is
+        // looked up in OpenStreetMap (Photon) first; the weather itself still comes from Open-Meteo.
+        if han {
+            for q in queries {
+                let url = format!("https://photon.komoot.io/api/?limit=6&osm_tag=place&q={}", smooth_core::search::encode(&q));
+                if let Ok(j) = os::web::get(&url) {
+                    list = feeds::photon_towns(&j);
+                    if !list.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        if list.is_empty() {
+            let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(&name));
+            list = os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default();
+        }
+        link.send(Msg::Towns(list));
+    });
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
