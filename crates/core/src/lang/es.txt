@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Magnification = Ampliación
+Expand on desktop = Expandir en el escritorio
+Makes the apps island larger when all windows are minimised = Agranda la isla de aplicaciones cuando todas las ventanas están minimizadas

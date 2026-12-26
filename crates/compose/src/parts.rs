@@ -274,36 +274,121 @@ impl Caret {
     }
 }
 
-/// How far the pointer reaches: icons near it grow. One per bar.
+/// Apple-style macOS Dock fisheye magnification: cosine-bell scaling with exact integral
+/// horizontal push-apart and synchronized dock glass widening, all driven on the GPU compositor.
 pub struct Lens {
-    pub props: CompositionPropertySet,
+    pub input: CompositionPropertySet,
+    pub derived: CompositionPropertySet,
 }
 impl Lens {
     pub fn new(gfx: &Gfx) -> Result<Lens> {
-        let props = gfx.compositor.CreatePropertySet()?;
-        props.InsertScalar(h!("x"), 0.0)?;
-        props.InsertScalar(h!("k"), 0.0)?;
-        Ok(Lens { props })
+        let c = &gfx.compositor;
+        let input = c.CreatePropertySet()?;
+        for (k, v) in [(h!("x"), 0.0f32), (h!("k"), 0.0), (h!("min_c"), 0.0), (h!("max_c"), 0.0), (h!("r"), 140.0), (h!("m"), 0.5), (h!("push"), 40.0), (h!("lift"), -4.0)] {
+            input.InsertScalar(k, v)?;
+        }
+        let derived = c.CreatePropertySet()?;
+        derived.InsertScalar(h!("ew"), 0.0)?;
+        derived.InsertScalar(h!("mid"), 0.0)?;
+
+        let u_min = "Clamp((i.min_c - i.x) / i.r, -1, 1)";
+        let u_max = "Clamp((i.max_c - i.x) / i.r, -1, 1)";
+        let int_min = format!("({u_min} + Sin(3.14159265 * {u_min}) / 3.14159265)");
+        let int_max = format!("({u_max} + Sin(3.14159265 * {u_max}) / 3.14159265)");
+
+        let ew = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("i.k * i.m * i.push * ({int_max} - {int_min})")))?;
+        ew.SetReferenceParameter(h!("i"), &input)?;
+        derived.StartAnimation(h!("ew"), &ew)?;
+
+        let mid = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("0.5 * i.k * i.m * i.push * ({int_max} + {int_min})")))?;
+        mid.SetReferenceParameter(h!("i"), &input)?;
+        derived.StartAnimation(h!("mid"), &mid)?;
+
+        Ok(Lens { input, derived })
     }
-    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
-    pub fn attach(&self, v: &Visual, reach: f32, max: f32) -> Result<()> {
-        let c = v.Compositor()?;
-        let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
-        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
-        e.SetReferenceParameter(h!("l"), &self.props)?;
-        e.SetScalarParameter(h!("r"), reach)?;
-        e.SetScalarParameter(h!("m"), max - 1.0)?;
-        v.StartAnimation(h!("Scale"), &e)
+
+    /// Update wave geometry in physical pixels (instant, zero repaint).
+    pub fn configure(&self, min_c: f32, max_c: f32, reach: f32, extra: f32, push: f32, lift: f32) -> Result<()> {
+        self.input.InsertScalar(h!("min_c"), min_c)?;
+        self.input.InsertScalar(h!("max_c"), max_c)?;
+        self.input.InsertScalar(h!("r"), reach.max(1.0))?;
+        self.input.InsertScalar(h!("m"), extra.max(0.0))?;
+        self.input.InsertScalar(h!("push"), push.max(0.0))?;
+        self.input.InsertScalar(h!("lift"), lift)
     }
+
+    /// Attach Apple cosine-bell scale + exact horizontal push-apart + vertical lift to `mag`,
+    /// reading the icon's rest center from its parent `holder`.
+    pub fn attach_icon(&self, holder: &Visual, mag: &Visual) -> Result<()> {
+        let c = mag.Compositor()?;
+        let u = "Clamp((h.Offset.X + h.Size.X * 0.5 - i.x) / i.r, -1, 1)";
+        let bell = format!("(0.5 * (1 + Cos(3.14159265 * {u})))");
+        let s = format!("(1 + i.k * i.m * {bell})");
+        let scale_expr = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3({s}, {s}, 1)")))?;
+        scale_expr.SetReferenceParameter(h!("i"), &self.input)?;
+        scale_expr.SetReferenceParameter(h!("h"), holder)?;
+        mag.StartAnimation(h!("Scale"), &scale_expr)?;
+
+        let shift_x = format!("(i.k * i.m * i.push * ({u} + Sin(3.14159265 * {u}) / 3.14159265) - d.mid)");
+        let lift_y = format!("(i.k * i.m * i.lift * {bell})");
+        let off_expr = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3({shift_x}, {lift_y}, 0)")))?;
+        off_expr.SetReferenceParameter(h!("i"), &self.input)?;
+        off_expr.SetReferenceParameter(h!("d"), &self.derived)?;
+        off_expr.SetReferenceParameter(h!("h"), holder)?;
+        mag.StartAnimation(h!("Offset"), &off_expr)
+    }
+
+    /// Keep a running-app dot horizontally locked under its icon as the wave shifts icons apart.
+    pub fn attach_dot(&self, dot: &Visual, holder: &Visual) -> Result<()> {
+        let c = dot.Compositor()?;
+        let u = "Clamp((h.Offset.X + h.Size.X * 0.5 - i.x) / i.r, -1, 1)";
+        let shift_x = format!("(i.k * i.m * i.push * ({u} + Sin(3.14159265 * {u}) / 3.14159265) - d.mid)");
+        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(shift_x))?;
+        e.SetReferenceParameter(h!("i"), &self.input)?;
+        e.SetReferenceParameter(h!("d"), &self.derived)?;
+        e.SetReferenceParameter(h!("h"), holder)?;
+        dot.StartAnimation(h!("Offset.X"), &e)
+    }
+
+    /// Widen the Apps dock glass symmetrically with the wave (`ew = d.ew`).
+    pub fn attach_dock_glass(&self, glass_props: &CompositionPropertySet) -> Result<()> {
+        let c = glass_props.Compositor()?;
+        let e = c.CreateExpressionAnimationWithExpression(h!("d.ew"))?;
+        e.SetReferenceParameter(h!("d"), &self.derived)?;
+        glass_props.StopAnimation(h!("ex"))?;
+        glass_props.InsertScalar(h!("ex"), 0.0)?;
+        glass_props.StartAnimation(h!("ew"), &e)
+    }
+
+    /// Slide a neighboring island outward as the Apps dock widens, capped by `max_shift`.
+    pub fn attach_neighbor_glass(&self, glass_props: &CompositionPropertySet, sign: f32, max_shift: f32) -> Result<()> {
+        let c = glass_props.Compositor()?;
+        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("{sign} * Min(0.5 * d.ew, {max_shift})")))?;
+        e.SetReferenceParameter(h!("d"), &self.derived)?;
+        glass_props.StopAnimation(h!("ew"))?;
+        glass_props.InsertScalar(h!("ew"), 0.0)?;
+        glass_props.StartAnimation(h!("ex"), &e)
+    }
+
+    /// Detach any lens-driven width/shift from a glass piece and reset to rest.
+    pub fn detach_glass(glass_props: &CompositionPropertySet) -> Result<()> {
+        let _ = glass_props.StopAnimation(h!("ew"));
+        let _ = glass_props.StopAnimation(h!("ex"));
+        glass_props.InsertScalar(h!("ew"), 0.0)?;
+        glass_props.InsertScalar(h!("ex"), 0.0)
+    }
+
     pub fn follow(&self, x: f32) -> Result<()> {
-        self.props.InsertScalar(h!("x"), x)
+        self.input.InsertScalar(h!("x"), x)
     }
-    /// 1 while the pointer is over the bar, 0 otherwise.
+
+    /// 1 while the pointer is over the bar, 0 otherwise — smooth Apple ease-out curve.
     pub fn strength(&self, k: f32, time: Duration) -> Result<()> {
-        let c = self.props.Compositor()?;
+        let c = self.input.Compositor()?;
         let a = c.CreateScalarKeyFrameAnimation()?;
-        a.InsertKeyFrame(1.0, k)?;
+        let ease = c.CreateCubicBezierEasingFunction(v2(0.22, 1.0), v2(0.36, 1.0))?;
+        a.InsertKeyFrameWithEasingFunction(1.0, k, &ease)?;
         a.SetDuration(span(time.max(Duration::from_millis(1))))?;
-        self.props.StartAnimation(h!("k"), &a)
+        self.input.StartAnimation(h!("k"), &a)
     }
 }

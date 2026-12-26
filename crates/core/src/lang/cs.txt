@@ -552,3 +552,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Magnification = Zvětšení
+Expand on desktop = Zvětšit na ploše
+Makes the apps island larger when all windows are minimised = Zvětší lištu aplikací, když jsou všechna okna minimalizována

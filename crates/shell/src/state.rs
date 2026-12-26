@@ -125,6 +125,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Magnify,
     IconSize,
 }
 
@@ -518,6 +519,10 @@ impl State {
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
+    }
+    /// True when desktop expansion is enabled and all normal windows are minimised.
+    pub fn on_desktop(&self) -> bool {
+        self.cfg.bar.desktop_expand && !self.wins.iter().any(|w| !w.minimized)
     }
     pub fn h24(&self) -> bool {
         use smooth_core::config::Clock;

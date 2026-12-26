@@ -553,3 +553,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Magnification = 확대 강도
+Expand on desktop = 바탕 화면에서 확대
+Makes the apps island larger when all windows are minimised = 모든 창이 최소화되어 있을 때 앱 영역을 크게 표시합니다

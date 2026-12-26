@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Magnification = 放大强度
+Expand on desktop = 桌面时放大
+Makes the apps island larger when all windows are minimised = 所有窗口最小化时放大应用岛

@@ -196,6 +196,10 @@ pub struct Bar {
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    /// Continuous magnification strength in `0.0..=1.0`.
+    pub magnify_strength: f32,
+    /// Enlarge the Apps island when all windows are minimised.
+    pub desktop_expand: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -225,6 +229,14 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    /// Peak scale factor under the pointer (`1.15x` to `2.0x`).
+    pub fn magnify_factor(&self) -> f32 {
+        1.15 + 0.85 * self.magnify_strength.clamp(0.0, 1.0)
+    }
+    /// Cosine-bell wave half-width in logical pixels (`110` to `185` px).
+    pub fn magnify_reach(&self) -> f32 {
+        110.0 + 75.0 * self.magnify_strength.clamp(0.0, 1.0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -348,6 +360,8 @@ impl Default for Bar {
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
+            magnify_strength: 0.45,
+            desktop_expand: false,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
@@ -457,6 +471,7 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.bar.magnify_strength = if self.bar.magnify_strength.is_finite() { self.bar.magnify_strength.clamp(0.0, 1.0) } else { 0.45 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
