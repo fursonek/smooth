@@ -346,6 +346,15 @@ mod tests {
         }
     }
     #[test]
+    fn win_one_follows_the_windows_key_setting() {
+        let press = [(LWIN, true), (0x31, true), (0x31, false), (LWIN, false)];
+        let v = run(&mut Machine::default(), &ALL, &press);
+        assert_eq!(v[1].key, Some(Key::App(0, false)));
+        assert_eq!(v[3], Verdict { swallow: false, mask: true, key: None });
+        let off = run(&mut Machine::default(), &On { win: false, ..ALL }, &press);
+        assert!(off.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
     fn numbered_apps() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x33, true), (0x33, true), (0x33, false), (LWIN, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
