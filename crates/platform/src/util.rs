@@ -166,6 +166,23 @@ pub fn system_look() -> SystemLook {
     }
 }
 
+/// What language Windows speaks: `"zh"`, `"pl"` or `"en"`.
+pub fn ui_language() -> &'static str {
+    unsafe {
+        let mut lang = [0u16; 85];
+        windows::Win32::Globalization::GetUserDefaultLocaleName(&mut lang);
+        let name = text(&lang).to_ascii_lowercase();
+        let ui = windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff;
+        if ui == 0x04 || name.starts_with("zh") {
+            "zh"
+        } else if ui == 0x15 || name.starts_with("pl") {
+            "pl"
+        } else {
+            "en"
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
     pub id: isize,
