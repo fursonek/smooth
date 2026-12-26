@@ -263,10 +263,24 @@ pub struct Games {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CalDav {
+    /// Last colour advertised by the collection, available offline.
+    pub color: Option<u32>,
+    #[serde(default)]
+    pub name: String,
+    pub url: String,
+    pub user: String,
+    /// Windows DPAPI ciphertext bound to this collection and user.
+    pub sealed: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
+    pub caldav: Vec<CalDav>,
+    pub calendar_settings: BTreeMap<String, CalendarSettings>,
     pub clipboard: bool,
 }
 
@@ -368,9 +382,66 @@ impl Default for Games {
         Self { step_aside: true, exes: vec![] }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CalendarSettings {
+    pub color: Option<u32>,
+    pub visible: bool,
+    pub minutes: u16,
+}
+
+impl Default for CalendarSettings {
+    fn default() -> Self {
+        Self { color: None, visible: true, minutes: 30 }
+    }
+}
+
+pub const CALENDAR_INTERVALS: [u16; 6] = [1, 5, 15, 30, 60, 180];
+
+#[derive(Clone, PartialEq)]
+pub enum CalendarSource {
+    Ics(String),
+    Dav(CalDav),
+}
+
+impl CalendarSource {
+    /// Keep the original cache file names. Neither list order nor a password change affects preferences.
+    pub fn key(&self) -> String {
+        fn hash(s: &str) -> u64 {
+            s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+        }
+        match self {
+            Self::Ics(url) => format!("{:016x}.ics", hash(url)),
+            Self::Dav(a) => format!("{:016x}.xml", hash(&format!("{}\n{}", a.url, a.user))),
+        }
+    }
+}
+
+impl Feeds {
+    pub fn sources(&self) -> impl Iterator<Item = CalendarSource> + '_ {
+        self.calendars.iter().cloned().map(CalendarSource::Ics).chain(self.caldav.iter().cloned().map(CalendarSource::Dav))
+    }
+
+    pub fn settings(&self, key: &str) -> CalendarSettings {
+        self.calendar_settings.get(key).copied().unwrap_or_default()
+    }
+
+    pub fn add_caldav(&mut self, mut account: CalDav) {
+        if let Some(old) = self.caldav.iter_mut().find(|a| a.url == account.url && a.user == account.user) {
+            account.color = account.color.or(old.color);
+            if account.name.is_empty() {
+                account.name.clone_from(&old.name);
+            }
+            *old = account;
+        } else {
+            self.caldav.push(account);
+        }
+    }
+}
+
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], caldav: vec![], calendar_settings: BTreeMap::new(), clipboard: true }
     }
 }
 
@@ -424,6 +495,11 @@ impl Config {
         c
     }
     pub fn repair(&mut self) {
+        for setting in self.feeds.calendar_settings.values_mut() {
+            if !CALENDAR_INTERVALS.contains(&setting.minutes) {
+                setting.minutes = CalendarSettings::default().minutes;
+            }
+        }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
@@ -468,7 +544,18 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let mut c = Config::default();
+        let mut c = Config::parse("[feeds]\ncalendars = ['https://example.org/a.ics']");
+        assert_eq!(c.feeds.calendars, ["https://example.org/a.ics"]);
+        assert!(c.feeds.caldav.is_empty());
+        c.feeds.caldav.push(CalDav { color: Some(0x1862ab), name: "Home".into(), url: "https://example.org/home/".into(), user: "a".into(), sealed: "abc0".into() });
+        let key = c.feeds.sources().last().unwrap().key();
+        assert_eq!(c.feeds.settings(&key).minutes, 30);
+        c.feeds.calendar_settings.insert(key.clone(), CalendarSettings { color: Some(0xf472b6), visible: false, minutes: 15 });
+        let mut a = c.feeds.caldav[0].clone();
+        a.sealed = "def0".into();
+        c.feeds.add_caldav(a);
+        assert_eq!(c.feeds.sources().last().unwrap().key(), key);
+        assert!(!c.feeds.settings(&key).visible);
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);

@@ -4,6 +4,8 @@ use windows::core::*;
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Networking::WinHttp::*;
 
+pub mod caldav;
+
 struct Handle(*mut c_void);
 impl Handle {
     fn new(p: *mut c_void) -> Result<Handle> {
@@ -31,12 +33,27 @@ pub fn get(url: &str) -> Result<String> {
 pub fn missing(e: &Error) -> bool {
     e.code() == status(404)
 }
+pub fn denied(e: &Error) -> bool {
+    e.code() == status(401) || e.code() == status(403)
+}
 fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
 }
 
 /// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    request(url, limit, so_far, None)
+}
+
+struct DavRequest<'a> {
+    method: PCWSTR,
+    depth: u8,
+    user: &'a str,
+    password: &'a str,
+    body: &'a str,
+}
+
+fn request(url: &str, limit: usize, mut so_far: impl FnMut(usize), dav: Option<DavRequest>) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         let mut u = URL_COMPONENTS { dwStructSize: size_of::<URL_COMPONENTS>() as u32, dwHostNameLength: u32::MAX, dwUrlPathLength: u32::MAX, ..Default::default() };
@@ -46,18 +63,33 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
             return Err(E_INVALIDARG.into());
         }
         let host = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize));
-        let path = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszUrlPath.0, wide.as_ptr_range().end.offset_from(u.lpszUrlPath.0) as usize));
+        let path = if u.lpszUrlPath.is_null() || u.dwUrlPathLength == 0 {
+            HSTRING::from("/")
+        } else {
+            HSTRING::from_wide(std::slice::from_raw_parts(u.lpszUrlPath.0, wide.as_ptr_range().end.offset_from(u.lpszUrlPath.0) as usize))
+        };
         let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
         let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
-        let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        let method = dav.as_ref().map_or(w!("GET"), |q| q.method);
+        let r = Handle::new(WinHttpOpenRequest(c.0, method, &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        let expected = if let Some(q) = dav {
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes()))?;
+            WinHttpSetCredentials(r.0, WINHTTP_AUTH_TARGET_SERVER, WINHTTP_AUTH_SCHEME_BASIC.0, &HSTRING::from(q.user), &HSTRING::from(q.password), std::ptr::null_mut())?;
+            let headers = HSTRING::from(format!("Depth: {}\r\nContent-Type: application/xml; charset=utf-8\r\n", q.depth));
+            let n = q.body.len() as u32;
+            WinHttpSendRequest(r.0, Some(&headers), Some(q.body.as_ptr().cast()), n, n, 0)?;
+            207
+        } else {
+            WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+            200
+        };
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
-        if code != 200 {
+        if code != expected {
             return Err(Error::new(status(code), format!("HTTP {code}")));
         }
         let mut out = vec![];

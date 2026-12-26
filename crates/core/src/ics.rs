@@ -1,18 +1,23 @@
 //! Reads calendars in iCalendar form and lists what happens between two days.
 use crate::date::{Date, DAY};
+use std::sync::Arc;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Event {
+    pub description: Arc<str>,
+    pub calendar: Arc<str>,
     pub title: String,
     pub place: String,
     /// Local seconds.
     pub start: i64,
     pub end: i64,
     pub all_day: bool,
+    pub color: Option<u32>,
 }
 
 #[derive(Default, Clone)]
 struct Raw<'a> {
+    description: Arc<str>,
     title: String,
     place: String,
     /// By the clocks of its zone. The other times are local seconds.
@@ -24,10 +29,85 @@ struct Raw<'a> {
     recurrence_id: Option<i64>,
     uid: String,
     cancelled: bool,
+    color: Option<u32>,
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\").trim().to_string()
+    unescape_text(s, ' ')
+}
+
+fn unescape_text(s: &str, newline: char) -> String {
+    let mut chars = s.trim().chars();
+    let mut text = String::new();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            text.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n' | 'N') => text.push(newline),
+            Some(c @ (',' | ';' | '\\')) => text.push(c),
+            Some(c) => {
+                text.push('\\');
+                text.push(c);
+            }
+            None => text.push('\\'),
+        }
+    }
+    text
+}
+
+/// Apple calendar-color uses RRGGBB or RRGGBBAA. Markers are always opaque.
+pub fn color(value: &str) -> Option<u32> {
+    let value = value.trim();
+    if let Some(hex) = value.strip_prefix('#') {
+        if matches!(hex.len(), 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return u32::from_str_radix(&hex[..6], 16).ok();
+        }
+        return None;
+    }
+    // Common named colours in the iCalendar COLOR property.
+    Some(match value.to_ascii_lowercase().as_str() {
+        "black" => 0x000000,
+        "white" => 0xffffff,
+        "silver" => 0xc0c0c0,
+        "gray" | "grey" => 0x808080,
+        "maroon" => 0x800000,
+        "red" => 0xff0000,
+        "orange" => 0xffa500,
+        "yellow" => 0xffff00,
+        "olive" => 0x808000,
+        "green" => 0x008000,
+        "lime" => 0x00ff00,
+        "teal" => 0x008080,
+        "aqua" | "cyan" => 0x00ffff,
+        "navy" => 0x000080,
+        "blue" => 0x0000ff,
+        "purple" => 0x800080,
+        "fuchsia" | "magenta" => 0xff00ff,
+        "pink" => 0xffc0cb,
+        "violet" => 0xee82ee,
+        "turquoise" => 0x40e0d0,
+        "gold" => 0xffd700,
+        "brown" => 0xa52a2a,
+        "tomato" => 0xff6347,
+        "dodgerblue" => 0x1e90ff,
+        _ => return None,
+    })
+}
+
+/// Only calendar properties describe a feed, never a component inside it.
+pub fn metadata(text: &str) -> (String, Option<u32>) {
+    let (mut title, mut tint) = (String::new(), None);
+    for (name, _, value) in text.lines().filter_map(property) {
+        match name.as_str() {
+            "BEGIN" if value != "VCALENDAR" => break,
+            "NAME" | "X-WR-CALNAME" if title.is_empty() => title = unescape(value),
+            "COLOR" | "X-APPLE-CALENDAR-COLOR" if tint.is_none() => tint = color(value),
+            _ => {}
+        }
+    }
+    (title, tint)
 }
 
 /// A line as name, parameters and value. A colon in quotes belongs to a parameter.
@@ -190,6 +270,8 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
         let Some(r) = cur.as_mut().filter(|_| nested == 0) else { continue };
         match name.as_str() {
             "SUMMARY" => r.title = unescape(val),
+            "DESCRIPTION" => r.description = unescape_text(val, '\n').into(),
+            "COLOR" => r.color = color(val),
             "LOCATION" => r.place = unescape(val),
             "DTSTART" => r.start = read(params, val),
             "DTEND" => r.end = local(params, val),
@@ -215,7 +297,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             let s = here(t, zone);
             let gone = r.skip.contains(&s) || r.recurrence_id.is_none() && moved.iter().any(|m| m.0 == r.uid && m.1 == s);
             if !gone && s < hi && (s + len > lo || s >= lo) {
-                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day });
+                out.push(Event { description: r.description.clone(), calendar: Arc::default(), title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day, color: r.color });
             }
         };
         if r.rule.is_empty() || r.recurrence_id.is_some() {
@@ -339,6 +421,20 @@ mod tests {
         let t = format!("BEGIN:VCALENDAR\r\n{}\r\nEND:VCALENDAR", body.replace('\n', "\r\n"));
         events(&t, from, from.add(days), &|u| u + 3600).into_iter().map(|e| (e.title, format!("{} {}", Date::of(e.start).key(), crate::date::clock(crate::date::minutes(e.start), true)))).collect()
     }
+    #[test]
+    fn calendar_and_repeated_event_colours_are_independent() {
+        let ics = "BEGIN:VCALENDAR\nX-APPLE-CALENDAR-COLOR:#0AaB33F0\nNAME:Studio\nBEGIN:VEVENT\nDTSTART:20261224T130000\nRRULE:FREQ=DAILY;COUNT=2\nDESCRIPTION:Bring notes\\nRoom 3\nCOLOR:Tomato\nEND:VEVENT\nEND:VCALENDAR";
+        assert_eq!(metadata(ics), ("Studio".into(), Some(0x0aab33)));
+        let day = Date::new(2026, 12, 24);
+        assert_eq!(events(ics, day, day.add(3), &|u| u).iter().map(|e| e.color).collect::<Vec<_>>(), [Some(0xff6347); 2]);
+        assert_eq!(metadata("BEGIN:VCALENDAR\nBEGIN:VEVENT\nCOLOR:red"), (String::new(), None));
+        assert_eq!(&*events(ics, day, day.add(3), &|u| u)[1].description, "Bring notes\nRoom 3");
+        assert_eq!(color("#8070ff"), Some(0x8070ff));
+        for bad in ["#ff3355xx", "#fff", "#é1234", ""] {
+            assert_eq!(color(bad), None);
+        }
+    }
+
     #[test]
     fn single_folded_and_utc() {
         let r = list("BEGIN:VEVENT\nSUMMARY:Design\\, rev\n iew\nDTSTART:20261224T130000Z\nDTEND:20261224T140000Z\nBEGIN:VALARM\nSUMMARY:no\nEND:VALARM\nEND:VEVENT", Date::new(2026, 12, 24), 1);

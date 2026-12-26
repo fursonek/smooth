@@ -1,10 +1,12 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
+use crate::state::{CalendarData, CalendarError};
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
+use smooth_core::config::{CalDav, CalendarSource};
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
-use smooth_core::ics::{self, Event};
+use smooth_core::ics;
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
@@ -52,7 +54,8 @@ pub enum Msg {
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
-    Events(Vec<Event>),
+    Events(u64, CalendarData),
+    Discovered(u64, Result<Vec<CalDav>, CalendarError>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
@@ -311,32 +314,108 @@ pub fn towns(link: &Link, name: &str) {
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
 }
-/// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
-pub fn calendars(link: &Link, urls: Vec<String>) {
+fn calendar_error(e: windows::core::Error) -> CalendarError {
+    if os::web::denied(&e) {
+        CalendarError::Access
+    } else if os::web::missing(&e) {
+        CalendarError::Missing
+    } else {
+        CalendarError::Network
+    }
+}
+
+pub fn discover(link: &Link, id: u64, account: CalDav) {
+    let link = link.clone();
+    thread("caldav", move || link.send(Msg::Discovered(id, os::web::caldav::discover(&account).map_err(calendar_error))));
+}
+
+/// Only fetch due sources. Deliver each result as soon as it arrives.
+pub fn calendars(link: &Link, due: Vec<(u64, CalendarSource)>) {
     let link = link.clone();
     thread("calendars", move || {
         let today = Date::of(os::util::local_now());
+        let (from, to) = (today.add(-60), today.add(370));
         let dir = data_dir().join("calendars");
-        let _ = std::fs::create_dir_all(&dir);
-        let mut all = vec![];
-        for u in &urls {
-            let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::get(u) {
-                Ok(t) if t.contains("BEGIN:VCALENDAR") => {
-                    let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
-                    t
+        for (request, source) in due {
+            let copy = dir.join(source.key());
+            let (mut data, docs) = match &source {
+                CalendarSource::Ics(url) => calendar_copy(&copy, os::web::get(url).map_err(calendar_error), false),
+                CalendarSource::Dav(a) => {
+                    let mut color = a.color;
+                    let fresh = os::web::caldav::get(a, from, to).map(|(xml, current)| {
+                        color = current;
+                        xml
+                    });
+                    let (mut data, docs) = calendar_copy(&copy, fresh.map_err(calendar_error), true);
+                    data.color = color;
+                    (data, docs)
                 }
-                _ => std::fs::read_to_string(&copy).unwrap_or_default(),
             };
-            all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
+            for text in docs {
+                data.events.extend(ics::events(&text, from, to, &to_local));
+            }
+            link.send(Msg::Events(request, data));
         }
-        all.sort_by_key(|e| e.start);
-        link.send(Msg::Events(all));
     });
 }
-fn hash(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+
+fn calendar_copy(copy: &std::path::Path, fresh: Result<String, CalendarError>, dav: bool) -> (CalendarData, Vec<String>) {
+    let parse = |text: &str| {
+        if dav {
+            os::web::caldav::calendars(text).map_err(|_| CalendarError::Invalid)
+        } else if text.contains("BEGIN:VCALENDAR") && text.contains("END:VCALENDAR") {
+            Ok(vec![text.to_owned()])
+        } else {
+            Err(CalendarError::Invalid)
+        }
+    };
+    let mut data = CalendarData::default();
+    let docs = match fresh.and_then(|text| Ok((parse(&text)?, text))) {
+        Ok((docs, text)) => {
+            let _ = smooth_core::store::write_atomic(copy, text.as_bytes());
+            data.synced = Some(os::util::local_now());
+            docs
+        }
+        Err(error) => {
+            data.error = Some(error);
+            if let Some(docs) = std::fs::read_to_string(copy).ok().and_then(|xml| parse(&xml).ok()) {
+                data.synced = age(copy).map(to_local);
+                docs
+            } else {
+                vec![]
+            }
+        }
+    };
+    if !dav {
+        (data.name, data.color) = docs.first().map(|text| ics::metadata(text)).unwrap_or_default();
+    }
+    (data, docs)
 }
+
+#[test]
+fn calendar_cache_survives_failure_and_clears_on_empty_success() {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).unwrap() };
+    let copy = std::env::temp_dir().join(format!("smooth-caldav-{}.xml", std::process::id()));
+    let data = "BEGIN:VCALENDAR\nX-WR-CALNAME:Work\nX-APPLE-CALENDAR-COLOR:#0A37F1FF\nBEGIN:VEVENT\nDTSTART:20261231T150000Z\nEND:VEVENT\nEND:VCALENDAR";
+    let xml = format!("<multistatus xmlns='DAV:'><response><propstat><status>HTTP/1.1 200 OK</status><prop><calendar-data xmlns='urn:ietf:params:xml:ns:caldav'><![CDATA[{data}]]></calendar-data></prop></propstat></response></multistatus>");
+    assert!(calendar_copy(&copy, Ok(xml), true).0.error.is_none());
+    let (state, docs) = calendar_copy(&copy, Ok("<html/>".into()), true);
+    assert_eq!(state.error, Some(CalendarError::Invalid));
+    assert!(state.synced.is_some());
+    assert_eq!(docs, [data]);
+    assert!(calendar_copy(&copy, Ok("<multistatus xmlns='DAV:'/>".into()), true).0.error.is_none());
+    assert!(calendar_copy(&copy, Err(CalendarError::Access), true).1.is_empty());
+    assert_eq!(calendar_copy(&copy, Ok(data.into()), false).0.name, "Work");
+    let (state, docs) = calendar_copy(&copy, Err(CalendarError::Network), false);
+    assert_eq!(state.error, Some(CalendarError::Network));
+    assert_eq!(state.color, Some(0x0a37f1));
+    assert_eq!(docs, [data]);
+    std::fs::remove_file(&copy).unwrap();
+    assert!(calendar_copy(&copy, Err(CalendarError::Missing), true).0.synced.is_none());
+    unsafe { CoUninitialize() };
+}
+
 pub fn github(link: &Link, user: &str) {
     if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return;

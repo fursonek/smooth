@@ -147,13 +147,32 @@ else talks to the network only once you switch it on:
 | New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
-| Calendars | the `.ics` addresses you add |
+| Calendars | the `.ics` addresses you add, or your CalDAV user name, app password and requested date range sent to your calendar server over HTTPS |
 | AI plan limits | the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
 a folder on your computer and nothing else. It can be switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the
 status line of Claude Code, which you can connect in the settings; Smooth never signs in anywhere for them. The pictures of
 people in notifications come from the list of notifications Windows keeps.
+
+## Calendars
+
+Under *Settings → Calendars*, paste an `.ics` feed and press Enter. For CalDAV, enter the HTTPS address of your
+CalDAV account, your user name and an app password. Choose *Find calendars*, then *Add* beside each calendar you want.
+*Account calendars* opens the list again. If your server does not list calendars, enter the direct collection URL
+and choose *Connect*. Include any trailing slash. Re-enter the same collection URL and user name to replace a password.
+Smooth uses HTTP Basic over HTTPS and limits discovery to the same host and port. It does not follow CalDAV redirects.
+
+Each calendar has its own visibility switch, connection status, last sync time and *Refresh* button.
+Choose an interval of 1, 5, 15, 30, 60 or 180 minutes. The default is 30 minutes. Hidden calendars still refresh,
+so showing one again works offline. Both sources are read-only. Events you add in Smooth stay on this PC.
+With *Automatic* selected, events use their own colour when available, then the calendar colour from CalDAV or ICS,
+then the Smooth accent. Choosing a swatch overrides the colours on this PC. Smooth never changes the server.
+Click an event in Home to read its time, location and description. Click the selected date or the extra event count
+to see the whole day. Back or Esc returns to the previous view.
+
+Windows encrypts the CalDAV password for the current user. As with ICS, the last successful calendar response is cached
+locally in plain text so events remain available offline.
 
 ## Limits from anywhere
 

@@ -238,6 +238,28 @@ impl App {
                 self.events_changed();
             }
             Act::Field(f) => self.set_field(Some(f)),
+            Act::RefreshCalendar(i) => {
+                if let Some(c) = self.st.calendars.get_mut(i) {
+                    c.checked = None;
+                    self.later(Tick::Calendars, 0);
+                }
+            }
+            Act::Discover(index) => {
+                let account = match index {
+                    Some(i) => self.st.cfg.feeds.caldav.get(i).cloned(),
+                    None => self.caldav_account(),
+                };
+                if let Some(a) = account {
+                    self.st.calendar_request += 1;
+                    self.st.discovery = Discovery::Searching(self.st.calendar_request);
+                    jobs::discover(&self.link, self.st.calendar_request, a);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::EndDiscovery => {
+                self.st.discovery = Discovery::Idle;
+                self.dirty |= topic::VIEW;
+            }
             Act::Submit(f) => self.submit(f),
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
@@ -501,6 +523,18 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    fn caldav_account(&mut self) -> Option<smooth_core::config::CalDav> {
+        let url = self.st.draft(Field::CalDavUrl).trim();
+        let user = self.st.draft(Field::CalDavUser).trim();
+        let Ok(account) = smooth_platform::web::caldav::account(url, user, self.st.draft(Field::CalDavPassword)) else {
+            self.say(tr("Check the HTTPS calendar URL, user name and password"), "");
+            return None;
+        };
+        self.set_field(None);
+        self.st.drafts.remove(&Field::CalDavPassword);
+        Some(account)
+    }
+
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -564,6 +598,15 @@ impl App {
                             c.feeds.calendars.push(url)
                         }
                     });
+                }
+            }
+            Field::CalDavUrl => self.set_field(Some(Field::CalDavUser)),
+            Field::CalDavUser => self.set_field(Some(Field::CalDavPassword)),
+            Field::CalDavPassword => {
+                if let Some(account) = self.caldav_account() {
+                    self.st.drafts.remove(&Field::CalDavUrl);
+                    self.st.drafts.remove(&Field::CalDavUser);
+                    self.set(|c| c.feeds.add_caldav(account));
                 }
             }
             Field::Limits => {
