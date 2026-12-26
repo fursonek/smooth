@@ -615,11 +615,26 @@ fn phone_tile(ui: &mut Ui, r: Rect, glyph: char, label: &str, active: bool, act:
     ui.spot(r, label, 13.0, act);
 }
 
+fn phone_header(ui: &mut Ui, a: &mut Rect, right: &str, has_notes: bool) {
+    let mut head = a.cut_top(24.0);
+    a.cut_top(6.0);
+    if has_notes {
+        let w = ui.p.measure(tr("Clear everything"), 12.0, 600) + 18.0;
+        ui.button(head.cut_right(w), None, tr("Clear everything"), Kind::Quiet, Act::PhoneNotesClear);
+        head.cut_right(6.0);
+    } else if !right.is_empty() {
+        let w = ui.p.measure(right, 12.5, 400) + 4.0;
+        ui.right(right, head.cut_right(w), 12.5, 400, ui.c.dim);
+    }
+    ui.text(tr("Phone"), head, 15.0, 600, ui.c.text);
+}
+
 fn phone_panel(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let notes = phone_notes(st);
     if let Some(nl) = &st.nectar {
         let right = if nl.link.is_empty() { nl.device_name.clone() } else { format!("{} · {}", nl.device_name, nl.link.to_uppercase()) };
-        title(ui, &mut a, tr("Phone"), &right);
+        phone_header(ui, &mut a, &right, !notes.is_empty());
         let mut card = a.cut_top(44.0);
         a.cut_top(10.0);
         ui.card(card);
@@ -677,14 +692,15 @@ fn phone_panel(ui: &mut Ui, mut a: Rect) {
         phone_tile(ui, r2[2], g::CAST, tr("Webcam"), nl.webcam, Act::Nectar(NectarAct::Session("webcam")));
         phone_tile(ui, r2[3], g::SPEAKER, tr("PC audio"), nl.pc_audio, Act::Nectar(NectarAct::Session("pc_audio")));
 
-        // Open NectarLink + Settings row.
+        // Open NectarLink + Windows Phone Link + Settings row.
         let mut bar = a.cut_top(34.0);
         a.cut_top(10.0);
         ui.icon_button(bar.cut_right(34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Feeds)));
         bar.cut_right(6.0);
-        ui.button(bar, Some(g::PHONE), tr("Open NectarLink"), Kind::Normal, Act::Nectar(NectarAct::OpenApp));
+        let [open_nl, open_pl] = bar.columns(2, 6.0)[..] else { return };
+        ui.button(open_nl, Some(g::PHONE), "NectarLink", Kind::Normal, Act::Nectar(NectarAct::OpenApp));
+        ui.button(open_pl, Some(g::PHONE), "Phone Link", Kind::Normal, Act::Url("ms-phone:".into()));
 
-        let notes = phone_notes(st);
         let total = nl.feed.len() + notes.len();
         if total == 0 {
             ui.empty(a, g::PHONE, tr("No phone notifications"), if nl.private_allowed { "" } else { tr("Enable private API in NectarLink for notifications") });
@@ -702,7 +718,7 @@ fn phone_panel(ui: &mut Ui, mut a: Rect) {
     } else {
         smooth_platform::util::file_stem(custom)
     };
-    title(ui, &mut a, tr("Phone"), &label);
+    phone_header(ui, &mut a, &label, !notes.is_empty());
     if let Some(p) = &st.phone {
         let mut card = a.cut_top(44.0);
         a.cut_top(10.0);
@@ -733,15 +749,16 @@ fn phone_panel(ui: &mut Ui, mut a: Rect) {
         ui.text(status_text, card, 13.0, if !p.call.is_empty() { 600 } else { 400 }, if !p.call.is_empty() { c.warn } else { c.text });
     }
     a.cut_top(4.0);
-    let row = a.cut_top(36.0);
+    let mut row = a.cut_top(36.0);
     a.cut_top(6.0);
-    let [open, set] = row.columns(2, 8.0)[..] else { return };
-    ui.button(open, Some(g::PHONE), tr("Open NectarLink"), Kind::Primary, Act::Nectar(NectarAct::OpenApp));
-    ui.button(set, Some(g::SETTINGS), tr("Custom phone app"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
+    ui.icon_button(row.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Feeds)));
+    row.cut_right(6.0);
+    let [open_nl, open_pl] = row.columns(2, 8.0)[..] else { return };
+    ui.button(open_nl, Some(g::PHONE), "NectarLink", Kind::Primary, Act::Nectar(NectarAct::OpenApp));
+    ui.button(open_pl, Some(g::PHONE), "Phone Link", Kind::Normal, Act::Url("ms-phone:".into()));
     let hint = a.cut_top(24.0);
     ui.text(tr("Enable Local API in NectarLink Settings for live controls"), hint.inset(2.0, 0.0), 11.5, 400, c.faint);
     a.cut_top(6.0);
-    let notes = phone_notes(st);
     let msgs = st.phone.as_ref().map_or(0, |p| p.messages.len());
     let total = notes.len() + msgs;
     if total == 0 {

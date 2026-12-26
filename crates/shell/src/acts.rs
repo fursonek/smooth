@@ -214,6 +214,12 @@ impl App {
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
+            Act::PhoneNotesClear => {
+                let ids: Vec<u32> = crate::views::bar::phone_notes(&self.st).into_iter().map(|n| n.id).collect();
+                for id in ids {
+                    self.dismiss(id);
+                }
+            }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
                     if self.copy(&c.digits) {

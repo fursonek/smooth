@@ -201,6 +201,7 @@ pub enum Act {
     Agent(String),
     NoteDismiss(u32),
     NotesClear,
+    PhoneNotesClear,
     CopyCode,
     Day(Date),
     Month,
