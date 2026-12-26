@@ -72,7 +72,12 @@ pub fn run(args: &[String]) -> Result<()> {
             let day = st.today();
             st.cfg.ai.expires.insert(TRIPO.into(), format!("{} 18:30", day.add(2).key()));
             for (i, p) in st.accounts.iter().enumerate() {
-                st.cfg.ai.expires.insert(account(&p.id).into(), day.add(i as i64 * 8 - 1).key());
+                use smooth_core::subscription::{Cycle, Expiry};
+                let id = account(&p.id);
+                let cycle = if i % 2 == 0 { Cycle::Monthly } else { Cycle::Yearly };
+                st.cfg.ai.set_cycle(id, cycle);
+                let start = day.add(i as i64 * 8 - 1).add_months(if cycle == Cycle::Monthly { -1 } else { -12 });
+                st.cfg.ai.save_subscription(id, Expiry::parse(&start.key()));
             }
         }
         st.sync_subscriptions(true);

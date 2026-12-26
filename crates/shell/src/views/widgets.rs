@@ -5,7 +5,7 @@ use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{span, Date, DAY};
 use smooth_core::i18n::{capital, plural, tr, weekday, weekday_short};
-use smooth_core::subscription::{self, Expiry};
+use smooth_core::subscription;
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::wins::Win;
@@ -277,7 +277,7 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {} {}", window_name(w), tr("at this pace runs out in"), span(s)))
 }
 fn separate_update(st: &State, p: &Plan) -> bool {
-    utc(st) - p.seen > 1800 && st.cfg.ai.expires.contains_key(subscription::account(&p.id))
+    utc(st) - p.seen > 1800 && st.cfg.ai.expiry(&p.id).is_some()
 }
 fn plan_height(st: &State, p: &Plan) -> f32 {
     let lines = trouble(p, utc(st)).is_some() as u8 + (p.spare > 0) as u8 + separate_update(st, p) as u8;
@@ -320,7 +320,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
 }
 fn expiry_label(ui: &Ui, h: &mut Rect, id: &str) {
     let st = ui.st;
-    let Some(expiry) = st.cfg.ai.expires.get(subscription::account(id)).and_then(|s| Expiry::parse(s)) else {
+    let Some(expiry) = st.cfg.ai.expiry(id) else {
         return;
     };
     let date = if expiry.day.y == st.today().y { format!("{}/{}", expiry.day.m, expiry.day.d) } else { expiry.day.key() };
@@ -347,7 +347,7 @@ fn studio(ui: &mut Ui, r: Rect) {
     ui.card(r);
     let mut body = r.inset(15.0, 9.0);
     let mut h = body.cut_top(24.0);
-    tripo_mark(ui, h.cut_left(22.0).center(22.0, 22.0));
+    ui.provider("Tripo Studio", h.cut_left(22.0).center(22.0, 22.0));
     h.cut_left(9.0);
     let btn = h.cut_right(26.0).center(28.0, 28.0);
     let action = if studio.busy { Act::None } else { Act::RefreshTripo };

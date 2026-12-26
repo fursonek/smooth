@@ -389,7 +389,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             if show_tripo {
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                f.add(22.0, |ui, r| tripo_mark(ui, r.center(20.0, 20.0)));
+                f.add(22.0, |ui, r| ui.provider("Tripo Studio", r.center(20.0, 20.0)));
                 if cfg.detail != Detail::Rings {
                     f.gap(5.0);
                     if cfg.detail == Detail::Names {
@@ -447,16 +447,6 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     f.gap(14.0);
 }
 
-/// Absolute Studio credits have no fixed denominator. Don't suggest a percentage.
-pub(super) fn tripo_mark(ui: &Ui, r: Rect) {
-    let c = ui.c;
-    ui.p.fill(r, r.w * 0.32, c.accent.alpha(if c.dark { 0.22 } else { 0.14 }));
-    let width = r.w * 0.56;
-    let thick = r.w * 0.12;
-    let ink = if c.dark { c.text } else { c.accent };
-    ui.p.fill(rect(r.cx() - width / 2.0, r.y + r.h * 0.24, width, thick), thick * 0.42, ink);
-    ui.p.fill(rect(r.cx() - thick / 2.0, r.y + r.h * 0.28, thick, r.h * 0.5), thick * 0.42, ink);
-}
 /// Seconds since 1970 in UTC; the state keeps local time.
 pub fn utc(_: &State) -> i64 {
     smooth_platform::util::now()

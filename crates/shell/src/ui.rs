@@ -347,7 +347,12 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn provider(&self, maker: &str, r: Rect) {
         if let Some(key) = crate::icons::provider(maker, self.c.dark) {
             if let Some(b) = self.st.icon(key) {
-                self.p.image_fit(&b, r, 1.0);
+                if maker == "Tripo Studio" {
+                    // The website's SVG uses a 24-unit corner radius on a 128-unit canvas.
+                    self.p.image(&b, r, r.w * 24.0 / 128.0, 1.0);
+                } else {
+                    self.p.image_fit(&b, r, 1.0);
+                }
             } else {
                 letter(self.p, &self.c, maker, r);
             }

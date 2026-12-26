@@ -151,20 +151,34 @@ impl List<'_, '_, '_> {
             }
         }
     }
-    fn expiry(&mut self, slot: usize, title: &str) {
-        let Some(mut q) = self.row(title, "", 310.0) else { return };
+    fn expiry(&mut self, slot: usize, id: &str, title: &str) {
+        use smooth_core::subscription::Cycle;
+        let row = self.a.cut_top(62.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let (st, c) = (self.ui.st, self.ui.c);
+        let mode = st.cfg.ai.cycle(id);
         let field = Field::Subscription(slot);
-        let st = self.ui.st;
-        let value = st.draft(field).trim();
-        let c = self.ui.c;
-        let box_area = q.cut_right(193.0).center(193.0, 34.0);
-        self.ui.field(box_area, field, "YYYY-MM-DD", Some(g::CALENDAR), 13.0);
+        let input = st.draft(field).trim();
+        self.ui.p.fill(row, ROW_RADIUS, c.card);
+        let mut q = row.inset(16.0, 0.0);
+        let box_area = q.cut_right(181.0).center(181.0, 34.0);
+        q.cut_right(10.0);
+        let picker = q.cut_right(193.0).center(193.0, 34.0);
+        q.cut_right(12.0);
+        let choices = [(Cycle::Monthly, tr("Monthly")), (Cycle::Yearly, tr("Yearly")), (Cycle::Manual, tr("Expiry"))];
+        let from = self.ui.out.spots.len();
+        self.ui.segments(picker, &choices.map(|(cycle, label)| (label.to_string(), mode == cycle, Act::SubscriptionCycle(slot, cycle))));
+        for spot in &mut self.ui.out.spots[from..] {
+            spot.detail = title.into();
+        }
+        let hint = if mode == Cycle::Manual { tr("Expiry date") } else { tr("Start date") };
+        self.ui.field(box_area, field, hint, Some(g::CALENDAR), 13.0);
         if let Some(s) = self.ui.out.spots.last_mut() {
             s.detail = format!("{} · {title}", tr("Subscription expiry"));
         }
-        q.cut_right(12.0);
-        let label = q.cut_right(105.0);
-        if let Some(date) = smooth_core::subscription::Expiry::parse(value) {
+        let preview = if let Some(date) = mode.expiry(input) {
             let color = if date.expired(st.now) {
                 c.warn
             } else if date.days(st.now) <= 3 {
@@ -172,9 +186,32 @@ impl List<'_, '_, '_> {
             } else {
                 c.dim
             };
-            self.ui.right(&date.status(st.now), label, 12.0, 500, color);
-        } else if !value.is_empty() && value.chars().count() >= 10 {
-            self.ui.right(tr("Invalid date"), label, 12.0, 500, c.warn);
+            let status = date.status(st.now);
+            let stamp = date.key();
+            let end = tr("Expires {}").replace("{}", &stamp);
+            let line = if date.days(st.now) <= 1 { format!("{stamp} · {status}") } else { format!("{end} · {status}") };
+            let label = if mode == Cycle::Manual {
+                status
+            } else if self.ui.p.measure(&line, 11.5, 400) > q.w {
+                if date.expired(st.now) {
+                    format!("{} · {status}", date.day.key())
+                } else {
+                    end
+                }
+            } else {
+                line
+            };
+            Some((label, color))
+        } else if !input.is_empty() && (input.chars().count() >= 10 || st.field != Some(field)) {
+            Some((tr("Invalid date").into(), c.warn))
+        } else {
+            None
+        };
+        if let Some((label, color)) = preview {
+            self.ui.text(title, rect(q.x, q.y + 9.0, q.w, 20.0), 13.5, 400, c.text);
+            self.ui.text(&label, rect(q.x, q.y + 29.0, q.w, 18.0), 11.5, 400, color);
+        } else {
+            self.ui.text(title, q, 13.5, 400, c.text);
         }
     }
     fn note(&mut self, s: &str) {
@@ -385,9 +422,10 @@ fn rows(l: &mut List, p: Page) {
                     l.section(tr("Subscription expiry"));
                     first = false;
                 }
-                l.expiry(slot, title);
+                l.expiry(slot, id, title);
             }
             if !first {
+                l.note(tr("For monthly or yearly plans, enter the start date. Otherwise enter the expiry date."));
                 l.note(tr("Add a time if needed. Enter saves, Esc cancels, clearing removes the date."));
             }
             l.section(tr("Where the numbers come from"));

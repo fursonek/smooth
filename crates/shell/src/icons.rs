@@ -17,27 +17,32 @@ pub const BIG: &str = "big:";
 const CODEX_DARK: &str = "provider:codex-dark";
 const CODEX_LIGHT: &str = "provider:codex-light";
 const AGY: &str = "provider:antigravity";
+const TRIPO: &str = "provider:tripo-studio";
+const SKYDIVE: &str = "OpenAI.Codex_2p2nqsd0c76g0!Skydive";
 
 pub fn provider(maker: &str, dark: bool) -> Option<&'static str> {
     match maker {
         "Antigravity" => Some(AGY),
+        "Tripo Studio" => Some(TRIPO),
         "Codex" => Some(if dark { CODEX_DARK } else { CODEX_LIGHT }),
         _ => None,
     }
 }
 
-/// Read the current installation's assets on the icon worker. No app icons are bundled.
-fn codex_logo(dark: bool) -> Option<Pixels> {
+/// Skydive and ChatGPT share an MSIX package but have different application assets.
+fn openai_logo(relative: &str, size: u32) -> Option<Pixels> {
     use windows::core::HSTRING;
     use windows::Management::Deployment::PackageManager;
 
     let packages = PackageManager::new().ok()?.FindPackagesByUserSecurityIdPackageFamilyName(&HSTRING::new(), &HSTRING::from("OpenAI.Codex_2p2nqsd0c76g0")).ok()?;
-    let suffix = if dark { "unplated" } else { "lightunplated" };
-    let logo = format!(r"assets\Square44x44Logo.targetsize-256_altform-{suffix}.png");
     packages.into_iter().find_map(|pkg| {
         let dir = std::path::PathBuf::from(pkg.InstalledPath().ok()?.to_string_lossy());
-        image::load(dir.join(&logo).to_str()?, 64).ok()
+        image::load(dir.join(relative).to_str()?, size).ok()
     })
+}
+
+fn is_skydive(key: &str) -> bool {
+    key.eq_ignore_ascii_case(SKYDIVE) || key.rsplit_once('\\').is_some_and(|(dir, name)| name.eq_ignore_ascii_case("Skydive.exe") && dir.to_ascii_lowercase().ends_with(r"\app\resources\skydive"))
 }
 
 fn antigravity_logo() -> Option<Pixels> {
@@ -49,7 +54,17 @@ fn antigravity_logo() -> Option<Pixels> {
 /// Slow; runs on a worker thread.
 pub fn load(key: &str) -> Option<Pixels> {
     match key {
-        CODEX_DARK | CODEX_LIGHT => return codex_logo(key == CODEX_DARK),
+        CODEX_DARK | CODEX_LIGHT => {
+            let suffix = if key == CODEX_DARK { "unplated" } else { "lightunplated" };
+            return openai_logo(&format!(r"assets\Square44x44Logo.targetsize-256_altform-{suffix}.png"), 64);
+        }
+        // Original favicon from https://studio.tripo3d.com/logo-48x48.png
+        TRIPO => return image::decode(include_bytes!("../assets/tripo-studio.png"), 48).ok(),
+        _ if is_skydive(key) => {
+            if let Some(p) = openai_logo(r"app\resources\skydive\Square44x44Logo.targetsize-256_altform-unplated.png", SIZE.load(Relaxed) as u32) {
+                return Some(p);
+            }
+        }
         AGY => return antigravity_logo(),
         _ => {}
     }
@@ -74,4 +89,20 @@ pub fn load(key: &str) -> Option<Pixels> {
         return image::load(key, 96).ok();
     }
     apps::icon(key, SIZE.load(Relaxed)).or_else(|| apps::sender_icon(key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_keys_stay_distinct() {
+        assert_eq!(provider("Tripo Studio", true), Some(TRIPO));
+        assert_eq!(provider("Tripo Studio", false), Some(TRIPO));
+        assert!(is_skydive(SKYDIVE));
+        assert!(is_skydive(r"C:\WindowsApps\OpenAI.Codex_version\app\resources\skydive\Skydive.exe"));
+        assert!(!is_skydive("OpenAI.Codex_2p2nqsd0c76g0!App"));
+        assert!(!is_skydive(r"C:\Games\Skydive.exe"));
+        assert!(!is_skydive(CODEX_DARK));
+    }
 }

@@ -363,6 +363,13 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::RefreshTripo => self.refresh_tripo(),
+            Act::SubscriptionCycle(index, cycle) => {
+                let Some((id, _)) = self.st.subscriptions.get(index).cloned() else { return };
+                self.set_field(None);
+                self.set(|c| c.ai.set_cycle(&id, cycle));
+                self.st.restore_subscription(index);
+                self.dirty |= topic::EDIT;
+            }
             Act::ClaudeSetup => {
                 match crate::install::claude_setup() {
                     Ok(()) => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
@@ -563,8 +570,9 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Subscription(_) => {
-                if !text.is_empty() && smooth_core::subscription::Expiry::parse(&text).is_none() {
+            Field::Subscription(index) => {
+                let Some((id, _)) = self.st.subscriptions.get(index) else { return };
+                if !text.is_empty() && self.st.cfg.ai.cycle(id).expiry(&text).is_none() {
                     self.say(tr("Invalid date"), "YYYY-MM-DD  HH:MM");
                     return;
                 }
@@ -582,14 +590,13 @@ impl App {
                 let Some((id, _)) = self.st.subscriptions.get(index).cloned() else {
                     return;
                 };
-                if t.is_empty() {
-                    self.set(|c| {
-                        c.ai.expires.remove(&id);
-                    });
-                } else if let Some(expiry) = smooth_core::subscription::Expiry::parse(&t) {
-                    self.set(|c| {
-                        c.ai.expires.insert(id, expiry.key());
-                    });
+                if t == self.st.cfg.ai.subscription_input(&id) {
+                    self.st.restore_subscription(index);
+                    return;
+                }
+                if t.is_empty() || self.st.cfg.ai.cycle(&id).expiry(&t).is_some() {
+                    let input = smooth_core::subscription::Expiry::parse(&t);
+                    self.set(|c| c.ai.save_subscription(&id, input));
                 } else {
                     self.say(tr("Invalid date"), tr("Previous date kept"));
                 }

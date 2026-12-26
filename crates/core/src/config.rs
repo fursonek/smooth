@@ -244,6 +244,9 @@ pub struct Ai {
     pub tripo_auto: bool,
     /// Account ID -> local date, optionally with a clock time.
     pub expires: BTreeMap<String, String>,
+    /// Local subscription start and billing interval, independent per account.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub billing: BTreeMap<String, crate::subscription::Billing>,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -346,6 +349,7 @@ impl Default for Ai {
             tripo: Seat::Hidden,
             tripo_auto: false,
             expires: BTreeMap::new(),
+            billing: BTreeMap::new(),
             sources: vec![],
             number: Number::Fullest,
             count: Count::Left,

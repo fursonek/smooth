@@ -213,6 +213,7 @@ pub enum Act {
     Autostart(bool),
     ClaudeSetup,
     RefreshTripo,
+    SubscriptionCycle(usize, smooth_core::subscription::Cycle),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -517,7 +518,7 @@ impl State {
                 return;
             }
             let field = Field::Subscription(self.subscriptions.len());
-            let saved = self.cfg.ai.expires.get(key).map_or("", String::as_str);
+            let saved = self.cfg.ai.subscription_input(key);
             self.drafts.insert(field, TextBox::new(saved));
             self.subscriptions.push((key.into(), title.into()));
         };
@@ -541,7 +542,7 @@ impl State {
     }
     pub fn restore_subscription(&mut self, index: usize) {
         if let Some((key, _)) = self.subscriptions.get(index) {
-            let saved = self.cfg.ai.expires.get(key).map_or("", String::as_str);
+            let saved = self.cfg.ai.subscription_input(key);
             self.drafts.insert(Field::Subscription(index), TextBox::new(saved));
         }
     }
