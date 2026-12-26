@@ -214,7 +214,8 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
     let mut h = a.cut_top(64.0);
-    ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
+    let ic = h.cut_left(60.0);
+    super::bar::draw_sky(ui.p, ic.center(52.0, 52.0), w.sky, w.day);
     h.cut_left(8.0);
     ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
     let city_r = rect(h.x, h.y + 8.0, h.w, 26.0);
@@ -233,7 +234,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     ui.card(hours);
     for (r, (h, t, s, rain)) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(2)) {
         ui.center(&st.clock(*h as i64 * 60), rect(r.x, r.y, r.w, 16.0), 10.8, 400, c.faint);
-        ui.p.text(sky_glyph(*s, (6..21).contains(h)), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, smooth_compose::Align::Center));
+        super::bar::draw_sky(ui.p, rect(r.x, r.y + 18.0, r.w, 24.0).center(22.0, 22.0), *s, (6..21).contains(h));
         ui.center(&degrees(st, *t), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
         ui.center(&if *rain >= 10.0 { format!("{rain:.0}%") } else { String::new() }, rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
     }
@@ -243,7 +244,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         let mut r = a.cut_top(27.0);
         let name = if n == 0 { tr("Today").to_string() } else { capital(weekday(d.weekday())) };
         ui.text(&name, r.cut_left(108.0), 13.0, 400, c.text);
-        ui.p.text(sky_glyph(*s, true), r.cut_left(34.0), Ui::style(15.0, 400, c.text, smooth_compose::Align::Center));
+        super::bar::draw_sky(ui.p, r.cut_left(34.0).center(20.0, 20.0), *s, true);
         ui.right(&degrees(st, *l), r.cut_left(38.0), 12.5, 400, c.dim);
         ui.right(&degrees(st, *h), r.cut_right(36.0), 12.5, 600, c.text);
         let b = rect(r.x + 10.0, r.cy() - 2.5, r.w - 14.0, 5.0);

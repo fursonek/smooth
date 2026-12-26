@@ -188,16 +188,83 @@ fn gauge(f: &mut Flow, v: f32, glyph: char) {
     });
 }
 
+pub fn draw_sky(p: &mut smooth_compose::painter::Painter, r: Rect, s: Sky, day: bool) {
+    use smooth_core::color::rgb;
+    let sz = r.w.min(r.h);
+    let (cx, cy) = (r.cx(), r.cy());
+    let cloud = |p: &mut smooth_compose::painter::Painter, x: f32, y: f32, w: f32, col: Color| {
+        let h = w * 0.34;
+        p.circle(x - w * 0.16, y - h * 0.35, w * 0.24, col);
+        p.circle(x + w * 0.14, y - h * 0.15, w * 0.19, col);
+        p.fill(rect(x - w * 0.44, y - h * 0.12, w * 0.88, h * 0.92), h * 0.46, col);
+    };
+    let sun = rgb(0xfbbf24);
+    let moon = rgb(0xcbd5e1);
+    let cl = rgb(0xe2e8f0);
+    let cl_dim = rgb(0x94a3b8);
+    let rain = rgb(0x60a5fa);
+    let snow = rgb(0xe0f2fe);
+    let bolt = rgb(0xfacc15);
+    match s {
+        Sky::Clear if day => {
+            p.circle(cx, cy, sz * 0.24, sun);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let (rx, ry) = (cx + a.cos() * sz * 0.36, cy + a.sin() * sz * 0.36);
+                p.circle(rx, ry, sz * 0.045, sun);
+            }
+        }
+        Sky::Clear => {
+            p.circle(cx, cy, sz * 0.26, moon);
+            p.circle(cx + sz * 0.11, cy - sz * 0.08, sz * 0.22, rgb(0x16161b));
+        }
+        Sky::Partly if day => {
+            p.circle(cx + sz * 0.16, cy - sz * 0.14, sz * 0.19, sun);
+            cloud(p, cx - sz * 0.05, cy + sz * 0.12, sz * 0.72, cl);
+        }
+        Sky::Partly | Sky::Cloudy => {
+            cloud(p, cx + sz * 0.10, cy - sz * 0.06, sz * 0.56, cl_dim);
+            cloud(p, cx - sz * 0.04, cy + sz * 0.12, sz * 0.76, cl);
+        }
+        Sky::Fog => {
+            cloud(p, cx, cy - sz * 0.08, sz * 0.68, cl_dim);
+            for (dy, w, dx) in [(0.18, 0.72, 0.0), (0.31, 0.56, 0.06), (0.43, 0.44, -0.04)] {
+                let bw = sz * w;
+                let bh = (sz * 0.075).max(1.8);
+                p.fill(rect(cx - bw / 2.0 + sz * dx, cy + sz * dy - bh / 2.0, bw, bh), bh / 2.0, cl);
+            }
+        }
+        Sky::Rain => {
+            cloud(p, cx, cy - sz * 0.06, sz * 0.74, cl_dim);
+            for dx in [-0.20, 0.0, 0.20] {
+                let dw = (sz * 0.085).max(2.0);
+                let dh = (sz * 0.19).max(3.5);
+                p.fill(rect(cx + sz * dx - dw / 2.0, cy + sz * 0.16, dw, dh), dw / 2.0, rain);
+            }
+        }
+        Sky::Snow => {
+            cloud(p, cx, cy - sz * 0.06, sz * 0.74, cl);
+            for (dx, dy) in [(-0.22, 0.24), (0.0, 0.30), (0.22, 0.24)] {
+                p.circle(cx + sz * dx, cy + sz * dy, (sz * 0.06).max(1.4), snow);
+            }
+        }
+        Sky::Storm => {
+            cloud(p, cx, cy - sz * 0.08, sz * 0.76, cl_dim);
+            let bw = (sz * 0.11).max(2.2);
+            p.fill(rect(cx - bw * 0.6, cy + sz * 0.10, bw, sz * 0.18), bw / 2.0, bolt);
+            p.fill(rect(cx - bw * 0.1, cy + sz * 0.20, bw, sz * 0.18), bw / 2.0, bolt);
+        }
+    }
+}
 pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
     match s {
-        Sky::Clear if day => "☀️",
+        Sky::Clear if day => "☀",
         Sky::Clear => "🌙",
         Sky::Partly if day => "⛅",
-        Sky::Partly | Sky::Cloudy => "☁️",
-        Sky::Fog => "🌫️",
-        Sky::Rain => "🌧️",
-        Sky::Snow => "🌨️",
-        Sky::Storm => "⛈️",
+        Sky::Partly | Sky::Cloudy | Sky::Fog => "☁",
+        Sky::Rain => "🌧",
+        Sky::Snow => "🌨",
+        Sky::Storm => "⛈",
     }
 }
 pub fn degrees(st: &State, t: f32) -> String {
@@ -256,7 +323,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             };
             if let Some(w) = &st.weather {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+                    f.add(18.0, |ui, r| draw_sky(ui.p, r.center(18.0, 18.0), w.sky, w.day));
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
@@ -407,12 +474,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             return;
         }
         Island::Weather => {
-            let (glyph, temp) = match &st.weather {
-                Some(w) => (sky_glyph(w.sky, w.day), degrees(st, w.temp)),
-                None => ("⛅", "--°".to_string()),
+            let (sky, day, temp) = match &st.weather {
+                Some(w) => (w.sky, w.day, degrees(st, w.temp)),
+                None => (Sky::Partly, true, "--°".to_string()),
             };
-            f.add(20.0, |ui, r| ui.p.text(glyph, r, Ui::style(15.0, 400, c.text, Align::Center)));
-            f.gap(4.0);
+            f.add(20.0, |ui, r| draw_sky(ui.p, r.center(20.0, 20.0), sky, day));
+            f.gap(5.0);
             f.text(&temp, 13.0, 600, c.text);
         }
         _ => {}
