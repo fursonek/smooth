@@ -554,7 +554,12 @@ impl Overlay {
         if list.is_empty() {
             self.thumbs.clear();
             self.thumbs_at = None;
-        } else {
+        } else if self.thumbs.has_any() {
+            // Update immediately once thumbnails are already on screen so Alt+Tab navigation
+            // and window-chooser switching never starve previews.
+            self.thumbs_at = None;
+            self.thumbs.show(&list, 9.0 * self.scale);
+        } else if self.thumbs_at.is_none() {
             self.thumbs_at = Some(Instant::now() + if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() });
         }
     }

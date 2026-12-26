@@ -577,6 +577,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
+            ui.p.stroke(r, 15.0, 1.5, c.accent.alpha(0.85));
         }
         ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
         preview(ui, w, r, true, player);
@@ -589,26 +590,34 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     if closes {
         ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd));
     }
-    ui.text(&w.title, h, 12.0, 400, ui.c.text);
+    let app_id = ui.st.owner.get(&w.hwnd).cloned().unwrap_or_default();
+    let win_icon = IconRef::Win(w.hwnd, app_id.clone());
+    if !app_id.is_empty() {
+        ui.picture(&win_icon, h.cut_left(18.0).center(16.0, 16.0));
+        h.cut_left(6.0);
+    }
+    let on = w.hwnd == ui.st.active;
+    ui.text(&w.title, h, 12.0, if on { 600 } else { 400 }, if on { ui.c.text } else { ui.c.dim });
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
     if shot.h <= 0.0 {
         return;
     }
     ui.p.fill(shot, 9.0, ui.c.card);
-    if !w.minimized {
-        ui.out.thumbs.push((w.hwnd, shot));
-    } else if let Some(id) = ui.st.owner.get(&w.hwnd) {
-        if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
-            if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
-                let side = (shot.h - 16.0).min(104.0);
-                let tint = music_color(ui.st);
-                ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
-                ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
-                return;
-            }
+    if let (true, Some(p), Some(t), Some(cover)) = (w.minimized, player, &ui.st.track, &ui.st.cover) {
+        if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
+            let side = (shot.h - 16.0).min(104.0);
+            let tint = music_color(ui.st);
+            ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
+            ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
+            return;
         }
-        ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
     }
+    // Always request the DWM thumbnail for both normal and minimized windows; draw the
+    // profile/app icon fallback underneath for minimized windows (or if DWM yields no frame).
+    if w.minimized && !app_id.is_empty() {
+        ui.picture(&win_icon, shot.center(40.0, 40.0));
+    }
+    ui.out.thumbs.push((w.hwnd, shot));
 }
 
 pub fn body(ui: &mut Ui, w: &What) {

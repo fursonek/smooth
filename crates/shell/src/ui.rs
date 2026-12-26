@@ -355,6 +355,13 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         match i {
             IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
+            IconRef::Win(hwnd, fallback) => {
+                let key = format!("{}{hwnd}", crate::icons::WIN);
+                match self.st.icon(&key) {
+                    Some(b) => self.p.image_fit(&b, r, 1.0),
+                    None => self.picture(&IconRef::App(fallback.clone()), r),
+                }
+            }
             IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
                 Some(b) => self.p.image_fit(&b, r, 1.0),
                 None => letter(self.p, &self.c, &self.st.app_name(k), r),

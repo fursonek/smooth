@@ -46,6 +46,9 @@ impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
         Thumbs { win: HWND(win as _), tree: None, shown: vec![] }
     }
+    pub fn has_any(&self) -> bool {
+        !self.shown.is_empty()
+    }
     fn tree(&mut self) -> Option<&Tree> {
         if self.tree.is_none() {
             self.tree = unsafe {
@@ -163,7 +166,14 @@ impl Pic {
                 Some(v) => v.SetTransform2(&Matrix3x2 { M11: self.k, M12: 0.0, M21: 0.0, M22: self.k, M31: q.x, M32: q.y }),
                 None => {
                     let to = RECT { left: q.x as i32, top: q.y as i32, right: q.right() as i32, bottom: q.bottom() as i32 };
-                    let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION, rcDestination: to, fVisible: true.into(), ..Default::default() };
+                    let p = DWM_THUMBNAIL_PROPERTIES {
+                        dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
+                        rcDestination: to,
+                        opacity: 255,
+                        fVisible: true.into(),
+                        fSourceClientAreaOnly: false.into(),
+                        ..Default::default()
+                    };
                     DwmUpdateThumbnailProperties(self.id, &p)
                 }
             };

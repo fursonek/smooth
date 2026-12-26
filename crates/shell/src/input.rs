@@ -998,6 +998,7 @@ impl App {
             }
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
+                    self.switch_before = wins::foreground();
                     self.windows();
                     self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
                     self.st.switch = self.switch_all.clone();
@@ -1035,6 +1036,7 @@ impl App {
         keys::SWITCHING.store(false, Relaxed);
         self.st.switch.clear();
         self.switch_all.clear();
+        self.switch_before = 0;
         if self.panel() == Some(&What::Switcher) {
             self.close(false);
         }
@@ -1042,7 +1044,14 @@ impl App {
     fn switch_key(&mut self, k: VIRTUAL_KEY) {
         let filter = !self.st.draft(Field::Filter).is_empty();
         match k {
-            VK_ESCAPE => return self.end_switch(),
+            VK_ESCAPE => {
+                let restore = std::mem::take(&mut self.switch_before);
+                self.end_switch();
+                if restore != 0 && wins::exists(restore) && wins::foreground() != restore {
+                    wins::front(restore);
+                }
+                return;
+            }
             VK_LEFT => return self.choose(-1),
             VK_RIGHT => return self.choose(1),
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),

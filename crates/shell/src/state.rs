@@ -246,6 +246,8 @@ pub enum Act {
 pub enum IconRef {
     Glyph(char),
     App(String),
+    /// Per-window icon (e.g. Chrome profile icon) with app icon fallback while loading or unavailable.
+    Win(isize, String),
     File(String),
 }
 

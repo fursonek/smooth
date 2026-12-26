@@ -172,6 +172,8 @@ pub struct App {
     pub last: (i32, i32),
     /// Cursor position when the switcher opened; hover selection waits until it moves.
     pub switch_cursor: Option<(i32, i32)>,
+    /// Foreground window before Alt+Tab started, restored if switching is cancelled with Escape.
+    pub switch_before: isize,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
@@ -285,6 +287,7 @@ impl App {
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
+            switch_before: 0,
             turned: 0,
             grab: crate::input::Grab::None,
             focus_tray: false,
@@ -1659,6 +1662,7 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        st.icons.borrow_mut().retain(|k, _| k.strip_prefix(crate::icons::WIN).is_none_or(|h| h.parse::<isize>().is_ok_and(|id| owner.contains_key(&id))));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         if let Some(p) = &self.passing {

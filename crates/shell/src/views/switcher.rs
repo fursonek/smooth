@@ -59,7 +59,8 @@ pub fn draw(ui: &mut Ui) {
         s.role = Role::Radio(on);
         s.glow = None;
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
-        ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
+        let win_icon = IconRef::Win(*hwnd, id.clone());
+        ui.picture(&win_icon, t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
         if i < 9 {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
@@ -68,10 +69,11 @@ pub fn draw(ui: &mut Ui) {
         let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
         ui.p.fill(shot, 11.0, c.card);
         if win.minimized {
-            ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
-        } else {
-            ui.out.thumbs.push((*hwnd, shot));
+            ui.picture(&win_icon, shot.center(48.0, 48.0));
         }
+        // Request a real DWM live thumbnail for both normal and minimized windows.
+        // If DWM has no surface (e.g. minimized without cache), the icon above remains visible.
+        ui.out.thumbs.push((*hwnd, shot));
     }
 }
 
