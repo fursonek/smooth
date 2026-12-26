@@ -387,7 +387,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         let f = claude_file();
         let mut all: Vec<Plan> = std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)).into_iter().collect();
         if cfg.codex {
-            all.extend(codex());
+            all.extend(codex_home().as_deref().and_then(codex));
         }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
@@ -429,9 +429,19 @@ fn fetched(url: &str) -> String {
     kept.push((url.into(), Instant::now(), text.clone()));
     text
 }
-fn codex() -> Option<Plan> {
+/// Where Codex keeps its state: `CODEX_HOME` if set, `.codex` in the user profile otherwise.
+fn codex_home() -> Option<PathBuf> {
+    match std::env::var_os("CODEX_HOME") {
+        Some(home) => Some(PathBuf::from(home)),
+        None => std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".codex")),
+    }
+}
+fn codex(home: &std::path::Path) -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
-    let root = PathBuf::from(std::env::var_os("USERPROFILE")?).join(r".codex\sessions");
+    let root = home.join("sessions");
+    // A sign-in makes the readings before it another account's: only files written after it are
+    // read, and with no fresh reading yet there is no number rather than a wrong one (#367).
+    let signed_in = age(&home.join("auth.json"));
     // Year, month, day: the newest folders are the last ones by name.
     let newest = |p: &PathBuf| {
         let mut v: Vec<PathBuf> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect();
@@ -442,6 +452,10 @@ fn codex() -> Option<Plan> {
     let days = newest(&root).into_iter().take(2).flat_map(|y| newest(&y).into_iter().take(2)).flat_map(|m| newest(&m).into_iter().take(4));
     let mut files: Vec<_> = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| Some((age(&f)?, f))).collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    files.retain(|(at, _)| match signed_in {
+        Some(s) => *at > s,
+        None => true,
+    });
     files.iter().take(5).find_map(|(at, f)| {
         // The limits are repeated all the time, so the end of the file is enough.
         let mut f = std::fs::File::open(f).ok()?;
@@ -479,4 +493,81 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod codex_tests {
+    use super::codex;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
+
+    /// A reading as Codex writes it, one JSON object per line.
+    const READING: &str = r#"{"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":53.0,"window_minutes":300,"resets_at":1782300000},"secondary":{"used_percent":8.0,"window_minutes":10080,"resets_at":1782900000}}}}"#;
+    /// Another account's reading, with numbers nothing else here has.
+    const OTHER: &str = r#"{"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":99.0,"window_minutes":300,"resets_at":1782300000},"secondary":{"used_percent":91.0,"window_minutes":10080,"resets_at":1782900000}}}}"#;
+
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new(tag: &str) -> Temp {
+            let p = std::env::temp_dir().join(format!("smooth-codex-{}-{}", tag, std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Temp(p)
+        }
+        fn session(&self, name: &str, text: &str, when: SystemTime) {
+            let p = self.0.join("sessions").join("2026").join("12").join("26").join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(when).unwrap();
+        }
+        fn signed_in(&self, when: SystemTime) {
+            let p = self.0.join("auth.json");
+            std::fs::write(&p, r#"{"tokens":{}}"#).unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(when).unwrap();
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn at(secs_ago: u64) -> SystemTime {
+        SystemTime::now().checked_sub(Duration::from_secs(secs_ago)).unwrap()
+    }
+    fn used(p: &smooth_core::usage::Plan) -> Vec<f32> {
+        p.windows.iter().map(|w| w.used).collect()
+    }
+
+    #[test]
+    fn keeps_a_reading_from_before_any_sign_in() {
+        let t = Temp::new("none");
+        t.session("a.jsonl", READING, at(100));
+        assert_eq!(used(&codex(&t.0).unwrap()), vec![53.0, 8.0]);
+    }
+
+    #[test]
+    fn skips_readings_older_than_the_sign_in() {
+        let t = Temp::new("stale");
+        t.signed_in(at(100));
+        t.session("a.jsonl", OTHER, at(200));
+        assert_eq!(codex(&t.0), None);
+    }
+
+    #[test]
+    fn prefers_the_only_fresh_reading_over_a_stale_one() {
+        let t = Temp::new("mixed");
+        t.signed_in(at(100));
+        t.session("old.jsonl", OTHER, at(200));
+        t.session("new.jsonl", READING, at(50));
+        assert_eq!(used(&codex(&t.0).unwrap()), vec![53.0, 8.0]);
+    }
+
+    #[test]
+    fn takes_any_file_in_the_home_given() {
+        // `codex_home` picks `CODEX_HOME` when set; the reading is looked for where it points.
+        let t = Temp::new("home");
+        t.session("a.jsonl", READING, at(10));
+        assert!(codex(Path::new(&t.0)).is_some());
+    }
 }
