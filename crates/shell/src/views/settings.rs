@@ -353,6 +353,9 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
         }
         Page::Ai => {
+            l.section(tr("On the bar"));
+            let on = cfg.bar.order.contains(&Island::Ai);
+            l.switch(tr("Show AI limits on the bar"), tr("Turn off to remove the AI limits island from the bar"), on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {
@@ -403,8 +406,6 @@ fn rows(l: &mut List, p: Page) {
             );
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
-            let on = cfg.bar.order.contains(&Island::Ai);
-            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }

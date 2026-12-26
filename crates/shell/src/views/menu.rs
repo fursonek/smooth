@@ -84,6 +84,34 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
+        Menu::Island(island) => {
+            let mut v = vec![];
+            if !island.fixed() {
+                let target = *island;
+                let name = super::settings::island_name(target);
+                v.push(i(
+                    g::HIDE,
+                    &format!("{} ({name})", tr("Hide from the bar")),
+                    Act::Set(std::rc::Rc::new(move |c| {
+                        c.bar.order.retain(|x| *x != target);
+                    })),
+                ));
+                if target == smooth_core::config::Island::Ai {
+                    v.push(i(g::BOLT, tr("AI limits"), Act::Open(What::Settings(Page::Ai))));
+                }
+                v.push(None);
+            }
+            v.extend([
+                i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                None,
+                i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
+                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
+                None,
+                i(g::CLOSE, tr("Quit"), Act::Quit),
+            ]);
+            v
+        }
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
