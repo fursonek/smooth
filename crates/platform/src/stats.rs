@@ -140,11 +140,7 @@ impl Sampler {
             self.utility_tried = true;
             self.utility = CpuUtility::open();
         }
-        let cpu = if first {
-            0.0
-        } else {
-            self.utility.as_ref().and_then(CpuUtility::read).unwrap_or_else(|| if dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 })
-        };
+        let cpu = if first { 0.0 } else { self.utility.as_ref().and_then(CpuUtility::read).unwrap_or_else(|| if dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }) };
         let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
