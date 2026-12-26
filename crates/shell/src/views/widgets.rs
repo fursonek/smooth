@@ -333,7 +333,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
-            1.. => format!("{} {}", tr("resets in"), span(left)),
+            1.. => smooth_core::i18n::resets_in(&span(left)),
             _ => tr("just reset").into(),
         };
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
@@ -355,7 +355,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     if p.spare > 0 {
         ui.text(
-            &plural(p.spare as u64, "reset left to use", "resets left to use", ["reset do wykorzystania", "resety do wykorzystania", "resetów do wykorzystania"]),
+            &plural(p.spare as u64, "reset left to use", "resets left to use", ["reset do wykorzystania", "resety do wykorzystania", "resetów do wykorzystania"], "次重置可用"),
             q.cut_top(LINE),
             12.0,
             400,
