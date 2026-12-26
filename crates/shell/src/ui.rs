@@ -140,6 +140,35 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// Pinned Start app tile (92x92 DIP) drawn as a compositor sprite.
+    StartApp {
+        icon: Option<Rc<Bitmap>>,
+        name: String,
+        merge_hover: bool,
+        ghosted: bool,
+    },
+    /// Pinned Start 2x2 folder tile (92x92 DIP) drawn as a compositor sprite.
+    StartFolder {
+        icons: Vec<(Option<Rc<Bitmap>>, String)>,
+        name: String,
+        merge_hover: bool,
+        ghosted: bool,
+    },
+}
+impl Drawn {
+    pub fn merge_hover(&self) -> bool {
+        match self {
+            Drawn::StartApp { merge_hover, .. } | Drawn::StartFolder { merge_hover, .. } => *merge_hover,
+            _ => false,
+        }
+    }
+}
+fn opt_bmp_eq(a: &Option<Rc<Bitmap>>, b: &Option<Rc<Bitmap>>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+        (None, None) => true,
+        _ => false,
+    }
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -148,6 +177,12 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::StartApp { icon: ia, name: na, merge_hover: ma, ghosted: ga }, Drawn::StartApp { icon: ib, name: nb, merge_hover: mb, ghosted: gb }) => {
+                opt_bmp_eq(ia, ib) && na == nb && ma == mb && ga == gb
+            }
+            (Drawn::StartFolder { icons: ia, name: na, merge_hover: ma, ghosted: ga }, Drawn::StartFolder { icons: ib, name: nb, merge_hover: mb, ghosted: gb }) => {
+                na == nb && ma == mb && ga == gb && ia.len() == ib.len() && ia.iter().zip(ib.iter()).all(|((ba, la), (bb, lb))| opt_bmp_eq(ba, bb) && la == lb)
+            }
             _ => false,
         }
     }
@@ -399,6 +434,58 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
                 p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
             }
+        }
+        Drawn::StartApp { icon, name, merge_hover, ghosted } => {
+            if *ghosted {
+                return;
+            }
+            let q = r.inset(4.0, 3.0);
+            if *merge_hover {
+                let pocket = rect(q.cx() - 24.0, q.y + 8.0, 48.0, 48.0);
+                p.fill(pocket, 12.0, c.accent.alpha(if c.dark { 0.18 } else { 0.14 }));
+                p.stroke(pocket, 12.0, 1.5, c.accent.alpha(0.85));
+            }
+            let ir = rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0);
+            match icon {
+                Some(b) => p.image_fit(b, ir, 1.0),
+                None => letter(p, c, name, ir),
+            }
+            p.text(name, rect(q.x + 4.0, q.bottom() - 28.0, q.w - 8.0, 20.0), Ui::style(12.0, 400, c.text, Align::Center));
+        }
+        Drawn::StartFolder { icons, name, merge_hover, ghosted } => {
+            if *ghosted {
+                return;
+            }
+            let q = r.inset(4.0, 3.0);
+            let box_r = rect(q.cx() - 23.0, q.y + 9.0, 46.0, 46.0);
+            if *merge_hover {
+                p.fill(box_r, 12.0, c.accent.alpha(if c.dark { 0.22 } else { 0.16 }));
+                p.stroke(box_r, 12.0, 1.5, c.accent.alpha(0.88));
+            } else if c.dark {
+                p.fill(box_r, 12.0, Color::WHITE.alpha(0.095));
+                p.stroke(box_r, 12.0, 1.0, c.rim);
+            } else {
+                p.fill(box_r, 12.0, Color::BLACK.alpha(0.055));
+                p.stroke(box_r, 12.0, 1.0, Color::BLACK.alpha(0.16));
+            }
+            let inner = box_r.inset(5.0, 5.0);
+            let gap = 4.0;
+            let cell = (inner.w - gap) / 2.0; // Exact 16.0 DIP
+            for (i, (bmp, label)) in icons.iter().take(4).enumerate() {
+                let col = (i % 2) as f32;
+                let row = (i / 2) as f32;
+                let mr = rect(inner.x + col * (cell + gap), inner.y + row * (cell + gap), cell, cell);
+                match bmp {
+                    Some(b) => p.image_fit(b, mr, 1.0),
+                    None => {
+                        let bg = if c.dark { c.raised } else { Color::BLACK.alpha(0.10) };
+                        p.fill(mr, 4.0, bg);
+                        let ch: String = label.chars().next().unwrap_or('?').to_uppercase().collect();
+                        p.text(&ch, mr, Ui::style(10.5, 700, c.text, Align::Center));
+                    }
+                }
+            }
+            p.text(name, rect(q.x + 4.0, q.bottom() - 28.0, q.w - 8.0, 20.0), Ui::style(12.0, 400, c.text, Align::Center));
         }
     }
 }

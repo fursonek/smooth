@@ -73,12 +73,28 @@ impl App {
                 self.set(|c| c.bar.pins = Some(v));
             }
             Act::StartPin(id, on) => {
-                let mut v = crate::views::start::pinned(&self.st);
-                v.retain(|p| *p != id);
-                if on {
-                    v.push(id);
+                self.mutate_start(|pins, folders| {
+                    if on {
+                        smooth_core::start::pin(pins, folders, &id);
+                    } else {
+                        smooth_core::start::unpin(pins, folders, &id);
+                    }
+                });
+            }
+            Act::OpenFolder(id) => self.open_folder(id, at.monitor, at.from),
+            Act::RenameFolder(id) => self.begin_rename_folder(id, at.monitor, at.from),
+            Act::DissolveFolder(id) => {
+                if matches!(self.shown.folder.as_ref().map(|p| &p.what), Some(What::StartFolder(open)) if open == &id) {
+                    self.close_folder(true);
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
+                self.mutate_start(|pins, folders| {
+                    smooth_core::start::dissolve_folder(pins, folders, &id);
+                });
+            }
+            Act::RemoveFromFolder(folder_id, app_id) => {
+                self.mutate_start(|pins, folders| {
+                    smooth_core::start::remove_from_folder(pins, folders, &folder_id, &app_id, None);
+                });
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -583,8 +599,62 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::FolderName => self.set_field(None),
         }
+    }
+    /// Materialize `start_pins` if inherited, mutate pins/folders, enforce invariants, and save.
+    pub fn mutate_start(&mut self, f: impl FnOnce(&mut Vec<String>, &mut Vec<smooth_core::start::StartFolder>)) {
+        let mut pins = crate::views::start::pinned(&self.st);
+        let mut folders = self.st.cfg.bar.start_folders.clone();
+        f(&mut pins, &mut folders);
+        smooth_core::start::cleanup_folders(&mut pins, &mut folders);
+        self.set(|c| {
+            c.bar.start_pins = Some(pins);
+            c.bar.start_folders = folders;
+        });
+    }
+    /// Open a Start folder popup above Start.
+    pub fn open_folder(&mut self, id: String, monitor: isize, from: Rect) {
+        if self.panel() != Some(&What::Start) || !self.st.cfg.bar.start_folders.iter().any(|f| f.id == id) {
+            return;
+        }
+        self.close_menu();
+        self.set_field(None);
+        self.st.drafts.remove(&Field::FolderName);
+        self.shown.folder = Some(crate::overlay::Panel { what: What::StartFolder(id), monitor, from });
+        self.show_focus(None);
+        self.dirty |= topic::VIEW;
+    }
+    /// Close the open Start folder popup; optionally restores keyboard focus to Start's Search field.
+    pub fn close_folder(&mut self, restore_search: bool) {
+        if self.st.field == Some(Field::FolderName) {
+            self.commit_field();
+            self.st.field = None;
+            self.st.drafts.remove(&Field::FolderName);
+        }
+        if self.shown.folder.take().is_some() {
+            self.close_menu();
+            self.show_focus(None);
+            if restore_search && self.panel() == Some(&What::Start) {
+                self.set_field(Some(Field::Search));
+            }
+            self.dirty |= topic::VIEW | topic::EDIT;
+        }
+    }
+    /// Start inline renaming of a Start folder (opening it first if closed).
+    pub fn begin_rename_folder(&mut self, id: String, monitor: isize, from: Rect) {
+        let Some(title) = self.st.cfg.bar.start_folders.iter().find(|f| f.id == id).map(|f| self.st.folder_title(f)) else {
+            return;
+        };
+        if !matches!(self.shown.folder.as_ref().map(|p| &p.what), Some(What::StartFolder(open)) if open == &id) {
+            self.open_folder(id, monitor, from);
+        }
+        let mut box_edit = TextBox::new(&title);
+        box_edit.select_all();
+        self.st.drafts.insert(Field::FolderName, box_edit);
+        self.show_focus(None);
+        self.set_field(Some(Field::FolderName));
+        self.dirty |= topic::EDIT | topic::VIEW;
     }
     /// Fields that hold a setting take effect when they are left.
     pub fn commit_field(&mut self) {
@@ -597,6 +667,14 @@ impl App {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::FolderName => {
+                if let Some(What::StartFolder(id)) = self.shown.folder.as_ref().map(|p| p.what.clone()) {
+                    let saved = if t == tr("Folder") { String::new() } else { t };
+                    self.mutate_start(|_, folders| {
+                        smooth_core::start::rename_folder(folders, &id, &saved);
+                    });
+                }
             }
             _ => {}
         }

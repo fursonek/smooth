@@ -49,6 +49,9 @@ struct Body {
     clip: ContainerVisual,
     scroller: ContainerVisual,
     strips: BTreeMap<i32, Layer>,
+    sprites_host: ContainerVisual,
+    sprites: HashMap<String, Live>,
+    gone: Vec<(ContainerVisual, Visual, Instant)>,
     hover: Frame,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -71,14 +74,62 @@ impl Body {
         clip.SetClip(&c.CreateInsetClip()?)?;
         let scroller = c.CreateContainerVisual()?;
         clip.Children()?.InsertAtTop(&scroller)?;
-        let hover = Frame::new(cx.gfx, (a.w, total * k), 0.0, cx.st.pal.glow)?;
+        let hover = Frame::new(cx.gfx, (a.w, (total * k).max(a.h)), 0.0, cx.st.pal.glow)?;
         scroller.Children()?.InsertAtTop(&hover.visual)?;
+        let sprites_host = c.CreateContainerVisual()?;
+        scroller.Children()?.InsertAbove(&sprites_host, &hover.visual)?;
         let thumb = c.CreateSpriteVisual()?;
         thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body {
+            clip,
+            scroller,
+            strips: BTreeMap::new(),
+            sprites_host,
+            sprites: HashMap::new(),
+            gone: vec![],
+            hover,
+            ring: None,
+            focus: None,
+            caret: None,
+            thumb,
+            area,
+            total,
+            scroll: 0.0,
+            out: Out::default(),
+        })
+    }
+    /// Update viewport/content dimensions in place so `Body.sprites` keep their live springs.
+    fn resize(&mut self, cx: &Cx, area: Rect, total: f32) -> Result<()> {
+        let k = cx.scale;
+        self.area = area;
+        self.total = total;
+        let a = px(area, k);
+        self.clip.SetOffset(Vector3 { X: a.x, Y: a.y, Z: 0.0 })?;
+        self.clip.SetSize(Vector2 { X: a.w, Y: a.h })?;
+        let canvas = (a.w, (total * k).max(a.h));
+        self.hover.resize(canvas)?;
+        if let Some(f) = &self.ring {
+            f.resize(canvas)?;
+        }
+        if let Some(f) = &self.focus {
+            f.resize(canvas)?;
+        }
+        self.scroll = self.scroll.clamp(0.0, self.limit());
+        glide(&self.scroller, 0.0, -(self.scroll * k).round(), None)?;
+        // Refresh strip soft-edge fade masks so resized scrollable bodies never keep stale bounds.
+        let scroll_visual: Visual = self.scroller.cast()?;
+        for (&i, l) in &self.strips {
+            if self.limit() > 0.0 {
+                let top = (i as f32 * TILE * k).round();
+                soft_edges(cx.gfx, l, &scroll_visual, top, self.area.h * k, self.total * k, 26.0 * k)?;
+            } else {
+                l.visual.SetBrush(l.brush())?;
+            }
+        }
+        self.mark(k, None)
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -150,7 +201,77 @@ impl Body {
                 }
             }
         }
+        if again {
+            self.sync_sprites(cx)?;
+        }
         Ok(())
+    }
+    /// Sync compositor sprites owned by this scrollable body (only on full repaint, never on scroll strip loads).
+    fn sync_sprites(&mut self, cx: &Cx) -> Result<()> {
+        let k = cx.scale;
+        let kids = self.sprites_host.Children()?;
+        let list = std::mem::take(&mut self.out.sprites);
+        let first = self.sprites.is_empty();
+        let mut old = std::mem::take(&mut self.sprites);
+        for s in &list {
+            let r = px(s.r, k);
+            let was = old.remove(&s.key);
+            let fresh = was.is_none();
+            let was_merge = was.as_ref().is_some_and(|w| w.sprite.draw.merge_hover());
+            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
+            let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w || live.sprite.r.h != s.r.h;
+            if live.pic.is_none() {
+                let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
+                holder.Children()?.InsertAtTop(&l.visual)?;
+                kids.InsertAtTop(&holder)?;
+                live.pic = Some((holder, l));
+            }
+            let (holder, l) = live.pic.as_ref().unwrap();
+            if fresh || changed || l.stale() {
+                l.paint(s.r.w, s.r.h, k, |p| {
+                    let a = p.area();
+                    draw_sprite(p, &cx.st.pal, &s.draw, a)
+                })?;
+                l.stretch()?;
+                l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
+                holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
+                let center = Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 };
+                l.visual.SetCenterPoint(center)?;
+                holder.SetCenterPoint(center)?;
+            }
+            glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
+            let now_merge = s.draw.merge_hover();
+            let target_scale = if now_merge && !cx.motion.reduced { 1.08 } else { 1.0 };
+            if fresh && !first {
+                fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                scale(&l.visual, Some(0.35), target_scale, cx.motion.bounce(), Duration::ZERO)?;
+            } else if now_merge != was_merge {
+                let spring = if now_merge { cx.motion.follow() } else { cx.motion.retreat() };
+                scale(&l.visual, None, target_scale, spring, Duration::ZERO)?;
+            }
+            live.sprite = s.clone();
+            self.sprites.insert(s.key.clone(), live);
+        }
+        let out = cx.motion.popover();
+        for (_, l) in old {
+            if let Some((holder, l)) = l.pic {
+                zoom(&l.visual, None, 0.4, out)?;
+                let v: Visual = holder.cast()?;
+                fade(&v, None, 0.0, out, Duration::ZERO)?;
+                self.gone.push((self.sprites_host.clone(), v, Instant::now() + out));
+            }
+        }
+        self.out.sprites = list;
+        Ok(())
+    }
+    fn tick(&mut self, now: Instant) -> Option<Instant> {
+        self.gone.retain(|(host, v, t)| {
+            if now >= *t {
+                let _ = host.Children().and_then(|c| c.Remove(v));
+            }
+            now < *t
+        });
+        self.gone.iter().map(|g| g.2).min()
     }
     /// Scroll no further than it takes to see all of `r`.
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
@@ -219,6 +340,8 @@ pub enum Poke {
     /// So many units high.
     Hop(f32),
     Dip,
+    /// Spring bounce (1.10 -> 1.0) on folder creation or drop-in.
+    Bounce,
 }
 /// How far a hop goes when something opens, and when it only comes to the front.
 pub const LEAP: f32 = 15.0;
@@ -314,7 +437,7 @@ impl Page {
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
-                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                if swap || self.body.is_none() {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
                     if swap {
@@ -331,6 +454,10 @@ impl Page {
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
                     self.body = Some(b);
+                } else if let Some(b) = self.body.as_mut() {
+                    if b.area != area || b.total != total {
+                        b.resize(cx, area, total)?;
+                    }
                 }
                 self.body.as_mut().unwrap().paint(cx, w, true)?;
             }
@@ -535,17 +662,40 @@ impl Page {
     }
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
-        let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
-        let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
+        if let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) {
+            let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
+            let v: Visual = l.visual.cast()?;
+            return match p {
+                _ if cx.motion.reduced => Ok(()),
+                Poke::Down => scale(&v, None, 0.8, cx.motion.feedback(), Duration::ZERO),
+                Poke::Up => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
+                Poke::Bounce => scale(&v, Some(1.10), 1.0, cx.motion.bounce(), Duration::ZERO),
+                Poke::Hop(_) if cx.motion.hop().is_zero() => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
+                // A smaller hop takes less time.
+                Poke::Hop(high) => play::hop(&v, high * up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
+                Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
+            };
+        }
+        let Some((holder, l)) = self.body.as_ref().and_then(|b| b.sprites.get(key)).and_then(|l| l.pic.as_ref()) else {
+            return Ok(());
+        };
+        if cx.motion.reduced {
+            return Ok(());
+        }
         let v: Visual = l.visual.cast()?;
         match p {
-            _ if cx.motion.reduced => Ok(()),
-            Poke::Down => scale(&v, None, 0.8, cx.motion.feedback(), Duration::ZERO),
+            Poke::Down => scale(&v, None, 0.92, cx.motion.feedback(), Duration::ZERO),
             Poke::Up => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
-            Poke::Hop(_) if cx.motion.hop().is_zero() => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
-            // A smaller hop takes less time.
-            Poke::Hop(high) => play::hop(&v, high * up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
-            Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
+            Poke::Bounce => {
+                // Ensure the newly created/updated folder tile is immediately visible while bouncing.
+                fade(holder, None, 1.0, Duration::ZERO, Duration::ZERO)?;
+                if cx.motion.style == smooth_motion::Style::Calm {
+                    scale(&v, None, 1.0, cx.motion.retreat(), Duration::ZERO)
+                } else {
+                    scale(&v, Some(1.10), 1.0, cx.motion.bounce(), Duration::ZERO)
+                }
+            }
+            Poke::Hop(_) | Poke::Dip => Ok(()),
         }
     }
     /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
@@ -745,6 +895,18 @@ impl Page {
             None => Ok(false),
         }
     }
+    /// Current scrollable body area, scroll offset, and total content height (in DIP).
+    pub fn body_view(&self) -> Option<(Rect, f32, f32)> {
+        let b = self.body.as_ref()?;
+        Some((b.area, b.scroll, b.total))
+    }
+    /// Scroll directly to `to` with an optional spring (use `None` for linear drag autoscroll).
+    pub fn scroll_to(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<bool> {
+        let Some(b) = self.body.as_mut().filter(|b| b.limit() > 0.0) else { return Ok(false) };
+        let before = b.scroll;
+        b.go(cx, w, to, spring)?;
+        Ok(b.scroll != before)
+    }
 
     fn leave(&self, time: Duration) -> Result<()> {
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
@@ -762,7 +924,8 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        let b = self.body.as_mut().and_then(|b| b.tick(now));
+        self.gone.iter().map(|g| g.2).chain(b).min()
     }
 }
 
@@ -782,7 +945,7 @@ impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
-        if matches!(what, What::Menu(_)) {
+        if matches!(what, What::Menu(_) | What::StartFolder(_)) {
             glass.over()?;
         }
         glass.style(style, &cx.st.pal)?;

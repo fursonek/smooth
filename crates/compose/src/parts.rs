@@ -73,6 +73,9 @@ impl Frame {
     pub fn at(&self) -> Option<Rect> {
         self.at.get()
     }
+    pub fn resize(&self, area: (f32, f32)) -> Result<()> {
+        self.visual.SetSize(v2(area.0, area.1))
+    }
     /// Glides when it is already showing, otherwise appears in place.
     pub fn go(&self, r: Rect, radius: f32, on: Option<Spring>, time: Duration) -> Result<()> {
         let was = self.at.replace(Some(r));

@@ -26,6 +26,8 @@ pub enum What {
     Island(Island),
     Home,
     Start,
+    /// Open folder popup above Start.
+    StartFolder(String),
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -61,6 +63,11 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    StartFolder(String),
+    StartFolderApp {
+        folder: String,
+        app: String,
+    },
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -114,6 +121,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Renaming an open Start folder.
+    FolderName,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -153,6 +162,10 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    OpenFolder(String),
+    RenameFolder(String),
+    DissolveFolder(String),
+    RemoveFromFolder(String, String),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -421,6 +434,42 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Active Start menu drag transaction (never mutates Config until drop).
+    pub start_drag: Option<StartDrag>,
+}
+
+/// Where a Start menu drag originated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DragSource {
+    Root,
+    Folder(String),
+    AllApps,
+}
+
+/// Live transient state while dragging a tile in Start or a Start folder.
+#[derive(Clone, Debug)]
+pub struct StartDrag {
+    pub monitor: isize,
+    pub source: DragSource,
+    /// Root token (`app_id` or `"folder:<id>"`) or app ID from a folder / All Apps.
+    pub item: String,
+    pub is_folder: bool,
+    /// True once an icon dragged from an open folder leaves the folder popup.
+    pub extracted_from_folder: bool,
+    /// Pointer offset from the tile's top-left corner in DIP.
+    pub grip: (f32, f32),
+    /// Top-left position of the floating ghost on its monitor in physical pixels.
+    pub at_px: (f32, f32),
+    /// Last pointer X in DIP for velocity-based tilt.
+    pub last_x: f32,
+    /// Preview reorder/insert slot index.
+    pub hover_slot: Option<usize>,
+    /// Candidate `(token, is_folder)` waiting for dwell timer.
+    pub dwell_candidate: Option<(String, bool)>,
+    /// Earliest instant when `dwell_candidate` may promote to `merge_target` (prevents same-frame timer races).
+    pub dwell_until: Option<Instant>,
+    /// Confirmed `(token, is_folder)` merge target showing the halo.
+    pub merge_target: Option<(String, bool)>,
 }
 
 impl State {
@@ -501,6 +550,14 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            start_drag: None,
+        }
+    }
+    pub fn folder_title(&self, f: &smooth_core::start::StartFolder) -> String {
+        if f.name.trim().is_empty() {
+            smooth_core::i18n::tr("Folder").into()
+        } else {
+            f.name.clone()
         }
     }
     pub fn today(&self) -> Date {
