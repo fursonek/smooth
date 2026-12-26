@@ -8,7 +8,7 @@
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.5, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: 0.6, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
@@ -138,7 +138,7 @@ Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, Dece
 
 | | |
 |---|---|
-| Program file | 3.6 MB, nothing beside it |
+| Program file | 4.2 MB, nothing beside it |
 | From starting it to seeing the bar | 120–150 ms |
 | Private memory, one 1080p screen | 25 MB; 36 MB after Start has shown its apps |
 | Private memory, three screens | 37 MB |

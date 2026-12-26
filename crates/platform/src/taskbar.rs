@@ -38,12 +38,47 @@ pub fn explorer_bars() -> Vec<HWND> {
     out
 }
 
-/// Hide all windows, or bring back those that were hidden. Explorer keeps track of them. It is asked directly, because the
-/// official way looks for the first taskbar and may find ours.
+// Commands of Explorer's taskbar. Microsoft does not document the numbers. The official ways look for the first taskbar and may find
+// ours, or end in a message that no program can open this.
+const RUN: usize = 401;
+const SHOW_DESKTOP: usize = 407;
+
+fn command(bar: HWND, id: usize) -> bool {
+    unsafe { PostMessageW(Some(bar), WM_COMMAND, WPARAM(id), LPARAM(0)).is_ok() }
+}
+/// Hide all windows, or bring back those that were hidden. Explorer keeps track of them.
 pub fn toggle_desktop() -> bool {
-    // The number of the entry in the menu of its taskbar. Microsoft does not document it.
-    const SHOW_DESKTOP: usize = 407;
-    explorer_bars().first().is_some_and(|h| unsafe { PostMessageW(Some(*h), WM_COMMAND, WPARAM(SHOW_DESKTOP), LPARAM(0)).is_ok() })
+    explorer_bars().first().is_some_and(|b| command(*b, SHOW_DESKTOP))
+}
+/// Open the window that runs a command, and bring it to the front. Waits for it, so not for the interface.
+pub fn run_dialog() -> bool {
+    let Some(bar) = explorer_bars().first().copied() else { return false };
+    let mut explorer = 0;
+    unsafe { GetWindowThreadProcessId(bar, Some(&mut explorer)) };
+    let dialogs = || {
+        let (mut out, mut after) = (vec![], None);
+        while let Ok(h) = unsafe { FindWindowExW(None, after, w!("#32770"), None) } {
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+            if pid == explorer && unsafe { IsWindowVisible(h) }.as_bool() {
+                out.push(h);
+            }
+            after = Some(h);
+        }
+        out
+    };
+    let before = dialogs();
+    if !command(bar, RUN) {
+        return false;
+    }
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(20));
+        if let Some(h) = dialogs().into_iter().find(|h| !before.contains(h)) {
+            crate::util::foreground(h);
+            return true;
+        }
+    }
+    false
 }
 
 fn data(h: HWND) -> APPBARDATA {
@@ -294,6 +329,19 @@ mod tests {
         assert!(!strip_uncovered((-1920, 180, 0, 1320), &m, true, 60));
         assert!(!strip_uncovered((-1920, 220, 0, 1320), &m, true, 60));
         assert!(!strip_uncovered((-1920, 120, 0, 1320), &m, false, 0));
+    }
+    #[test]
+    #[ignore = "opens a window of Windows for a moment"]
+    fn the_run_window_comes_to_the_front() {
+        assert!(run_dialog());
+        std::thread::sleep(Duration::from_millis(200));
+        unsafe {
+            let h = GetForegroundWindow();
+            let mut name = [0; 20];
+            let n = GetClassNameW(h, &mut name) as usize;
+            assert_eq!(String::from_utf16_lossy(&name[..n]), "#32770");
+            PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+        }
     }
     #[test]
     fn nobody_waits_for_an_explorer_that_does_not_answer() {

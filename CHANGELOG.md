@@ -3,7 +3,7 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## Next
+## 0.6.0
 
 ### New
 
@@ -27,7 +27,7 @@ those who use Smooth: what they will notice, in plain words.
 ### Better
 
 - The settings stay open next to other windows, so you can look something up while you change them.
-- Login codes from notifications are never written to the disk. Those that older versions kept there are removed.
+- Login codes from notifications are not written to the disk, unless you keep one. Those that older versions kept there are removed.
 - Notifications are read only while something shows them, and only when there are new ones.
 - The bars of the player follow the music, also when it is quiet or plays on another output.
 - Live wallpapers keep moving while a panel is open.
@@ -39,7 +39,8 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Fixed
 
-- The Start menu of Windows no longer opens together with ours, also with Counter-Strike 2 running, on a busy PC, or next to PowerToys.
+- The Start menu of Windows should no longer open together with ours. That happened with games like Counter-Strike 2, on a busy PC, and
+  next to PowerToys. If it still does for you, tell us in which game.
 - Start opens only when Win was pressed alone, not after a longer shortcut.
 - The taskbar of Windows hides also when Smooth starts before it. A restart of Explorer is no longer held up, and icons in the background
   come back after it.
@@ -49,8 +50,9 @@ those who use Smooth: what they will notice, in plain words.
 - Smooth joins WPA3 and older WPA networks, and keeps a saved network when joining fails.
 - The brightness of a laptop screen is right on battery, and quick settings notice the charger and waking up.
 - Previews of windows come back after the graphics driver was reset.
-- A window closed in Alt+Tab no longer leaves a gap.
+- A window closed in Alt+Tab no longer leaves a gap, and a last row that is not full stands in the middle.
 - "Draw on it" opens the picture in newer versions of the Snipping Tool.
+- Space on a button no longer types a space into the search field as well.
 - Cleared notifications stay cleared.
 - The pill names only programs that really use the microphone.
 - The limits of Codex come from the newest session of the account you use.
