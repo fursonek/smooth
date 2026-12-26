@@ -220,6 +220,37 @@ pub fn t3(json: &str) -> Option<Plan> {
     })
 }
 
+/// What `agy usage --json` prints: one plan per model group, each with a weekly and a
+/// five-hour bucket. `remaining_fraction` is what is left, so used is its complement.
+pub fn antigravity(json: &str, seen: i64) -> Vec<Plan> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
+    let Some(groups) = v.pointer("/command/data/groups").and_then(Value::as_array) else { return vec![] };
+    groups
+        .iter()
+        .filter_map(|g| {
+            let name = g.get("name")?.as_str()?.trim();
+            if name.is_empty() {
+                return None;
+            }
+            let windows: Vec<_> = g
+                .get("buckets")?
+                .as_array()?
+                .iter()
+                .filter_map(|b| {
+                    let left = num(b, &["remaining_fraction"])?;
+                    let length = match b.get("window").and_then(Value::as_str) {
+                        Some("weekly") => 7 * DAY,
+                        Some("5h") => 5 * 3600,
+                        _ => 0,
+                    };
+                    Some(Window { label: String::new(), used: ((1.0 - left) * 100.0).clamp(0.0, 100.0) as f32, resets_at: b.get("reset_time").and_then(moment).unwrap_or(0), length })
+                })
+                .collect();
+            (!windows.is_empty()).then(|| Plan { id: format!("antigravity:{}", name.to_lowercase().replace(' ', "-")), name: name.into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
+        })
+        .collect()
+}
+
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}]}`
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
@@ -280,6 +311,23 @@ mod tests {
         for bad in ["", "[]", "{}", r#"{"driver":"x","usageLimits":{"windows":[],"unavailable":{}}}"#, &T3.replace("true", "false")] {
             assert_eq!(t3(bad), None, "{bad}");
         }
+    }
+    #[test]
+    fn reads_antigravity() {
+        let j = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[
+                {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.2216515690088272,"reset_time":"2026-12-30T22:16:43Z"},
+                {"id":"gemini-5h","window":"5h","remaining_fraction":0.7601963877677917,"reset_time":"2026-12-26T17:53:51Z"}]},
+            {"name":"Claude and GPT models","buckets":[
+                {"id":"3p-weekly","window":"weekly","remaining_fraction":1},
+                {"id":"3p-5h","window":"5h","remaining_fraction":1}]}]}}}"#;
+        let p = antigravity(j, 7);
+        assert_eq!(p.len(), 2);
+        assert_eq!((p[0].id.as_str(), p[0].maker.as_str(), p[0].seen), ("antigravity:gemini-models", "Antigravity", 7));
+        assert!((p[0].windows[0].used - 77.83).abs() < 0.01 && p[0].windows[0].length == 7 * DAY && p[0].windows[0].resets_at > 0);
+        assert!((p[0].windows[1].used - 23.98).abs() < 0.01 && p[0].windows[1].length == 5 * 3600);
+        assert_eq!(p[1].windows.iter().map(|w| w.used).collect::<Vec<_>>(), [0.0, 0.0]);
+        assert!(antigravity("{}", 0).is_empty() && antigravity("nope", 0).is_empty());
     }
     #[test]
     fn reads_what_people_write() {

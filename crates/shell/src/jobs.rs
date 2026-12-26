@@ -389,6 +389,9 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.codex {
             all.extend(codex());
         }
+        if cfg.antigravity {
+            all.extend(antigravity());
+        }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
@@ -428,6 +431,27 @@ fn fetched(url: &str) -> String {
     kept.retain(|k| k.0 != url);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
+}
+/// The Antigravity account quota, asked of its own CLI. Cached like a fetched page:
+/// the numbers move slowly and each run talks to Google.
+fn antigravity() -> Vec<Plan> {
+    static KEPT: Mutex<Option<(Instant, Vec<Plan>)>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((at, plans)) = kept.as_ref().filter(|(at, _)| at.elapsed().as_secs() < 290) {
+        let _ = at;
+        return plans.clone();
+    }
+    let local = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"agy\bin\agy.exe"));
+    let exe = local.filter(|p| p.exists()).unwrap_or_else(|| PathBuf::from("agy.exe"));
+    let plans = std::process::Command::new(exe)
+        .args(["usage", "--json"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| usage::antigravity(&String::from_utf8_lossy(&o.stdout), os::util::now()))
+        .unwrap_or_default();
+    *kept = Some((Instant::now(), plans.clone()));
+    plans
 }
 fn codex() -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
