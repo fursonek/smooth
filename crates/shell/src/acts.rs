@@ -62,6 +62,7 @@ impl App {
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
+                self.keep_profile(&id);
                 if !v.contains(&id) {
                     v.push(id);
                 }
@@ -70,7 +71,10 @@ impl App {
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
                 v.retain(|p| *p != id);
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| {
+                    c.bar.pins = Some(v);
+                    c.bar.profiles.remove(&id);
+                });
             }
             Act::StartPin(id, on) => {
                 let mut v = crate::views::start::pinned(&self.st);
@@ -90,7 +94,10 @@ impl App {
                     jobs::uninstall(&self.link, a);
                 }
             }
-            Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::HideApp(id) => {
+                self.keep_profile(&id);
+                self.set(|c| c.bar.hidden_apps.push(id));
+            }
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
@@ -445,12 +452,26 @@ impl App {
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
     }
+    /// Remember a browser profile for when it has no window to ask.
+    fn keep_profile(&mut self, id: &str) {
+        if let Some(p) = self.st.profiles.get(id).cloned() {
+            self.set(|c| {
+                c.bar.profiles.insert(id.to_string(), p);
+            });
+        }
+    }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
         self.close(false);
         self.starts(&id);
+        let command = self.st.profile(&id).map(|p| p.command.clone());
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            if let Some(c) = command {
+                let (program, args) = smooth_core::removal::split(&c, |p| std::path::Path::new(p).is_file());
+                util::run(&program, &args, admin);
+            } else {
+                apps::launch(&id, admin);
+            }
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {

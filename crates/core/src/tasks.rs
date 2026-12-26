@@ -147,6 +147,18 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
     (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
 }
 
+/// Whether a window with this id is of one profile of the app `id`: browsers add the profile to their own id, after
+/// a dot. The first profile goes by the id of the browser.
+pub fn is_profile(aumid: &str, id: &str) -> bool {
+    !id.is_empty() && aumid.get(..id.len()).is_some_and(|a| a.eq_ignore_ascii_case(id)) && aumid[id.len()..].starts_with('.')
+}
+
+/// The file in the name of an icon resource: `C:\Icons\a.ico,0`.
+pub fn icon_file(resource: &str) -> &str {
+    let file = resource.rsplit_once(',').filter(|(_, n)| n.trim().parse::<i32>().is_ok()).map_or(resource, |(f, _)| f);
+    file.trim().trim_matches('"')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +230,21 @@ mod tests {
         assert_eq!(own_shortcut("Browser", &shortcuts, &apps), None, "an app of its own");
         assert_eq!(own_shortcut("", &shortcuts, &apps), None);
         assert_eq!(own_shortcut("Browser.UserData.Profile3", &shortcuts, &apps), None);
+    }
+    #[test]
+    fn a_profile_is_named_after_its_browser() {
+        assert!(is_profile("Browser.UserData.Profile3", "Browser"));
+        assert!(is_profile("browser.Profile 2", "Browser"));
+        for (aumid, id) in [("Browser", "Browser"), ("BrowserBeta", "Browser"), ("BrowserBeta.Profile1", "Browser"), ("", "Browser"), ("Browser.Profile1", ""), ("é", "x")] {
+            assert!(!is_profile(aumid, id), "{aumid} {id}");
+        }
+    }
+    #[test]
+    fn icons_are_files_with_a_number() {
+        assert_eq!(icon_file(r"C:\Data\Profile 3\Browser.ico,0"), r"C:\Data\Profile 3\Browser.ico");
+        assert_eq!(icon_file(r"C:\b.exe,-12"), r"C:\b.exe");
+        assert_eq!(icon_file(r"C:\a, b\c.ico"), r"C:\a, b\c.ico");
+        assert_eq!(icon_file(""), "");
     }
     #[test]
     fn pins_that_come_late_still_lead() {
