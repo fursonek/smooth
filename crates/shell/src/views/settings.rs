@@ -199,6 +199,9 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.section(tr("Quick Share"));
+            l.button(tr("Send to Phone"), tr("Share files over local Wi-Fi with a QR code"), tr("Open"), Act::Open(What::QuickShare));
+            l.pick(tr("Session timeout"), "", picks!(cfg.quick_share.ttl_minutes, quick_share.ttl_minutes; "5 min" => 5, "15 min" => 15, "30 min" => 30));
         }
         Page::Look => {
             l.section(tr("Glass"));
@@ -219,6 +222,28 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
+            l.section(tr("Live wallpaper"));
+            l.toggle(tr("Auto-pause in full-screen"), "", cfg.wallpaper.auto_pause, |c| c.wallpaper.auto_pause ^= true);
+            l.toggle(tr("Mute"), "", cfg.wallpaper.muted, |c| c.wallpaper.muted ^= true);
+            if !cfg.wallpaper.video.is_empty() {
+                let status = match &st.live_status {
+                    LiveStatus::Playing => tr("Playing"),
+                    LiveStatus::Paused => tr("Paused"),
+                    LiveStatus::AutoPaused => tr("Paused (full-screen)"),
+                    LiveStatus::Error(e) if e == "Live wallpaper file is missing" => tr("Live wallpaper file is missing"),
+                    LiveStatus::Error(_) => tr("Could not play this video file"),
+                    LiveStatus::Idle => tr("Live wallpaper"),
+                };
+                l.button(&smooth_platform::util::file_stem(&cfg.wallpaper.video), status, tr("Restore"), Act::RestoreWallpaper);
+                l.button(tr("Live wallpaper"), "", tr("Choose video…"), Act::ChooseVideo);
+            } else {
+                let sub = match &st.live_status {
+                    LiveStatus::Error(e) if e == "Live wallpaper file is missing" => tr("Live wallpaper file is missing"),
+                    LiveStatus::Error(_) => tr("Could not play this video file"),
+                    _ => "",
+                };
+                l.button(tr("Live wallpaper"), sub, tr("Choose video…"), Act::ChooseVideo);
+            }
             if !st.look.animations {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }
@@ -255,6 +280,14 @@ fn rows(l: &mut List, p: Page) {
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
+            l.section(tr("Performance island"));
+            l.pick(
+                tr("Performance island"),
+                tr("Floating glass overlay at the top center of the screen"),
+                picks!(cfg.perf.mode, perf.mode; tr("Off") => PerfMode::Off, tr("Everywhere") => PerfMode::Everywhere, tr("Full-screen") => PerfMode::Fullscreen),
+            );
+            l.note(tr("Shows FPS, CPU, GPU, RAM and network speeds without hooking or injection."));
+            l.note(tr("Works over desktop and borderless full-screen apps; legacy exclusive full-screen bypasses DWM overlays."));
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {

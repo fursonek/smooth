@@ -79,6 +79,12 @@ fn on_taskbar(h: HWND) -> bool {
         if !IsWindowVisible(h).as_bool() {
             return false;
         }
+        // Never show Smooth's own internal overlay/host windows in the taskbar or Alt+Tab.
+        let mut p = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut p));
+        if p == GetCurrentProcessId() {
+            return false;
+        }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
         if click_through(ex) {
             return false;
@@ -116,14 +122,53 @@ fn owner_of(h: HWND) -> Owner {
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        // Store apps live inside a frame that belongs to someone else.
+        let mut aumid = window_aumid(h);
+        // Store apps live inside a frame that belongs to someone else; check the CoreWindow child too.
         if class(h) == "ApplicationFrameWindow" {
             if let Ok(c) = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None) {
-                GetWindowThreadProcessId(c, Some(&mut pid));
+                if !c.is_invalid() {
+                    GetWindowThreadProcessId(c, Some(&mut pid));
+                    if aumid.is_none() {
+                        aumid = window_aumid(c);
+                    }
+                }
             }
         }
-        Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
+        Owner { aumid: aumid.or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
     }
+}
+
+/// Reads the live per-window icon (e.g. Chrome's profile-badged HICON) without blocking on hung apps.
+/// Returned icons are owned by the target window and must not be destroyed.
+pub fn window_icon(h: isize) -> Option<crate::image::Pixels> {
+    let w = hwnd(h);
+    if h == 0 || !unsafe { IsWindow(Some(w)).as_bool() } {
+        return None;
+    }
+    let mut icon_handle = 0usize;
+    unsafe {
+        for kind in [ICON_BIG, ICON_SMALL2, ICON_SMALL] {
+            let mut res = 0usize;
+            if SendMessageTimeoutW(w, WM_GETICON, WPARAM(kind as usize), LPARAM(0), SMTO_ABORTIFHUNG, 60, Some(&mut res)).0 != 0 && res != 0 {
+                icon_handle = res;
+                break;
+            }
+        }
+        if icon_handle == 0 {
+            for idx in [GCLP_HICON, GCLP_HICONSM] {
+                let res = GetClassLongPtrW(w, idx);
+                if res != 0 {
+                    icon_handle = res;
+                    break;
+                }
+            }
+        }
+    }
+    if icon_handle == 0 {
+        return None;
+    }
+    let icon = HICON(icon_handle as _);
+    crate::image::from_hicon(icon).map(crate::image::trim)
 }
 
 impl Lister {
@@ -146,7 +191,18 @@ impl Lister {
                 if t.is_empty() {
                     return None;
                 }
-                let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
+                let mut cur_pid = 0u32;
+                unsafe { GetWindowThreadProcessId(h, Some(&mut cur_pid)) };
+                // Refresh owner metadata when the AUMID was empty (e.g. Chrome sets profile IDs
+                // asynchronously right after creating the window) or when the HWND changed PID.
+                let need_refresh = match owners.get(&id(h)) {
+                    None => true,
+                    Some(c) => c.aumid.is_empty() || (c.pid != cur_pid && class(h) != "ApplicationFrameWindow"),
+                };
+                if need_refresh {
+                    owners.insert(id(h), owner_of(h));
+                }
+                let o = owners[&id(h)].clone();
                 let monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize };
                 Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor })
             })
@@ -188,8 +244,11 @@ pub fn activate(h: isize) {
 pub fn front(h: isize) {
     crate::util::earn_foreground();
     unsafe {
-        // Bring its open dialog, if there is one.
-        let _ = SetForegroundWindow(GetLastActivePopup(hwnd(h)));
+        let w = hwnd(h);
+        // Bring its visible open dialog, if there is one; otherwise focus the window itself.
+        let popup = GetLastActivePopup(w);
+        let target = if !popup.is_invalid() && IsWindowVisible(popup).as_bool() { popup } else { w };
+        let _ = SetForegroundWindow(target);
     }
 }
 
@@ -443,7 +502,10 @@ thread_local! {
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static RENAMED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
+
+const RENAME_DEBOUNCE: Duration = Duration::from_millis(150);
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
 pub fn watch(post: Post<Change>) {
@@ -458,6 +520,17 @@ pub fn watch(post: Post<Change>) {
             }
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
+            EVENT_OBJECT_NAMECHANGE => {
+                if !on_taskbar(h) {
+                    return;
+                }
+                let now = Instant::now();
+                if RENAMED.get().is_some_and(|t| now - t < RENAME_DEBOUNCE) {
+                    return;
+                }
+                RENAMED.set(Some(now));
+                Change::List
+            }
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
@@ -509,6 +582,7 @@ pub fn watch(post: Post<Change>) {
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+            (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }

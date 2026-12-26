@@ -55,7 +55,7 @@ impl App {
             }
             Act::Close => self.close(true),
 
-            Act::App(id) => self.app(&id, at.monitor),
+            Act::App(id) => self.app(&id, at.monitor, at.from),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
@@ -325,9 +325,33 @@ impl App {
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
-            Act::Wallpaper(p) => util::thread("set wallpaper", move || {
-                wallpaper::set(&p);
-            }),
+            Act::Wallpaper(p) => {
+                self.stop_live_wallpaper(false);
+                util::thread("set wallpaper", move || {
+                    wallpaper::set(&p);
+                });
+            }
+            Act::ChooseVideo => {
+                jobs::choose_video(&self.link);
+            }
+            Act::ApplyVideo(p) => {
+                self.apply_live_wallpaper(p);
+            }
+            Act::ClearVideoPreview => {
+                self.st.video_preview = None;
+                self.dirty |= topic::WALL;
+            }
+            Act::RestoreWallpaper => {
+                self.stop_live_wallpaper(true);
+            }
+            Act::LivePauseToggle => {
+                self.set(|c| c.wallpaper.paused ^= true);
+                self.sync_live_wallpaper();
+            }
+            Act::LiveMuteToggle => {
+                self.set(|c| c.wallpaper.muted ^= true);
+                self.sync_live_wallpaper();
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
@@ -388,6 +412,26 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::PerfToggle => {
+                self.st.perf_open ^= true;
+                self.dirty |= topic::STATS | topic::VIEW;
+                self.demand();
+            }
+            Act::PerfMode(mode) => {
+                self.set(move |c| c.perf.mode = mode);
+                if mode == smooth_core::config::PerfMode::Off {
+                    self.st.perf_open = false;
+                }
+                self.look_around();
+            }
+            Act::QuickShareSelect => {
+                jobs::choose_quick_share_files(&self.link);
+            }
+            Act::QuickShareApprove(id) => self.quick_share_approve(&id),
+            Act::QuickShareDeny(id) => self.quick_share_deny(&id),
+            Act::QuickShareCancel => self.quick_share_cancel(),
+            Act::QuickShareStop => self.quick_share_stop(smooth_core::quickshare::QuickSharePhase::Idle),
+            Act::QuickShareReset => self.quick_share_stop(smooth_core::quickshare::QuickSharePhase::Idle),
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
@@ -407,25 +451,29 @@ impl App {
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
-    /// A click on an app: start it, bring it forward, put it away, or go to its next window.
-    fn app(&mut self, id: &str, monitor: isize) {
+    /// A click on an app: launch it if closed, toggle/restore a single window, or open
+    /// the thumbnail chooser when multiple windows (e.g. Chrome profiles) are open.
+    fn app(&mut self, id: &str, monitor: isize, from: Rect) {
         let w = self.windows_of(id, monitor);
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         let Some(first) = w.first().copied() else {
             return self.launch(id.to_string(), false);
         };
+        if w.len() > 1 {
+            let target = What::Windows(id.to_string());
+            if self.is_open(&target, monitor) && !self.soft {
+                self.close(true);
+            } else {
+                self.open(target, Some(monitor), Some(from));
+            }
+            return;
+        }
         match front.filter(|_| !away) {
-            Some(i) if w.len() == 1 => {
+            Some(i) => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
                 wins::minimize(w[i]);
-            }
-            Some(_) => {
-                self.close(false);
-                self.poke(id, Poke::Hop(STEP));
-                // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
             }
             None => {
                 self.close(false);

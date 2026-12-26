@@ -33,7 +33,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
-            Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Wallpaper => (440.0, 560.0f32.min(max)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -136,6 +136,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
             a.cut_top(4.0);
+            live_wallpaper_card(ui, &mut a);
+            a.cut_top(10.0);
             let foot = a.cut_bottom(34.0);
             a.cut_bottom(10.0);
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
@@ -158,6 +160,92 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         _ => {}
+    }
+}
+
+fn live_wallpaper_card(ui: &mut Ui, a: &mut Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let card = a.cut_top(92.0);
+    ui.card(card);
+    let mut inner = card.inset(12.0, 10.0);
+    let thumb = inner.cut_left(104.0).center(100.0, 62.0);
+    inner.cut_left(12.0);
+
+    // Previewing a newly picked video before applying it.
+    if let Some((path, frame, _)) = &st.video_preview {
+        if path != &st.cfg.wallpaper.video {
+            match frame {
+                Some(b) => ui.p.image(b, thumb, 10.0, 1.0),
+                None => {
+                    ui.p.fill(thumb, 10.0, c.track);
+                    ui.p.icon(g::PLAY, thumb, 18.0, c.dim);
+                }
+            }
+            let name = smooth_platform::util::file_stem(path);
+            ui.text(&name, inner.cut_top(20.0), 13.0, 600, c.text);
+            ui.text(tr("Live wallpaper"), inner.cut_top(16.0), 11.5, 400, c.dim);
+            inner.cut_top(6.0);
+            let mut row = inner.cut_top(28.0);
+            let apply_w = 88.0;
+            ui.button(row.cut_left(apply_w), Some(g::CHECK), tr("Apply"), Kind::Primary, Act::ApplyVideo(path.clone()));
+            row.cut_left(6.0);
+            ui.button(row.cut_left(84.0), None, tr("Cancel"), Kind::Normal, Act::ClearVideoPreview);
+            return;
+        }
+    }
+
+    // Active live wallpaper controls.
+    if !st.cfg.wallpaper.video.is_empty() {
+        let preview = st.video_preview.as_ref().filter(|(p, ..)| p == &st.cfg.wallpaper.video).and_then(|(_, b, _)| b.as_ref());
+        match preview {
+            Some(b) => ui.p.image(b, thumb, 10.0, 1.0),
+            None => {
+                ui.p.fill(thumb, 10.0, c.track);
+                ui.p.icon(g::PLAY, thumb, 18.0, c.dim);
+            }
+        }
+        let name = smooth_platform::util::file_stem(&st.cfg.wallpaper.video);
+        ui.text(&name, inner.cut_top(20.0), 13.0, 600, c.text);
+        let (status_text, status_col) = match &st.live_status {
+            LiveStatus::Playing => (tr("Playing"), c.good),
+            LiveStatus::Paused => (tr("Paused"), c.dim),
+            LiveStatus::AutoPaused => (tr("Paused (full-screen)"), c.dim),
+            LiveStatus::Error(e) => (tr_error(e), c.bad),
+            LiveStatus::Idle => (tr("Live wallpaper"), c.dim),
+        };
+        ui.text(status_text, inner.cut_top(16.0), 11.5, 400, status_col);
+        inner.cut_top(6.0);
+        let mut row = inner.cut_top(28.0);
+        let pause_glyph = if st.cfg.wallpaper.paused { g::PLAY } else { g::PAUSE };
+        let pause_label = if st.cfg.wallpaper.paused { tr("Resume") } else { tr("Pause") };
+        ui.button(row.cut_left(30.0), Some(pause_glyph), "", Kind::Normal, Act::LivePauseToggle).label = pause_label.into();
+        row.cut_left(6.0);
+        let mute_glyph = if st.cfg.wallpaper.muted { g::MUTE } else { g::VOLUME[2] };
+        let mute_label = if st.cfg.wallpaper.muted { tr("Unmute audio") } else { tr("Mute") };
+        ui.button(row.cut_left(30.0), Some(mute_glyph), "", Kind::Normal, Act::LiveMuteToggle).label = mute_label.into();
+        row.cut_left(6.0);
+        ui.button(row.cut_left(30.0), Some(g::FOLDER), "", Kind::Normal, Act::ChooseVideo).label = tr("Choose video…").into();
+        row.cut_left(6.0);
+        let restore_w = (row.w).min(110.0);
+        ui.button(row.cut_left(restore_w), None, tr("Restore"), Kind::Normal, Act::RestoreWallpaper);
+        return;
+    }
+
+    // No live wallpaper active yet.
+    ui.p.fill(thumb, 10.0, c.track);
+    ui.p.icon(g::PLAY, thumb, 20.0, c.dim);
+    ui.text(tr("Live wallpaper"), inner.cut_top(20.0), 13.0, 600, c.text);
+    ui.text(tr("Auto-pause in full-screen"), inner.cut_top(16.0), 11.5, 400, c.dim);
+    inner.cut_top(6.0);
+    let mut row = inner.cut_top(28.0);
+    ui.button(row.cut_left(140.0), Some(g::FOLDER), tr("Choose video…"), Kind::Normal, Act::ChooseVideo);
+}
+
+fn tr_error(e: &str) -> &'static str {
+    if e.contains("missing") {
+        tr("Live wallpaper file is missing")
+    } else {
+        tr("Could not play this video file")
     }
 }
 
@@ -489,6 +577,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
+            ui.p.stroke(r, 15.0, 1.5, c.accent.alpha(0.85));
         }
         ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
         preview(ui, w, r, true, player);
@@ -501,26 +590,34 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     if closes {
         ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd));
     }
-    ui.text(&w.title, h, 12.0, 400, ui.c.text);
+    let app_id = ui.st.owner.get(&w.hwnd).cloned().unwrap_or_default();
+    let win_icon = IconRef::Win(w.hwnd, app_id.clone());
+    if !app_id.is_empty() {
+        ui.picture(&win_icon, h.cut_left(18.0).center(16.0, 16.0));
+        h.cut_left(6.0);
+    }
+    let on = w.hwnd == ui.st.active;
+    ui.text(&w.title, h, 12.0, if on { 600 } else { 400 }, if on { ui.c.text } else { ui.c.dim });
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
     if shot.h <= 0.0 {
         return;
     }
     ui.p.fill(shot, 9.0, ui.c.card);
-    if !w.minimized {
-        ui.out.thumbs.push((w.hwnd, shot));
-    } else if let Some(id) = ui.st.owner.get(&w.hwnd) {
-        if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
-            if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
-                let side = (shot.h - 16.0).min(104.0);
-                let tint = music_color(ui.st);
-                ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
-                ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
-                return;
-            }
+    if let (true, Some(p), Some(t), Some(cover)) = (w.minimized, player, &ui.st.track, &ui.st.cover) {
+        if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
+            let side = (shot.h - 16.0).min(104.0);
+            let tint = music_color(ui.st);
+            ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
+            ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
+            return;
         }
-        ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
     }
+    // Always request the DWM thumbnail for both normal and minimized windows; draw the
+    // profile/app icon fallback underneath for minimized windows (or if DWM yields no frame).
+    if w.minimized && !app_id.is_empty() {
+        ui.picture(&win_icon, shot.center(40.0, 40.0));
+    }
+    ui.out.thumbs.push((w.hwnd, shot));
 }
 
 pub fn body(ui: &mut Ui, w: &What) {

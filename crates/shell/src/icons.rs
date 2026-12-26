@@ -12,8 +12,14 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// Live per-window icon (e.g. Chrome profile badge) fetched via `WM_GETICON`.
+pub const WIN: &str = "winicon:";
+
 /// Slow; runs on a worker thread.
 pub fn load(key: &str) -> Option<Pixels> {
+    if let Some(h) = key.strip_prefix(WIN) {
+        return h.parse::<isize>().ok().and_then(smooth_platform::wins::window_icon);
+    }
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);
     }

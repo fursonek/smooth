@@ -82,6 +82,11 @@ pub fn set(path: &str) -> bool {
     unsafe { desktop().and_then(|d| d.SetWallpaper(PCWSTR::null(), &HSTRING::from(path))).is_ok() }
 }
 
+pub fn set_color(r: u8, g: u8, b: u8) -> bool {
+    let color = windows::Win32::Foundation::COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16));
+    unsafe { desktop().and_then(|d| d.SetBackgroundColor(color)).is_ok() }
+}
+
 /// Pictures to choose from: next to the current one, in Pictures\Wallpapers, and the ones that come with Windows.
 pub fn choices(max: usize) -> Vec<String> {
     let mut dirs = vec![];

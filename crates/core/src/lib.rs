@@ -9,7 +9,9 @@ pub mod feeds;
 pub mod i18n;
 pub mod ics;
 pub mod layout;
+pub mod perf;
 pub mod quickadd;
+pub mod quickshare;
 pub mod release;
 pub mod removal;
 pub mod search;
@@ -19,6 +21,7 @@ pub mod tasks;
 pub mod toast;
 pub mod tray_menu;
 pub mod usage;
+pub mod wallpaper;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 

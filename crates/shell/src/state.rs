@@ -45,6 +45,12 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+    /// Floating top-center Performance Island (compact pill).
+    Perf,
+    /// Expanded Performance Island card.
+    PerfDetail,
+    /// Local Wi-Fi PC-to-phone file transfer panel.
+    QuickShare,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,6 +212,12 @@ pub enum Act {
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
+    ChooseVideo,
+    ApplyVideo(String),
+    ClearVideoPreview,
+    RestoreWallpaper,
+    LivePauseToggle,
+    LiveMuteToggle,
     ScreenDay(i64),
     Url(String),
     Reveal(String),
@@ -218,6 +230,14 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    PerfToggle,
+    PerfMode(smooth_core::config::PerfMode),
+    QuickShareSelect,
+    QuickShareApprove(String),
+    QuickShareDeny(String),
+    QuickShareCancel,
+    QuickShareStop,
+    QuickShareReset,
     Quit,
     RestartExplorer,
 }
@@ -226,6 +246,8 @@ pub enum Act {
 pub enum IconRef {
     Glyph(char),
     App(String),
+    /// Per-window icon (e.g. Chrome profile icon) with app icon fallback while loading or unavailable.
+    Win(isize, String),
     File(String),
 }
 
@@ -332,6 +354,43 @@ pub enum Pill {
     Idle,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LiveStatus {
+    #[default]
+    Idle,
+    Playing,
+    Paused,
+    AutoPaused,
+    Error(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct QuickShareState {
+    pub phase: smooth_core::quickshare::QuickSharePhase,
+    pub host_label: String,
+    pub adapter_name: String,
+    pub wireless: bool,
+    pub local_only: bool,
+    pub pair_code: String,
+    pub expires_at: Option<Instant>,
+    pub files: Vec<smooth_core::quickshare::SharedFile>,
+    pub qr_side: usize,
+    pub qr_modules: Vec<bool>,
+    pub device: Option<smooth_core::quickshare::DeviceInfo>,
+    pub active_file_name: String,
+    pub transferred: u64,
+    pub total: u64,
+    pub speed_bps: f64,
+    pub completed_files: Vec<(String, u64)>,
+    pub error: Option<String>,
+}
+
+impl QuickShareState {
+    pub fn secs_left(&self) -> u64 {
+        self.expires_at.map_or(0, |t| t.saturating_duration_since(Instant::now()).as_secs())
+    }
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -372,6 +431,11 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    pub gpu: VecDeque<f32>,
+    pub fps_history: VecDeque<f32>,
+    pub perf_fps: Option<f32>,
+    pub perf_status: smooth_core::perf::FpsStatus,
+    pub perf_open: bool,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
@@ -398,6 +462,10 @@ pub struct State {
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
+    /// Selected video preview before applying (path, frame thumbnail, dominant accent).
+    pub video_preview: Option<(String, Option<Rc<Bitmap>>, Option<Color>)>,
+    pub live_status: LiveStatus,
+    pub quick_share: QuickShareState,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
 
@@ -461,6 +529,11 @@ impl State {
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
+            fps_history: Default::default(),
+            perf_fps: None,
+            perf_status: smooth_core::perf::FpsStatus::Off,
+            perf_open: false,
             traffic: Default::default(),
             top: vec![],
             notes: vec![],
@@ -483,6 +556,9 @@ impl State {
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
+            video_preview: None,
+            live_status: LiveStatus::Idle,
+            quick_share: QuickShareState::default(),
             recent: vec![],
             timer: None,
             tab: Tab::Stash,

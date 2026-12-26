@@ -49,6 +49,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// Where the floating top-center Performance Island is shown.
+    PerfMode { Off, Everywhere, Fullscreen }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -129,6 +133,9 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub perf: Perf,
+    pub wallpaper: WallpaperCfg,
+    pub quick_share: QuickShareCfg,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -286,6 +293,45 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Perf {
+    pub mode: PerfMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WallpaperCfg {
+    /// Local video file path when a live wallpaper is active.
+    pub video: String,
+    /// User-paused state persisted across restarts.
+    pub paused: bool,
+    /// Mute wallpaper audio track.
+    pub muted: bool,
+    /// Automatically pause video playback when a full-screen app or game is active.
+    pub auto_pause: bool,
+}
+
+impl Default for WallpaperCfg {
+    fn default() -> Self {
+        Self { video: String::new(), paused: false, muted: true, auto_pause: true }
+    }
+}
+
+/// Persisted preferences for Quick Share. Temporary tokens and active sessions are never saved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickShareCfg {
+    /// Session expiration window in minutes (clamped 1..=60).
+    pub ttl_minutes: u32,
+}
+
+impl Default for QuickShareCfg {
+    fn default() -> Self {
+        Self { ttl_minutes: 15 }
+    }
+}
+
 impl Default for General {
     fn default() -> Self {
         Self {
@@ -419,6 +465,9 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            perf: section(&t, "perf"),
+            wallpaper: section(&t, "wallpaper"),
+            quick_share: section(&t, "quick_share"),
         };
         c.repair();
         c
@@ -438,6 +487,7 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.quick_share.ttl_minutes = self.quick_share.ttl_minutes.clamp(1, 60);
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -522,5 +572,26 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn perf_mode_defaults_off_and_persists() {
+        assert_eq!(Config::default().perf.mode, PerfMode::Off);
+        assert_eq!(Config::parse("[perf]\nmode = \"invalid\"").perf.mode, PerfMode::Off);
+        let mut c = Config::default();
+        c.perf.mode = PerfMode::Fullscreen;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).perf.mode, PerfMode::Fullscreen);
+        c.perf.mode = PerfMode::Everywhere;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).perf.mode, PerfMode::Everywhere);
+    }
+    #[test]
+    fn wallpaper_cfg_defaults_muted_and_persists() {
+        let def = Config::default().wallpaper;
+        assert!(def.video.is_empty() && !def.paused && def.muted && def.auto_pause);
+        let mut c = Config::default();
+        c.wallpaper.video = r"C:\Walls\rain.mp4".into();
+        c.wallpaper.paused = true;
+        c.wallpaper.muted = false;
+        c.wallpaper.auto_pause = false;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).wallpaper, c.wallpaper);
     }
 }

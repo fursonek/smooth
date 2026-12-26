@@ -203,6 +203,59 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
+        "perf" => What::Perf,
+        "perf-detail" => What::PerfDetail,
+        "widget-wallpaper-live" => {
+            let path = r"C:\Walls\night-drive.mp4".to_string();
+            st.cfg.wallpaper.video = path.clone();
+            st.live_status = LiveStatus::Playing;
+            st.video_preview = Some((path, st.wallpaper.clone(), Some(st.accent)));
+            What::Widget(Island::Wallpaper)
+        }
+        "quickshare-idle" | "quickshare-ready" | "quickshare-connected" | "quickshare-completed" => {
+            use smooth_core::quickshare::{encode_qr, DeviceInfo, DeviceStatus, QuickSharePhase, SharedFile};
+            let files = vec![
+                SharedFile { id: "0123456789abcdef".into(), name: "vacation-photo.jpg".into(), size: 4_820_112, mime: "image/jpeg".into() },
+                SharedFile { id: "fedcba9876543210".into(), name: "notes-2026.pdf".into(), size: 1_240_000, mime: "application/pdf".into() },
+            ];
+            let url = "http://192.168.1.42:54321/#t=0123456789abcdef0123456789abcdef&c=482913";
+            let (qr_side, qr_modules) = encode_qr(url).unwrap_or((0, vec![]));
+            st.quick_share = match name {
+                "quickshare-ready" => QuickShareState {
+                    phase: QuickSharePhase::Ready,
+                    host_label: "192.168.1.42:54321".into(),
+                    adapter_name: "Wi-Fi".into(),
+                    wireless: true,
+                    local_only: false,
+                    pair_code: "482913".into(),
+                    expires_at: Some(Instant::now() + Duration::from_secs(842)),
+                    files,
+                    qr_side,
+                    qr_modules,
+                    ..QuickShareState::default()
+                },
+                "quickshare-connected" => QuickShareState {
+                    phase: QuickSharePhase::Connected,
+                    host_label: "192.168.1.42:54321".into(),
+                    wireless: true,
+                    expires_at: Some(Instant::now() + Duration::from_secs(795)),
+                    files,
+                    device: Some(DeviceInfo { id: "dev1".into(), label: "Android · Chrome".into(), ip: "192.168.1.88".into(), status: DeviceStatus::Approved }),
+                    active_file_name: "vacation-photo.jpg".into(),
+                    transferred: 3_120_000,
+                    total: 4_820_112,
+                    speed_bps: 14.8 * 1024.0 * 1024.0,
+                    ..QuickShareState::default()
+                },
+                "quickshare-completed" => QuickShareState {
+                    phase: QuickSharePhase::Completed,
+                    completed_files: vec![("vacation-photo.jpg".into(), 4_820_112), ("notes-2026.pdf".into(), 1_240_000)],
+                    ..QuickShareState::default()
+                },
+                _ => QuickShareState::default(),
+            };
+            What::QuickShare
+        }
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
@@ -603,8 +656,21 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    st.stats = os::stats::Stats {
+        cpu: 0.41,
+        gpu: Some(0.64),
+        gpus: vec![os::stats::GpuAdapter { luid: 1, usage: 0.64 }, os::stats::GpuAdapter { luid: 2, usage: 0.12 }],
+        mem_used: 27 * GB,
+        mem_total: 32 * GB,
+        disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
+        down: 1.4e6,
+        up: 9.2e4,
+    };
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
+    st.gpu = (0..60).map(|i| 0.48 + 0.22 * (i as f32 * 0.28).cos().abs()).collect();
+    st.fps_history = (0..60).map(|i| 132.0 + 18.0 * (i as f32 * 0.25).sin()).collect();
+    st.perf_fps = Some(144.0);
+    st.perf_status = smooth_core::perf::FpsStatus::Active;
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
         .iter()

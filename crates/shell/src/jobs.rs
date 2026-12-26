@@ -65,6 +65,13 @@ pub enum Msg {
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
+    /// User chose a local video file in the picker and clicked OK.
+    VideoChosen(String),
+    /// Decoded preview frame and dominant accent for a local video.
+    VideoFrame(String, Option<Pixels>, Option<Color>),
+    LiveWallpaper(os::live_wallpaper::Event),
+    QuickShareFiles(Vec<String>),
+    QuickShare(os::quickshare::Event),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
@@ -193,18 +200,25 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
     })
 }
 
-/// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
-pub fn stats(link: &Link) -> Sender<Option<bool>> {
-    let (tx, rx) = channel::<Option<bool>>();
+/// Request sent to the background stats sampler thread.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StatsReq {
+    pub top: Option<bool>,
+    pub include_gpu: bool,
+}
+
+/// Measures the computer when asked: `top = Some(true)` also lists what takes the most memory, `Some(false)` processor.
+pub fn stats(link: &Link) -> Sender<StatsReq> {
+    let (tx, rx) = channel::<StatsReq>();
     let link = link.clone();
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
-        while let Ok(mut top) = rx.recv() {
-            while let Ok(t) = rx.try_recv() {
-                top = t;
+        while let Ok(mut req) = rx.recv() {
+            while let Ok(r) = rx.try_recv() {
+                req = StatsReq { top: r.top.or(req.top), include_gpu: r.include_gpu || req.include_gpu };
             }
-            let now = s.sample();
-            link.send(Msg::Stats(now, top.map(|m| s.top(6, m))));
+            let now = s.sample_with_gpu(req.include_gpu);
+            link.send(Msg::Stats(now, req.top.map(|m| s.top(6, m))));
         }
     });
     tx
@@ -478,5 +492,39 @@ pub fn choose_icon(link: &Link, id: String) {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
         }
+    });
+}
+
+/// Let the user choose a local video for the live wallpaper.
+/// Sends `VideoChosen` immediately on OK so playback starts right away;
+/// frame extraction runs separately on an MTA thread to avoid COM apartment mismatch.
+pub fn choose_video(link: &Link) {
+    let link = link.clone();
+    thread("video-pick", move || {
+        if let Some(p) = crate::pick::video() {
+            os::live_wallpaper::log(&format!("video picker returned: {p}"));
+            link.send(Msg::VideoChosen(p));
+        } else {
+            os::live_wallpaper::log("video picker cancelled or failed");
+        }
+    });
+}
+
+/// Let the user select one or more local files to send over Quick Share.
+pub fn choose_quick_share_files(link: &Link) {
+    let link = link.clone();
+    thread("qs-pick", move || {
+        let paths = crate::pick::files();
+        link.send(Msg::QuickShareFiles(paths));
+    });
+}
+
+/// Extract a preview frame and accent color from an existing video wallpaper path.
+pub fn video_frame(link: &Link, path: String) {
+    let link = link.clone();
+    thread("video-frame", move || {
+        let frame = os::live_wallpaper::extract_frame(&path, 480);
+        let accent = frame.as_ref().and_then(|f| smooth_core::color::accent(&f.rgba()));
+        link.send(Msg::VideoFrame(path, frame, accent));
     });
 }
