@@ -77,6 +77,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
+        What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -202,7 +203,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Desktop => {
             let label = smooth_core::i18n::tr("Show desktop");
-            ui.spot(ui.p.area(), label, 0.0, Act::Desktop).tip = Some(label.into());
+            ui.spot(ui.p.area(), label, 0.0, Act::ShowDesktop).tip = Some(label.into());
         }
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
@@ -247,7 +248,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let home = key(&st, &What::Home);
         st.tab = Tab::Todo;
