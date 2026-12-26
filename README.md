@@ -120,6 +120,16 @@ Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 it. Smooth is back within a second or two, with a running timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
+## Back up and restore your settings
+
+Smooth keeps your settings, including the order of the islands on the bar and the apps you pin in Smooth, in
+`config.toml`. To back them up, quit Smooth with `smooth --quit`, open `%LOCALAPPDATA%\Smooth` in File Explorer
+and copy `config.toml` to a safe place. If you have set `SMOOTH_HOME`, open that folder instead.
+
+To restore your settings, quit Smooth, save a copy of the current `config.toml` in case you want to go back,
+then replace it with your backup and start Smooth again. Your to-dos and calendar events live in separate files
+and stay as they are.
+
 ## What it costs
 
 Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
