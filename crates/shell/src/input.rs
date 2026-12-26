@@ -41,10 +41,13 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// Dragging a tile in Start or a Start folder (live state lives in `st.start_drag`).
+    Start,
 }
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
+const START_DRAG: f32 = 7.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
@@ -133,6 +136,10 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
+                    (slot, Some(raw)) if far > START_DRAG && self.is_start_drag_slot(n, *slot) => {
+                        let (slot, place, origin) = (*slot, *place, (*px, *py));
+                        self.begin_start_drag(n, slot, place, raw, origin, (x, y));
+                    }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
@@ -172,6 +179,7 @@ impl App {
                 self.drag_island(n, i, x);
             }
             Grab::Window => {}
+            Grab::Start => self.drag_start(n, x, y),
         }
     }
 
@@ -219,7 +227,8 @@ impl App {
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
-        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).map(|(s, p)| (win, s, p));
+        let folder_modal = self.shown.folder.is_some() && self.st.start_drag.as_ref().is_none_or(|d| !d.extracted_from_folder);
+        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| !folder_modal || matches!(s, Slot::Menu | Slot::Folder)).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
@@ -333,7 +342,7 @@ impl App {
 
     fn press(&mut self, h: isize, button: Button, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window) {
+        if matches!(self.grab, Grab::Window | Grab::Start) {
             // Any other button means "never mind".
             win::capture(None);
             return self.let_go();
@@ -346,6 +355,11 @@ impl App {
         if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
             self.close_menu();
             // The menu was in the way of whatever is under it: this click only closed it.
+            return;
+        }
+        if self.shown.folder.is_some() && !matches!(hit, Some((Slot::Menu | Slot::Folder, _))) {
+            self.close_folder(true);
+            // Clicking the dimmed Start backdrop closes the folder without activating anything underneath.
             return;
         }
         let Some((slot, place)) = hit else { return };
@@ -471,6 +485,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Start if button == Button::Left => self.drop_start(n, x, y),
+            Grab::Start => self.cancel_start_drag(true),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -502,6 +518,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Start => self.cancel_start_drag(true),
             Grab::Text(..) => {}
         }
     }
@@ -594,10 +611,450 @@ impl App {
         }
     }
 
+    // Start menu & folder drag-and-drop.
+
+    fn is_start_drag_slot(&self, n: usize, slot: Slot) -> bool {
+        matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Start | What::StartFolder(_)))
+    }
+
+    fn begin_start_drag(&mut self, n: usize, slot: Slot, place: Place, raw: String, (px, py): (f32, f32), (x, y): (f32, f32)) {
+        let Some(what) = self.screens[n].surface(slot).map(|s| s.what.clone()) else { return };
+        let Some((_, spot_r)) = self.screens[n].spot(slot, place) else { return };
+        let (source, item, is_folder) = match what {
+            What::StartFolder(fid) => (DragSource::Folder(fid), raw, false),
+            What::Start => match raw.strip_prefix("all:") {
+                Some(app_id) => (DragSource::AllApps, app_id.to_owned(), false),
+                None => {
+                    let is_folder = smooth_core::start::folder_id(&raw).is_some();
+                    (DragSource::Root, raw, is_folder)
+                }
+            },
+            _ => return,
+        };
+        self.set_field(None);
+        self.hide_tip();
+        self.feel(n, slot, place, None);
+        self.point(n, None);
+        let tile = crate::views::start::TILE;
+        let grip = ((px - (spot_r.x - 4.0)).clamp(8.0, tile - 8.0), (py - (spot_r.y - 3.0)).clamp(8.0, tile - 8.0));
+        let k = self.screens[n].scale;
+        let at_px = ((x - grip.0) * k, (y - grip.1) * k);
+        self.st.start_drag = Some(StartDrag {
+            monitor: self.screens[n].m.id,
+            source,
+            item,
+            is_folder,
+            extracted_from_folder: false,
+            grip,
+            at_px,
+            last_x: x,
+            hover_slot: None,
+            dwell_candidate: None,
+            dwell_until: None,
+            merge_target: None,
+        });
+        self.grab = Grab::Start;
+        self.dirty |= topic::VIEW;
+        self.update_start_drag(n, x, y);
+    }
+
+    fn drag_start(&mut self, n: usize, x: f32, y: f32) {
+        let k = self.screens[n].scale;
+        let (gx_px, gy_px, tilt) = {
+            let Some(d) = self.st.start_drag.as_mut() else { return };
+            let dx = x - d.last_x;
+            d.last_x = x;
+            let gx_px = (x - d.grip.0) * k;
+            let gy_px = (y - d.grip.1) * k;
+            d.at_px = (gx_px, gy_px);
+            (gx_px, gy_px, (dx * 0.65).clamp(-6.0, 6.0))
+        };
+        // Move the floating ghost directly in WinComp without setting `dirty`.
+        self.screens[n].move_start_ghost(gx_px, gy_px, tilt, self.motion);
+        self.later(Tick::Level, 80);
+        self.update_start_drag(n, x, y);
+    }
+
+    pub fn level_start_drag(&self) {
+        let Some(mon) = self.st.start_drag.as_ref().map(|d| d.monitor) else { return };
+        if let Some(s) = self.screens.iter().find(|s| s.m.id == mon) {
+            s.level_start_ghost(self.motion);
+        }
+    }
+
+    fn update_start_drag(&mut self, n: usize, x: f32, y: f32) {
+        use crate::views::start::{COLS, FOLDER_COLS, PINNED_TOP, TILE};
+        let Some(d_snap) = self.st.start_drag.clone() else { return };
+
+        // 1. Dragging inside an open folder until pointer exits its padded bounds.
+        if let DragSource::Folder(fid) = &d_snap.source {
+            if !d_snap.extracted_from_folder {
+                if let Some(f_surf) = self.screens[n].surface(Slot::Folder) {
+                    if f_surf.rect.inset(-16.0, -16.0).contains(x, y) {
+                        if let Some((body_area, scroll, total)) = f_surf.page.body_view() {
+                            let sbody = body_area.offset(f_surf.rect.x, f_surf.rect.y);
+                            let near_edge = total > body_area.h
+                                && ((y >= sbody.y - 20.0 && y < sbody.y + 36.0 && scroll > 0.0) || (y > sbody.bottom() - 36.0 && y <= sbody.bottom() + 20.0 && scroll < total - body_area.h));
+                            if near_edge {
+                                if !self.waiting(Tick::StartScroll) {
+                                    self.after(Tick::StartScroll, 16);
+                                }
+                            } else {
+                                self.cancel(Tick::StartScroll);
+                            }
+                            let apps = crate::views::start::preview_folder_apps(&self.st, fid);
+                            let gx = (x - sbody.x).clamp(0.0, (body_area.w - 1.0).max(0.0));
+                            let gy = (y - sbody.y + scroll).max(0.0);
+                            if let smooth_core::start::GridHit::Reorder(slot) =
+                                smooth_core::start::hit_test_grid(&apps, FOLDER_COLS, (body_area.w / FOLDER_COLS as f32, TILE), (gx, gy), Some(&d_snap.item), false, None)
+                            {
+                                if let Some(d) = self.st.start_drag.as_mut() {
+                                    if d.hover_slot != Some(slot) {
+                                        d.hover_slot = Some(slot);
+                                        self.dirty |= topic::VIEW;
+                                    }
+                                }
+                            }
+                        }
+                        return;
+                    }
+                }
+                // Pointer left the folder popup: close popup visually without mutating Config.
+                self.cancel(Tick::StartDrag);
+                self.cancel(Tick::StartScroll);
+                if let Some(d) = self.st.start_drag.as_mut() {
+                    d.extracted_from_folder = true;
+                    d.hover_slot = None;
+                    d.dwell_candidate = None;
+                    d.dwell_until = None;
+                    d.merge_target = None;
+                }
+                self.shown.folder = None;
+                self.dirty |= topic::VIEW;
+            }
+        }
+
+        // 2. Dragging over Start's root Pinned grid (Root, AllApps, or extracted from folder).
+        let Some((_, start_surf)) = self.screens[n].start_surface() else {
+            self.cancel(Tick::StartDrag);
+            self.cancel(Tick::StartScroll);
+            return;
+        };
+        let start_rect = start_surf.rect;
+        let Some((body_area, scroll, total)) = start_surf.page.body_view() else { return };
+        let sbody = body_area.offset(start_rect.x, start_rect.y);
+
+        // Edge autoscroll (extends across Start's Search header so brisk upward All Apps drags stay smooth).
+        let can_scroll = total > body_area.h
+            && x >= sbody.x - 24.0
+            && x <= sbody.right() + 24.0
+            && ((y >= start_rect.y - 16.0 && y < sbody.y + 36.0 && scroll > 0.0) || (y > sbody.bottom() - 36.0 && y <= sbody.bottom() + 24.0 && scroll < total - body_area.h));
+        if can_scroll {
+            if !self.waiting(Tick::StartScroll) {
+                self.after(Tick::StartScroll, 16);
+            }
+        } else {
+            self.cancel(Tick::StartScroll);
+        }
+
+        let (tokens, _) = crate::views::start::preview_root_state(&self.st);
+        let pinned_rows = tokens.len().div_ceil(COLS).max(1) as f32;
+        let bx = x - sbody.x;
+        let by = y - sbody.y + scroll;
+        let in_zone = match d_snap.source {
+            DragSource::AllApps => start_rect.inset(-12.0, -12.0).contains(x, y) && by >= -12.0 && by <= PINNED_TOP + pinned_rows * TILE + 28.0,
+            DragSource::Root | DragSource::Folder(_) => start_rect.inset(-40.0, -40.0).contains(x, y),
+        };
+        if !in_zone {
+            self.cancel(Tick::StartDrag);
+            if let Some(d) = self.st.start_drag.as_mut() {
+                let mut changed = d.merge_target.take().is_some();
+                d.dwell_candidate = None;
+                d.dwell_until = None;
+                if d.source == DragSource::AllApps && d.hover_slot.take().is_some() {
+                    changed = true;
+                }
+                if changed {
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            return;
+        }
+
+        let gx = bx.clamp(0.0, (body_area.w - 1.0).max(0.0));
+        let gy = (by - PINNED_TOP).max(0.0);
+        let current_merge = self.st.start_drag.as_ref().and_then(|d| d.merge_target.as_ref().map(|m| m.0.clone()));
+        let hit = smooth_core::start::hit_test_grid(&tokens, COLS, (body_area.w / COLS as f32, TILE), (gx, gy), Some(&d_snap.item), !d_snap.is_folder, current_merge.as_deref());
+        match hit {
+            smooth_core::start::GridHit::Merge { token, is_folder, .. } => {
+                // Reject merging an app onto a folder that already contains it (avoids false merge halo).
+                let already_in_folder =
+                    is_folder && smooth_core::start::folder_id(&token).is_some_and(|fid| self.st.cfg.bar.start_folders.iter().any(|f| f.id == fid && f.apps.iter().any(|a| a == &d_snap.item)));
+                if already_in_folder {
+                    self.cancel(Tick::StartDrag);
+                    if let Some(d) = self.st.start_drag.as_mut() {
+                        d.dwell_candidate = None;
+                        d.dwell_until = None;
+                        if d.merge_target.take().is_some() {
+                            self.dirty |= topic::VIEW;
+                        }
+                    }
+                    return;
+                }
+                let Some(d) = self.st.start_drag.as_mut() else { return };
+                if d.merge_target.as_ref().is_some_and(|(t, _)| t == &token) {
+                    return;
+                }
+                if d.dwell_candidate.as_ref().is_none_or(|(t, _)| t != &token) {
+                    let ms = if is_folder { 120 } else { 180 };
+                    d.dwell_candidate = Some((token, is_folder));
+                    d.dwell_until = Some(Instant::now() + Duration::from_millis(ms));
+                    if d.merge_target.take().is_some() {
+                        self.dirty |= topic::VIEW;
+                    }
+                    self.cancel(Tick::StartDrag);
+                    self.after(Tick::StartDrag, ms);
+                }
+            }
+            smooth_core::start::GridHit::Reorder(slot) => {
+                self.cancel(Tick::StartDrag);
+                if let Some(d) = self.st.start_drag.as_mut() {
+                    d.dwell_candidate = None;
+                    d.dwell_until = None;
+                    let mut changed = d.merge_target.take().is_some();
+                    if d.hover_slot != Some(slot) {
+                        d.hover_slot = Some(slot);
+                        changed = true;
+                    }
+                    if changed {
+                        self.dirty |= topic::VIEW;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn confirm_start_merge(&mut self) {
+        let Some(d) = self.st.start_drag.as_mut() else { return };
+        if d.dwell_until.is_some_and(|until| Instant::now() < until) {
+            return;
+        }
+        d.dwell_until = None;
+        if let Some(cand) = d.dwell_candidate.take() {
+            d.merge_target = Some(cand);
+            self.dirty |= topic::VIEW;
+        }
+    }
+
+    pub fn step_start_scroll(&mut self) {
+        let Some(d) = self.st.start_drag.clone() else { return };
+        let Some(n) = self.screens.iter().position(|s| s.m.id == d.monitor) else { return };
+        let (x, y) = self.screens[n].point(self.last.0 - self.screens[n].m.x, self.last.1 - self.screens[n].m.y);
+
+        let target_slot = if matches!(d.source, DragSource::Folder(_)) && !d.extracted_from_folder { Some(Slot::Folder) } else { self.screens[n].start_surface().map(|(s, _)| s) };
+        let Some(slot) = target_slot else { return };
+        let Some((rect, body_area, scroll, total)) = self.screens[n].surface(slot).and_then(|s| {
+            let (a, sc, tot) = s.page.body_view()?;
+            Some((s.rect, a, sc, tot))
+        }) else {
+            return;
+        };
+        let sbody = body_area.offset(rect.x, rect.y);
+        let delta = if y >= rect.y - 16.0 && y < sbody.y + 36.0 && scroll > 0.0 {
+            let k = ((sbody.y + 36.0 - y) / 36.0).clamp(0.2, 1.5);
+            -11.0 * k
+        } else if y > sbody.bottom() - 36.0 && y <= sbody.bottom() + 24.0 && scroll < total - body_area.h {
+            let k = ((y - (sbody.bottom() - 36.0)) / 36.0).clamp(0.2, 1.5);
+            11.0 * k
+        } else {
+            return;
+        };
+        let moved = self.screens[n]
+            .with(&self.st, self.motion, slot, |cx, s| {
+                let w = s.what.clone();
+                s.page.scroll_to(cx, &w, scroll + delta, None).unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if moved {
+            self.update_start_drag(n, x, y);
+            self.after(Tick::StartScroll, 16);
+        }
+    }
+
+    fn drop_start(&mut self, n: usize, x: f32, y: f32) {
+        use crate::views::start::{cell_rect, pin_sprite_key, COLS, PINNED_TOP};
+        self.cancel(Tick::StartDrag);
+        self.cancel(Tick::StartScroll);
+
+        // Compute merge target center from the live preview layout BEFORE taking `start_drag`.
+        let merge_center_px = self.st.start_drag.as_ref().and_then(|d| d.merge_target.as_ref()).and_then(|(tok, _)| {
+            let (_, start_surf) = self.screens[n].start_surface()?;
+            let (body_area, scroll, _) = start_surf.page.body_view()?;
+            let (tokens, _) = crate::views::start::preview_root_state(&self.st);
+            let idx = tokens.iter().position(|t| t == tok)?;
+            let cell = cell_rect(PINNED_TOP, COLS, body_area.w, idx);
+            let k = self.screens[n].scale;
+            Some(((start_surf.rect.x + body_area.x + cell.cx()) * k, (start_surf.rect.y + body_area.y - scroll + cell.cy()) * k))
+        });
+
+        let Some(d) = self.st.start_drag.take() else { return };
+        let inside_start = self.screens[n].start_surface().is_some_and(|(_, s)| s.rect.inset(-40.0, -40.0).contains(x, y));
+
+        let mut bounced: Option<String> = None;
+        if let Some((target_tok, target_is_folder)) = d.merge_target {
+            if target_is_folder {
+                if let Some(fid) = smooth_core::start::folder_id(&target_tok) {
+                    let fid = fid.to_owned();
+                    let item = d.item.clone();
+                    let mut added = false;
+                    self.mutate_start(|pins, folders| {
+                        added = smooth_core::start::add_to_folder(pins, folders, &fid, &item);
+                    });
+                    if added {
+                        bounced = Some(pin_sprite_key(&target_tok));
+                    }
+                }
+            } else {
+                let item = d.item.clone();
+                let mut created = None;
+                self.mutate_start(|pins, folders| {
+                    created = smooth_core::start::create_folder(pins, folders, &target_tok, &item);
+                });
+                if let Some(new_id) = created {
+                    // Product decision #1: leave newly created folder closed and play spring bounce.
+                    self.shown.folder = None;
+                    bounced = Some(pin_sprite_key(&smooth_core::start::folder_token(&new_id)));
+                }
+            }
+            self.screens[n].finish_start_ghost(merge_center_px, self.motion);
+        } else {
+            self.screens[n].finish_start_ghost(None, self.motion);
+            match d.source {
+                DragSource::Folder(fid) if !d.extracted_from_folder => {
+                    if let Some(slot) = d.hover_slot {
+                        let item = d.item.clone();
+                        self.mutate_start(|_, folders| {
+                            smooth_core::start::reorder_in_folder(folders, &fid, &item, slot);
+                        });
+                    }
+                }
+                DragSource::Folder(fid) => {
+                    if inside_start {
+                        let item = d.item.clone();
+                        self.mutate_start(|pins, folders| {
+                            smooth_core::start::remove_from_folder(pins, folders, &fid, &item, d.hover_slot);
+                        });
+                    }
+                }
+                DragSource::AllApps => {
+                    if let Some(slot) = d.hover_slot {
+                        let item = d.item.clone();
+                        self.mutate_start(|pins, folders| {
+                            smooth_core::start::pin_at(pins, folders, &item, slot);
+                        });
+                    }
+                }
+                DragSource::Root => {
+                    if inside_start {
+                        if let Some(slot) = d.hover_slot {
+                            let item = d.item.clone();
+                            self.mutate_start(|pins, _| {
+                                smooth_core::start::reorder_root(pins, &item, slot);
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(key) = bounced {
+            self.bounce_start = Some((d.monitor, key));
+        }
+        if d.extracted_from_folder && self.shown.folder.is_none() && self.panel() == Some(&What::Start) {
+            self.set_field(Some(Field::Search));
+        }
+        self.dirty |= topic::VIEW;
+    }
+
+    pub fn cancel_start_drag(&mut self, restore_ui: bool) {
+        self.cancel(Tick::StartDrag);
+        self.cancel(Tick::StartScroll);
+        if matches!(self.grab, Grab::Start) {
+            self.grab = Grab::None;
+            win::capture(None);
+        }
+        if let Some(d) = self.st.start_drag.take() {
+            if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == d.monitor) {
+                s.finish_start_ghost(None, self.motion);
+            }
+            if restore_ui && d.extracted_from_folder && self.shown.folder.is_none() && self.panel() == Some(&What::Start) {
+                self.set_field(Some(Field::Search));
+            }
+            self.dirty |= topic::VIEW;
+        }
+    }
+
+    fn alt_reorder_focus(&mut self, k: VIRTUAL_KEY) -> bool {
+        use crate::views::start::{COLS, FOLDER_COLS};
+        let Some((win, slot, Place::Body(spot_idx))) = self.focus else { return false };
+        let Some(n) = self.index(win) else { return false };
+        let Some(what) = self.screens[n].surface(slot).map(|s| s.what.clone()) else { return false };
+        let Some(drag) = self.screens[n].spot(slot, Place::Body(spot_idx)).and_then(|(s, _)| s.drag.clone()) else { return false };
+        if drag.starts_with("all:") {
+            return false;
+        }
+        let step = |cols: isize| match k {
+            VK_LEFT => -1,
+            VK_RIGHT => 1,
+            VK_UP => -cols,
+            VK_DOWN => cols,
+            _ => 0,
+        };
+        match what {
+            What::Start => {
+                let pins = crate::views::start::pinned(&self.st);
+                let Some(from) = pins.iter().position(|p| p == &drag) else { return false };
+                let delta = step(COLS as isize);
+                let to = (from as isize + delta).clamp(0, pins.len().saturating_sub(1) as isize) as usize;
+                if to == from {
+                    return true;
+                }
+                let base = spot_idx.saturating_sub(from);
+                self.mutate_start(|p, _| {
+                    smooth_core::start::reorder_root(p, &drag, to);
+                });
+                self.focus = Some((win, slot, Place::Body(base + to)));
+                crate::uia::announce(self, &tr("Moved to position {}").replace("{}", &(to + 1).to_string()));
+                true
+            }
+            What::StartFolder(fid) => {
+                let Some(len) = self.st.cfg.bar.start_folders.iter().find(|f| f.id == fid).map(|f| f.apps.len()) else { return false };
+                let Some(from) = self.st.cfg.bar.start_folders.iter().find(|f| f.id == fid).and_then(|f| f.apps.iter().position(|a| a == &drag)) else {
+                    return false;
+                };
+                let delta = step(FOLDER_COLS as isize);
+                let to = (from as isize + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
+                if to == from {
+                    return true;
+                }
+                let base = spot_idx.saturating_sub(from);
+                self.mutate_start(|_, folders| {
+                    smooth_core::start::reorder_in_folder(folders, &fid, &drag, to);
+                });
+                self.focus = Some((win, slot, Place::Body(base + to)));
+                crate::uia::announce(self, &tr("Moved to position {}").replace("{}", &(to + 1).to_string()));
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn wheel(&mut self, h: isize, delta: i32, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].point(x, y);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if self.shown.folder.is_some() && slot != Slot::Folder {
+            return;
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -635,6 +1092,9 @@ impl App {
 
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
+        if self.shown.folder.is_some() {
+            return None;
+        }
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
@@ -697,7 +1157,7 @@ impl App {
         if c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
         }
-        if self.shown.menu.is_some() {
+        if self.shown.menu.is_some() || self.st.start_drag.is_some() {
             return;
         }
         if self.st.field.is_none() {
@@ -733,9 +1193,19 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = self.shown.folder.is_none() && self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
+            VK_ESCAPE if self.st.start_drag.is_some() => return self.cancel_start_drag(true),
+            _ if self.st.start_drag.is_some() => return,
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if self.st.field == Some(Field::FolderName) => {
+                // Cancel inline rename without saving.
+                self.st.drafts.remove(&Field::FolderName);
+                self.st.field = None;
+                self.dirty |= topic::EDIT | topic::VIEW;
+                return;
+            }
+            VK_ESCAPE if self.shown.folder.is_some() => return self.close_folder(true),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -752,6 +1222,27 @@ impl App {
                 }
                 return;
             }
+            VK_F2 if !menu => {
+                if let Some(p) = self.shown.folder.clone() {
+                    if let What::StartFolder(id) = p.what {
+                        if self.st.field != Some(Field::FolderName) {
+                            self.begin_rename_folder(id, p.monitor, p.from);
+                        }
+                        return;
+                    }
+                } else if let Some((w, slot, place)) = self.focus {
+                    if let Some(n) = self.index(w) {
+                        if let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) {
+                            if let Act::OpenFolder(id) = s.act {
+                                let mon = self.screens[n].m.id;
+                                self.begin_rename_folder(id, mon, r);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if win::held(VK_MENU) && !menu && self.alt_reorder_focus(k) => return,
             _ if self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
@@ -807,9 +1298,9 @@ impl App {
     }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
-        let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
+        let p = self.shown.menu.as_ref().or(self.shown.folder.as_ref()).or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
-        let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
+        let slot = [Slot::Menu, Slot::Folder, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
     }
     /// Move the focus along the reading order.
@@ -1146,6 +1637,9 @@ impl App {
     /// Asked for by a screen reader.
     pub fn asked(&mut self, h: isize, id: usize, what: Ask) {
         let Some((slot, place)) = crate::uia::decode(id) else { return };
+        if self.shown.folder.is_some() && !matches!(slot, Slot::Menu | Slot::Folder) {
+            return;
+        }
         let Some(n) = self.index(h) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         match (what, &s.act) {

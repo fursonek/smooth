@@ -192,6 +192,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Start menu app folders; kept last so TOML array-of-tables serializes after scalar fields.
+    pub start_folders: Vec<crate::start::StartFolder>,
 }
 
 impl Bar {
@@ -340,6 +342,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            start_folders: vec![],
         }
     }
 }
@@ -438,6 +441,7 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        crate::start::repair(&mut self.bar.start_pins, &mut self.bar.start_folders);
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -472,9 +476,19 @@ mod tests {
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
+        c.bar.start_pins = Some(vec!["folder:f1".into(), "c".into()]);
+        c.bar.start_folders = vec![crate::start::StartFolder { id: "f1".into(), name: "Tools".into(), apps: vec!["a".into(), "b".into()] }];
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn start_folders_partial_toml_is_tolerant() {
+        let c = Config::parse("[bar]\nstart_pins = [\"folder:f1\", \"c\"]\n\n[[bar.start_folders]]\nid = \"f1\"\napps = [\"a\", \"b\"]\n");
+        assert_eq!(c.bar.start_folders.len(), 1);
+        assert_eq!(c.bar.start_folders[0].name, "");
+        assert_eq!(c.bar.start_folders[0].apps, vec!["a", "b"]);
     }
 
     #[test]

@@ -76,6 +76,25 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::StartFolder(id) => vec![
+            i(g::FOLDER, tr("Open"), Act::OpenFolder(id.clone())),
+            i(g::EDIT, tr("Rename folder"), Act::RenameFolder(id.clone())),
+            None,
+            i(g::UNPIN, tr("Ungroup folder"), Act::DissolveFolder(id.clone())),
+        ],
+        Menu::StartFolderApp { folder, app } => {
+            let [run, pins, gone] = search::with_app(st, app);
+            let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(app.clone()))];
+            v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            v.push(None);
+            v.push(i(g::BACK, tr("Remove from folder"), Act::RemoveFromFolder(folder.clone(), app.clone())));
+            v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            if !gone.is_empty() {
+                v.push(None);
+                v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
+            }
+            v
+        }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };

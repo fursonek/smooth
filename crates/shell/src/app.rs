@@ -59,6 +59,10 @@ pub enum Tick {
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
+    /// Dwell timer before hovering creates/adds to a Start folder.
+    StartDrag,
+    /// Continuous edge autoscroll while dragging inside Start.
+    StartScroll,
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
@@ -219,6 +223,8 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Folder sprite key `(monitor, sprite_key)` to bounce after the next Start refresh.
+    pub bounce_start: Option<(isize, String)>,
     quit: bool,
 }
 
@@ -309,6 +315,7 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            bounce_start: None,
             quit: false,
         };
         a.tidy();
@@ -431,6 +438,13 @@ impl App {
             }
         }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
+        if let Some((monitor, key)) = self.bounce_start.take() {
+            if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == monitor) {
+                if let Some((slot, _)) = s.start_surface() {
+                    let _ = s.with(&self.st, self.motion, slot, |cx, surf| surf.page.poke(cx, &key, Poke::Bounce));
+                }
+            }
+        }
         self.take_off();
         if std::mem::take(&mut self.reveal) {
             if let Some((n, slot)) = self.front() {
@@ -548,7 +562,12 @@ impl App {
             }
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
-            Tick::Level => self.level(),
+            Tick::Level => {
+                self.level();
+                self.level_start_drag();
+            }
+            Tick::StartDrag => self.confirm_start_merge(),
+            Tick::StartScroll => self.step_start_scroll(),
             Tick::Windows => {
                 self.windows();
                 self.look_around();
@@ -950,15 +969,26 @@ impl App {
             }
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
+                if self.st.start_drag.as_ref().is_some_and(|d| d.item == id) {
+                    self.cancel_start_drag(false);
+                }
+                let st = &mut self.st;
                 st.apps.retain(|a| a.id != id);
                 st.icons.borrow_mut().remove(&id);
-                let start = st.cfg.bar.start_pins.clone().filter(|v| v.contains(&id));
+                let start_hit = st.cfg.bar.start_pins.as_ref().is_some_and(|v| smooth_core::start::is_pinned(v, &st.cfg.bar.start_folders, &id));
                 let bar = Some(st.pins().to_vec()).filter(|v| v.contains(&id));
-                if start.is_some() || bar.is_some() {
-                    let without = |v: Vec<String>| v.into_iter().filter(|p| *p != id).collect::<Vec<_>>();
-                    let (start, bar) = (start.map(without), bar.map(without));
+                if start_hit || bar.is_some() {
+                    let mut start_pins = st.cfg.bar.start_pins.clone();
+                    let mut start_folders = st.cfg.bar.start_folders.clone();
+                    if let Some(p) = start_pins.as_mut() {
+                        smooth_core::start::unpin(p, &mut start_folders, &id);
+                    }
+                    let bar = bar.map(|v| v.into_iter().filter(|p| *p != id).collect::<Vec<_>>());
                     self.set(|c| {
-                        c.bar.start_pins = start.or(c.bar.start_pins.take());
+                        if start_hit {
+                            c.bar.start_pins = start_pins;
+                            c.bar.start_folders = start_folders;
+                        }
                         c.bar.pins = bar.or(c.bar.pins.take());
                     });
                 }
@@ -1161,6 +1191,7 @@ impl App {
         let _ = self.to.light.send(power::Cmd::Refresh);
     }
     pub fn start_over(&mut self) {
+        self.cancel_start_drag(false);
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1251,9 +1282,12 @@ impl App {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
-        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
+        let bar = st.cfg.bar.pins.as_deref().map(mend);
+        let mut start = st.cfg.bar.start_pins.clone();
+        let mut folders = st.cfg.bar.start_folders.clone();
+        smooth_core::start::mend(&mut start, &mut folders, mend);
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        self.set(|c| (c.bar.pins, c.bar.start_pins, c.bar.start_folders) = (bar, start, folders));
     }
 
     /// Read the list of windows and match them with apps.
@@ -1464,6 +1498,8 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.cancel_start_drag(false);
+        self.close_folder(false);
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -1583,12 +1619,15 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.cancel_start_drag(false);
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
         self.commit_field();
         self.set_field(None);
+        self.shown.folder = None;
+        self.st.drafts.remove(&Field::FolderName);
         self.forget_password();
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
@@ -1616,6 +1655,9 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        if self.st.field == Some(Field::FolderName) {
+            self.set_field(None);
+        }
         self.clear_tray_menu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
@@ -1983,8 +2025,13 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();
         }
-        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
+        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins || was.bar.start_folders != now.bar.start_folders {
             crate::search::pins_changed(&mut self.st);
+        }
+        if let Some(What::StartFolder(id)) = self.shown.folder.as_ref().map(|p| &p.what) {
+            if !now.bar.start_folders.iter().any(|f| f.id == *id) {
+                self.close_folder(true);
+            }
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);

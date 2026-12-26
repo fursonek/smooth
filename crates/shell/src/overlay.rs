@@ -3,12 +3,14 @@ use crate::clips::Flight;
 use crate::layout;
 use crate::state::*;
 use crate::surface::{px, Cx, Place, Surface};
-use crate::ui::{Ctx, Spot};
+use crate::ui::{draw_sprite, Ctx, Drawn, Spot};
 use crate::views;
 use crate::win;
-use smooth_compose::parts::{Frame, Lens};
+use smooth_compose::glass::{fade, go, scale, ui_color, zoom};
+use smooth_compose::parts::{glide, Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_core::color::Color;
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -21,6 +23,7 @@ use windows::core::*;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
+use windows_numerics::{Vector2, Vector3};
 
 /// Something open on a screen.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,6 +113,8 @@ impl Side {
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
+    /// Open Start folder popup layered above Start and below context menus.
+    pub folder: Option<Panel>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
@@ -123,9 +128,18 @@ pub struct Shown {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
     Menu,
+    Folder,
     Sheet,
     Pop,
     Bar(Island),
+}
+
+struct StartGhost {
+    key: String,
+    draw: Drawn,
+    root: ContainerVisual,
+    layer: Layer,
+    size_px: (f32, f32),
 }
 
 pub struct Overlay {
@@ -151,8 +165,11 @@ pub struct Overlay {
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
     sheet: Option<Surface>,
+    folder: Option<Surface>,
     menu: Option<Surface>,
     tip: Option<Surface>,
+    /// Floating tile ghost while dragging inside Start / a Start folder.
+    start_ghost: Option<StartGhost>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
@@ -216,8 +233,10 @@ impl Overlay {
             carriers: vec![],
             pop: None,
             sheet: None,
+            folder: None,
             menu: None,
             tip: None,
+            start_ghost: None,
             cargo: None,
             target: None,
             leaving: vec![],
@@ -263,10 +282,17 @@ impl Overlay {
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.folder, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
-        self.target = None;
+        if let Some(g) = self.start_ghost.take() {
+            let _ = self.panels.Children().and_then(|c| c.Remove(&g.root));
+        }
+        if let Some(t) = self.target.take() {
+            for f in t {
+                let _ = self.panels.Children().and_then(|c| c.Remove(&f.visual));
+            }
+        }
         Ok(())
     }
 
@@ -295,7 +321,7 @@ impl Overlay {
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
-        let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let (panel, folder, menu, tip) = (mine(&shown.panel), mine(&shown.folder), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
@@ -380,13 +406,25 @@ impl Overlay {
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
-        // What floats: at most one popover, one sheet, one menu, one tooltip.
+        // What floats: at most one popover, one sheet, one Start folder, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+        let start_rect = self.bar.iter().find(|(_, s)| s.what == What::Start).map(|(_, s)| s.rect).or_else(|| {
+            floating(&panel, false).filter(|p| p.what == What::Start).map(|p| {
+                let s = views::size(st, &sh, cx.ctx, &p.what);
+                layout::popover(st, cx.ctx, p.from, s)
+            })
+        });
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
+                What::StartFolder(_) => {
+                    let base = start_rect.unwrap_or_else(|| rect(0.0, 0.0, cx.ctx.w, cx.ctx.h));
+                    let x = (base.cx() - s.0 / 2.0).clamp(12.0, (cx.ctx.w - s.0 - 12.0).max(12.0)).round();
+                    let y = (base.cy() - s.1 / 2.0).clamp(12.0, (cx.ctx.h - s.1 - 12.0).max(12.0)).round();
+                    rect(x, y, s.0, s.1)
+                }
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
@@ -394,8 +432,15 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
-        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
-        for (slot, want, anchor) in slots {
+        let mut created_folder = false;
+        let slots = [
+            (&mut self.pop, floating(&panel, false), edge, false),
+            (&mut self.sheet, floating(&panel, true), (0.5, 0.5), false),
+            (&mut self.folder, folder, (0.5, 0.5), true),
+            (&mut self.menu, menu, (0.0, 0.0), false),
+            (&mut self.tip, tip, edge, false),
+        ];
+        for (slot, want, anchor, is_folder) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
@@ -408,12 +453,14 @@ impl Overlay {
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
+                        What::StartFolder(_) if p.from.w > 0.0 => (p.from.cx(), p.from.cy()),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
                     s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
                     *slot = Some(s);
+                    created_folder |= is_folder;
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
@@ -423,6 +470,23 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        // Keep menus, tooltips and drag ghosts above a newly opened Start folder.
+        if created_folder {
+            let kids = self.panels.Children()?;
+            for top in [&self.menu, &self.tip].into_iter().flatten() {
+                let _ = kids.Remove(&top.glass.root);
+                let _ = kids.InsertAtTop(&top.glass.root);
+            }
+        }
+        // Dim Start behind an open folder popup (works for both docked and floating Start).
+        let dim_on = self.folder.is_some();
+        for (_, s) in &self.bar {
+            let _ = s.glass.dim(dim_on && s.what == What::Start, motion.popover());
+        }
+        if let Some(s) = &self.pop {
+            let _ = s.glass.dim(dim_on && s.what == What::Start, motion.popover());
+        }
+        self.sync_start_ghost(st, motion)?;
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
             self.pictures(motion);
@@ -538,7 +602,7 @@ impl Overlay {
             let r = px(self.to_the_edge(st, r), k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.folder, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
@@ -565,7 +629,7 @@ impl Overlay {
                 out.push(Slot::Bar(*i));
             }
         }
-        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu)] {
+        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Folder, &mut self.folder), (Slot::Menu, &mut self.menu)] {
             if let Some(s) = s {
                 if std::mem::take(&mut s.swapped) {
                     out.push(slot);
@@ -580,16 +644,25 @@ impl Overlay {
     pub fn surface(&self, s: Slot) -> Option<&Surface> {
         match s {
             Slot::Menu => self.menu.as_ref(),
+            Slot::Folder => self.folder.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
+    }
+    /// Find the Start surface regardless of whether floating panels are enabled.
+    pub fn start_surface(&self) -> Option<(Slot, &Surface)> {
+        if let Some(s) = self.pop.as_ref().filter(|s| s.what == What::Start) {
+            return Some((Slot::Pop, s));
+        }
+        self.bar.iter().find(|(_, s)| s.what == What::Start).map(|(i, s)| (Slot::Bar(*i), s))
     }
     /// Do something to a surface that may paint.
     pub fn with<R>(&mut self, st: &State, motion: Motion, s: Slot, f: impl FnOnce(&Cx, &mut Surface) -> R) -> Option<R> {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let surface = match s {
             Slot::Menu => self.menu.as_mut(),
+            Slot::Folder => self.folder.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
@@ -598,7 +671,7 @@ impl Overlay {
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+        let mut slots = vec![Slot::Menu, Slot::Folder, Slot::Sheet, Slot::Pop];
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -799,6 +872,97 @@ impl Overlay {
         win::visible(self.input, !gone);
     }
 
+    /// Create or update the floating tile ghost for an active Start menu drag on this monitor.
+    fn sync_start_ghost(&mut self, st: &State, motion: Motion) -> Result<()> {
+        let mine = st.start_drag.as_ref().filter(|d| d.monitor == self.m.id);
+        let Some(drag) = mine else {
+            if self.start_ghost.is_some() {
+                self.finish_start_ghost(None, motion);
+            }
+            return Ok(());
+        };
+        let draw = views::start::drag_drawn(st, drag);
+        let k = self.scale;
+        let tile = views::start::TILE;
+        let size_px = ((tile * k).round(), (tile * k).round());
+        let needs_new = self.start_ghost.as_ref().is_none_or(|g| g.key != drag.item);
+        if needs_new {
+            if let Some(old) = self.start_ghost.take() {
+                let _ = self.panels.Children().and_then(|c| c.Remove(&old.root));
+            }
+            let c = &self.gfx.compositor;
+            let root = c.CreateContainerVisual()?;
+            root.SetSize(Vector2 { X: size_px.0, Y: size_px.1 })?;
+            root.SetCenterPoint(Vector3 { X: size_px.0 / 2.0, Y: size_px.1 / 2.0, Z: 0.0 })?;
+            root.SetOffset(Vector3 { X: drag.at_px.0.round(), Y: drag.at_px.1.round(), Z: 0.0 })?;
+            root.SetOpacity(0.94)?;
+            let layer = self.gfx.layer()?;
+            // Slight supersample keeps the 1.08x lifted ghost crisp on 100-150% DPI.
+            layer.paint(tile, tile, k * 1.15, |p| {
+                let a = p.area();
+                draw_sprite(p, &st.pal, &draw, a)
+            })?;
+            layer.stretch()?;
+            layer.visual.SetSize(Vector2 { X: size_px.0, Y: size_px.1 })?;
+            let shadow = c.CreateDropShadow()?;
+            shadow.SetBlurRadius(14.0 * k)?;
+            shadow.SetOffset(Vector3 { X: 0.0, Y: 5.0 * k, Z: 0.0 })?;
+            shadow.SetOpacity(if st.pal.dark { 0.40 } else { 0.22 })?;
+            shadow.SetColor(ui_color(Color::BLACK))?;
+            shadow.SetMask(layer.brush())?;
+            layer.visual.SetShadow(&shadow)?;
+            root.Children()?.InsertAtTop(&layer.visual)?;
+            self.panels.Children()?.InsertAtTop(&root)?;
+            if !motion.reduced {
+                scale(&root, Some(1.0), 1.08, motion.feedback(), Duration::ZERO)?;
+            }
+            self.start_ghost = Some(StartGhost { key: drag.item.clone(), draw, root, layer, size_px });
+        } else if let Some(g) = self.start_ghost.as_mut() {
+            if g.draw != draw || g.layer.stale() {
+                g.layer.paint(tile, tile, k * 1.15, |p| {
+                    let a = p.area();
+                    draw_sprite(p, &st.pal, &draw, a)
+                })?;
+                g.layer.stretch()?;
+                g.layer.visual.SetSize(Vector2 { X: g.size_px.0, Y: g.size_px.1 })?;
+                g.draw = draw;
+            }
+        }
+        Ok(())
+    }
+    /// Move the floating Start drag ghost directly in WinComp without setting `dirty` or repainting D2D.
+    pub fn move_start_ghost(&self, x_px: f32, y_px: f32, tilt_deg: f32, motion: Motion) {
+        let Some(g) = &self.start_ghost else { return };
+        let _ = g.root.SetOffset(Vector3 { X: x_px.round(), Y: y_px.round(), Z: 0.0 });
+        if !motion.reduced && motion.style != smooth_motion::Style::Calm {
+            let _ = go(&g.root, h!("RotationAngleInDegrees"), None, tilt_deg.clamp(-6.0, 6.0), motion.swing(), Duration::ZERO);
+        }
+    }
+    /// Settle the Start drag ghost rotation back to upright once the pointer pauses.
+    pub fn level_start_ghost(&self, motion: Motion) {
+        let Some(g) = &self.start_ghost else { return };
+        if !motion.reduced && motion.style != smooth_motion::Style::Calm {
+            let _ = go(&g.root, h!("RotationAngleInDegrees"), None, 0.0, motion.swing(), Duration::ZERO);
+        }
+    }
+    /// Animate the Start drag ghost out: collapse into a merge target center or fade out cleanly.
+    pub fn finish_start_ghost(&mut self, merge_center_px: Option<(f32, f32)>, motion: Motion) {
+        let Some(g) = self.start_ghost.take() else { return };
+        let out = if merge_center_px.is_some() { motion.popover() } else { motion.content_out() };
+        if !out.is_zero() {
+            let _ = go(&g.root, h!("RotationAngleInDegrees"), None, 0.0, motion.retreat(), Duration::ZERO);
+            if let Some((cx, cy)) = merge_center_px {
+                let tx = cx - g.size_px.0 / 2.0;
+                let ty = cy - g.size_px.1 / 2.0;
+                let _ = glide(&g.root, tx, ty, motion.follow());
+                let _ = zoom(&g.root, None, 0.35, out);
+            } else {
+                let _ = zoom(&g.root, None, 0.94, out);
+            }
+            let _ = fade(&g.root, None, 0.0, out, Duration::ZERO);
+        }
+        self.fading_drags.push((g.root, Instant::now() + out));
+    }
     /// Finish what was scheduled. Returns when to look again.
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
         let mut next: Option<Instant> = None;
@@ -807,7 +971,7 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.folder, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {

@@ -106,6 +106,10 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// Dark veil over `content`, clipped to the glass shape (e.g. while a folder is open over Start).
+    dim: RefCell<Option<SpriteVisual>>,
+    dimmed: Cell<bool>,
+    dark: Cell<bool>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -181,6 +185,9 @@ impl Glass {
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            dim: RefCell::new(None),
+            dimmed: Cell::new(false),
+            dark: Cell::new(true),
         })
     }
 
@@ -202,6 +209,12 @@ impl Glass {
     }
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+        self.dark.set(p.dark);
+        if self.dimmed.get() {
+            if let Some(v) = self.dim.borrow().as_ref() {
+                fade(v, None, if p.dark { 0.34 } else { 0.14 }, Duration::ZERO, Duration::ZERO)?;
+            }
+        }
         let c = &self.gfx.compositor;
         match &s.backdrop {
             Backdrop::Live => {
@@ -332,9 +345,41 @@ impl Glass {
         fade(&self.root, None, 1.0, Duration::ZERO, Duration::ZERO)?;
         scale(&self.root, None, 1.0, None, Duration::ZERO)
     }
+    /// Dim the surface content behind a child popup (clipped inside the rounded glass body).
+    pub fn dim(&self, on: bool, time: Duration) -> Result<()> {
+        if self.dimmed.replace(on) == on {
+            return Ok(());
+        }
+        let mut slot = self.dim.borrow_mut();
+        let fresh = slot.is_none();
+        if fresh {
+            if !on {
+                return Ok(());
+            }
+            let c = &self.gfx.compositor;
+            let v = c.CreateSpriteVisual()?;
+            v.SetBrush(&c.CreateColorBrushWithColor(ui_color(Color::BLACK))?)?;
+            v.SetOpacity(0.0)?;
+            v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+            v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+            let body: ContainerVisual = self.content.Parent()?.cast()?;
+            body.Children()?.InsertAtTop(&v)?;
+            *slot = Some(v);
+        }
+        if let Some(v) = slot.as_ref() {
+            let alpha = if self.dark.get() { 0.34 } else { 0.14 };
+            fade(v, fresh.then_some(0.0), if on { alpha } else { 0.0 }, time, Duration::ZERO)?;
+        }
+        Ok(())
+    }
+
     pub fn hide(&self) -> Result<()> {
         self.visible.set(false);
         self.fade_until.set(None);
+        self.dimmed.set(false);
+        if let Some(v) = self.dim.borrow().as_ref() {
+            let _ = fade(v, None, 0.0, Duration::ZERO, Duration::ZERO);
+        }
         self.root.SetIsVisible(false)
     }
     /// Give way a little under the finger.
