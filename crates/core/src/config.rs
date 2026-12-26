@@ -282,6 +282,8 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    /// Leave API keys, tokens and private keys out of the clipboard history.
+    pub skip_secrets: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -386,7 +388,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true }
     }
 }
 
@@ -557,5 +559,12 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn skip_secrets_keeps_its_default_and_round_trips() {
+        let mut c = Config::parse("[feeds]\nclipboard = true\n");
+        assert!(c.feeds.skip_secrets);
+        c.feeds.skip_secrets = false;
+        assert!(!Config::parse(&toml::to_string_pretty(&c).unwrap()).feeds.skip_secrets);
     }
 }

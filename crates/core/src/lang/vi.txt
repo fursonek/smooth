@@ -555,3 +555,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Skip API keys and secrets = Bỏ qua khóa API và bí mật
+Leaves tokens, private keys and secret values out of what you copy = Bỏ qua token, khóa riêng tư và giá trị bí mật khỏi lịch sử bộ nhớ tạm

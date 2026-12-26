@@ -553,3 +553,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Skip API keys and secrets = API 키 및 비밀 값 건너뛰기
+Leaves tokens, private keys and secret values out of what you copy = 토큰, 개인 키, 비밀 값을 클립보드 기록에서 제외합니다
