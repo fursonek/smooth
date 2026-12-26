@@ -825,17 +825,21 @@ impl Surface {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
             let mut next = Page::new(cx, &self.glass)?;
-            // The selection frame crosses over from the old page.
-            if let Some(at) = ring {
-                let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;
-                f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
-                next.root.Children()?.InsertAtTop(&f.visual)?;
-                next.size = px(r, cx.scale);
-                self.glass.pin(&next.root, next.size.w, next.size.h)?;
-                self.glass.pin(&next.above, next.size.w, next.size.h)?;
-                next.ring = Some(f);
-            }
-            next.paint(cx, &self.glass, what, r, false)?;
+            let mut fill = || -> Result<()> {
+                // The selection frame crosses over from the old page.
+                if let Some(at) = ring {
+                    let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;
+                    f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
+                    next.root.Children()?.InsertAtTop(&f.visual)?;
+                    next.size = px(r, cx.scale);
+                    self.glass.pin(&next.root, next.size.w, next.size.h)?;
+                    self.glass.pin(&next.above, next.size.w, next.size.h)?;
+                    next.ring = Some(f);
+                }
+                next.paint(cx, &self.glass, what, r, false)
+            };
+            // Half a page must not stay behind.
+            fill().inspect_err(|_| next.remove(&self.glass))?;
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
             if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
@@ -862,7 +866,7 @@ impl Surface {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
-        next.paint(cx, &self.glass, &self.what, self.rect, false)?;
+        next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll)?;
         }

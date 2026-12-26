@@ -272,12 +272,14 @@ impl Overlay {
             None => Backdrop::Live,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
-            s.redo(&cx, &self.style)?;
+            // As in `refresh`, one that fails does not keep the others from it.
+            done = done.and(s.redo(&cx, &self.style));
         }
         self.target = None;
-        Ok(())
+        done
     }
 
     /// Keep maximised windows off the bar.
@@ -373,7 +375,8 @@ impl Overlay {
                         _ => motion.panel(),
                     };
                     let mut update = || -> Result<()> {
-                        s.update(&cx, &what, *r, dirty, spring)?;
+                        // It goes to its place in any case: when painting is tried again, it is open already.
+                        let painted = s.update(&cx, &what, *r, dirty, spring);
                         if opens || held {
                             s.glass.lift(0.0, motion.feedback())?;
                             // Panels lie above the other islands.
@@ -385,7 +388,7 @@ impl Overlay {
                         if *i == Island::Apps {
                             s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                         }
-                        Ok(())
+                        painted
                     };
                     note(update());
                     self.bar.push((*i, s));
