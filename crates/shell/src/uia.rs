@@ -100,8 +100,41 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
     Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))
 }
 
+/// Where each tray icon was drawn, in physical screen pixels, told to the
+/// platform so that a program asking `Shell_NotifyIconGetRect` for its icon's
+/// rectangle is answered with the spot the bar shows instead of the one in
+/// Explorer's hidden tray. Bars are told first, panels last: a panel open on
+/// top is where the user is looking, and its answer is the one that sticks.
+fn rects(a: &App) {
+    for s in &a.screens {
+        let mut bar = vec![];
+        let mut pop = vec![];
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
+        for slot in slots {
+            let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
+            let side = match slot {
+                Slot::Bar(_) => &mut bar,
+                _ => &mut pop,
+            };
+            for p in f.page.order() {
+                let (Some(spot), Some(r)) = (f.page.spot(p), f.page.place(p)) else { continue };
+                if let Act::Tray(i) = &spot.act {
+                    let q = crate::surface::px(r.offset(f.rect.x, f.rect.y), s.scale);
+                    side.push((i, (s.m.x + q.x.round() as i32, s.m.y + q.y.round() as i32, q.w.round() as i32, q.h.round() as i32)));
+                }
+            }
+        }
+        for (i, at) in bar.into_iter().chain(pop) {
+            if let Some(t) = a.st.tray.get(*i) {
+                smooth_platform::tray::set_rect(t.ident(), at);
+            }
+        }
+    }
+}
+
 /// Copy what is shown now.
 pub fn publish(a: &App) {
+    rects(a);
     let all = a.screens.iter().map(|s| {
         let mut out = Snap::default();
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
