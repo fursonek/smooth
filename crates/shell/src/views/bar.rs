@@ -284,6 +284,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            if let Some(lang) = &st.kbd_lang {
+                chunk(f, tr("Keyboard layout"), lang.clone(), Act::SwitchKbd, &mut |f| {
+                    f.text(lang, 12.0, 600, c.text);
+                });
+            }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
@@ -310,7 +315,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
-            f.gap(6.0);
+            chunk(f, tr("Show desktop"), String::new(), Act::ShowDesktop, &mut |f| {
+                f.add(8.0, |ui, r| {
+                    ui.p.fill(rect(r.cx() - 0.75, r.y + 13.0, 1.5, r.h - 26.0), 1.0, c.faint);
+                });
+            });
+            f.gap(4.0);
             return;
         }
         _ => {}

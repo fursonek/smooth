@@ -551,6 +551,7 @@ impl App {
             Tick::Level => self.level(),
             Tick::Windows => {
                 self.windows();
+                self.refresh_kbd();
                 self.look_around();
             }
             Tick::Passing => {
@@ -893,7 +894,10 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
-            Msg::Windows(wins::Change::Foreground) => self.tray_foreground(false),
+            Msg::Windows(wins::Change::Foreground) => {
+                self.refresh_kbd();
+                self.tray_foreground(false);
+            }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
@@ -902,6 +906,11 @@ impl App {
                 }
             }
             Msg::Stats(s, top) => {
+                let kbd = smooth_platform::keys::keyboard_lang();
+                if st.kbd_lang != kbd {
+                    st.kbd_lang = kbd;
+                    self.dirty |= topic::PRIVACY;
+                }
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
@@ -1724,6 +1733,13 @@ impl App {
         self.cancel(Tick::TrayMenu);
     }
 
+    fn refresh_kbd(&mut self) {
+        let now = smooth_platform::keys::keyboard_lang();
+        if self.st.kbd_lang != now {
+            self.st.kbd_lang = now;
+            self.dirty |= topic::PRIVACY;
+        }
+    }
     fn tray_foreground(&mut self, settled: bool) {
         let Some(menu) = &mut self.tray_menu else { return };
         let front = wins::foreground();
