@@ -161,6 +161,7 @@ Windows hides the network list = A Windows elrejti a hálózatok listáját
 Allow location access for desktop apps = Engedélyezd a helyhozzáférést az asztali alkalmazásoknak
 Looking for networks… = Hálózatok keresése…
 Devices = Eszközök
+Airplane mode = Repülési üzemmód
 Bluetooth is off = A Bluetooth ki van kapcsolva
 No paired devices = Nincsenek párosított eszközök
 Charging = Töltés

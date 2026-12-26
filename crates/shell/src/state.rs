@@ -207,6 +207,7 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    Airplane(bool),
     Connect(String, bool),
     Disconnect,
     Output(String),

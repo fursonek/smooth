@@ -160,6 +160,7 @@ Windows hides the network list = Windows nasconde l'elenco delle reti
 Allow location access for desktop apps = Consenti l'accesso alla posizione per le app desktop
 Looking for networks… = Ricerca reti…
 Devices = Dispositivi
+Airplane mode = Modalità aereo
 Bluetooth is off = Il Bluetooth è disattivato
 No paired devices = Nessun dispositivo associato
 Charging = In carica

@@ -163,6 +163,7 @@ Windows hides the network list = Windows ağ listesini gizliyor
 Allow location access for desktop apps = Masaüstü uygulamalarına konum izni verin
 Looking for networks… = Ağlar aranıyor…
 Devices = Cihazlar
+Airplane mode = Uçak modu
 Bluetooth is off = Bluetooth kapalı
 No paired devices = Eşleştirilmiş cihaz yok
 Charging = Şarj oluyor
