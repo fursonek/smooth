@@ -13,6 +13,7 @@ const EACH: usize = 12;
 pub const COUNT: usize = 2 * EACH;
 /// The name of each value in the registry, and its number in the memory of Explorer. In this order the code below counts:
 /// the tap, what it does if that is chosen freely, and its keys; the set of swipes, and what each does, with its keys.
+/// Explorer has another order for four fingers than for three.
 pub const VALUES: [(&str, u32); COUNT] = [
     ("ThreeFingerTapEnabled", 0x0F),
     ("CustomThreeFingerTap", 0x24),
@@ -32,10 +33,10 @@ pub const VALUES: [(&str, u32); COUNT] = [
     ("FourFingerSlideEnabled", 0x12),
     ("FourFingerLeft", 0x1C),
     ("FourFingerLeftKeyParams", 0x1D),
-    ("FourFingerUp", 0x1E),
-    ("FourFingerUpKeyParams", 0x1F),
-    ("FourFingerRight", 0x20),
-    ("FourFingerRightKeyParams", 0x21),
+    ("FourFingerUp", 0x20),
+    ("FourFingerUpKeyParams", 0x21),
+    ("FourFingerRight", 0x1E),
+    ("FourFingerRightKeyParams", 0x1F),
     ("FourFingerDown", 0x22),
     ("FourFingerDownKeyParams", 0x23),
 ];

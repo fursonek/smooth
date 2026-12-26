@@ -257,3 +257,31 @@ unsafe fn input(from: HRAWINPUT, pad: &mut Option<Pad>, swipe: &mut Swipe) -> Op
         reports.chunks_exact_mut(size).fold(None, |last, r| pad.report(r, swipe).or(last))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "changes the gestures of the touchpad for a moment"]
+    fn explorer_counts_the_way_we_do() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let user = read();
+        // Something else in each, but nothing that Windows does not know.
+        let other: Values = std::array::from_fn(|i| {
+            Some(match i % 12 {
+                _ if VALUES[i].0.ends_with("KeyParams") => 0xA0 + i as u32,
+                n @ (0 | 1) => (1 + n + i / 12 * 2) as u32,
+                3 => 1 + i as u32 / 12,
+                _ => i as u32 / 2,
+            })
+        });
+        write(&other);
+        let there = memory().and_then(|m| held(&m));
+        write(&user);
+        assert_eq!(there.map(|h| h.map(Some)), Some(other));
+        assert_eq!(read(), user);
+    }
+}
