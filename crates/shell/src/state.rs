@@ -66,6 +66,7 @@ pub enum Menu {
     File(String),
     Bar,
     Power,
+    RecycleBin,
     /// The languages to choose from.
     Language,
     Stash(u64),
@@ -172,6 +173,7 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    EmptyRecycleBin,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),

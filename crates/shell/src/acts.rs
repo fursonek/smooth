@@ -129,6 +129,10 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::EmptyRecycleBin => {
+                self.close(false);
+                util::thread("empty-bin", util::empty_recycle_bin);
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);

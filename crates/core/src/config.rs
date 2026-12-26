@@ -196,6 +196,8 @@ pub struct Bar {
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    /// Show a Recycle Bin button at the end of the Apps island.
+    pub recycle_bin: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -348,6 +350,7 @@ impl Default for Bar {
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
+            recycle_bin: false,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,

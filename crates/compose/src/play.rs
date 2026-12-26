@@ -92,6 +92,32 @@ pub fn dip(v: &Visual, down: f32, on: Option<Spring>) -> Result<()> {
     v.StartAnimation(h!("Offset.Y"), &a)?;
     scale(v, None, 1.0, on, Duration::ZERO)
 }
+/// Playful swallow / gulp reaction for the Recycle Bin receiving deleted files.
+pub fn gulp(v: &Visual, up: f32, time: Duration) -> Result<()> {
+    if time.is_zero() {
+        return Ok(());
+    }
+    let c = v.Compositor()?;
+    let rise = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.18, Y: 0.85 }, Vector2 { X: 0.42, Y: 1.0 })?;
+    let fall = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.55, Y: 0.0 }, Vector2 { X: 0.82, Y: 0.25 })?;
+    let move_through = |name: &HSTRING, keys: &[(f32, f32, &CubicBezierEasingFunction)]| -> Result<()> {
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        for (t, x, e) in keys {
+            a.InsertKeyFrameWithEasingFunction(*t, *x, *e)?;
+        }
+        a.SetDuration(span(time))?;
+        v.StartAnimation(name, &a)
+    };
+    move_through(h!("Offset.Y"), &[(0.12, 3.0 * up.signum(), &fall), (0.38, -up, &rise), (0.66, 1.5 * up.signum(), &fall), (0.84, -up * 0.18, &rise), (1.0, 0.0, &fall)])?;
+    move_through(h!("Scale.X"), &[(0.12, 1.24, &fall), (0.34, 0.88, &rise), (0.64, 1.14, &fall), (0.82, 0.96, &rise), (1.0, 1.0, &rise)])?;
+    move_through(h!("Scale.Y"), &[(0.12, 0.80, &fall), (0.34, 1.16, &rise), (0.64, 0.88, &fall), (0.82, 1.04, &rise), (1.0, 1.0, &rise)])?;
+    move_through(h!("RotationAngleInDegrees"), &[(0.14, -12.0, &fall), (0.38, 10.0, &rise), (0.62, -6.0, &fall), (0.82, 3.0, &rise), (1.0, 0.0, &fall)])
+}
+/// Pop slightly larger and tilt open while files are dragged over the Recycle Bin.
+pub fn hover_open(v: &Visual, on: bool, spring: Option<Spring>) -> Result<()> {
+    scale(v, None, if on { 1.24 } else { 1.0 }, spring, Duration::ZERO)?;
+    go(v, h!("RotationAngleInDegrees"), None, if on { -11.0 } else { 0.0 }, spring, Duration::ZERO)
+}
 
 /// Round light, fading towards its rim.
 fn light(c: &Compositor, col: Color) -> Result<CompositionRadialGradientBrush> {

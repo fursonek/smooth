@@ -1231,7 +1231,16 @@ impl App {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
+                let hit = self.screens[n].hit(&self.st, x, y);
+                let on_bin = matches!(
+                    hit.and_then(|(s, p)| self.screens[n].spot(s, p?)),
+                    Some((spot, _)) if matches!(&spot.act, Act::Url(u) if u == "shell:RecycleBinFolder")
+                );
+                if on_bin != self.recycle_hovered {
+                    self.recycle_hovered = on_bin;
+                    self.poke("sys:recycle", Poke::HoverOpen(on_bin));
+                }
+                let on_pill = matches!(hit, Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
@@ -1240,12 +1249,46 @@ impl App {
                 }
                 self.cancel(Tick::Unhover);
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                if self.recycle_hovered {
+                    self.recycle_hovered = false;
+                    self.poke("sys:recycle", Poke::HoverOpen(false));
+                }
+                self.after(Tick::Unhover, 350);
+            }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        if self.recycle_hovered {
+            self.recycle_hovered = false;
+            self.poke("sys:recycle", Poke::HoverOpen(false));
+        }
         if !files.is_empty() {
+            let on_bin = self.index(h).is_some_and(|n| {
+                let (x, y) = self.screens[n].desktop_point(self.last.0, self.last.1);
+                matches!(
+                    self.screens[n].hit(&self.st, x, y).and_then(|(s, p)| self.screens[n].spot(s, p?)),
+                    Some((spot, _)) if matches!(&spot.act, Act::Url(u) if u == "shell:RecycleBinFolder")
+                )
+            });
+            if on_bin {
+                let count = files.len();
+                self.recycle_gulped_at = Some(Instant::now());
+                self.poke("sys:recycle", Poke::Gulp);
+                for s in &self.screens {
+                    s.land(Island::Apps, self.motion);
+                }
+                let link = self.link.clone();
+                util::thread("recycle", move || {
+                    if util::recycle_files(&files) {
+                        link.send(crate::jobs::Msg::RecycleBin(util::recycle_bin_count()));
+                    }
+                });
+                self.say(tr("Moved to Recycle Bin"), &count.to_string());
+                self.after(Tick::Unhover, 400);
+                return;
+            }
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));
