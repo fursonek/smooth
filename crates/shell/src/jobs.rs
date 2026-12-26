@@ -444,32 +444,70 @@ fn find_agy() -> Option<PathBuf> {
     let default = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"agy\bin\agy.exe"));
     in_path.chain(default).find(|p| p.is_file())
 }
-/// Ask `agy usage --json` at most every five minutes.
+/// Ask `agy usage --json` at most every five minutes (or retry after 30s on failure).
 fn antigravity(exe: &std::path::Path) -> Option<Plan> {
+    use std::io::Read;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-    static KEPT: Mutex<Option<(Instant, Option<Plan>)>> = Mutex::new(None);
-    if let Some((at, plan)) = KEPT.lock().unwrap().as_ref() {
-        if at.elapsed().as_secs() < 290 {
-            return plan.clone();
-        }
+    struct Cache {
+        at: Instant,
+        ttl: u64,
+        plan: Option<Plan>,
     }
-    let mut child = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
-    let since = Instant::now();
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s.success(),
-            Ok(None) if since.elapsed() < Duration::from_secs(15) => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                break false;
+    static KEPT: Mutex<Option<Cache>> = Mutex::new(None);
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let last = {
+        let g = KEPT.lock().unwrap();
+        if let Some(c) = g.as_ref() {
+            if c.at.elapsed().as_secs() < c.ttl {
+                return c.plan.clone();
             }
+            c.plan.clone()
+        } else {
+            None
         }
     };
-    let out = child.wait_with_output().ok()?;
-    let plan = ok.then(|| usage::antigravity(&String::from_utf8_lossy(&out.stdout), os::util::now())).flatten();
-    *KEPT.lock().unwrap() = Some((Instant::now(), plan.clone()));
+    // At most one `agy` process at a time; concurrent callers reuse the last reading.
+    if BUSY.swap(true, SeqCst) {
+        return last;
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            BUSY.store(false, SeqCst);
+        }
+    }
+    let _guard = Guard;
+    let fresh = (|| -> Option<Plan> {
+        let mut child = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+        // Drain stdout concurrently so output larger than the 4 KB pipe buffer cannot deadlock `try_wait`.
+        let mut stdout = child.stdout.take()?;
+        let reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf);
+            buf
+        });
+        let since = Instant::now();
+        let ok = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break s.success(),
+                Ok(None) if since.elapsed() < Duration::from_secs(15) => std::thread::sleep(Duration::from_millis(50)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break false;
+                }
+            }
+        };
+        let bytes = reader.join().unwrap_or_default();
+        ok.then(|| usage::antigravity(&String::from_utf8_lossy(&bytes), os::util::now())).flatten()
+    })();
+    let (ttl, plan) = match fresh {
+        Some(p) => (290, Some(p)),
+        None => (30, last),
+    };
+    *KEPT.lock().unwrap() = Some(Cache { at: Instant::now(), ttl, plan: plan.clone() });
     plan
 }
 
