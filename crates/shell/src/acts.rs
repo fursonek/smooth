@@ -424,6 +424,14 @@ impl App {
                 }
                 self.look_around();
             }
+            Act::QuickShareSelect => {
+                jobs::choose_quick_share_files(&self.link);
+            }
+            Act::QuickShareApprove(id) => self.quick_share_approve(&id),
+            Act::QuickShareDeny(id) => self.quick_share_deny(&id),
+            Act::QuickShareCancel => self.quick_share_cancel(),
+            Act::QuickShareStop => self.quick_share_stop(smooth_core::quickshare::QuickSharePhase::Idle),
+            Act::QuickShareReset => self.quick_share_stop(smooth_core::quickshare::QuickSharePhase::Idle),
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();

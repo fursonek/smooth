@@ -135,6 +135,7 @@ pub struct Config {
     pub ai: Ai,
     pub perf: Perf,
     pub wallpaper: WallpaperCfg,
+    pub quick_share: QuickShareCfg,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -317,6 +318,20 @@ impl Default for WallpaperCfg {
     }
 }
 
+/// Persisted preferences for Quick Share. Temporary tokens and active sessions are never saved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickShareCfg {
+    /// Session expiration window in minutes (clamped 1..=60).
+    pub ttl_minutes: u32,
+}
+
+impl Default for QuickShareCfg {
+    fn default() -> Self {
+        Self { ttl_minutes: 15 }
+    }
+}
+
 impl Default for General {
     fn default() -> Self {
         Self {
@@ -452,6 +467,7 @@ impl Config {
             ai: section(&t, "ai"),
             perf: section(&t, "perf"),
             wallpaper: section(&t, "wallpaper"),
+            quick_share: section(&t, "quick_share"),
         };
         c.repair();
         c
@@ -471,6 +487,7 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.quick_share.ttl_minutes = self.quick_share.ttl_minutes.clamp(1, 60);
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };

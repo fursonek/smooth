@@ -5,6 +5,7 @@ pub mod home;
 pub mod menu;
 pub mod perf;
 pub mod quick;
+pub mod quickshare;
 pub mod settings;
 pub mod start;
 pub mod switcher;
@@ -43,6 +44,7 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const SHARE: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -68,6 +70,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
         What::Perf | What::PerfDetail => tr("Performance island").into(),
+        What::QuickShare => tr("Send to Phone").into(),
     }
 }
 
@@ -101,6 +104,7 @@ pub fn topics(w: &What) -> u32 {
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | WALL,
         What::Perf | What::PerfDetail => STATS | VIEW,
+        What::QuickShare => SHARE | VIEW,
     }
 }
 
@@ -151,6 +155,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::QuickShare => ("quickshare".into(), format!("{:?}", st.quick_share.phase)),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -176,6 +181,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Welcome(_) => welcome::SIZE,
         What::Perf => perf::compact_size(st, sh),
         What::PerfDetail => perf::detail_size(st, ctx),
+        What::QuickShare => quickshare::size(st, ctx),
     }
 }
 
@@ -225,6 +231,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Welcome(n) => welcome::draw(ui, *n),
         What::Perf => perf::draw_compact(ui),
         What::PerfDetail => perf::draw_detail(ui),
+        What::QuickShare => quickshare::draw(ui),
     }
 }
 

@@ -199,6 +199,9 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.section(tr("Quick Share"));
+            l.button(tr("Send to Phone"), tr("Share files over local Wi-Fi with a QR code"), tr("Open"), Act::Open(What::QuickShare));
+            l.pick(tr("Session timeout"), "", picks!(cfg.quick_share.ttl_minutes, quick_share.ttl_minutes; "5 min" => 5, "15 min" => 15, "30 min" => 30));
         }
         Page::Look => {
             l.section(tr("Glass"));

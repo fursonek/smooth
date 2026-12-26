@@ -11,6 +11,7 @@ pub mod ics;
 pub mod layout;
 pub mod perf;
 pub mod quickadd;
+pub mod quickshare;
 pub mod release;
 pub mod removal;
 pub mod search;

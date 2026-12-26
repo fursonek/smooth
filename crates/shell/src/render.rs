@@ -212,6 +212,50 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.video_preview = Some((path, st.wallpaper.clone(), Some(st.accent)));
             What::Widget(Island::Wallpaper)
         }
+        "quickshare-idle" | "quickshare-ready" | "quickshare-connected" | "quickshare-completed" => {
+            use smooth_core::quickshare::{encode_qr, DeviceInfo, DeviceStatus, QuickSharePhase, SharedFile};
+            let files = vec![
+                SharedFile { id: "0123456789abcdef".into(), name: "vacation-photo.jpg".into(), size: 4_820_112, mime: "image/jpeg".into() },
+                SharedFile { id: "fedcba9876543210".into(), name: "notes-2026.pdf".into(), size: 1_240_000, mime: "application/pdf".into() },
+            ];
+            let url = "http://192.168.1.42:54321/#t=0123456789abcdef0123456789abcdef&c=482913";
+            let (qr_side, qr_modules) = encode_qr(url).unwrap_or((0, vec![]));
+            st.quick_share = match name {
+                "quickshare-ready" => QuickShareState {
+                    phase: QuickSharePhase::Ready,
+                    host_label: "192.168.1.42:54321".into(),
+                    adapter_name: "Wi-Fi".into(),
+                    wireless: true,
+                    local_only: false,
+                    pair_code: "482913".into(),
+                    expires_at: Some(Instant::now() + Duration::from_secs(842)),
+                    files,
+                    qr_side,
+                    qr_modules,
+                    ..QuickShareState::default()
+                },
+                "quickshare-connected" => QuickShareState {
+                    phase: QuickSharePhase::Connected,
+                    host_label: "192.168.1.42:54321".into(),
+                    wireless: true,
+                    expires_at: Some(Instant::now() + Duration::from_secs(795)),
+                    files,
+                    device: Some(DeviceInfo { id: "dev1".into(), label: "Android · Chrome".into(), ip: "192.168.1.88".into(), status: DeviceStatus::Approved }),
+                    active_file_name: "vacation-photo.jpg".into(),
+                    transferred: 3_120_000,
+                    total: 4_820_112,
+                    speed_bps: 14.8 * 1024.0 * 1024.0,
+                    ..QuickShareState::default()
+                },
+                "quickshare-completed" => QuickShareState {
+                    phase: QuickSharePhase::Completed,
+                    completed_files: vec![("vacation-photo.jpg".into(), 4_820_112), ("notes-2026.pdf".into(), 1_240_000)],
+                    ..QuickShareState::default()
+                },
+                _ => QuickShareState::default(),
+            };
+            What::QuickShare
+        }
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),

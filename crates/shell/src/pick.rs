@@ -22,6 +22,34 @@ pub fn video() -> Option<String> {
     open_dialog(tr("Video"), w!("*.mp4;*.mkv;*.webm;*.mov;*.wmv;*.avi;*.m4v"))
 }
 
+/// Choose one or more local files for Quick Share. Blocks, so call on a worker thread.
+pub fn files() -> Vec<String> {
+    unsafe {
+        CoUninitialize();
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let Ok(d): Result<IFileOpenDialog> = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL) else { return vec![] };
+        if let Ok(opts) = d.GetOptions() {
+            let _ = d.SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM);
+        }
+        let all = HSTRING::from(tr("All files"));
+        let _ = d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(all.as_ptr()), pszSpec: w!("*.*") }]);
+        if d.Show(None).is_err() {
+            return vec![];
+        }
+        let Ok(items) = d.GetResults() else { return vec![] };
+        let count = items.GetCount().unwrap_or(0);
+        let mut out = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            if let Ok(item) = items.GetItemAt(i) {
+                if let Ok(name) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+                    out.push(smooth_platform::util::take(name));
+                }
+            }
+        }
+        out
+    }
+}
+
 fn open_dialog(label: &str, spec: PCWSTR) -> Option<String> {
     unsafe {
         CoUninitialize();

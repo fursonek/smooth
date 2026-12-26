@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Countdown refresh while a Quick Share session is active.
+    QuickShare,
 }
 
 struct TrayMenu {
@@ -223,6 +225,8 @@ pub struct App {
     fps_monitor: Option<os::fps::Monitor>,
     /// Native Media Foundation live wallpaper playback controller, active only when a video is applied.
     live_wallpaper: Option<os::live_wallpaper::Controller>,
+    /// Local HTTP file-transfer server for Quick Share, active only during a sharing session.
+    quick_share: Option<os::quickshare::ServerHandle>,
     quit: bool,
 }
 
@@ -315,6 +319,7 @@ impl App {
             pins_were: vec![],
             fps_monitor: None,
             live_wallpaper: None,
+            quick_share: None,
             quit: false,
         };
         a.tidy();
@@ -695,6 +700,16 @@ impl App {
             }
             Tick::TrayClick => self.tray_click = None,
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::QuickShare => {
+                if self.quick_share.is_some() {
+                    if self.st.quick_share.secs_left() == 0 {
+                        self.quick_share_stop(smooth_core::quickshare::QuickSharePhase::Expired);
+                    } else {
+                        self.dirty |= topic::SHARE;
+                        self.later(Tick::QuickShare, 1000);
+                    }
+                }
+            }
         }
     }
 
@@ -1147,6 +1162,14 @@ impl App {
                 }
                 self.dirty |= topic::WALL;
             }
+            Msg::QuickShareFiles(paths) => {
+                if !paths.is_empty() {
+                    self.start_quick_share(paths);
+                } else if self.panel() != Some(&What::QuickShare) {
+                    self.open(What::QuickShare, None, None);
+                }
+            }
+            Msg::QuickShare(ev) => self.quick_share_event(ev),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
@@ -1332,6 +1355,133 @@ impl App {
             };
             self.dirty |= topic::WALL;
         }
+    }
+
+    pub fn start_quick_share(&mut self, paths: Vec<String>) {
+        use smooth_core::quickshare::QuickSharePhase;
+        self.quick_share = None;
+        self.cancel(Tick::QuickShare);
+        let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        let ttl = Duration::from_secs(self.st.cfg.quick_share.ttl_minutes as u64 * 60);
+        let post = self.link.post(Msg::QuickShare);
+        match os::quickshare::ServerHandle::start(&path_bufs, ttl, post) {
+            Ok(srv) => {
+                let info = srv.info.clone();
+                self.st.quick_share = QuickShareState {
+                    phase: QuickSharePhase::Ready,
+                    host_label: info.host_label,
+                    adapter_name: info.adapter_name,
+                    wireless: info.wireless,
+                    local_only: info.local_only,
+                    pair_code: info.pair_code,
+                    expires_at: Some(info.expires_at),
+                    files: info.files,
+                    qr_side: info.qr_side,
+                    qr_modules: info.qr_modules,
+                    ..QuickShareState::default()
+                };
+                self.quick_share = Some(srv);
+                self.later(Tick::QuickShare, 1000);
+            }
+            Err(e) => {
+                self.st.quick_share = QuickShareState { phase: QuickSharePhase::Error, error: Some(e), ..QuickShareState::default() };
+            }
+        }
+        self.dirty |= topic::SHARE;
+        if self.panel() != Some(&What::QuickShare) {
+            self.open(What::QuickShare, None, None);
+        }
+    }
+
+    pub fn quick_share_approve(&mut self, id: &str) {
+        if let Some(srv) = &self.quick_share {
+            srv.approve_device(id);
+        }
+        if let Some(dev) = &mut self.st.quick_share.device {
+            if dev.id == id {
+                dev.status = smooth_core::quickshare::DeviceStatus::Approved;
+            }
+        }
+        self.dirty |= topic::SHARE;
+    }
+
+    pub fn quick_share_deny(&mut self, id: &str) {
+        if let Some(srv) = &self.quick_share {
+            srv.deny_device(id);
+        }
+        self.st.quick_share.device = None;
+        self.st.quick_share.phase = smooth_core::quickshare::QuickSharePhase::Ready;
+        self.dirty |= topic::SHARE;
+    }
+
+    pub fn quick_share_cancel(&mut self) {
+        if let Some(srv) = &self.quick_share {
+            srv.cancel_transfers();
+        }
+        self.st.quick_share.active_file_name.clear();
+        self.st.quick_share.transferred = 0;
+        self.st.quick_share.total = 0;
+        self.st.quick_share.speed_bps = 0.0;
+        self.dirty |= topic::SHARE;
+    }
+
+    pub fn quick_share_stop(&mut self, phase: smooth_core::quickshare::QuickSharePhase) {
+        if let Some(mut srv) = self.quick_share.take() {
+            srv.stop();
+        }
+        self.cancel(Tick::QuickShare);
+        self.st.quick_share = QuickShareState { phase, ..QuickShareState::default() };
+        self.dirty |= topic::SHARE;
+    }
+
+    fn quick_share_event(&mut self, ev: os::quickshare::Event) {
+        use smooth_core::quickshare::QuickSharePhase;
+        match ev {
+            os::quickshare::Event::DeviceRequested(dev) => {
+                let label = dev.label.clone();
+                self.st.quick_share.device = Some(dev);
+                self.st.quick_share.phase = QuickSharePhase::Connected;
+                self.say(tr("Send to Phone"), &format!("{} — {}", tr("Phone wants to connect"), label));
+                if self.panel() != Some(&What::QuickShare) {
+                    self.open(What::QuickShare, None, None);
+                }
+            }
+            os::quickshare::Event::TransferStarted { file_name, total, .. } => {
+                self.st.quick_share.phase = QuickSharePhase::Connected;
+                self.st.quick_share.active_file_name = file_name;
+                self.st.quick_share.transferred = 0;
+                self.st.quick_share.total = total;
+                self.st.quick_share.speed_bps = 0.0;
+            }
+            os::quickshare::Event::Progress { file_name, transferred, total, speed_bps, .. } => {
+                self.st.quick_share.active_file_name = file_name;
+                self.st.quick_share.transferred = transferred;
+                self.st.quick_share.total = total;
+                self.st.quick_share.speed_bps = speed_bps;
+            }
+            os::quickshare::Event::Completed { file_name, bytes, .. } => {
+                self.st.quick_share.completed_files.push((file_name.clone(), bytes));
+                self.st.quick_share.phase = QuickSharePhase::Completed;
+                self.st.quick_share.active_file_name.clear();
+                self.st.quick_share.transferred = 0;
+                self.st.quick_share.total = 0;
+                self.st.quick_share.speed_bps = 0.0;
+                self.say(tr("Transfer complete"), &file_name);
+            }
+            os::quickshare::Event::TransferFailed { file_name, error, .. } => {
+                self.st.quick_share.active_file_name.clear();
+                self.st.quick_share.transferred = 0;
+                self.st.quick_share.total = 0;
+                self.st.quick_share.speed_bps = 0.0;
+                if self.quick_share.is_some() {
+                    self.say(&file_name, &error);
+                }
+            }
+            os::quickshare::Event::Expired => {
+                self.quick_share_stop(QuickSharePhase::Expired);
+            }
+        }
+        self.dirty |= topic::SHARE;
     }
 
     fn monitors(&self) -> Vec<util::Monitor> {
@@ -2255,6 +2405,9 @@ impl App {
         self.screen_time();
         self.save();
         self.fps_monitor = None;
+        if let Some(mut srv) = self.quick_share.take() {
+            srv.stop();
+        }
         if self.live_wallpaper.take().is_some() {
             // Keep cfg.wallpaper.video so it resumes next launch, while ensuring a clean desktop while exited.
             self.restore_desktop_if_saved(false);

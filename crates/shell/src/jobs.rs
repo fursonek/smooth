@@ -70,6 +70,8 @@ pub enum Msg {
     /// Decoded preview frame and dominant accent for a local video.
     VideoFrame(String, Option<Pixels>, Option<Color>),
     LiveWallpaper(os::live_wallpaper::Event),
+    QuickShareFiles(Vec<String>),
+    QuickShare(os::quickshare::Event),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
@@ -505,6 +507,15 @@ pub fn choose_video(link: &Link) {
         } else {
             os::live_wallpaper::log("video picker cancelled or failed");
         }
+    });
+}
+
+/// Let the user select one or more local files to send over Quick Share.
+pub fn choose_quick_share_files(link: &Link) {
+    let link = link.clone();
+    thread("qs-pick", move || {
+        let paths = crate::pick::files();
+        link.send(Msg::QuickShareFiles(paths));
     });
 }
 
