@@ -152,6 +152,17 @@ impl List<'_, '_, '_> {
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
     }
+    /// The typeface: a pill opening the installed fonts, the system one first.
+    fn fonts(&mut self) {
+        let cur = self.ui.st.cfg.look.font.clone();
+        let shown = smooth_core::fonts::label(&cur, tr("Default (Segoe UI)")).to_string();
+        let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
+        if let Some(q) = self.row(tr("Typeface"), tr("Choose an installed font"), w) {
+            let s = self.ui.dropdown(rect(q.right() - w, q.cy() - 17.0, w, 34.0), &shown, Act::Open(What::Menu(Menu::Fonts)));
+            s.label = tr("Typeface").into();
+            s.detail = shown;
+        }
+    }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
@@ -227,7 +238,7 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
             accent(l);
-            l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+            l.fonts();
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));

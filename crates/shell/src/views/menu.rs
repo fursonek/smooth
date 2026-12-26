@@ -14,8 +14,10 @@ struct Item {
     act: Act,
     bad: bool,
 }
-const ROW: f32 = 34.0;
-const GAP: f32 = 9.0;
+pub(crate) const ROW: f32 = 34.0;
+pub(crate) const GAP: f32 = 9.0;
+/// The inset the rows are painted inside; the hit test uses the same number.
+pub(crate) const PAD: f32 = 7.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
 /// Leaves the place of the icon empty.
@@ -129,6 +131,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        // The typefaces are drawn by `body`: a list too long for one menu.
+        Menu::Fonts => vec![],
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![
@@ -159,7 +163,33 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
+/// The typeface choices as shown: the list taken when the dropdown opened,
+/// with a stored name that is not installed still among them.
+fn choices(st: &State) -> Vec<String> {
+    if !st.font_choices.is_empty() {
+        return st.font_choices.clone();
+    }
+    smooth_core::fonts::with_current(&st.fonts, &st.cfg.look.font)
+}
+
+/// How tall the whole list of typefaces is, the default's separator included.
+fn fonts_total(st: &State) -> f32 {
+    choices(st).len().max(1) as f32 * ROW + GAP + 2.0 * PAD
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
+    if matches!(m, Menu::Fonts) {
+        let w = choices(st)
+            .iter()
+            .map(|v| {
+                let label = smooth_core::fonts::label(v, tr("Default (Segoe UI)"));
+                sh.measure(label, 13.0, 400, None).0
+            })
+            .fold(180.0, f32::max)
+            .min(320.0);
+        // About ten rows at a time; the rest is a scroll away.
+        return ((w.ceil() + 68.0).max(240.0), fonts_total(st).min(336.0));
+    }
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
@@ -167,8 +197,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
+    // The typefaces scroll: the glass holds only the declaration, `body` paints.
+    if matches!(m, Menu::Fonts) {
+        ui.out.body = Some((ui.p.area(), fonts_total(ui.st)));
+        return;
+    }
     let c = ui.c;
-    let mut a = ui.p.area().inset(7.0, 7.0);
+    let mut a = ui.p.area().inset(PAD, PAD);
     for i in items(ui.st, ui.ctx.monitor, m) {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
@@ -189,5 +224,34 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+/// The typefaces: the default first, set off by a line, the current one checked.
+/// Plain interface type throughout; previewing each font is left to what it does to the shell.
+pub fn body(ui: &mut Ui, m: &Menu) {
+    if !matches!(m, Menu::Fonts) {
+        return;
+    }
+    let c = ui.c;
+    let cur = ui.st.cfg.look.font.clone();
+    let mut a = ui.p.area().inset(PAD, PAD);
+    for (i, value) in choices(ui.st).iter().enumerate() {
+        let label = smooth_core::fonts::label(value, tr("Default (Segoe UI)")).to_string();
+        let on = value.to_lowercase() == cur.trim().to_lowercase();
+        let r = a.cut_top(ROW);
+        let s = ui.spot(r, &label, 11.0, Act::Font(value.clone()));
+        s.role = Role::Radio(on);
+        let mut q = r.inset(11.0, 0.0);
+        let mark = q.cut_left(16.0);
+        if on {
+            ui.p.icon(g::CHECK, mark, 14.0, c.accent);
+        }
+        q.cut_left(12.0);
+        ui.text(&label, q, 13.0, if on { 600 } else { 400 }, c.text);
+        if i == 0 {
+            let r = a.cut_top(GAP);
+            ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
+        }
     }
 }

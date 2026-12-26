@@ -10,7 +10,7 @@ use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Spring};
+use smooth_motion::{Animated, Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -67,7 +67,12 @@ struct Body {
     thumb: SpriteVisual,
     area: Rect,
     total: f32,
+    /// Where the list is heading; `vis` is where it is on the way there.
     scroll: f32,
+    /// The scroller's offset in pixels, modelled as the compositor runs it:
+    /// a new spring starts from the offset on screen, with no carried velocity.
+    vis: Animated,
+    scale: f32,
     out: Out,
 }
 
@@ -89,7 +94,22 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body {
+            clip,
+            scroller,
+            strips: BTreeMap::new(),
+            hover,
+            ring: None,
+            focus: None,
+            caret: None,
+            thumb,
+            area,
+            total,
+            scroll: 0.0,
+            vis: Animated::new(0.0),
+            scale: cx.scale,
+            out: Out::default(),
+        })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -179,7 +199,20 @@ impl Body {
         }
     }
     fn limit(&self) -> f32 {
-        (self.total - self.area.h).max(0.0)
+        smooth_core::scroll::max_scroll(self.total, self.area.h)
+    }
+    /// Where the list is on screen now, on its way to `scroll`. Every
+    /// screen-to-content conversion uses this, never the target alone.
+    fn shown(&self) -> f32 {
+        if self.scale > 0.0 {
+            -self.vis.value(Instant::now()) / self.scale
+        } else {
+            self.scroll
+        }
+    }
+    /// Whether the offset is still more than a pixel from where it is heading.
+    fn scrolling(&self) -> bool {
+        !self.vis.left(Instant::now(), 1.0).is_zero()
     }
     /// Put the mark on the right edge where the scrolling has got to.
     fn mark(&self, k: f32, spring: Option<Spring>) -> Result<()> {
@@ -189,13 +222,25 @@ impl Body {
         glide(&self.thumb, ((self.area.w - 4.0) * k).round(), y * k, spring)
     }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
-        let to = to.clamp(0.0, self.limit());
+        let to = smooth_core::scroll::clamp_scroll(to, self.total, self.area.h);
         if to == self.scroll {
             return Ok(());
         }
         self.scroll = to;
         self.paint(cx, w, false)?;
-        glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
+        // The model follows the compositor: from the offset on screen, moving
+        // from rest, because that is how a replaced spring starts there.
+        let ty = -(to * cx.scale).round();
+        let now = Instant::now();
+        match spring {
+            Some(s) => {
+                let cur = self.vis.value(now);
+                self.vis.set(cur);
+                self.vis.go(now, ty, Some(s));
+            }
+            None => self.vis.set(ty),
+        }
+        glide(&self.scroller, 0.0, ty, spring)?;
         // Show for a moment where we are.
         self.mark(cx.scale, spring)?;
         let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
@@ -207,8 +252,9 @@ impl Body {
     }
     /// Begin where the page before this one had got to.
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
-        self.scroll = at.clamp(0.0, self.limit());
+        self.scroll = smooth_core::scroll::clamp_scroll(at, self.total, self.area.h);
         self.paint(cx, w, false)?;
+        self.vis.set(-(self.scroll * cx.scale).round());
         glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
         self.mark(cx.scale, None)
     }
@@ -250,6 +296,10 @@ pub struct Page {
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
+    /// Where the keyboard frame was last put; putting it there again is no occasion to scroll.
+    focus_place: Option<Place>,
+    /// The typeface list: its hover runs on the fast spring, its keyboard frame is accent-coloured.
+    fonts: bool,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
@@ -259,7 +309,7 @@ pub struct Page {
 }
 
 impl Page {
-    fn new(cx: &Cx, glass: &Glass) -> Result<Page> {
+    fn new(cx: &Cx, glass: &Glass, w: &What) -> Result<Page> {
         let c = &cx.gfx.compositor;
         let (root, above) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let chrome = cx.gfx.layer()?;
@@ -279,6 +329,8 @@ impl Page {
             wave: None,
             marquee: None,
             sprites: HashMap::new(),
+            focus_place: None,
+            fonts: matches!(w, What::Menu(crate::state::Menu::Fonts)),
             gone: vec![],
             turned: false,
             held: None,
@@ -313,6 +365,7 @@ impl Page {
             for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
             }
+            self.focus_place = None;
         }
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
@@ -336,12 +389,15 @@ impl Page {
                         }
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
-                        b.scroll = old.scroll.clamp(0.0, b.limit());
+                        b.scroll = smooth_core::scroll::clamp_scroll(old.scroll, b.total, b.area.h);
+                        b.vis.set(-(b.scroll * k).round());
                         glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
                     self.body = Some(b);
+                    // The new list has no keyboard frame yet: the next `focus` puts one there.
+                    self.focus_place = None;
                 }
                 self.body.as_mut().unwrap().paint(cx, w, true)?;
             }
@@ -600,7 +656,7 @@ impl Page {
         let light = c.alpha((c.a * 3.2).min(0.5));
         // Above what is painted, below what moves.
         let (host, above, x, y): (_, Visual, _, _) = match (p, &self.body) {
-            (Place::Body(_), Some(b)) => (b.scroller.clone(), b.hover.visual.cast()?, x - b.area.x, y - b.area.y + b.scroll),
+            (Place::Body(_), Some(b)) => (b.scroller.clone(), b.hover.visual.cast()?, x - b.area.x, y - b.area.y + b.shown()),
             _ => (self.root.clone(), self.chrome.visual.cast()?, x, y),
         };
         let v = play::bloom(cx.gfx, px(r, k), q * k, (x * k, y * k), light, time)?;
@@ -621,10 +677,24 @@ impl Page {
     /// What is at a point of the page. Later spots lie on top of earlier ones.
     pub fn hit(&self, x: f32, y: f32) -> Option<Place> {
         if let Some(b) = self.body.as_ref().filter(|b| b.area.contains(x, y)) {
-            let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
+            let (bx, by) = (x - b.area.x, y - b.area.y + b.shown());
             return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(Place::Body);
         }
         self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
+    }
+    /// The typeface row at a point of the page, from the scroll offset the rows
+    /// are painted at and the row height and inset they are painted with. The
+    /// rows are the body's only spots, in order, so a row is a place by number.
+    pub fn font_row(&self, x: f32, y: f32) -> Option<Place> {
+        let b = self.body.as_ref()?;
+        let (bx, by) = (x - b.area.x, y - b.area.y);
+        if bx < crate::views::menu::PAD || bx > b.area.w - crate::views::menu::PAD {
+            return None;
+        }
+        let row = smooth_core::scroll::row_at(by, b.shown(), crate::views::menu::PAD, crate::views::menu::ROW, crate::views::menu::GAP, b.out.spots.len())?;
+        let place = Place::Body(row);
+        self.spot(place)?;
+        Some(place)
     }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
@@ -636,7 +706,7 @@ impl Page {
     pub fn place(&self, p: Place) -> Option<Rect> {
         let r = self.spot(p)?.r;
         Some(match (p, &self.body) {
-            (Place::Body(_), Some(b)) => r.offset(b.area.x, b.area.y - b.scroll),
+            (Place::Body(_), Some(b)) => r.offset(b.area.x, b.area.y - b.shown()),
             _ => r,
         })
     }
@@ -656,21 +726,23 @@ impl Page {
         let find = |o: &Out| o.edits.iter().find(|e| e.0 == f).map(|e| (e.1, e.2));
         find(&self.out).or_else(|| {
             let b = self.body.as_ref()?;
-            find(&b.out).map(|(r, s)| (r.offset(b.area.x, b.area.y - b.scroll), s))
+            find(&b.out).map(|(r, s)| (r.offset(b.area.x, b.area.y - b.shown()), s))
         })
     }
     /// The caret on the page, for input methods.
     pub fn caret(&self) -> Option<Rect> {
         self.out.caret.or_else(|| {
             let b = self.body.as_ref()?;
-            b.out.caret.map(|r| r.offset(b.area.x, b.area.y - b.scroll))
+            b.out.caret.map(|r| r.offset(b.area.x, b.area.y - b.shown()))
         })
     }
 
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
-        let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
+        // The typeface highlight runs several times stiffer than ordinary
+        // feedback: the pointer is usually chasing it down a long list.
+        let (time, spring) = if self.fonts { (Duration::ZERO, cx.motion.hover()) } else { (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback()) };
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| {
             spring.filter(|_| {
@@ -708,8 +780,14 @@ impl Page {
         Ok(())
     }
 
-    /// The frame that shows where the keyboard is.
+    /// The frame that shows where the keyboard is. Saying the same place again
+    /// (as every repaint checks the focus) must not scroll it back into view:
+    /// the pointer may have scrolled the list away from it on purpose.
     pub fn focus(&mut self, cx: &Cx, w: &What, p: Option<Place>) -> Result<()> {
+        if p.is_some() && p == self.focus_place {
+            return Ok(());
+        }
+        self.focus_place = None;
         if let Some(f) = &self.focus {
             f.hide(Duration::ZERO)?;
         }
@@ -717,8 +795,11 @@ impl Page {
             f.hide(Duration::ZERO)?;
         }
         let Some((p, r, q)) = p.and_then(|p| self.spot(p).map(|s| (p, s.r, s.glow.unwrap_or(10.0)))) else { return Ok(()) };
+        self.focus_place = Some(p);
         let k = cx.scale;
-        let make = |w: f32, h: f32| Frame::new(cx.gfx, (w, h), (2.0 * k).round(), cx.st.pal.text);
+        // In the typeface list the keyboard frame is the accent, never the harsh pale outline.
+        let col = if self.fonts { cx.st.pal.accent } else { cx.st.pal.text };
+        let make = |w: f32, h: f32| Frame::new(cx.gfx, (w, h), (2.0 * k).round(), col);
         match p {
             Place::Chrome(_) => {
                 if self.focus.is_none() {
@@ -741,6 +822,18 @@ impl Page {
         }
     }
 
+    /// Scroll a place in the list into view, drawing no keyboard frame there.
+    pub fn show_place(&mut self, cx: &Cx, w: &What, p: Place) -> Result<()> {
+        let Some(r) = self.spot(p).map(|s| s.r) else { return Ok(()) };
+        match (p, &mut self.body) {
+            (Place::Body(_), Some(b)) => b.show(cx, w, r),
+            _ => Ok(()),
+        }
+    }
+    /// Whether the scrolled part is still on its way to its offset.
+    pub fn scrolling(&self) -> bool {
+        self.body.as_ref().is_some_and(|b| b.scrolling())
+    }
     /// Bring what is selected in the scrolled part into view.
     pub fn reveal(&mut self, cx: &Cx, w: &What) -> Result<()> {
         match self.body.as_mut().and_then(|b| Some((b.out.ring?.0, b))) {
@@ -749,6 +842,8 @@ impl Page {
         }
     }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
+    /// The scroll runs on the follow spring for every list; the hit test reads
+    /// the modelled offset on screen (`Body::shown`), so it stays exact.
     pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
         match self.body.as_mut().filter(|b| b.limit() > 0.0) {
@@ -798,7 +893,7 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass, what)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -824,7 +919,7 @@ impl Surface {
         } else if change == views::Change::Page {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
-            let mut next = Page::new(cx, &self.glass)?;
+            let mut next = Page::new(cx, &self.glass, what)?;
             // The selection frame crosses over from the old page.
             if let Some(at) = ring {
                 let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;
@@ -861,7 +956,7 @@ impl Surface {
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
-        let mut next = Page::new(cx, &self.glass)?;
+        let mut next = Page::new(cx, &self.glass, &self.what)?;
         next.paint(cx, &self.glass, &self.what, self.rect, false)?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll)?;

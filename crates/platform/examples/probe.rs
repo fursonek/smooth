@@ -103,6 +103,13 @@ fn main() {
                 }));
                 wait(2500);
             }
+            "fonts" => {
+                let v = fonts::installed();
+                println!("{} fonts: {:?}", v.len(), &v[..v.len().min(12)]);
+                let t = Instant::now();
+                println!("second look {:?}", fonts::installed().len());
+                println!("{:?}", t.elapsed());
+            }
             "files" => {
                 for q in ["smooth", "zdj", "pdf"] {
                     let t = Instant::now();

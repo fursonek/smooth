@@ -265,6 +265,16 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         self.spot(r, label, q, act)
     }
+    /// A pill that opens a menu: the current choice on the left, a chevron on the right.
+    /// The caller says what it is for, in the spot's label and detail.
+    pub fn dropdown(&mut self, r: Rect, label: &str, act: Act) -> &mut Spot {
+        let q = (r.h / 2.0).min(17.0);
+        self.p.fill(r, q, self.c.well);
+        let text = rect(r.x + 14.0, r.y, (r.w - 44.0).max(0.0), r.h);
+        self.text(label, text, 13.0, 400, self.c.text);
+        self.p.icon(g::DOWN, rect(r.right() - 30.0, r.cy() - 8.0, 16.0, 16.0), 12.0, self.c.dim);
+        self.spot(r, label, q, act)
+    }
     /// The whole row is interactive. Padding positions only the switch itself.
     pub fn toggle(&mut self, r: Rect, pad: f32, radius: f32, on: bool, label: &str, act: Act) {
         self.draw_toggle(r, pad, on);

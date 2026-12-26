@@ -681,8 +681,17 @@ impl Overlay {
                 self.to_the_edge(st, i, f.rect).contains(x, y).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
             };
             let (lx, ly) = f.local(x, y).or_else(below)?;
+            // The typefaces: the row is worked out from the offset the list is
+            // painted at, not from wherever the last repaint left the spots.
+            if matches!(f.what, What::Menu(Menu::Fonts)) {
+                return Some((s, f.page.font_row(lx, ly)));
+            }
             Some((s, f.page.hit(lx, ly)))
         })
+    }
+    /// Whether the typeface list on this screen is still gliding.
+    pub fn fonts_scrolling(&self) -> bool {
+        self.menu.as_ref().is_some_and(|s| matches!(s.what, What::Menu(Menu::Fonts)) && s.page.scrolling())
     }
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {
         let f = self.surface(s)?;

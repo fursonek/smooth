@@ -63,6 +63,8 @@ pub enum Msg {
     Updated(Result<(), String>),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
+    /// The font families installed on this computer, raw as reported.
+    Fonts(Vec<String>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
@@ -292,6 +294,11 @@ pub fn recent(link: &Link) {
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+}
+/// The installed typefaces, read once at startup so the dropdown opens at once.
+pub fn fonts(link: &Link) {
+    let link = link.clone();
+    thread("fonts", move || link.send(Msg::Fonts(os::fonts::installed())));
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
