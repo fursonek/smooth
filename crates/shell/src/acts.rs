@@ -364,7 +364,10 @@ impl App {
                 self.st.lang_open = false;
                 self.set(|c| f(c));
             }
-            Act::LangMenu => self.st.lang_open = !self.st.lang_open,
+            Act::LangMenu => {
+                self.st.lang_open = !self.st.lang_open;
+                self.dirty |= topic::VIEW;
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
