@@ -745,6 +745,7 @@ impl App {
                 for s in &mut self.screens {
                     s.forget_strip();
                 }
+                self.no_room = 0;
                 self.reserve();
                 self.after(Tick::Cover, 1500);
             }

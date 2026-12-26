@@ -124,6 +124,8 @@ impl App {
             }
             Act::Desktop => {
                 self.close(false);
+                // Nobody tells us when they only change their order.
+                self.windows();
                 let windows: Vec<_> = self.st.wins.iter().map(|w| (w.hwnd, w.minimized)).collect();
                 match smooth_core::tasks::desktop(&windows, &self.st.put_away) {
                     Desk::Clear(v) => {
@@ -131,11 +133,8 @@ impl App {
                         self.st.put_away = v;
                     }
                     Desk::Back(v) => {
-                        v.iter().for_each(|h| wins::restore(*h));
-                        if let Some(front) = v.last() {
-                            wins::front(*front);
-                        }
                         self.st.put_away.clear();
+                        wins::bring_back(v);
                     }
                 }
                 self.after(Tick::Windows, 200);

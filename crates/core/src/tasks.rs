@@ -43,7 +43,7 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
 pub enum Desk {
     /// Put these away.
     Clear(Vec<isize>),
-    /// Bring these back, the one furthest behind first.
+    /// Bring these back, front to back.
     Back(Vec<isize>),
 }
 /// `windows` are `(window, minimised)`, front to back; `away` is what the button put away last, in the same order.
@@ -51,7 +51,7 @@ pub enum Desk {
 pub fn desktop(windows: &[(isize, bool)], away: &[isize]) -> Desk {
     let open: Vec<isize> = windows.iter().filter(|w| !w.1).map(|w| w.0).collect();
     if open.is_empty() {
-        Desk::Back(away.iter().rev().copied().filter(|h| windows.iter().any(|w| w.0 == *h)).collect())
+        Desk::Back(away.iter().copied().filter(|h| windows.iter().any(|w| w.0 == *h)).collect())
     } else {
         Desk::Clear(open)
     }
@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(desktop(&[(1, false), (2, true), (3, false)], &[]), Desk::Clear(vec![1, 3]));
         // What was minimised before stays so, and what was closed since is left out.
         assert_eq!(desktop(&[(1, true), (2, true)], &[1, 3]), Desk::Back(vec![1]));
-        assert_eq!(desktop(&[(1, true), (3, true)], &[1, 3]), Desk::Back(vec![3, 1]));
+        assert_eq!(desktop(&[(1, true), (3, true)], &[1, 3]), Desk::Back(vec![1, 3]));
         // Something was opened in the meantime.
         assert_eq!(desktop(&[(4, false), (1, true)], &[1]), Desk::Clear(vec![4]));
         assert_eq!(desktop(&[], &[]), Desk::Back(vec![]));

@@ -300,12 +300,43 @@ pub fn minimize(h: isize) {
     }
 }
 /// Bring a minimised window back to the state it had.
-pub fn restore(h: isize) {
+fn restore(h: isize) {
     unsafe {
         if IsIconic(hwnd(h)).as_bool() && !ShowWindowAsync(hwnd(h), SW_RESTORE).as_bool() {
             let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
         }
     }
+}
+/// Bring minimised windows back, front to back, and give the first one the keyboard. Every program does it in its own time,
+/// and the last one would be in front, so wait for all of them, but not long, and put each below the one before it.
+/// Programs that do not answer are waited for, which must not hold up the interface: this needs a thread of its own.
+pub fn bring_back(windows: Vec<isize>) {
+    let Some(&first) = windows.first() else { return };
+    windows.iter().rev().for_each(|h| restore(*h));
+    crate::util::thread("windows", move || unsafe {
+        let since = Instant::now();
+        while since.elapsed() < Duration::from_millis(800) && windows.iter().any(|h| IsIconic(hwnd(*h)).as_bool()) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Some come to the front a moment after they are back, so look again, unless the user has gone elsewhere by then.
+        for again in [false, true] {
+            if again {
+                std::thread::sleep(Duration::from_millis(200));
+                // For a moment between two windows it is none at all.
+                let now = foreground();
+                if now != 0 && !windows.contains(&now) {
+                    return;
+                }
+            }
+            front(first);
+            for w in windows.windows(2) {
+                // Windows refuses it next to a program that runs as administrator, which then stays where it came up.
+                if !IsHungAppWindow(hwnd(w[1])).as_bool() {
+                    let _ = SetWindowPos(hwnd(w[1]), Some(hwnd(w[0])), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                }
+            }
+        }
+    });
 }
 pub fn close(h: isize) {
     unsafe {
