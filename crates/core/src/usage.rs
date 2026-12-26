@@ -164,14 +164,11 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
-/// Session files arrive in descending modification order. A later write can be
-/// unrelated to limits, so compare the readings themselves until no newer one can fit.
+/// Compare readings across recent session files: Windows can report an older
+/// modification time even when a newer event is already readable.
 pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
     let mut best: Option<Plan> = None;
     for (at, file) in files {
-        if signed_in.is_some_and(|t| *at <= t) || best.as_ref().is_some_and(|p| p.seen >= *at) {
-            break;
-        }
         let Some(bytes) = read(file) else { continue };
         // File timestamps alone cannot establish which side of a sign-in a reading belongs to.
         let fallback = if signed_in.is_some() { 0 } else { *at };
@@ -338,6 +335,15 @@ mod tests {
     fn reads_the_last_codex_line() {
         let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits";
         assert_eq!(codex(f, 100).unwrap().windows, [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]);
+    }
+    #[test]
+    fn newest_codex_checks_events_even_when_file_times_are_stale() {
+        let older = r#"{"timestamp":100,"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":10,"resets_in_seconds":100}}}}"#;
+        let newer = r#"{"timestamp":200,"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":20,"resets_in_seconds":100}}}}"#;
+        let files = [(300, older), (50, newer)];
+        let read = |s: &&str| Some(s.as_bytes().to_vec());
+        let selected = newest_codex(&files, Some(150), read).unwrap();
+        assert_eq!((selected.seen, selected.windows[0].used, selected.windows[0].resets_at), (200, 20.0, 300));
     }
     #[test]
     fn switching_accounts_waits_for_a_new_reading() {
