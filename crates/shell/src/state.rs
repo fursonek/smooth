@@ -95,6 +95,7 @@ pub enum Tab {
     Stash,
     Todo,
     Notes,
+    AirPods,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -403,6 +404,7 @@ pub struct State {
 
     // The interface itself.
     pub tab: Tab,
+    pub airpods: smooth_core::airpods::Status,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -486,6 +488,7 @@ impl State {
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
+            airpods: smooth_core::airpods::Status::Searching,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),
