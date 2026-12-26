@@ -123,11 +123,6 @@ pub fn finish(time: Duration) -> bool {
     }
 }
 
-/// Explorer owns the show/restore state, just as for Win+D.
-pub fn toggle_desktop() {
-    crate::keys::desktop();
-}
-
 /// It is being given back, so nobody may hide it again.
 static RETURNED: AtomicBool = AtomicBool::new(false);
 

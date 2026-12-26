@@ -566,3 +566,5 @@ Open dialer and calls = Открыть номеронабиратель и зв�
 View and send messages = Просматривать и отправлять сообщения
 Browse recent photos = Просматривать недавние фотографии
 Send files to your phone = Отправить файлы на телефон
+Desktop corner = Угол рабочего стола
+Double-click the far corner of the bar to show the desktop = Дважды щёлкните дальний угол панели, чтобы показать рабочий стол

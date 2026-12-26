@@ -21,6 +21,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    // The desktop corner is invisible now; a saved order may still name its old island.
+    items.retain(|i| i.kind != Island::ShowDesktop);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -199,29 +201,14 @@ mod tests {
         }
     }
     #[test]
-    fn the_button_for_the_desktop_goes_to_the_corner() {
+    fn the_desktop_island_is_never_placed() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1536.4, 864.0);
         let before = islands(&st, &sh, &mut ctx, None);
         st.cfg.bar.order.push(Island::ShowDesktop);
-        let mut after = islands(&st, &sh, &mut ctx, None);
-        let (i, r) = after.pop().unwrap();
-        assert_eq!((i, r.w, r.h), (Island::ShowDesktop, bar::H, bar::H));
-        assert!((ctx.w - MARGIN - 1.0..=ctx.w - MARGIN).contains(&r.right()));
-        assert_eq!(after, before, "the others do not make room for it");
-        // It gives way to a panel that needs its place.
-        for (w, stays) in [(300.0, true), (1500.0, false)] {
-            let v = islands(&st, &sh, &mut ctx, Some((Island::Pill, (w, 500.0))));
-            assert_eq!(v.iter().any(|(i, _)| *i == Island::ShowDesktop), stays);
-        }
-        // Anywhere else, and without room to stand apart, it is one of the row.
-        st.cfg.bar.order.rotate_right(1);
-        let v = islands(&st, &sh, &mut ctx, None);
-        assert_eq!((v[0].0, v[0].1.right() + GAP), (Island::ShowDesktop, v[1].1.x));
-        st.cfg.bar.order.rotate_left(1);
-        let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
-        let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
-        assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
+        let after = islands(&st, &sh, &mut ctx, None);
+        assert!(after.iter().all(|(i, _)| *i != Island::ShowDesktop));
+        assert_eq!(after, before, "the invisible corner takes no room in the row");
     }
     #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {

@@ -570,3 +570,5 @@ Open dialer and calls = Mở bàn phím quay số và cuộc gọi
 View and send messages = Xem và gửi tin nhắn
 Browse recent photos = Duyệt ảnh gần đây
 Send files to your phone = Gửi tệp tới điện thoại của bạn
+Desktop corner = Góc màn hình nền
+Double-click the far corner of the bar to show the desktop = Nhấp đúp vào góc xa của thanh để hiển thị màn hình nền

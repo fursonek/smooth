@@ -566,3 +566,5 @@ Open dialer and calls = Apri tastierino e chiamate
 View and send messages = Visualizza e invia messaggi
 Browse recent photos = Sfoglia le foto recenti
 Send files to your phone = Invia file al telefono
+Desktop corner = Angolo del desktop
+Double-click the far corner of the bar to show the desktop = Fai doppio clic sull'angolo lontano della barra per mostrare il desktop

@@ -567,3 +567,5 @@ Open dialer and calls = Wählfeld und Anrufe öffnen
 View and send messages = Nachrichten ansehen und senden
 Browse recent photos = Letzte Fotos durchsehen
 Send files to your phone = Dateien an Ihr Telefon senden
+Desktop corner = Desktop-Ecke
+Double-click the far corner of the bar to show the desktop = Doppelklick auf die ferne Ecke der Leiste zeigt den Desktop

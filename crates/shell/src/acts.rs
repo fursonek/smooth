@@ -26,6 +26,21 @@ pub struct At {
 }
 
 impl App {
+    /// A click on the invisible corner: only a double click toggles the desktop.
+    pub fn desktop_corner_click(&mut self) {
+        if !self.st.cfg.bar.desktop_corner {
+            self.desktop_click = None;
+            return;
+        }
+        let now = Instant::now();
+        let base = self.desktop_click.unwrap_or(now);
+        let last = self.desktop_click.map(|t| t.duration_since(base).as_millis() as u64);
+        let (toggle, remember) = smooth_core::desktop::corner_click(last, now.duration_since(base).as_millis() as u64, tray::double_click_time().as_millis() as u64);
+        self.desktop_click = remember.map(|_| now);
+        if toggle {
+            self.show_desktop();
+        }
+    }
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
@@ -39,11 +54,7 @@ impl App {
         }
         match a {
             Act::None | Act::Slide(_) => {}
-            Act::Desktop => {
-                self.end_switch();
-                self.close(false);
-                taskbar::toggle_desktop();
-            }
+            Act::Desktop => self.desktop_corner_click(),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -133,7 +144,7 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
-            Act::ShowDesktop => self.show_desktop(),
+            Act::ShowDesktop => self.desktop_corner_click(),
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);

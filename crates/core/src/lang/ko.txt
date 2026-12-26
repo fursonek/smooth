@@ -568,3 +568,5 @@ Open dialer and calls = 다이얼러 및 통화 열기
 View and send messages = 메시지 보기 및 보내기
 Browse recent photos = 최근 사진 찾아보기
 Send files to your phone = 휴대폰으로 파일 보내기
+Desktop corner = 데스크톱 모서리
+Double-click the far corner of the bar to show the desktop = 바의 먼 모서리를 두 번 클릭하면 바탕 화면이 표시됩니다

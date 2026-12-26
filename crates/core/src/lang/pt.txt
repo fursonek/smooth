@@ -570,3 +570,5 @@ Open dialer and calls = Abrir marcador e chamadas
 View and send messages = Ver e enviar mensagens
 Browse recent photos = Explorar fotografias recentes
 Send files to your phone = Enviar ficheiros para o telemóvel
+Desktop corner = Canto da área de trabalho
+Double-click the far corner of the bar to show the desktop = Clique duas vezes no canto distante da barra para mostrar a área de trabalho

@@ -569,3 +569,5 @@ Open dialer and calls = Abrir el marcador y las llamadas
 View and send messages = Ver y enviar mensajes
 Browse recent photos = Explorar fotos recientes
 Send files to your phone = Enviar archivos a tu teléfono
+Desktop corner = Esquina del escritorio
+Double-click the far corner of the bar to show the desktop = Haz doble clic en la esquina lejana de la barra para mostrar el escritorio

@@ -206,6 +206,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Double-clicking the far corner of the bar's edge shows the desktop. No visible button.
+    pub desktop_corner: bool,
 }
 
 impl Bar {
@@ -358,6 +360,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            desktop_corner: true,
         }
     }
 }

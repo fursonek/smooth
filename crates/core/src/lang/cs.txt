@@ -567,3 +567,5 @@ Open dialer and calls = Otevřít číselník a hovory
 View and send messages = Zobrazit a odesílat zprávy
 Browse recent photos = Procházet nedávné fotografie
 Send files to your phone = Odeslat soubory do telefonu
+Desktop corner = Roh plochy
+Double-click the far corner of the bar to show the desktop = Poklepáním na vzdálený roh lišty zobrazíte plochu

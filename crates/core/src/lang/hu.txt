@@ -567,3 +567,5 @@ Open dialer and calls = Tárcsázó és hívások megnyitása
 View and send messages = Üzenetek megtekintése és küldése
 Browse recent photos = Legutóbbi fényképek böngészése
 Send files to your phone = Fájlok küldése a telefonra
+Desktop corner = Asztal sarka
+Double-click the far corner of the bar to show the desktop = Kattintson duplán a sáv távoli sarkára az asztal megjelenítéséhez

@@ -359,9 +359,8 @@ impl Overlay {
             None => {
                 let s = Surface::new(&cx, &self.style, size, &What::Desktop, r, (1.0, edge.1))?;
                 self.bars.Children()?.InsertAtBottom(&s.glass.root)?;
-                if self.side == Side::Here && !self.kept_off {
-                    s.glass.show()?;
-                }
+                // The corner is invisible: it takes clicks, it never paints.
+                s.glass.hide()?;
                 self.desktop = Some(s);
             }
         }
@@ -607,7 +606,7 @@ impl Overlay {
     fn mask(&mut self, st: &State) {
         let k = self.scale;
         let mut v: Vec<_> = vec![];
-        if let Some(s) = self.surface(Slot::Desktop) {
+        if let Some(s) = self.surface(Slot::Desktop).filter(|_| st.cfg.bar.desktop_corner) {
             let r = px(s.rect, k);
             v.push((r.x.floor() as i32, r.y.floor() as i32, self.m.w, r.bottom().ceil() as i32, 0));
         }
@@ -692,7 +691,10 @@ impl Overlay {
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Desktop];
+        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+        if st.cfg.bar.desktop_corner {
+            slots.push(Slot::Desktop);
+        }
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -811,7 +813,7 @@ impl Overlay {
     }
     fn show_desktop_corner(&self) {
         if let Some(s) = &self.desktop {
-            let _ = if self.side == Side::Here && !self.kept_off { s.glass.show() } else { s.glass.hide() };
+            let _ = s.glass.hide();
         }
     }
     /// The pointer touches the edge where the bar is hidden: answer at once.

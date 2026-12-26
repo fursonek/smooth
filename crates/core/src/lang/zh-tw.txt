@@ -569,3 +569,5 @@ Open dialer and calls = 開啟撥號鍵盤和通話
 View and send messages = 查看和傳送訊息
 Browse recent photos = 瀏覽最近的相片
 Send files to your phone = 將檔案傳送到手機
+Desktop corner = 桌面角落
+Double-click the far corner of the bar to show the desktop = 按兩下列的遠端角落可顯示桌面

@@ -569,3 +569,5 @@ Open dialer and calls = Arama ekranını ve aramaları aç
 View and send messages = İletileri görüntüle ve gönder
 Browse recent photos = Son fotoğraflara göz at
 Send files to your phone = Telefonunuza dosya gönderin
+Desktop corner = Masaüstü köşesi
+Double-click the far corner of the bar to show the desktop = Masaüstünü göstermek için çubuğun uzak köşesine çift tıklayın
