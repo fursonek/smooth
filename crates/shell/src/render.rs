@@ -69,7 +69,7 @@ pub fn run(args: &[String]) -> Result<()> {
             let (w, h, px) = paint(&gfx, &st, &list, scale)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
-                let i = crate::icons::load(&k).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
                 st.icons.borrow_mut().insert(k, i);
             }
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
@@ -161,7 +161,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 (r"C:\Windows\System32\SnippingTool.exe", "Snipping Tool"),
                 (r"C:\Windows\System32\mstsc.exe", "Remote Desktop"),
             ] {
-                let Some(p) = crate::icons::load(id) else { continue };
+                let Some(p) = crate::icons::load(id, None) else { continue };
                 let i = st.tray.len();
                 st.icons.borrow_mut().insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
                 let mut icon = os::tray::Icon::default();
@@ -184,7 +184,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Quick(Quick::Tray),
             }
         }
-        "wifi" => What::Quick(Quick::Wifi),
+        "wifi" | "wifi-refreshing" => {
+            st.net.scanning = name == "wifi-refreshing";
+            What::Quick(Quick::Wifi)
+        }
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "mixer" | "mixer-empty" => {
             st.mixer = true;
@@ -337,7 +340,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 })?;
                 os::image::save_png(&dir.join(file("")), &Pixels { w, h, bgra })?;
                 for k in st.wanted.borrow_mut().drain() {
-                    icons.entry(k.clone()).or_insert_with(|| crate::icons::load(&k).map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+                    icons.entry(k.clone()).or_insert_with(|| crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 }
             }
             let mut sprites = vec![];
@@ -590,6 +593,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         wireless: true,
         bars: 3,
         wifi: Some(true),
+        scanning: false,
         bluetooth: Some(true),
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
@@ -655,7 +659,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
-    st.found = crate::jobs::Found { t3: Some(2), own: vec![] };
+    st.found = crate::jobs::Found { t3: Some(2), ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
