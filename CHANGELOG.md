@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Smooth now speaks Simplified Chinese. It follows the language of Windows, or choose it under Settings → General → Language.
+
 ## 0.5.0
 
 ### New

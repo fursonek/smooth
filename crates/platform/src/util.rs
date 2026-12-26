@@ -148,6 +148,8 @@ pub struct SystemLook {
     pub animations: bool,
     pub h24: bool,
     pub polish: bool,
+    /// Simplified Chinese: zh-CN / zh-Hans / zh-SG, not zh-TW or zh-HK.
+    pub chinese: bool,
     /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
     pub accent: Option<u32>,
 }
@@ -165,6 +167,7 @@ pub fn system_look() -> SystemLook {
             animations: anim.as_bool(),
             h24,
             polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            chinese: windows::Win32::Globalization::GetUserDefaultUILanguage() == 0x0804 || ["zh-CN", "zh-Hans", "zh-SG"].iter().any(|l| text(&lang).starts_with(l)),
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
