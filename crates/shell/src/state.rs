@@ -79,6 +79,7 @@ pub enum Menu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Library,
     Productivity,
     Downloads,
     General,
@@ -94,8 +95,22 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 13] =
-        [Page::General, Page::Productivity, Page::Downloads, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 14] = [
+        Page::General,
+        Page::Library,
+        Page::Productivity,
+        Page::Downloads,
+        Page::Look,
+        Page::Bar,
+        Page::Home,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -108,6 +123,7 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    PackName,
     Note(usize),
     Exclude,
     FolderName(usize),
@@ -156,6 +172,7 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Library(crate::library::Action),
     Tool(crate::productivity::Action),
     Backup,
     Restore(bool),
@@ -355,6 +372,7 @@ pub enum Pill {
 pub struct State {
     pub cfg: Config,
     pub tools: crate::productivity::Tools,
+    pub library: crate::library::Library,
     pub look: os::util::SystemLook,
     pub pal: Palette,
     /// Taken from the wallpaper.
@@ -450,6 +468,7 @@ impl State {
         let now = os::util::local_now();
         State {
             tools: Default::default(),
+            library: Default::default(),
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,

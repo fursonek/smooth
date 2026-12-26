@@ -147,6 +147,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                i(g::BRUSH, "Themes & widgets", Act::Open(What::Settings(Page::Library))),
                 i(g::FOLDER, "Productivity", Act::Open(What::Menu(Menu::Tools))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,

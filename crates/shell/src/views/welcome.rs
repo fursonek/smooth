@@ -1,89 +1,169 @@
-//! The first run: three short questions and nothing else.
-use crate::state::*;
-use crate::ui::*;
+//! Replayable setup with live previews.
+use crate::{
+    library::{Action, LAYOUTS, THEMES},
+    state::*,
+    ui::*,
+};
+use smooth_core::color::{rgb, Color};
 use smooth_core::config::{Edge, Theme};
-use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
+pub const LAST: u8 = 4;
+pub const SIZE: (f32, f32) = (560., 468.);
 
-pub const SIZE: (f32, f32) = (520.0, 400.0);
-
-pub fn draw(ui: &mut Ui, step: u8) {
-    let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(34.0, 30.0);
-    let mut foot = a.cut_bottom(40.0);
-    for i in 0..3u8 {
-        let on = i == step;
-        ui.p.fill(rect(foot.x + i as f32 * 14.0 + if i > step { 14.0 } else { 0.0 }, foot.cy() - 3.5, if on { 21.0 } else { 7.0 }, 7.0), 3.5, if on { c.accent } else { c.track });
-    }
-    let next = foot.cut_right(140.0);
-    match step {
-        0 => {
-            mark(ui, rect(a.x, a.y, 44.0, 44.0));
-            a.cut_top(62.0);
-            ui.text(&format!("{} {}", tr("This is"), smooth_core::APP), a.cut_top(36.0), 26.0, 600, c.text);
-            a.cut_top(6.0);
-            let h = ui.para(tr("A floating bar instead of the taskbar, and one pill in the middle that turns into whatever you need: music, search, notes, a timer."), a, 14.0, c.dim);
-            a.cut_top(h + 20.0);
-            for (gl, t) in [
-                (g::KEYBOARD, tr("The Windows key opens Start and search")),
-                (g::SHIELD, tr("No account, no tracking, everything stays on this PC")),
-                (g::RESTART, tr("Quit at any time and your taskbar comes back")),
-            ] {
-                let mut r = a.cut_top(30.0);
-                ui.p.icon(gl, r.cut_left(20.0), 15.0, c.accent);
-                r.cut_left(12.0);
-                ui.text(t, r, 13.5, 400, c.text);
+pub fn themes(ui: &mut Ui, mut a: Rect) {
+    let height = a.h / 3.;
+    for row in 0..3 {
+        for (col, r) in a.cut_top(height).inset(2., 4.).columns(3, 10.).into_iter().enumerate() {
+            let i = row * 3 + col;
+            let (name, finish, mode, hex, base) = THEMES[i];
+            let bg = rgb(base);
+            let fg = if mode == Theme::Light { rgb(0x302732) } else { Color::WHITE };
+            let accent = Color::parse(hex).unwrap_or(ui.st.accent);
+            let selected = ui.st.cfg.look.finish == finish;
+            ui.p.fill_gradient(r, 14., &[(0., bg.mix(accent, 0.3)), (1., bg)], true);
+            let mut body = r.inset(13., 0.);
+            let swatch = body.cut_left(26.).center(18., 18.);
+            ui.p.circle(swatch.cx(), swatch.cy(), 9., accent);
+            ui.p.circle(swatch.cx() + 5., swatch.cy() - 4., 4., fg.alpha(0.6));
+            body.cut_left(5.);
+            if selected {
+                ui.p.stroke(r.inset(1., 1.), 13., 2., accent);
+                ui.p.icon(g::CHECK, body.cut_right(16.), 13., fg);
             }
-            ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(1)));
-        }
-        1 => {
-            head(ui, &mut a, tr("How should it look?"), tr("You can change all of this later in settings."));
-            ui.text(tr("Theme"), a.cut_top(26.0), 12.5, 600, c.dim);
-            let t = st.cfg.look.theme;
-            let set = |t: Theme| Act::Set(Rc::new(move |c| c.look.theme = t));
-            ui.segments(
-                a.cut_top(42.0),
-                &[(tr("Dark").into(), t == Theme::Dark, set(Theme::Dark)), (tr("Light").into(), t == Theme::Light, set(Theme::Light)), (tr("Like Windows").into(), t == Theme::Auto, set(Theme::Auto))],
-            );
-            a.cut_top(14.0);
-            ui.text(tr("Place on the screen"), a.cut_top(26.0), 12.5, 600, c.dim);
-            let e = st.cfg.bar.edge;
-            let set = |e: Edge| Act::Set(Rc::new(move |c| c.bar.edge = e));
-            ui.segments(a.cut_top(42.0), &[(tr("Bottom").into(), e == Edge::Bottom, set(Edge::Bottom)), (tr("Top").into(), e == Edge::Top, set(Edge::Top))]);
-            ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(0)));
-            ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(2)));
-        }
-        _ => {
-            head(ui, &mut a, tr("How deep should it go?"), tr("Everything here can be undone with one click."));
-            let g = &st.cfg.general;
-            type Row<'a> = (&'a str, &'a str, bool, Act);
-            let rows: [Row; 3] = [
-                (tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
-                (tr("Windows key and Alt+Tab"), tr("Open Start and the window switcher from here"), g.win_key && g.alt_tab, {
-                    let on = !(g.win_key && g.alt_tab);
-                    Act::Set(Rc::new(move |c| (c.general.win_key, c.general.alt_tab) = (on, on)))
-                }),
-                (tr("Start with Windows"), tr("Be there right after signing in"), st.autostart, Act::Autostart(!st.autostart)),
-            ];
-            for (t, s, on, act) in rows {
-                let r = a.cut_top(60.0).inset(0.0, 4.0);
-                ui.card(r);
-                let pad = 16.0;
-                let q = r.inset(pad, 0.0);
-                ui.text(t, rect(q.x, q.y + 7.0, q.w - 60.0, 20.0), 13.5, 600, c.text);
-                ui.text(s, rect(q.x, q.y + 27.0, q.w - 60.0, 18.0), 12.0, 400, c.dim);
-                ui.toggle(r, pad, 16.0, on, t, act);
-            }
-            ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
-            ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);
+            ui.text(name, body, 13., 600, fg);
+            ui.spot(r, name, 14., Act::Library(Action::Theme(i))).role = Role::Radio(selected);
         }
     }
 }
-fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) {
-    ui.text(title, a.cut_top(36.0), 24.0, 600, ui.c.text);
-    ui.text(sub, a.cut_top(24.0), 13.5, 400, ui.c.dim);
-    a.cut_top(18.0);
+pub fn layouts(ui: &mut Ui, mut a: Rect) {
+    let h = a.h / 4.;
+    for (i, (name, sub, order)) in LAYOUTS.iter().enumerate() {
+        let r = a.cut_top(h).inset(2., 3.);
+        let on = ui.st.cfg.bar.order == *order;
+        let c = ui.c;
+        ui.p.fill(r, 13., if on { c.accent.alpha(0.14) } else { c.well });
+        if on {
+            ui.p.stroke(r.inset(1., 1.), 12., 1.3, c.accent);
+        }
+        let mut body = r.inset(15., 0.);
+        if on {
+            ui.p.icon(g::CHECK, body.cut_right(20.), 15., c.accent);
+        }
+        let mut dock = body.cut_right(138.);
+        let widths: Vec<_> = order
+            .iter()
+            .map(|w| match w {
+                smooth_core::config::Island::Pill => 28.,
+                smooth_core::config::Island::Apps => 35.,
+                _ => 10.,
+            })
+            .collect();
+        for (j, width) in widths.into_iter().enumerate() {
+            let pill = dock.cut_left(width).center(width, 10.);
+            ui.p.fill(pill, 5., if order[j] == smooth_core::config::Island::Pill { c.accent } else { c.dim.alpha(0.55) });
+            dock.cut_left(4.);
+        }
+        ui.text(name, rect(body.x, body.cy() - 20., body.w, 20.), 14., 600, c.text);
+        ui.text(sub, rect(body.x, body.cy() + 1., body.w, 18.), 12., 400, c.dim);
+        ui.spot(r, name, 13., Act::Library(Action::Layout(i))).role = Role::Radio(on);
+    }
+}
+
+pub fn draw(ui: &mut Ui, step: u8) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(30., 25.);
+    let mut top = a.cut_top(30.);
+    mark(ui, top.cut_left(26.).center(24., 24.));
+    top.cut_left(10.);
+    ui.text("Smooth", top, 15., 600, c.text);
+    ui.button(top.cut_right(76.), None, "Skip", Kind::Quiet, Act::Close);
+    a.cut_top(16.);
+    for (n, r) in a.cut_top(4.).columns(5, 5.).into_iter().enumerate() {
+        ui.p.fill(r, 2., if n <= step as usize { c.accent } else { c.track });
+    }
+    a.cut_top(20.);
+    let mut foot = a.cut_bottom(40.);
+    ui.text(&format!("{} of 5", step + 1), foot.cut_left(80.), 13., 500, c.dim);
+    let next = foot.cut_right(138.);
+    if step > 0 {
+        ui.button(foot.cut_right(95.).inset(5., 0.), None, "Back", Kind::Quiet, Act::Open(What::Welcome(step - 1)));
+    }
+    if step == LAST {
+        ui.button(next, None, "Finish", Kind::Primary, Act::Close);
+    } else {
+        ui.button(next, None, "Continue", Kind::Primary, Act::Open(What::Welcome(step + 1)));
+    }
+    let (title, sub) = match step {
+        0 => ("Make Smooth yours", "Changes apply immediately. Replay this tour from General settings."),
+        1 => ("Choose a theme", "Try a colour palette. Fine-tune the glass and accent in Appearance."),
+        2 => ("Choose a dock layout", "Pick a starting point or continue with your current widgets."),
+        3 => ("Choose what to remember", "Change these settings any time under Privacy and AI limits."),
+        _ => ("Set up Windows integration", "Quit Smooth at any time to bring back the Windows taskbar."),
+    };
+    ui.text(title, a.cut_top(36.), 24., 600, c.text);
+    ui.text(sub, a.cut_top(24.), 13., 400, c.dim);
+    a.cut_top(12.);
+    match step {
+        0 => {
+            for (icon, title, sub) in [
+                (g::APPS, "Start and search", "Press the Windows key to find apps, files and settings."),
+                (g::EDIT, "Quick notes and workspaces", "Click the stacked cards beside Start for your productivity tools."),
+                (g::BRUSH, "Themes and widgets", "Right-click the dock to browse, save and share your designs."),
+            ] {
+                let mut row = a.cut_top(69.);
+                let badge = row.cut_left(46.).center(42., 42.);
+                ui.p.fill(badge, 13., c.accent.alpha(0.15));
+                ui.p.icon(icon, badge, 20., c.accent);
+                row.cut_left(13.);
+                ui.text(title, rect(row.x, row.cy() - 22., row.w, 21.), 15., 600, c.text);
+                ui.text(sub, rect(row.x, row.cy() + 1., row.w, 20.), 12.5, 400, c.dim);
+            }
+        }
+        1 => themes(ui, a.cut_top(210.)),
+        2 => layouts(ui, a.cut_top(222.)),
+        _ => {
+            let cfg = &st.cfg;
+            let g = &cfg.general;
+            let rows = if step == 3 {
+                [
+                    ("Clipboard history", "Saved text is encrypted. Images are separate files.", cfg.feeds.clipboard, Act::Set(Rc::new(|c| c.feeds.clipboard ^= true))),
+                    ("Notification codes", "Offer sign-in codes from notifications.", cfg.alerts.codes, Act::Set(Rc::new(|c| c.alerts.codes ^= true))),
+                    ("Codex usage", "Read recent local sessions for plan limits.", cfg.ai.codex, Act::Set(Rc::new(|c| c.ai.codex ^= true))),
+                    ("Save clipboard images", "Keep pictures and screenshots as PNG files.", cfg.feeds.pictures, Act::Set(Rc::new(|c| c.feeds.pictures ^= true))),
+                ]
+            } else {
+                let enable = !(g.win_key && g.alt_tab);
+                [
+                    ("Replace the taskbar", "Hide the Windows taskbar while Smooth runs.", g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
+                    (
+                        "Windows key and Alt+Tab",
+                        "Use Smooth for Start and switching windows.",
+                        !enable,
+                        Act::Set(Rc::new(move |c| {
+                            c.general.win_key = enable;
+                            c.general.alt_tab = enable
+                        })),
+                    ),
+                    ("Start with Windows", "Open Smooth when you sign in.", st.autostart, Act::Autostart(!st.autostart)),
+                    (
+                        "Dock at the top",
+                        "Switch between the top and bottom edges.",
+                        cfg.bar.edge == Edge::Top,
+                        Act::Set(Rc::new(|c| c.bar.edge = if c.bar.edge == Edge::Top { Edge::Bottom } else { Edge::Top })),
+                    ),
+                ]
+            };
+            for (name, detail, on, act) in rows {
+                let r = a.cut_top(55.).inset(0., 2.);
+                ui.p.fill(r, 13., c.well);
+                let q = r.inset(15., 0.);
+                ui.text(name, rect(q.x, q.y + 5., q.w - 58., 21.), 13.5, 600, c.text);
+                ui.text(detail, rect(q.x, q.y + 26., q.w - 58., 18.), 12., 400, c.dim);
+                ui.toggle(r, 15., 13., on, name, act);
+            }
+        }
+    }
 }
 /// The mark of the app: four drops around a point.
 pub fn mark(ui: &Ui, r: Rect) {

@@ -137,6 +137,7 @@ pub struct Services {
 /// How it was started.
 #[derive(Clone, Copy, Default)]
 pub struct Run {
+    pub welcome: bool,
     /// Beside the Windows taskbar: no keys taken, nothing hidden.
     pub trial: bool,
     /// Never take the keyboard; for automatic checks.
@@ -334,7 +335,7 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
-        if !a.st.cfg.general.welcomed && !run.hands_off {
+        if (run.welcome || !a.st.cfg.general.welcomed) && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
         Ok(a)
@@ -1140,17 +1141,9 @@ impl App {
         let mut p = Palette::new(dark, accent, cfg.look.tint);
         use smooth_core::color::rgb;
         use smooth_core::config::Finish;
-        let base = match cfg.look.finish {
-            Finish::Classic => None,
-            Finish::Midnight => Some(0x000000),
-            Finish::Nord => Some(0x2e3440),
-            Finish::Mocha => Some(0x1e1e2e),
-            Finish::Pastel => Some(0xffedf6),
-            Finish::Neon => Some(0x170d30),
-        };
-        if let Some(base) = base {
-            let base = rgb(base);
-            if dark == (cfg.look.finish != Finish::Pastel) {
+        if let Some(&(_, _, mode, _, color)) = crate::library::THEMES.iter().find(|item| item.1 == cfg.look.finish && item.1 != Finish::Classic) {
+            let base = rgb(color);
+            if dark == (mode == Theme::Dark) {
                 p.solid = base;
                 p.tint = (base.mix(p.accent, 0.06).alpha(p.tint.0.a), base.alpha(p.tint.1.a));
                 p.card = base.mix(p.accent, 0.12).alpha(p.card.a);
@@ -1651,6 +1644,9 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(page) => {
+                if *page == Page::Library {
+                    self.st.library.scan();
+                }
                 if *page == Page::Downloads {
                     self.refresh_downloads();
                 }

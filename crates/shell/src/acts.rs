@@ -33,6 +33,7 @@ impl App {
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Tool(a) => self.tool(a),
+            Act::Library(a) => self.library_action(a),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -621,6 +622,7 @@ impl App {
                 self.set_field(None);
                 self.set_field(crate::productivity::empty_note(&self.st));
             }
+            Field::PackName => self.set_field(None),
             Field::Download => self.tool(crate::productivity::Action::Download),
             Field::Exclude | Field::ProfileName(_) | Field::FolderName(_) | Field::Name | Field::Accent | Field::Font | Field::Github => self.set_field(None),
         }

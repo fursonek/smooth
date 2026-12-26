@@ -21,6 +21,7 @@ fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::Downloads => (g::DOWNLOAD, "Downloads"),
         Page::Productivity => (g::FOLDER, "Productivity"),
+        Page::Library => (g::BRUSH, "Themes & widgets"),
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
@@ -45,8 +46,9 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
+    let step = (nav.h / Page::ALL.len() as f32).min(34.0);
     for x in Page::ALL {
-        let r = nav.cut_top(36.0).inset(0.0, 1.5);
+        let r = nav.cut_top(step).inset(0.0, 1.5);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
@@ -182,6 +184,8 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
+        Island::Notes => "Quick notes",
+        Island::Power => "Power",
         Island::Wallpaper => tr("Wallpaper"),
     }
 }
@@ -246,8 +250,10 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
         }
+        Page::Library => library(l),
         Page::General => {
             l.section(tr("Basics"));
+            l.button("Welcome tour", "Choose a theme, widgets and privacy settings", "Replay", Act::Open(What::Welcome(0)));
             l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
@@ -263,24 +269,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
-            l.section("Colour presets");
-            for group in [
-                [("Classic", Finish::Classic, Theme::Auto, ""), ("AMOLED", Finish::Midnight, Theme::Dark, "#85caff"), ("Nord", Finish::Nord, Theme::Dark, "#88c0d0")],
-                [("Mocha", Finish::Mocha, Theme::Dark, "#cba6f7"), ("Pastel", Finish::Pastel, Theme::Light, "#c0588c"), ("Neon", Finish::Neon, Theme::Dark, "#19f7df")],
-            ] {
-                let options = group.map(|(name, finish, theme, accent)| {
-                    (
-                        name,
-                        cfg.look.finish == finish,
-                        Rc::new(move |c: &mut Config| {
-                            c.look.finish = finish;
-                            c.look.theme = theme;
-                            c.look.accent = accent.to_string();
-                        }) as Change,
-                    )
-                });
-                l.pick(if group[0].1 == Finish::Classic { "Essentials" } else { "Colourful" }, "", &options);
-            }
+            l.button("Theme gallery", "Nine palettes and shareable packs", "Browse", Act::Open(What::Settings(Page::Library)));
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
@@ -609,4 +598,60 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+fn library(l: &mut List) {
+    use crate::library::Action;
+    let st = l.ui.st;
+    let lib = &st.library;
+    l.section("Themes");
+    let r = l.a.cut_top(180.);
+    if !l.dry {
+        super::welcome::themes(l.ui, r);
+    }
+    l.section("Dock layouts");
+    let r = l.a.cut_top(228.);
+    if !l.dry {
+        super::welcome::layouts(l.ui, r);
+    }
+    if lib.previous.is_some() {
+        l.button("Previous look and layout", "Restore the last selection", "Undo", Act::Library(Action::Undo));
+    }
+    l.section("Widget gallery");
+    l.note("Switch widgets on or off, then drag them along the dock to reorder them.");
+    for (i, detail) in [
+        (Island::Notes, "Open your quick notes"),
+        (Island::Power, "Battery level and power controls"),
+        (Island::Cpu, "Processor load"),
+        (Island::Memory, "Memory usage"),
+        (Island::Disk, "Free space or activity"),
+        (Island::Network, "Live upload and download speeds"),
+        (Island::ScreenTime, "Today’s app activity"),
+        (Island::Wallpaper, "Wallpaper picker"),
+        (Island::Github, "Contribution history"),
+        (Island::Ai, "Plan usage and reset times"),
+    ] {
+        let on = st.cfg.bar.order.contains(&i);
+        l.switch(island_name(i), detail, on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+    }
+    l.button("Home widgets", "Music, focus timer, calendar and lists", "Customize", Act::Open(What::Settings(Page::Home)));
+    l.section("Save and share");
+    l.note("Save a .smooth.json file in Packs. Share it with a friend or copy a pack into this folder and refresh. Only appearance and widget settings travel with a pack.");
+    l.field("Pack name", "Up to 36 characters", Field::PackName, "My desktop");
+    let row = l.a.cut_top(48.);
+    if !l.dry {
+        for ((name, s, w), r) in [("Save theme", true, false), ("Save widgets", false, true), ("Save both", true, true)].into_iter().zip(row.columns(3, 8.)) {
+            l.ui.button(r.inset(0., 5.), None, name, Kind::Normal, Act::Library(Action::Save(s, w)));
+        }
+    }
+    l.button("Packs folder", &lib.feedback, "Open folder", Act::Library(Action::Folder));
+    l.button("Local collection", "Up to 64 packs · 32 KB each", "Refresh", Act::Library(Action::Refresh));
+    for (i, p) in lib.items.iter().enumerate() {
+        let kind = match (p.style.is_some(), p.widgets.is_some()) {
+            (true, true) => "Theme and widgets",
+            (true, _) => "Theme",
+            _ => "Widgets",
+        };
+        l.button(&p.name, kind, "Apply", Act::Library(Action::Apply(i)));
+    }
 }

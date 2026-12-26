@@ -137,6 +137,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
+        Island::Notes => Some(("Quick notes".into(), Act::Toggle(What::Pad))),
+        Island::Power => Some(("Power".into(), Act::Toggle(What::Quick(Quick::Main)))),
         Island::Wallpaper => w("Wallpaper"),
         Island::Status | Island::Apps | Island::Tray => None,
     }
@@ -424,6 +426,22 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
+        }
+        Island::Notes => {
+            f.icon(g::EDIT, 15., c.accent);
+            f.gap(7.);
+            f.text("Notes", 13., 600, c.text);
+        }
+        Island::Power => {
+            if let Some(b) = st.battery {
+                f.icon(battery_glyph(&b), 17., if b.charging { c.good } else { c.accent });
+                f.gap(7.);
+                f.text(&format!("{}%", b.percent), 13., 600, c.text);
+            } else {
+                f.icon(g::BOLT, 15., c.accent);
+                f.gap(7.);
+                f.text("Power", 13., 600, c.text);
+            }
         }
         Island::Wallpaper => {
             f.x = 5.0;

@@ -50,7 +50,7 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(Visualizer { Wave, Spectrum, Mirror, Off });
-choice!(Finish { Classic, Midnight, Nord, Mocha, Pastel, Neon });
+choice!(Finish { Classic, Midnight, Nord, Mocha, Pastel, Neon, Lagoon, Ember, Linen });
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -106,12 +106,28 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    Notes,
+    Power,
     Tray,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Notes,
+        Island::Power,
+        Island::Tray,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
