@@ -190,8 +190,15 @@ fn write_settings(m: serde_json::Map<String, serde_json::Value>) -> Result<(), S
 fn line_of(m: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
     m.get("statusLine")?.get("command")?.as_str()
 }
+/// Connected, and to a copy of Smooth that is still there: whoever moves or deletes it can connect again.
 pub fn claude_ready() -> bool {
-    read_settings().is_ok_and(|m| line_of(&m).is_some_and(|c| c.contains(FLAG)))
+    read_settings().is_ok_and(|m| line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l).is_none_or(|p| p.is_file())))
+}
+/// Which copy of Smooth a status line runs. `None` if that is not plain to see: whoever has put a command of their own around it knows better.
+fn copy(line: &str) -> Option<&Path> {
+    let before = line.split_once(FLAG)?.0.trim();
+    let p = before.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(before);
+    (Path::new(p).is_absolute() && !p.contains('"') && p.matches(':').count() == 1).then_some(Path::new(p))
 }
 /// Called only when the user asks for it.
 pub fn claude_setup() -> Result<(), String> {
@@ -275,4 +282,25 @@ pub fn claude_line() {
         out += &format!(" · {} {:.0}%{left}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
     }
     println!("{out}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::copy;
+    use std::path::Path;
+
+    #[test]
+    fn knows_which_copy_a_status_line_runs() {
+        assert_eq!(copy("C:/Apps/smooth.exe --claude-statusline"), Some(Path::new("C:/Apps/smooth.exe")));
+        assert_eq!(copy("\"C:/My Apps/smooth.exe\" --claude-statusline"), Some(Path::new("C:/My Apps/smooth.exe")));
+        for own in [
+            "bash -c 'C:/Apps/smooth.exe --claude-statusline | head -1'",
+            "& \"C:/Apps/smooth.exe\" --claude-statusline",
+            "C:/wrap.exe C:/Apps/smooth.exe --claude-statusline",
+            "~/smooth.exe --claude-statusline",
+            "ccusage statusline",
+        ] {
+            assert_eq!(copy(own), None, "{own}");
+        }
+    }
 }

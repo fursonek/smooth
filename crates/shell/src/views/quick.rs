@@ -273,7 +273,16 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let on = st.net.wifi.unwrap_or(false);
     head(ui, &mut a, "Wi-Fi", st.net.wifi.map(|on| (on, Act::Wifi(!on))));
-    let foot = a.cut_bottom(36.0);
+    let mut foot = a.cut_bottom(36.0);
+    if on {
+        let refresh = foot.cut_left(132.0);
+        foot.cut_left(8.0);
+        if st.net.scanning {
+            ui.button(refresh, None, tr("Refreshing…"), Kind::Quiet, Act::None).glow = None;
+        } else {
+            ui.button(refresh, Some(g::REFRESH), tr("Refresh"), Kind::Normal, Act::RefreshWifi);
+        }
+    }
     ui.button(foot, None, tr("Network settings"), Kind::Normal, Act::Url("ms-settings:network-wifi".into()));
     a.cut_bottom(10.0);
     if !on {
