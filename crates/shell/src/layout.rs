@@ -68,6 +68,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st),
+            _ if p.kind == Island::Notifications && st.toast_in_notifs() => 62.0,
             _ => bar::H,
         };
         // Panels grow away from the edge.

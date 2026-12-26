@@ -220,10 +220,20 @@ impl App {
                     _ => {}
                 }
             }
-            Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NoteSelect(id) => {
+                self.st.selected_note = if self.st.selected_note == id { None } else { id };
+                self.dirty |= topic::NOTES | topic::VIEW;
+            }
+            Act::NoteDismiss(id) => {
+                if self.st.selected_note == Some(id) {
+                    self.st.selected_note = None;
+                }
+                self.dismiss(id);
+            }
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.selected_note = None;
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }

@@ -55,7 +55,13 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = if i == Island::Pill {
+        pill_height(st)
+    } else if i == Island::Notifications && st.toast_in_notifs() {
+        62.0
+    } else {
+        H
+    };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
@@ -131,6 +137,21 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
+        Island::Notifications => {
+            if st.toast_in_notifs() {
+                let t = st.toast.as_ref()?;
+                Some((
+                    format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
+                    match &t.to {
+                        To::Sender => Act::NoteOpen(t.note.id),
+                        To::Thread(id) => Act::Agent(id.clone()),
+                        To::Update => Act::Open(What::Update),
+                    },
+                ))
+            } else {
+                w("Notifications")
+            }
+        }
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
@@ -323,6 +344,51 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     f.gap(10.0);
     match i {
+        Island::Notifications => {
+            if st.toast_in_notifs() {
+                f.x = 0.0;
+                draw_toast_banner(f, st);
+                return;
+            }
+            if st.notes.is_empty() {
+                f.x = (f.h - 20.0) / 2.0;
+                f.add(20.0, |ui, r| ui.p.icon(g::BELL, r, 15.0, c.dim));
+                f.x += (f.h - 20.0) / 2.0;
+                return;
+            }
+            let mut senders: Vec<smooth_platform::notify::Note> = vec![];
+            for n in &st.notes {
+                let key = st.sender(n);
+                if !senders.iter().any(|x| st.sender(x) == key) {
+                    senders.push(n.clone());
+                    if senders.len() == 3 {
+                        break;
+                    }
+                }
+            }
+            let icon_sz = 22.0;
+            let step = 15.0;
+            let stack_w = icon_sz + (senders.len().saturating_sub(1)) as f32 * step;
+            f.add(stack_w, |ui, r| {
+                for (idx, n) in senders.iter().enumerate().rev() {
+                    let x = r.x + idx as f32 * step;
+                    let ir = rect(x, r.cy() - icon_sz / 2.0, icon_sz, icon_sz);
+                    if idx + 1 < senders.len() {
+                        ui.p.fill(ir.inset(-1.8, -1.8), 8.5, c.solid.alpha(0.92));
+                    }
+                    let app_id = st.sender(n);
+                    if !app_id.is_empty() {
+                        let key = st.cfg.bar.icons.get(&app_id).map_or(app_id.as_str(), |s| s.as_str());
+                        ui.picture_rounded(&IconRef::App(key.into()), ir, 6.5);
+                    } else {
+                        ui.p.fill(ir, 6.5, c.accent.alpha(0.2));
+                        ui.p.icon(g::BELL, ir, 12.0, c.accent);
+                    }
+                }
+            });
+            f.gap(8.0);
+            f.text(&st.notes.len().to_string(), 13.0, 700, c.text);
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
@@ -649,28 +715,7 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(8.0);
         }
-        Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
-            f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
-            });
-            f.gap(13.0);
-            let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
-            f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
-            });
-            f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-            });
-            f.gap(12.0);
-        }
+        Pill::Toast => draw_toast_banner(f, st),
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
             f.gap(SHOT_GAP);
@@ -730,6 +775,31 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
     }
+}
+
+/// Live toast notification banner: rendered inside the Notifications island when enabled, or in the Pill.
+fn draw_toast_banner(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let Some(Toast { note: n, .. }) = &st.toast else { return };
+    f.gap(16.0);
+    f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
+        Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+        None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+        None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+    });
+    f.gap(13.0);
+    let body = n.body.replace('\n', " · ");
+    let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+    f.add(w, |ui, r| {
+        ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+        ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+    });
+    f.gap(8.0);
+    f.add(30.0, |ui, r| {
+        ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    });
+    f.gap(12.0);
 }
 
 /// `482913` → `482 913`.

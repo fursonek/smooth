@@ -1043,7 +1043,9 @@ impl App {
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
-                if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
+                if self.st.cfg.bar.order.contains(&Island::Notifications) {
+                    toggle(self, What::Widget(Island::Notifications), false);
+                } else if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
                     self.set_field(None);
                     self.st.tab = Tab::Notes;
                     self.open(What::Home, Some(self.here()), None);
