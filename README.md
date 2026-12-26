@@ -45,9 +45,9 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
 
-**To the phone.** Drag files, a picture or a text to the pill and let go over *Send to a phone*, or choose it for anything in the clipboard
-list, for a screenshot, or in the menu of a file. An Android phone gets it through its own Quick Share, with nothing to install: pick it from the list, or
-scan the code with its camera. Both have to be on the same network. The pill shows how far it is.
+**To the phone.** Drag files, a picture or a text to the pill and let go over *Send to a phone*, choose files in the home panel, or pick it for
+anything in the clipboard list, for a screenshot, or in the menu of a file. An Android phone gets it through its own Quick Share, with nothing to
+install: pick it from the list, or scan the code with its camera. Both have to be on the same network. The pill shows how far it is.
 
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where

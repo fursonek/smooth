@@ -576,3 +576,6 @@ More than {} files at once = 一度に {} 個を超えるファイルは送れ�
 There are no files in it = ファイルがありません
 Keep here = ここに保存
 Stop = 停止
+Choose files = ファイルを選択
+Last copied = 最後にコピー
+Sends files to a phone, also when you drag them onto the pill = ファイルをスマートフォンに送ります。ピルへのドラッグでも送れます

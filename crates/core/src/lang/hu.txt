@@ -574,3 +574,6 @@ More than {} files at once = Több mint {} fájl egyszerre
 There are no files in it = Nincsenek benne fájlok
 Keep here = Megtartás itt
 Stop = Leállítás
+Choose files = Fájlok választása
+Last copied = Utoljára másolt
+Sends files to a phone, also when you drag them onto the pill = Fájlokat küld telefonra, akkor is, ha a pirulára húzod őket

@@ -200,6 +200,8 @@ pub enum Act {
     NotesClear,
     CopyCode,
     Share(Load),
+    /// Ask for files first.
+    ShareFiles,
     /// To the phone with this id.
     ShareTo(String),
     ShareAgain,

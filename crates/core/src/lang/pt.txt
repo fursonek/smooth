@@ -577,3 +577,6 @@ More than {} files at once = Mais de {} arquivos de uma vez
 There are no files in it = Não há arquivos nele
 Keep here = Manter aqui
 Stop = Parar
+Choose files = Escolher arquivos
+Last copied = Último copiado
+Sends files to a phone, also when you drag them onto the pill = Envia arquivos para um telefone, também ao arrastá-los para a pílula

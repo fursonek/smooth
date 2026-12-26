@@ -573,3 +573,6 @@ More than {} files at once = Più di {} file alla volta
 There are no files in it = Non contiene file
 Keep here = Tieni qui
 Stop = Interrompi
+Choose files = Scegli file
+Last copied = Ultimo copiato
+Sends files to a phone, also when you drag them onto the pill = Invia file a un telefono, anche trascinandoli sulla pillola

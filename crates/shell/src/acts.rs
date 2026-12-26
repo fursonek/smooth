@@ -174,6 +174,7 @@ impl App {
             }
             Act::Paste(id) => self.paste(id),
             Act::Share(l) => self.share(l, Some(at.monitor)),
+            Act::ShareFiles => jobs::choose_files(&self.link, at.monitor),
             Act::ShareTo(id) => self.share_to(&id),
             Act::ShareAgain => self.share_again(),
             Act::ShareStop => self.share_stop(),

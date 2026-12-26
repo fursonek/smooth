@@ -574,3 +574,6 @@ More than {} files at once = Více než {} souborů najednou
 There are no files in it = Nejsou v tom žádné soubory
 Keep here = Nechat zde
 Stop = Zastavit
+Choose files = Vybrat soubory
+Last copied = Zkopírované
+Sends files to a phone, also when you drag them onto the pill = Posílá soubory do telefonu, i když je přetáhnete na pilulku

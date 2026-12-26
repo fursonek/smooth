@@ -236,6 +236,8 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    /// Sending to a phone: the row with its buttons, and the place to drop things.
+    pub phone: bool,
     pub focus_minutes: i64,
 }
 
@@ -361,7 +363,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, phone: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {

@@ -107,6 +107,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "code" => What::Code,
+        "home-drop-only" => {
+            (st.cfg.home.stash, st.cfg.home.todo, st.cfg.home.notifications) = (false, false, false);
+            st.drag = Some(true);
+            What::Home
+        }
         "home-drop" => {
             st.drag = Some(true);
             What::Home

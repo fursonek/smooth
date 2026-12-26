@@ -576,3 +576,6 @@ More than {} files at once = 一次超过 {} 个文件
 There are no files in it = 里面没有文件
 Keep here = 保留在这里
 Stop = 停止
+Choose files = 选择文件
+Last copied = 最近复制
+Sends files to a phone, also when you drag them onto the pill = 将文件发送到手机，也可拖到胶囊上发送

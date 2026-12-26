@@ -573,3 +573,6 @@ More than {} files at once = Больше {} файлов за раз
 There are no files in it = Там нет файлов
 Keep here = Оставить здесь
 Stop = Остановить
+Choose files = Выбрать файлы
+Last copied = Скопированное
+Sends files to a phone, also when you drag them onto the pill = Отправляет файлы на телефон, в том числе перетаскиванием на капсулу

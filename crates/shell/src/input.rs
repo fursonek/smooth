@@ -1240,7 +1240,7 @@ impl App {
                 let on_pill = matches!(hit, Some((Slot::Bar(Island::Pill), _)));
                 let phone = matches!(hit, Some((slot, Some(p))) if self.screens[n].spot(slot, p).is_some_and(|s| matches!(s.0.act, Act::DropToPhone)));
                 self.drag_over(Some(phone));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
+                if on_pill && self.shown.panel.is_none() && (self.st.cfg.home.stash || self.st.cfg.home.phone) {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);

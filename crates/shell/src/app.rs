@@ -1153,6 +1153,7 @@ impl App {
                 self.dirty |= topic::UPDATE;
             }
             Msg::Share(run, e) => self.share_event(run, e),
+            Msg::ShareFiles(f, monitor) => self.share(smooth_core::share::Load::Files(f), Some(monitor)),
             Msg::Agents(now) => {
                 if now != st.agents {
                     self.agents(now);

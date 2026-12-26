@@ -577,3 +577,6 @@ More than {} files at once = Nhiều hơn {} tệp cùng lúc
 There are no files in it = Không có tệp nào bên trong
 Keep here = Giữ ở đây
 Stop = Dừng
+Choose files = Chọn tệp
+Last copied = Vừa sao chép
+Sends files to a phone, also when you drag them onto the pill = Gửi tệp đến điện thoại, kể cả khi bạn kéo chúng vào nút trung tâm

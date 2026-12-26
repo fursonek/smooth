@@ -63,6 +63,8 @@ pub enum Msg {
     Updated(Result<(), String>),
     /// Which errand it is about, and what happened.
     Share(u64, os::share::Event),
+    /// Files for a phone, and the screen they were asked for on.
+    ShareFiles(Vec<String>, isize),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
@@ -527,6 +529,17 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
             })
             .collect();
         link.send(Msg::Wallpaper(small, accent, blurred));
+    });
+}
+
+/// Let the user choose files for a phone.
+pub fn choose_files(link: &Link, monitor: isize) {
+    let link = link.clone();
+    thread("files", move || {
+        let f = crate::pick::files();
+        if !f.is_empty() {
+            link.send(Msg::ShareFiles(f, monitor));
+        }
     });
 }
 
