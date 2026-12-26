@@ -226,6 +226,12 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.toggle(
+                tr("Merge greeting & clock"),
+                tr("Show weather, date, and clock in the pill instead of repeating them in Status"),
+                cfg.bar.unified_home,
+                |c| c.bar.unified_home ^= true,
+            );
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(

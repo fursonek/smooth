@@ -501,3 +501,7 @@ You decide that in the settings, under Privacy = Włączysz to w ustawieniach, w
 Needs “Remember what I copy”, under Privacy = Wymaga „Zapamiętuj, co kopiuję” w Prywatności
 Screenshots = Zrzuty ekranu
 They wait in the pill for a moment, to be dragged where you need them = Czekają chwilę w pigułce, by przeciągnąć je, gdzie trzeba
+Show desktop = Pokaż pulpit
+Show desktop (Win+D) = Pokaż pulpit (Win+D)
+Merge greeting & clock = Połącz powitanie i zegar
+Show weather, date, and clock in the pill instead of repeating them in Status = Pokazuje pogodę, datę i zegar w pigułce zamiast powtarzać je w stanie

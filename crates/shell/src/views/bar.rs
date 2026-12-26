@@ -277,12 +277,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
-            if let Some(w) = &st.weather {
-                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-                    f.gap(5.0);
-                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
-                });
+            let merged_into_pill = st.cfg.bar.unified_home && st.cfg.bar.order.contains(&Island::Pill);
+            if !merged_into_pill {
+                if let Some(w) = &st.weather {
+                    chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
+                        f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+                        f.gap(5.0);
+                        f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+                    });
+                }
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
@@ -304,13 +307,26 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
-                f.gap(7.0);
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
-            });
-            f.gap(6.0);
+            if !merged_into_pill {
+                let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+                chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+                    f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                    f.gap(7.0);
+                    f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+                });
+            }
+            f.add(1.0, |ui, r| ui.p.fill(rect(r.x, r.cy() - 10.0, 1.0, 20.0), 0.0, c.line));
+            let sd_from = f.x;
+            f.gap(11.0);
+            f.icon(g::DESKTOP, 17.5, c.text);
+            f.gap(11.0);
+            let sd_r = rect(sd_from, 3.0, f.x - sd_from, f.h - 6.0);
+            if let Some(ui) = &mut f.ui {
+                let s = ui.spot(sd_r, tr("Show desktop"), 16.0, Act::ShowDesktop);
+                s.alt = Act::Open(What::Menu(Menu::Bar));
+                s.tip = Some(tr("Show desktop (Win+D)").into());
+            }
+            f.gap(4.0);
             return;
         }
         _ => {}
@@ -453,17 +469,24 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
-    f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
-        let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Power));
-        s.pic = Some(START.into());
-    });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
-    for t in &tasks[..n] {
+    let start_at = st.cfg.bar.start_pos.min(n);
+    let draw_start = |f: &mut Flow| {
+        f.add(SLOT, |ui, r| {
+            let a = r.center(36.0, 32.0);
+            ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
+            let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
+            s.alt = Act::Open(What::Menu(Menu::Power));
+            s.pic = Some(START.into());
+            s.drag = Some("__start__".into());
+        });
+    };
+    f.gap(5.0);
+    for (idx, t) in tasks[..n].iter().enumerate() {
+        if idx == start_at {
+            draw_start(f);
+        }
         f.add(SLOT, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
@@ -499,6 +522,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
             }
         });
+    }
+    if start_at >= n {
+        draw_start(f);
     }
     if n < tasks.len() {
         f.add(SLOT, |ui, r| {
@@ -553,7 +579,22 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
             f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
+            if st.cfg.bar.unified_home {
+                let day = Date::of(st.now);
+                if let Some(w) = &st.weather {
+                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+                    f.gap(5.0);
+                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+                    f.gap(10.0);
+                    f.add(1.0, |ui, r| ui.p.fill(rect(r.x, r.cy() - 7.0, 1.0, 14.0), 0.0, c.line));
+                    f.gap(10.0);
+                }
+                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                f.gap(8.0);
+                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+            } else {
+                f.text(&greeting(st), 13.5, 600, c.text);
+            }
             f.gap(20.0);
         }
         Pill::Agents => {
