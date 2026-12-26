@@ -75,6 +75,7 @@ impl App {
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
+            Ev::Ime(ime) => self.ime(ime),
             _ => {}
         }
     }
@@ -88,13 +89,17 @@ impl App {
         if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
+        // While the bar is away, a panel in the middle of the screen hears the pointer too.
+        if !self.at_edge(&self.screens[n]) {
+            return;
+        }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
         self.screens[n].touched(&self.st, self.motion, x);
         self.after(Tick::Reveal, 30);
     }
-    fn moved(&mut self, h: isize, x: i32, y: i32) {
+    fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        let pos = (self.screens[n].m.x + x, self.screens[n].m.y + y);
+        let pos = (sx, sy);
         self.last = pos;
         if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
             // Re-evaluate hover if a synthetic move already cached the spot under the still cursor.
@@ -104,7 +109,7 @@ impl App {
             return self.haul();
         }
         self.at_the_edge(n);
-        let (x, y) = self.screens[n].point(x, y);
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
             Grab::None => {
                 self.point(n, Some((x, y)));
@@ -219,7 +224,7 @@ impl App {
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
-        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).map(|(s, p)| (win, s, p));
+        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
@@ -331,14 +336,14 @@ impl App {
         }
     }
 
-    fn press(&mut self, h: isize, button: Button, x: i32, y: i32) {
+    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         if matches!(self.grab, Grab::Window) {
             // Any other button means "never mind".
             win::capture(None);
             return self.let_go();
         }
-        let (x, y) = self.screens[n].point(x, y);
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
         self.point(n, Some((x, y)));
         self.hide_tip();
         self.show_focus(None);
@@ -412,12 +417,12 @@ impl App {
         }
     }
 
-    fn release(&mut self, h: isize, button: Button, x: i32, y: i32) {
+    fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         if matches!(self.grab, Grab::Window) {
-            self.moved(h, x, y);
+            self.moved(h, sx, sy);
         }
-        let (x, y) = self.screens[n].point(x, y);
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
@@ -594,9 +599,9 @@ impl App {
         }
     }
 
-    fn wheel(&mut self, h: isize, delta: i32, x: i32, y: i32) {
+    fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        let (x, y) = self.screens[n].point(x, y);
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
@@ -626,7 +631,7 @@ impl App {
         }
         self.volume_shown();
     }
-    fn volume_shown(&mut self) {
+    pub fn volume_shown(&mut self) {
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
     }
@@ -641,10 +646,26 @@ impl App {
             _ => None,
         }
     }
+    fn composing(&self) -> bool {
+        self.st.field.and_then(|f| self.st.drafts.get(&f)).is_some_and(TextBox::composing)
+    }
+    fn cancel_ime(&mut self) {
+        if let Some(f) = self.st.field {
+            if let Some(t) = self.st.drafts.get_mut(&f) {
+                if t.preedit.take().is_some() {
+                    self.dirty |= topic::EDIT;
+                }
+            }
+        }
+        if let Some((n, _)) = self.front() {
+            win::cancel_ime(self.screens[n].input);
+        }
+    }
     pub fn set_field(&mut self, f: Option<Field>) {
         if self.st.field == f {
             return;
         }
+        self.cancel_ime();
         self.commit_field();
         self.st.field = f;
         if let Some(f) = f {
@@ -653,6 +674,9 @@ impl App {
         self.dirty |= topic::EDIT;
     }
     fn place_caret(&mut self, n: usize, slot: Slot, f: Field, x: f32, select: bool) {
+        if self.composing() {
+            self.cancel_ime();
+        }
         let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
         let sh = self.gfx.shared.clone();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
@@ -693,6 +717,37 @@ impl App {
         self.dirty |= topic::EDIT;
         self.st.drafts[&f].text != before
     }
+    pub fn ime(&mut self, ime: win::Ime) {
+        if self.shown.menu.is_some() {
+            return;
+        }
+        if self.st.field.is_none() {
+            self.set_field(self.home_field());
+        }
+        let Some(f) = self.st.field else { return };
+        self.show_focus(None);
+        match ime {
+            win::Ime::Preedit(s, cursor) => {
+                self.st.drafts.entry(f).or_default().set_preedit(&s, cursor);
+                self.dirty |= topic::EDIT;
+            }
+            win::Ime::Commit(s) => {
+                let changed = !s.is_empty();
+                self.st.drafts.entry(f).or_default().commit_preedit(&s);
+                self.dirty |= topic::EDIT;
+                if changed {
+                    self.edited(f);
+                }
+            }
+            win::Ime::End => {
+                if let Some(t) = self.st.drafts.get_mut(&f) {
+                    if t.preedit.take().is_some() {
+                        self.dirty |= topic::EDIT;
+                    }
+                }
+            }
+        }
+    }
     pub fn typed(&mut self, c: char) {
         if c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
@@ -728,6 +783,9 @@ impl App {
 
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
+        if self.composing() {
+            return;
+        }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
@@ -951,7 +1009,7 @@ impl App {
                 let s = &self.screens[n];
                 if let Some(r) = s.surface(slot).and_then(|f| Some(f.page.caret()?.offset(f.rect.x, f.rect.y))) {
                     let r = crate::surface::px(r, s.scale);
-                    win::caret(s.input, r.x as i32, r.y as i32, r.h as i32);
+                    win::caret(s.input, r.x as i32 - s.input_bounds.0, r.y as i32 - s.input_bounds.1, r.h as i32);
                 }
             }
         }
@@ -961,24 +1019,26 @@ impl App {
 
     pub fn key(&mut self, k: keys::Key) {
         use keys::Key;
-        let toggle = |a: &mut App, w: What| {
-            if a.panel() == Some(&w) && !a.soft {
-                a.close(true)
-            } else {
-                a.open(w, Some(a.here()), None)
+        let toggle = |a: &mut App, w: What, any: bool| {
+            let here = a.here();
+            let open = a.shown.panel.as_ref().filter(|_| !a.soft).map(|p| (&p.what, p.monitor));
+            match answer(open, &w, here, any) {
+                Answer::Close => a.close(true),
+                Answer::Open => a.open(w, Some(here), None),
+                Answer::Move => {
+                    // The keyboard goes back to the same window as before.
+                    let before = a.before;
+                    a.close(false);
+                    a.before = before;
+                    a.open(w, Some(here), None)
+                }
             }
         };
         match k {
-            Key::Win => {
-                if self.shown.panel.is_some() && !self.soft && self.panel() != Some(&What::Start) {
-                    self.close(true)
-                } else {
-                    toggle(self, What::Start)
-                }
-            }
-            Key::Search => toggle(self, What::Start),
-            Key::Clips => toggle(self, What::Clips),
-            Key::Quick => toggle(self, What::Quick(Quick::Main)),
+            Key::Win => toggle(self, What::Start, true),
+            Key::Search => toggle(self, What::Start, false),
+            Key::Clips => toggle(self, What::Clips, false),
+            Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Tray => {
                 self.open(What::Quick(Quick::Main), Some(self.here()), None);
                 // The icons only have places once Quick settings has been painted.
@@ -1121,9 +1181,10 @@ impl App {
     pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
         let Some(n) = self.index(h) else { return };
         match at {
-            Some((x, y)) => {
+            Some((sx, sy)) => {
+                self.last = (sx, sy);
                 self.at_the_edge(n);
-                let (x, y) = self.screens[n].point(x, y);
+                let (x, y) = self.screens[n].desktop_point(sx, sy);
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
@@ -1181,6 +1242,24 @@ fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<P
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
 
+/// What a key for a panel does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    Open,
+    Close,
+    /// What is open is on another screen than the pointer.
+    Move,
+}
+/// `open`: the panel that is open and its screen. `any`: the key closes every panel, not only its own.
+fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> Answer {
+    match open {
+        Some((w, _)) if !any && w != key => Answer::Open,
+        Some((_, screen)) if screen == here => Answer::Close,
+        Some(_) => Answer::Move,
+        None => Answer::Open,
+    }
+}
+
 fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     match *origin {
         Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
@@ -1202,6 +1281,19 @@ mod tests {
         assert_eq!(first_tray(controls.into_iter()), None);
         let icons = [(Place::Chrome(1), &Act::Tray(3)), (Place::Chrome(2), &Act::Tray(6))];
         assert_eq!(first_tray(controls.into_iter().chain(icons)), Some(Place::Chrome(1)));
+    }
+
+    #[test]
+    fn a_key_opens_its_panel_where_the_pointer_is() {
+        let (start, home, clips) = (What::Start, What::Home, What::Clips);
+        assert_eq!(answer(None, &start, 1, true), Answer::Open);
+        assert_eq!(answer(Some((&start, 1)), &start, 1, true), Answer::Close);
+        assert_eq!(answer(Some((&start, 1)), &start, 2, true), Answer::Move);
+        // The Windows key closes whatever is open, but only on its own screen.
+        assert_eq!(answer(Some((&home, 1)), &start, 1, true), Answer::Close);
+        assert_eq!(answer(Some((&home, 1)), &start, 2, true), Answer::Move);
+        assert_eq!(answer(Some((&start, 1)), &clips, 1, false), Answer::Open);
+        assert_eq!(answer(Some((&clips, 1)), &clips, 2, false), Answer::Move);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, CalDav, CalendarSource, Config, Feeds, Island};
-use smooth_core::date::Date;
+use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
@@ -269,6 +269,7 @@ pub enum Act {
     Result(usize),
     Session(Session),
     Wifi(bool),
+    RefreshWifi,
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
@@ -403,7 +404,8 @@ pub enum Pill {
     Code,
     Timer,
     Media,
-    Next(usize),
+    /// Start time, title and optional calendar colour.
+    Next(i64, String, Option<u32>),
     Idle,
 }
 
@@ -731,8 +733,8 @@ impl State {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
-        } else if let Some(i) = self.next_event() {
-            Pill::Next(i)
+        } else if let Some((start, title, color)) = self.next_event() {
+            Pill::Next(start, title.into(), color)
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.track.is_some() {
@@ -759,9 +761,12 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
-    /// An event starting within the hour.
-    fn next_event(&self) -> Option<usize> {
-        self.events.iter().position(|e| !e.all_day && e.start >= self.now - 300 && e.start <= self.now + 3600)
+    /// The first event starting within the hour, own ones included.
+    fn next_event(&self) -> Option<(i64, &str, Option<u32>)> {
+        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str(), e.color));
+        // Without a time they are kept at midnight.
+        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str(), None));
+        events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
     /// Keep the real start and end for details, including events spanning several days.
     pub fn agenda(&self, day: Date) -> Vec<AgendaItem<'_>> {
@@ -828,7 +833,7 @@ mod tests {
         pref.minutes = 5;
         st.visible_events();
         assert_eq!(st.agenda(day).len(), 1);
-        assert_eq!(st.events[st.next_event().unwrap()].title, "event 1");
+        assert_eq!(st.next_event().unwrap().1, "event 1");
         let first = at + Duration::from_secs(300);
         let second = at + Duration::from_secs(1800);
         let (due, next) = st.due_calendars(at);
@@ -874,5 +879,20 @@ mod tests {
             assert_eq!((v.len(), v[0].event.start, v[0].event.end), (1, d.at(0), d.add(2).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+    #[test]
+    fn the_pill_shows_events_of_your_own() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let d = Date::new(2026, 12, 24);
+        let own = |title: &str, start| OwnEvent { title: title.into(), start };
+        st.now = d.at(14 * 60 + 30);
+        st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
+        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into(), None));
+        st.events = vec![Event { title: "Call".into(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), color: Some(0x12ab56), ..Event::default() }];
+        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into(), Some(0x12ab56)));
+        // One without a time is kept at midnight, and does not start then.
+        st.now = d.at(23 * 60 + 30);
+        st.own = vec![own("Birthday", d.add(1).at(0))];
+        assert_eq!(st.next_event(), None);
     }
 }
