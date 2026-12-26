@@ -35,7 +35,7 @@ impl Reach {
         match self {
             Reach::Small => (8.0, 48.0),
             Reach::Medium => (14.0, 72.0),
-            Reach::Large => (24.0, 120.0),
+            Reach::Large => (44.0, 120.0),
         }
     }
 }
