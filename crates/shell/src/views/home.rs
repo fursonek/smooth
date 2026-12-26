@@ -151,6 +151,8 @@ fn media(ui: &mut Ui, r: Rect) {
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
     let mut keys = a.cut_bottom(32.0);
+    super::quick::output_button(ui, keys.cut_right(32.0));
+    keys.cut_right(4.0);
     let now = t.now();
     if t.duration > 0.0 {
         let line = rect(a.x, a.y + 3.0, a.w, 14.0);

@@ -142,6 +142,7 @@ Connect = Połącz
 Password = Hasło
 Paired = Sparowane
 Play through = Odtwarzaj przez
+System sound output = Systemowe wyjście dźwięku
 Apps = Aplikacje
 Nothing is playing = Nic nie gra
 System sounds = Dźwięki systemowe
