@@ -84,7 +84,7 @@ pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
         let beside_day = std::mem::take(&mut after_day);
         if minutes.is_none() {
             // "3 pm"
-            if let Some(next) = toks.get(i).map(|t| t.to_lowercase()).filter(|t| t == "pm" || t == "am") {
+            if let Some(next) = toks.get(i).map(|t| t.trim_matches([',', ';']).to_lowercase()).filter(|t| t == "pm" || t == "am") {
                 if let Some(m) = time(&format!("{low}{next}")) {
                     minutes = Some(m);
                     i += 1;
@@ -205,6 +205,7 @@ mod tests {
         let p = |s: &str| parse(s, t, t).map(|e| (e.title, e.day, e.minutes));
         assert_eq!(p("Dentist 3pm"), Some(("Dentist".into(), t, Some(900))));
         assert_eq!(p("Dentist at 3 pm tomorrow"), Some(("Dentist".into(), t.add(1), Some(900))));
+        assert_eq!(p("Dentist at 3 pm, room 5"), Some(("Dentist room 5".into(), t, Some(900))), "as with \"3pm,\"");
         assert_eq!(p("Dentysta jutro o 15:30"), Some(("Dentysta".into(), t.add(1), Some(930))));
         assert_eq!(p("Call Sam on Friday"), Some(("Call Sam".into(), t.add(1), None)));
         assert_eq!(p("Obiad w czwartek 12.00"), Some(("Obiad".into(), t.add(7), Some(720))));
