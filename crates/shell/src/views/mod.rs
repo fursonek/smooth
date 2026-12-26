@@ -249,6 +249,9 @@ mod tests {
         assert_eq!(change(&home, &todo), Change::Content);
         st.month = true;
         assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
+        st.month = false;
+        st.timer_setup = true;
+        assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
         let clips = key(&st, &What::Clips);
         st.sort = smooth_core::stash::Sort::Pictures;

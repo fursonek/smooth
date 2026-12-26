@@ -68,6 +68,8 @@ pub struct KeptTimer {
     pub at: i64,
     pub paused: bool,
     pub focus: bool,
+    pub is_break: bool,
+    pub break_after: i64,
 }
 impl KeptTimer {
     /// Milliseconds left now, if it still runs.
@@ -128,10 +130,12 @@ mod tests {
     use super::*;
     #[test]
     fn a_timer_goes_on() {
-        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true };
+        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true, is_break: false, break_after: 300 };
         assert_eq!((t.now(1002), t.now(990), t.now(1090)), (Some(88_000), Some(90_000), None));
         assert_eq!(KeptTimer { paused: true, ..t }.now(5000), Some(90_000));
         assert_eq!(KeptTimer::default().now(0), None);
+        let old: KeptTimer = serde_json::from_str(r#"{"total":600,"left":90000,"at":1000,"paused":false,"focus":true}"#).unwrap();
+        assert_eq!((old.is_break, old.break_after), (false, 0));
     }
     #[test]
     fn forgets_only_what_is_not_the_users() {

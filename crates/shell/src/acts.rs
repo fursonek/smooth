@@ -149,8 +149,15 @@ impl App {
                 }
                 let _ = self.to.media.send(c);
             }
-            Act::Timer(s) => self.timer(s, false),
-            Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
+            Act::Timer(s) => self.start_timer(s, false, false, 0),
+            Act::Focus => self.start_timer(self.st.cfg.home.focus_minutes * 60, true, false, self.st.cfg.home.focus_break * 60),
+            Act::TimerSetup => {
+                self.st.timer_setup ^= true;
+                if self.st.timer_setup {
+                    self.st.month = false;
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::TimerPause => {
                 if let Some(t) = &mut self.st.timer {
                     match t.paused.take() {
@@ -242,6 +249,9 @@ impl App {
             }
             Act::Month => {
                 self.st.month ^= true;
+                if self.st.month {
+                    self.st.timer_setup = false;
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {
@@ -475,10 +485,11 @@ impl App {
             apps::launch(&id, admin);
         });
     }
-    fn timer(&mut self, secs: i64, focus: bool) {
-        self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
+    fn start_timer(&mut self, secs: i64, focus: bool, is_break: bool, break_after: i64) {
+        self.st.timer_setup = false;
+        self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus, is_break, break_after });
         self.cancel(Tick::Second);
-        self.dirty |= topic::TIMER;
+        self.dirty |= topic::TIMER | topic::VIEW;
         if self.panel() == Some(&What::Start) {
             self.close(true);
         }
@@ -558,7 +569,7 @@ impl App {
                 if let Some(s) = quickadd::duration(&text) {
                     clear(self);
                     self.set_field(None);
-                    self.timer(s, false);
+                    self.start_timer(s, false, false, 0);
                 }
             }
             Field::WifiPassword => {
