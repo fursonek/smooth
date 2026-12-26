@@ -12,6 +12,7 @@ use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME};
 use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox};
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_NAME};
 use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Shell::*;
@@ -219,6 +220,15 @@ fn item(id: &str) -> Result<IShellItem> {
     }
 }
 
+/// The program behind a shortcut, and the arguments it is started with.
+fn behind(id: &str) -> (String, String) {
+    let Some(i) = item(id).ok().and_then(|i| i.cast::<IShellItem2>().ok()) else { return Default::default() };
+    // Windows fills in `%windir%` and the like for a shortcut, but not for a program.
+    let mut args = vec![0u16; 32_768];
+    unsafe { ExpandEnvironmentStringsW(&HSTRING::from(prop(&i, &PKEY_Link_Arguments)), Some(&mut args)) };
+    (prop(&i, &PKEY_Link_TargetParsingPath), crate::util::text(&args))
+}
+
 /// The icon of an app id or of any file. `px` is the wanted size in pixels.
 pub fn icon(id: &str, px: i32) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
@@ -307,9 +317,9 @@ pub fn launch(id: &str, admin: bool) -> bool {
     let direct = id.contains(":\\");
     if admin && !direct {
         // Only a real program can be started as administrator.
-        let target = item(id).ok().and_then(|i| i.cast::<IShellItem2>().ok()).map(|i| prop(&i, &PKEY_Link_TargetParsingPath)).unwrap_or_default();
+        let (target, args) = behind(id);
         if !target.is_empty() {
-            return crate::util::run(&target, "", true);
+            return crate::util::run(&target, &args, true);
         }
         return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
     }
@@ -555,5 +565,16 @@ mod tests {
             let _ = CloseHandle(stop);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn a_shortcut_keeps_its_arguments() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let windows = std::env::var("SystemRoot").unwrap();
+        let at = std::env::temp_dir().join(format!("smooth-arguments-{}.lnk", std::process::id()));
+        write_link(&at, &format!(r"{windows}\System32\cmd.exe"), r#"/k dir "%SystemRoot%\Fonts""#, "").unwrap();
+        let (target, args) = behind(&at.to_string_lossy());
+        let _ = std::fs::remove_file(&at);
+        assert_eq!(target.to_lowercase(), format!(r"{windows}\System32\cmd.exe").to_lowercase());
+        assert_eq!(args, format!(r#"/k dir "{windows}\Fonts""#));
     }
 }
