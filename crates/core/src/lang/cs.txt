@@ -161,6 +161,7 @@ Windows hides the network list = Windows skrývá seznam sítí
 Allow location access for desktop apps = Povolte desktopovým aplikacím přístup k poloze
 Looking for networks… = Hledání sítí…
 Devices = Zařízení
+Airplane mode = Režim v letadle
 Bluetooth is off = Bluetooth je vypnutý
 No paired devices = Žádná spárovaná zařízení
 Charging = Nabíjení

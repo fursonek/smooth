@@ -601,6 +601,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         wifi: Some(true),
         scanning: false,
         bluetooth: Some(true),
+        airplane: Some(false),
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
         failed: Some("Harbour Guest".into()),

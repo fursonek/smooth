@@ -164,6 +164,7 @@ Windows hides the network list = Windows ẩn danh sách mạng
 Allow location access for desktop apps = Cho phép ứng dụng máy tính truy cập vị trí
 Looking for networks… = Đang tìm kiếm mạng…
 Devices = Thiết bị
+Airplane mode = Chế độ máy bay
 Bluetooth is off = Bluetooth đã tắt
 No paired devices = Chưa ghép nối thiết bị nào
 Charging = Đang sạc

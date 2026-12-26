@@ -14,6 +14,7 @@ pub mod g {
     pub const WIFI: [char; 5] = ['\u{EB5E}', '\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
     pub const ETHERNET: char = '\u{E839}';
     pub const OFFLINE: char = '\u{F384}';
+    pub const AIRPLANE: char = '\u{E709}';
     pub const BLUETOOTH: char = '\u{E702}';
     pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
     pub const MUTE: char = '\u{E74F}';

@@ -163,6 +163,7 @@ Windows hides the network list = Windows 隐藏了网络列表
 Allow location access for desktop apps = 请允许桌面应用访问位置信息
 Looking for networks… = 正在查找网络…
 Devices = 设备
+Airplane mode = 飞行模式
 Bluetooth is off = 蓝牙已关闭
 No paired devices = 没有已配对的设备
 Charging = 正在充电

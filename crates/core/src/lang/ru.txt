@@ -160,6 +160,7 @@ Windows hides the network list = Windows скрывает список сете�
 Allow location access for desktop apps = Разрешите классическим приложениям доступ к расположению
 Looking for networks… = Поиск сетей…
 Devices = Устройства
+Airplane mode = Режим «в самолёте»
 Bluetooth is off = Bluetooth выключен
 No paired devices = Нет сопряжённых устройств
 Charging = Зарядка

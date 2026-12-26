@@ -230,6 +230,20 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
+    let plane = foot.cut_right(36.0);
+    let label = tr("Airplane mode");
+    let spot = if let Some(on) = n.airplane {
+        if on {
+            ui.p.fill(plane, 18.0, c.accent);
+        }
+        ui.p.icon(g::AIRPLANE, plane, 15.0, if on { c.on_accent } else { c.dim });
+        let spot = ui.spot(plane, label, 18.0, Act::Airplane(!on));
+        spot.role = Role::Toggle(on);
+        spot
+    } else {
+        ui.icon_button(plane, g::AIRPLANE, label, Act::Url(smooth_platform::net::AIRPLANE_SETTINGS.into()))
+    };
+    spot.tip = Some(label.into());
     if let Some(b) = &st.battery {
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
         foot.cut_left(6.0);

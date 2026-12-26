@@ -163,6 +163,7 @@ Windows hides the network list = ネットワーク一覧を取得できませ�
 Allow location access for desktop apps = デスクトップアプリに位置情報へのアクセスを許可してください
 Looking for networks… = ネットワークを探しています…
 Devices = デバイス
+Airplane mode = 機内モード
 Bluetooth is off = Bluetoothはオフです
 No paired devices = ペアリング済みのデバイスはありません
 Charging = 充電中
