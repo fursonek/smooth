@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, CalDav, CalendarSource, Config, Feeds, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -14,6 +14,7 @@ use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -25,6 +26,9 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    Events,
+    /// Snapshot of the clicked event and whether to return to the full day list.
+    Event(Rc<Event>, bool),
     Start,
     Code,
     /// What was copied, to choose from.
@@ -84,11 +88,12 @@ pub enum Page {
     Keys,
     Ai,
     Feeds,
+    Calendars,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Calendars, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,6 +114,9 @@ pub enum Field {
     Town,
     Github,
     Calendar,
+    CalDavUrl,
+    CalDavUser,
+    CalDavPassword,
     /// A file or address with limits.
     Limits,
     Name,
@@ -116,6 +124,70 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+}
+
+impl Field {
+    pub fn secret(self) -> bool {
+        matches!(self, Self::WifiPassword | Self::CalDavPassword)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CalendarError {
+    Access,
+    Missing,
+    Network,
+    Invalid,
+}
+
+#[derive(Default)]
+pub struct CalendarData {
+    pub name: String,
+    pub color: Option<u32>,
+    pub events: Vec<Event>,
+    pub synced: Option<i64>,
+    pub error: Option<CalendarError>,
+}
+
+pub struct AgendaItem<'a> {
+    pub event: Cow<'a, Event>,
+    pub own: Option<usize>,
+}
+
+pub struct Calendar {
+    pub source: CalendarSource,
+    pub key: String,
+    pub data: CalendarData,
+    pub pending: Option<u64>,
+    pub checked: Option<Instant>,
+}
+
+impl Calendar {
+    pub fn color(&self) -> Option<u32> {
+        match &self.source {
+            CalendarSource::Dav(a) => a.color,
+            CalendarSource::Ics(_) => self.data.color,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match &self.source {
+            CalendarSource::Dav(a) if !a.name.is_empty() => &a.name,
+            CalendarSource::Dav(a) => a.url.split('?').next().unwrap_or_default().trim_end_matches('/').rsplit('/').next().unwrap_or("CalDAV"),
+            CalendarSource::Ics(_) if !self.data.name.is_empty() => &self.data.name,
+            CalendarSource::Ics(url) => url.strip_prefix("https://").unwrap_or(url).split(['/', '?']).next().unwrap_or("ICS"),
+        }
+    }
+
+    pub fn next(&self, feeds: &Feeds, now: Instant) -> Instant {
+        self.checked.map_or(now, |at| at + Duration::from_secs(u64::from(feeds.settings(&self.key).minutes) * 60))
+    }
+}
+
+pub enum Discovery {
+    Idle,
+    Searching(u64),
+    Finished(Result<Vec<CalDav>, CalendarError>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -171,6 +243,9 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    RefreshCalendar(usize),
+    Discover(Option<usize>),
+    EndDiscovery,
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
@@ -340,8 +415,8 @@ pub enum Pill {
     Code,
     Timer,
     Media,
-    /// When it starts, and its title.
-    Next(i64, String),
+    /// Start time, title and optional calendar colour.
+    Next(i64, String, Option<u32>),
     Idle,
 }
 
@@ -401,6 +476,9 @@ pub struct State {
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
+    pub calendar_request: u64,
+    pub calendars: Vec<Calendar>,
+    pub discovery: Discovery,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
@@ -440,7 +518,7 @@ impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
-        State {
+        let mut st = State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
@@ -486,6 +564,9 @@ impl State {
             weather: None,
             towns: vec![],
             events: vec![],
+            calendar_request: 0,
+            calendars: vec![],
+            discovery: Discovery::Idle,
             own: vec![],
             todos: vec![],
             stash: Default::default(),
@@ -514,8 +595,63 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
-        }
+        };
+        st.update_calendars();
+        st
     }
+
+    pub fn update_calendars(&mut self) {
+        let mut old = std::mem::take(&mut self.calendars);
+        self.calendars = self
+            .cfg
+            .feeds
+            .sources()
+            .map(|source| {
+                if let Some(i) = old.iter().position(|c| c.source == source) {
+                    return old.swap_remove(i);
+                }
+                Calendar { key: source.key(), source, data: CalendarData::default(), pending: None, checked: None }
+            })
+            .collect();
+        self.visible_events();
+    }
+
+    /// Waiting for an in-flight request needs no timer. Its reply schedules the next refresh.
+    pub fn due_calendars(&mut self, now: Instant) -> (Vec<(u64, CalendarSource)>, Option<Instant>) {
+        let mut due = Vec::new();
+        let mut next = None;
+        for c in &mut self.calendars {
+            if c.pending.is_some() {
+                continue;
+            }
+            let at = c.next(&self.cfg.feeds, now);
+            if at <= now {
+                self.calendar_request += 1;
+                c.pending = Some(self.calendar_request);
+                due.push((self.calendar_request, c.source.clone()));
+            } else {
+                next = Some(at.min(next.unwrap_or(at)));
+            }
+        }
+        (due, next)
+    }
+
+    pub fn visible_events(&mut self) {
+        self.events.clear();
+        for calendar in &self.calendars {
+            let pref = self.cfg.feeds.settings(&calendar.key);
+            if pref.visible {
+                let name: Arc<str> = calendar.name().into();
+                self.events.extend(calendar.data.events.iter().cloned().map(|mut e| {
+                    e.color = pref.color.or(e.color).or(calendar.color());
+                    e.calendar = name.clone();
+                    e
+                }));
+            }
+        }
+        self.events.sort_by_key(|e| e.start);
+    }
+
     pub fn today(&self) -> Date {
         Date::of(self.now)
     }
@@ -608,8 +744,8 @@ impl State {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
-        } else if let Some((start, title)) = self.next_event() {
-            Pill::Next(start, title.into())
+        } else if let Some((start, title, color)) = self.next_event() {
+            Pill::Next(start, title.into(), color)
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.track.is_some() {
@@ -637,23 +773,27 @@ impl State {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
     /// The first event starting within the hour, own ones included.
-    fn next_event(&self) -> Option<(i64, &str)> {
-        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
+    fn next_event(&self) -> Option<(i64, &str, Option<u32>)> {
+        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str(), e.color));
         // Without a time they are kept at midnight.
-        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
+        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str(), None));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
-    /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
-    pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
+    /// Keep the real start and end for details, including events spanning several days.
+    pub fn agenda(&self, day: Date) -> Vec<AgendaItem<'_>> {
         let (a, b) = (day.at(0), day.add(1).at(0));
-        let mut v: Vec<_> = self
-            .events
-            .iter()
-            .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
-            .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
-        v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+        let mut v: Vec<_> = self.events.iter().filter(|e| e.start < b && e.end.max(e.start + 1) > a).map(|e| AgendaItem { event: Cow::Borrowed(e), own: None }).collect();
+        v.extend(
+            self.own
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.start >= a && e.start < b)
+                .map(|(i, e)| AgendaItem { event: Cow::Owned(Event { title: e.title.clone(), start: e.start, end: e.start, all_day: e.start == a, ..Event::default() }), own: Some(i) }),
+        );
+        v.sort_by(|x, y| {
+            let time = |e: &Event| if e.all_day { a } else { e.start };
+            time(&x.event).cmp(&time(&y.event)).then(x.event.title.cmp(&y.event.title))
+        });
         v
     }
     pub fn unread(&self) -> usize {
@@ -688,13 +828,66 @@ mod tests {
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
     }
     #[test]
+    fn calendar_visibility_and_intervals_are_independent() {
+        let mut cfg = Config::default();
+        cfg.feeds.calendars = vec!["https://example.org/a".into(), "https://example.org/b".into()];
+        let mut st = State::new(cfg, os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let at = Instant::now();
+        let day = st.today();
+        for (i, c) in st.calendars.iter_mut().enumerate() {
+            c.checked = Some(at);
+            c.data.events.push(Event { title: format!("event {i}"), start: st.now, end: st.now + 600, ..Event::default() });
+        }
+        let key = st.calendars[0].key.clone();
+        let pref = st.cfg.feeds.calendar_settings.entry(key.clone()).or_default();
+        pref.visible = false;
+        pref.minutes = 5;
+        st.visible_events();
+        assert_eq!(st.agenda(day).len(), 1);
+        assert_eq!(st.next_event().unwrap().1, "event 1");
+        let first = at + Duration::from_secs(300);
+        let second = at + Duration::from_secs(1800);
+        let (due, next) = st.due_calendars(at);
+        assert!(due.is_empty());
+        assert_eq!(next, Some(first));
+        let (due, next) = st.due_calendars(first);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].1.key(), key);
+        assert_eq!(next, Some(second));
+        assert!(st.due_calendars(first).0.is_empty());
+        st.calendars[1].checked = None;
+        let (due, next) = st.due_calendars(first);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].1.key(), st.calendars[1].key);
+        assert!(next.is_none());
+        st.cfg.feeds.calendars.remove(1);
+        st.update_calendars();
+        assert!(st.next_event().is_none());
+        st.cfg.feeds.calendar_settings.get_mut(&key).unwrap().visible = true;
+        st.visible_events();
+        assert_eq!(st.agenda(day)[0].event.title, "event 0");
+        st.calendars[0].data.color = Some(0x33bbcc);
+        st.visible_events();
+        assert_eq!(st.agenda(day)[0].event.color, Some(0x33bbcc));
+        st.calendars[0].data.events[0].color = Some(0x12ab56);
+        st.visible_events();
+        assert_eq!(st.agenda(day)[0].event.color, Some(0x12ab56));
+        st.cfg.feeds.calendar_settings.get_mut(&key).unwrap().color = Some(0xff8844);
+        st.visible_events();
+        assert_eq!(st.agenda(day)[0].event.color, Some(0xff8844));
+        st.cfg.feeds.calendar_settings.get_mut(&key).unwrap().color = None;
+        st.visible_events();
+        assert_eq!(st.agenda(day)[0].event.color, Some(0x12ab56));
+    }
+
+    #[test]
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
+        st.events = vec![Event { title: "Holiday".into(), start: d.at(0), end: d.add(2).at(0), all_day: true, ..Event::default() }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
-            assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
+            assert_eq!((v.len(), v[0].event.start, v[0].event.end), (1, d.at(0), d.add(2).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
     }
@@ -705,9 +898,9 @@ mod tests {
         let own = |title: &str, start| OwnEvent { title: title.into(), start };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
-        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
-        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
-        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
+        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into(), None));
+        st.events = vec![Event { title: "Call".into(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), color: Some(0x12ab56), ..Event::default() }];
+        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into(), Some(0x12ab56)));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];

@@ -718,10 +718,10 @@ fn pill(f: &mut Flow, st: &State) {
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }
-        Pill::Next(start, title) => {
+        Pill::Next(start, title, color) => {
             let min = (start - st.now + 59) / 60;
             f.gap(16.0);
-            f.icon(g::CALENDAR, 15.0, c.accent);
+            f.icon(g::CALENDAR, 15.0, super::agenda::marker(c, color));
             f.gap(10.0);
             let w = f.sh.measure(&title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
             f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));

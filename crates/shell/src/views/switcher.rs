@@ -89,6 +89,14 @@ mod tests {
     #[test]
     fn minimized_windows_have_a_picture_too() {
         use windows::Win32::System::WinRT::*;
+        // Keep WinRT alive for the compositor even when another test shuts down its apartment.
+        unsafe { RoInitialize(RO_INIT_SINGLETHREADED).unwrap() };
+        check_thumbnails();
+        unsafe { RoUninitialize() };
+    }
+
+    fn check_thumbnails() {
+        use windows::Win32::System::WinRT::*;
         // The compositor wants one on its thread.
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();

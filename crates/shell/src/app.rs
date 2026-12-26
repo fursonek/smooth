@@ -660,10 +660,13 @@ impl App {
                 }
             }
             Tick::Calendars => {
-                let urls = self.st.cfg.feeds.calendars.clone();
-                if !urls.is_empty() {
-                    jobs::calendars(&self.link, urls);
-                    self.after(Tick::Calendars, 30 * 60_000);
+                let (due, next) = self.st.due_calendars(Instant::now());
+                if let Some(at) = next {
+                    self.at(Tick::Calendars, at);
+                }
+                if !due.is_empty() {
+                    jobs::calendars(&self.link, due);
+                    self.dirty |= topic::VIEW;
                 }
             }
             Tick::Github => {
@@ -773,6 +776,9 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
+                for calendar in &mut self.st.calendars {
+                    calendar.checked = None;
+                }
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
                 }
@@ -1103,9 +1109,34 @@ impl App {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
             }
-            Msg::Events(v) => {
-                st.events = v;
-                self.dirty |= topic::AGENDA;
+            Msg::Events(request, data) => {
+                if let Some(c) = st.calendars.iter_mut().find(|c| c.pending == Some(request)) {
+                    c.pending = None;
+                    c.checked = Some(Instant::now());
+                    if let smooth_core::config::CalendarSource::Dav(a) = &mut c.source {
+                        if a.color != data.color {
+                            a.color = data.color;
+                            if let Some(saved) = st.cfg.feeds.caldav.iter_mut().find(|x| x.url == a.url && x.user == a.user) {
+                                saved.color = a.color;
+                                self.unsaved.config = true;
+                            }
+                        }
+                    }
+                    c.data = data;
+                    let next = c.next(&st.cfg.feeds, Instant::now());
+                    st.visible_events();
+                    self.at(Tick::Calendars, next);
+                    if self.unsaved.config {
+                        self.after(Tick::Save, 400);
+                    }
+                    self.dirty |= topic::AGENDA | topic::VIEW;
+                }
+            }
+            Msg::Discovered(request, result) => {
+                if matches!(st.discovery, Discovery::Searching(id) if id == request) {
+                    st.discovery = Discovery::Finished(result);
+                    self.dirty |= topic::VIEW;
+                }
             }
             Msg::Github(v) => {
                 st.github = v;
@@ -1644,12 +1675,16 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
+        let back_to_day = what == What::Home && matches!(self.panel(), Some(What::Events | What::Event(..)));
         if self.game && matches!(what, What::Start | What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
                 screen.vanish(false);
             }
         }
         let fresh = self.panel() != Some(&what);
+        if fresh && self.panel() == Some(&What::Settings(Page::Calendars)) {
+            self.forget_password();
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
@@ -1660,7 +1695,7 @@ impl App {
         if fresh {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
-        if fresh || was {
+        if (fresh || was) && !back_to_day {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
@@ -1784,6 +1819,8 @@ impl App {
     pub fn forget_password(&mut self) {
         self.st.wifi_ask = None;
         self.st.drafts.remove(&Field::WifiPassword);
+        self.st.drafts.remove(&Field::CalDavPassword);
+        self.st.discovery = Discovery::Idle;
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
@@ -2148,8 +2185,11 @@ impl App {
             self.st.towns.clear();
             self.later(Tick::Weather, 0);
         }
-        if was.feeds.calendars != now.feeds.calendars {
-            self.st.events.clear();
+        if was.feeds.calendars != now.feeds.calendars || was.feeds.caldav != now.feeds.caldav {
+            self.st.update_calendars();
+            self.later(Tick::Calendars, 0);
+        } else if was.feeds.calendar_settings != now.feeds.calendar_settings {
+            self.st.visible_events();
             self.later(Tick::Calendars, 0);
         }
         if now.reads_notifications() != self.to.notes.is_some() {

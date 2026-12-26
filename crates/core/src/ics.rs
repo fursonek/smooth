@@ -1,6 +1,7 @@
 //! Reads calendars in iCalendar form and lists what happens between two days.
 use crate::date::{Date, DAY};
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// More than anybody has, but a file from the internet can say anything: that ten thousand things happen every day,
 /// say, with a novel for a title.
@@ -11,18 +12,22 @@ const PLACE: usize = 1000;
 const STEPS: u32 = 2_000_000;
 const ZONE_STEPS: u32 = 400_000;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Event {
+    pub description: Arc<str>,
+    pub calendar: Arc<str>,
     pub title: String,
     pub place: String,
     /// Local seconds.
     pub start: i64,
     pub end: i64,
     pub all_day: bool,
+    pub color: Option<u32>,
 }
 
 #[derive(Default, Clone)]
 struct Raw<'a> {
+    description: Arc<str>,
     title: String,
     place: String,
     /// By the clocks of its zone. The other times are local seconds.
@@ -36,14 +41,19 @@ struct Raw<'a> {
     recurrence_id: Option<i64>,
     uid: String,
     cancelled: bool,
+    color: Option<u32>,
 }
 
 fn unescape(s: &str) -> String {
+    unescape_text(s, ' ')
+}
+
+fn unescape_text(s: &str, newline: char) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s.chars();
     while let Some(c) = rest.next() {
         match if c == '\\' { rest.next() } else { None } {
-            Some('n' | 'N') => out.push(' '),
+            Some('n' | 'N') => out.push(newline),
             Some(sign @ (',' | ';' | '\\')) => out.push(sign),
             // Nothing that needs one, so it stands for itself.
             Some(other) => out.extend([c, other]),
@@ -51,6 +61,59 @@ fn unescape(s: &str) -> String {
         }
     }
     out.trim().to_string()
+}
+
+/// Apple calendar-color uses RRGGBB or RRGGBBAA. Markers are always opaque.
+pub fn color(value: &str) -> Option<u32> {
+    let value = value.trim();
+    if let Some(hex) = value.strip_prefix('#') {
+        if matches!(hex.len(), 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return u32::from_str_radix(&hex[..6], 16).ok();
+        }
+        return None;
+    }
+    // Common named colours in the iCalendar COLOR property.
+    Some(match value.to_ascii_lowercase().as_str() {
+        "black" => 0x000000,
+        "white" => 0xffffff,
+        "silver" => 0xc0c0c0,
+        "gray" | "grey" => 0x808080,
+        "maroon" => 0x800000,
+        "red" => 0xff0000,
+        "orange" => 0xffa500,
+        "yellow" => 0xffff00,
+        "olive" => 0x808000,
+        "green" => 0x008000,
+        "lime" => 0x00ff00,
+        "teal" => 0x008080,
+        "aqua" | "cyan" => 0x00ffff,
+        "navy" => 0x000080,
+        "blue" => 0x0000ff,
+        "purple" => 0x800080,
+        "fuchsia" | "magenta" => 0xff00ff,
+        "pink" => 0xffc0cb,
+        "violet" => 0xee82ee,
+        "turquoise" => 0x40e0d0,
+        "gold" => 0xffd700,
+        "brown" => 0xa52a2a,
+        "tomato" => 0xff6347,
+        "dodgerblue" => 0x1e90ff,
+        _ => return None,
+    })
+}
+
+/// Only calendar properties describe a feed, never a component inside it.
+pub fn metadata(text: &str) -> (String, Option<u32>) {
+    let (mut title, mut tint) = (String::new(), None);
+    for (name, _, value) in text.lines().filter_map(property) {
+        match name.as_str() {
+            "BEGIN" if value != "VCALENDAR" => break,
+            "NAME" | "X-WR-CALNAME" if title.is_empty() => title = unescape(value),
+            "COLOR" | "X-APPLE-CALENDAR-COLOR" if tint.is_none() => tint = color(value),
+            _ => {}
+        }
+    }
+    (title, tint)
 }
 
 /// A line as name, parameters and value. A colon in quotes belongs to a parameter.
@@ -107,10 +170,9 @@ impl Zone {
 }
 
 /// The time zones a calendar describes, with the changes of their clocks until `hi`.
-fn zones(text: &str, hi: i64) -> Vec<Zone> {
+fn zones(text: &str, hi: i64, steps: &mut u32) -> Vec<Zone> {
     // UTC needs no description.
     let mut all = vec![Zone { name: "UTC".into(), changes: vec![] }];
-    let mut steps = ZONE_STEPS;
     for block in text.split("\nBEGIN:VTIMEZONE\n").skip(1) {
         let block = block.split("\nEND:VTIMEZONE").next().unwrap_or("");
         let mut zone = Zone::default();
@@ -132,7 +194,7 @@ fn zones(text: &str, hi: i64) -> Vec<Zone> {
             // The clocks still show the old time when they change.
             let mut add = |t: i64| zone.changes.push((t - from, from, to));
             dates.iter().for_each(|d| add(d.0));
-            repeat(rule, start, i64::MIN, hi, &|u| u + from, &mut steps, &mut add);
+            repeat(rule, start, i64::MIN, hi, &|u| u + from, steps, &mut add);
         }
         zone.changes.sort();
         if !zone.changes.is_empty() {
@@ -186,11 +248,29 @@ fn length(v: &str) -> Option<i64> {
 
 /// Everything touching `from..to` (days, `to` excluded). `to_local` turns UTC seconds into local ones.
 pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -> Vec<Event> {
+    calendar_events([text], from, to, to_local)
+}
+
+/// CalDAV splits one calendar into documents. Each has its own time zones but shares the calendar's limits.
+pub fn calendar_events<'a>(docs: impl IntoIterator<Item = &'a str>, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -> Vec<Event> {
+    let (mut steps, mut zone_steps) = (STEPS, ZONE_STEPS);
+    let mut out = Vec::new();
+    for text in docs {
+        if out.len() == EVENTS {
+            break;
+        }
+        append(text, from, to, to_local, &mut steps, &mut zone_steps, &mut out);
+    }
+    out.sort_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)));
+    out
+}
+
+fn append(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64, steps: &mut u32, zone_steps: &mut u32, out: &mut Vec<Event>) {
     let unfolded = text.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
     let (lo, hi) = (from.days() * DAY, to.days() * DAY);
     // No two clocks in the world are further apart.
     const APART: i64 = 2 * DAY;
-    let zones = zones(&unfolded, hi + APART);
+    let zones = zones(&unfolded, hi + APART, zone_steps);
     // A time, whether it is a whole day, and the zone it is written in. Whole days are the same everywhere, and a time in a
     // zone nobody has described is taken as a local one.
     let read = |params: &str, val: &str| {
@@ -215,6 +295,8 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
         match name.as_str() {
             "SUMMARY" => r.title = unescape(val).chars().take(TITLE).collect(),
             "LOCATION" => r.place = unescape(val).chars().take(PLACE).collect(),
+            "DESCRIPTION" => r.description = unescape_text(val, '\n').into(),
+            "COLOR" => r.color = color(val),
             "DTSTART" => r.start = read(params, val),
             "DTEND" => r.end = local(params, val),
             "DURATION" => r.length = length(val),
@@ -229,8 +311,6 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
         }
     }
     let moved: HashSet<(&str, i64)> = raws.iter().filter_map(|r| r.recurrence_id.map(|t| (r.uid.as_str(), t))).collect();
-    let mut steps = STEPS;
-    let mut out = Vec::new();
     for r in &raws {
         let Some((first, all_day, zone)) = r.start else { continue };
         if r.cancelled {
@@ -243,7 +323,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             starts.push(start);
         } else {
             // It repeats by the clocks of its zone. Those here may change on another day, so each one is translated by itself.
-            repeat(&r.rule, first, lo - len - APART, hi + APART, &|u| zone.map_or_else(|| to_local(u), |z| z.clock(u)), &mut steps, &mut |t| starts.push(here(t, zone)));
+            repeat(&r.rule, first, lo - len - APART, hi + APART, &|u| zone.map_or_else(|| to_local(u), |z| z.clock(u)), steps, &mut |t| starts.push(here(t, zone)));
         }
         starts.extend(&r.more);
         starts.sort();
@@ -253,14 +333,12 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             let gone = skip.contains(&s) || r.recurrence_id.is_none() && moved.contains(&(r.uid.as_str(), s));
             if !gone && s < hi && (s + len > lo || s >= lo) {
                 if out.len() == EVENTS {
-                    break;
+                    return;
                 }
-                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day });
+                out.push(Event { description: r.description.clone(), calendar: Arc::default(), title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day, color: r.color });
             }
         }
     }
-    out.sort_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)));
-    out
 }
 
 /// The times are by the clocks the rule goes by, and `to_local` turns UTC seconds into those.
@@ -399,6 +477,28 @@ mod tests {
         events(&t, from, from.add(days), &|u| u + 3600).into_iter().map(|e| (e.title, format!("{} {}", Date::of(e.start).key(), crate::date::clock(crate::date::minutes(e.start), true)))).collect()
     }
     #[test]
+    fn calendar_and_repeated_event_colours_are_independent() {
+        let ics = "BEGIN:VCALENDAR\nX-APPLE-CALENDAR-COLOR:#0AaB33F0\nNAME:Studio\nBEGIN:VEVENT\nDTSTART:20261224T130000\nRRULE:FREQ=DAILY;COUNT=2\nDESCRIPTION:Bring notes\\nRoom 3\nCOLOR:Tomato\nEND:VEVENT\nEND:VCALENDAR";
+        assert_eq!(metadata(ics), ("Studio".into(), Some(0x0aab33)));
+        let day = Date::new(2026, 12, 24);
+        assert_eq!(events(ics, day, day.add(3), &|u| u).iter().map(|e| e.color).collect::<Vec<_>>(), [Some(0xff6347); 2]);
+        assert_eq!(metadata("BEGIN:VCALENDAR\nBEGIN:VEVENT\nCOLOR:red"), (String::new(), None));
+        assert_eq!(&*events(ics, day, day.add(3), &|u| u)[1].description, "Bring notes\nRoom 3");
+        assert_eq!(color("#8070ff"), Some(0x8070ff));
+        for bad in ["#ff3355xx", "#fff", "#é1234", ""] {
+            assert_eq!(color(bad), None);
+        }
+    }
+
+    #[test]
+    fn caldav_documents_share_the_event_limit() {
+        let day = Date::new(2026, 12, 1);
+        let doc = "BEGIN:VEVENT\nDTSTART:20261201T100000\nRRULE:FREQ=DAILY\nEND:VEVENT";
+        let all = calendar_events([doc; 50], day, day.add(430), &|u| u);
+        assert_eq!(all.len(), EVENTS);
+    }
+
+    #[test]
     fn a_calendar_that_never_ends() {
         let from = Date::new(2026, 12, 1);
         let of = |event: &str, n: usize| events(&format!("BEGIN:VEVENT\nUID:a\n{event}\nEND:VEVENT\n").repeat(n), from, from.add(430), &|u| u);
@@ -455,7 +555,7 @@ mod tests {
     }
     #[test]
     fn clocks_that_change() {
-        let zones = zones(&format!("\n{NEW_YORK}\n"), Date::new(2030, 1, 1).at(0));
+        let zones = zones(&format!("\n{NEW_YORK}\n"), Date::new(2030, 1, 1).at(0), &mut { ZONE_STEPS });
         let ny = &zones[1];
         let utc = |m, d, minutes| crate::date::clock(crate::date::minutes(ny.utc(Date::new(2007, m, d).at(minutes))), true);
         // Both examples are from RFC 5545, 3.3.5.

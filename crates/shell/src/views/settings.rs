@@ -27,6 +27,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
+        Page::Calendars => (g::CALENDAR, tr("Calendars")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -428,6 +429,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
+        Page::Calendars => calendars(l),
         Page::Feeds => {
             l.section(tr("Weather"));
             match &cfg.weather.town {
@@ -440,20 +442,7 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
-            l.section(tr("Calendars"));
-            for (i, u) in cfg.feeds.calendars.iter().enumerate() {
-                l.button(
-                    &short_url(u),
-                    tr("Refreshes every half hour"),
-                    tr("Remove"),
-                    Act::Set(Rc::new(move |c| {
-                        if i < c.feeds.calendars.len() {
-                            c.feeds.calendars.remove(i);
-                        }
-                    })),
-                );
-            }
-            l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+            l.button(tr("Calendars"), "ICS · CalDAV", tr("Open settings"), Act::Open(What::Settings(Page::Calendars)));
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
@@ -489,14 +478,16 @@ fn rows(l: &mut List, p: Page) {
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
+const SWATCHES: [&str; 8] = ["#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+
 fn accent(l: &mut List) {
     let st = l.ui.st;
     let cur = st.cfg.look.accent.clone();
     let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+    let choices = ["", "windows"];
     let mut x = q.right();
-    for hex in choices.iter().rev() {
+    for hex in choices.iter().chain(&SWATCHES).rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
         x -= 31.0;
         let letter = match *hex {
@@ -520,6 +511,197 @@ fn accent(l: &mut List) {
             _ => hex,
         };
         l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+    }
+}
+
+fn calendar_error(error: CalendarError) -> &'static str {
+    match error {
+        CalendarError::Access => tr("Access denied"),
+        CalendarError::Missing => tr("Address not found"),
+        CalendarError::Network => tr("Connection failed"),
+        CalendarError::Invalid => tr("Invalid calendar"),
+    }
+}
+
+fn dav_label(a: &CalDav) -> String {
+    let path = a.url.split('?').next().unwrap_or_default().trim_end_matches('/');
+    let name = if a.name.is_empty() { path.rsplit('/').next().unwrap_or(path) } else { &a.name };
+    format!("{name} · {}", a.user)
+}
+
+fn calendars(l: &mut List) {
+    let st = l.ui.st;
+    if !matches!(st.discovery, Discovery::Idle) {
+        l.button(tr("Calendars on this account"), tr("Choose which calendars to add"), tr("Back"), Act::EndDiscovery);
+        match &st.discovery {
+            Discovery::Searching(_) => l.note(tr("Connecting…")),
+            Discovery::Finished(Err(error)) => {
+                l.section(calendar_error(*error));
+                l.note(tr("Check the CalDAV address, user name and app password."));
+            }
+            Discovery::Finished(Ok(found)) => {
+                if found.is_empty() {
+                    l.note(tr("No event calendars found at this address."));
+                }
+                let label = tr("Add");
+                let width = (l.ui.p.measure(label, 13.0, 600) + 32.0).max(80.0);
+                for a in found {
+                    let name = dav_label(a);
+                    let added = st.cfg.feeds.caldav.iter().any(|old| old.user == a.user && old.url.trim_end_matches('/') == a.url.trim_end_matches('/'));
+                    let host = short_url(&a.url);
+                    let sub = if added { tr("Already added") } else { &host };
+                    if let Some(mut q) = l.row(&name, sub, width + 32.0) {
+                        let add = q.cut_right(width);
+                        l.ui.p.circle(q.right() - 15.0, q.cy(), 6.0, super::agenda::marker(l.ui.c, a.color));
+                        if added {
+                            l.ui.p.icon(g::CHECK, add, 15.0, l.ui.c.good);
+                        } else {
+                            let account = a.clone();
+                            let action = Act::Set(Rc::new(move |c| c.feeds.add_caldav(account.clone())));
+                            l.ui.button(add.center(width, 32.0), None, label, Kind::Normal, action).detail = name;
+                        }
+                    }
+                }
+            }
+            Discovery::Idle => {}
+        }
+        return;
+    }
+    if !st.calendars.is_empty() {
+        l.note(tr("Hidden calendars still refresh. Only visible calendars appear in the agenda and on the bar."));
+        for (i, calendar) in st.calendars.iter().enumerate() {
+            calendar_card(l, i, calendar);
+        }
+    }
+    l.section("ICS");
+    l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+    l.section("CalDAV");
+    l.field(tr("CalDAV URL"), tr("HTTPS address of the account or calendar"), Field::CalDavUrl, "https://…");
+    l.field(tr("User name"), "", Field::CalDavUser, tr("User name"));
+    l.field(tr("App password"), tr("Encrypted by Windows for this user"), Field::CalDavPassword, tr("Password"));
+    l.button(tr("Calendars on this account"), tr("Choose which calendars to add"), tr("Find calendars"), Act::Discover(None));
+    l.button(tr("Direct calendar URL"), tr("Add a single read-only calendar"), tr("Connect"), Act::Submit(Field::CalDavPassword));
+}
+
+fn calendar_card(l: &mut List, i: usize, calendar: &Calendar) {
+    let r = l.a.cut_top(180.0).inset(0.0, 4.0);
+    if l.dry {
+        return;
+    }
+    let ui = &mut l.ui;
+    let st = ui.st;
+    let c = ui.c;
+    let data = &calendar.data;
+    let pref = st.cfg.feeds.settings(&calendar.key);
+    let name = match &calendar.source {
+        CalendarSource::Ics(url) => {
+            let name = if data.name.is_empty() { format!("{} · {}", i + 1, short_url(url)) } else { data.name.clone() };
+            format!("{name} · ICS")
+        }
+        CalendarSource::Dav(a) => format!("{} · CalDAV", dav_label(a)),
+    };
+    ui.p.fill(r, ROW_RADIUS, c.card);
+    let mut area = r.inset(ROW_PAD, 6.0);
+    let mut top = area.cut_top(38.0);
+    let toggle = top.cut_right(118.0);
+    ui.p.circle(top.x + 5.0, top.cy(), 5.0, super::agenda::marker(c, pref.color.or(calendar.color())));
+    top.cut_left(18.0);
+    ui.text(&name, top, 14.0, 600, c.text);
+    ui.text(tr("Show"), toggle, 13.0, 400, c.dim);
+    let key = calendar.key.clone();
+    let toggle_index = ui.out.spots.len();
+    ui.toggle(
+        toggle,
+        0.0,
+        12.0,
+        pref.visible,
+        &format!("{} · {name}", tr("Show")),
+        Act::Set(Rc::new(move |c| {
+            c.feeds.calendar_settings.entry(key.clone()).or_default().visible ^= true;
+        })),
+    );
+    let mut row = area.cut_top(38.0);
+    let mut button = |label: &str, action: Act| {
+        let w = ui.p.measure(label, 12.5, 600) + 24.0;
+        ui.button(row.cut_right(w).center(w, 30.0), None, label, Kind::Normal, action).detail = name.clone();
+        row.cut_right(7.0);
+    };
+    let key = calendar.key.clone();
+    button(
+        tr("Remove"),
+        Act::Set(Rc::new(move |c| {
+            c.feeds.calendar_settings.remove(&key);
+            if i < c.feeds.calendars.len() {
+                c.feeds.calendars.remove(i);
+            } else if i - c.feeds.calendars.len() < c.feeds.caldav.len() {
+                c.feeds.caldav.remove(i - c.feeds.calendars.len());
+            }
+        })),
+    );
+    if matches!(calendar.source, CalendarSource::Dav(_)) {
+        button(tr("Account calendars"), Act::Discover(Some(i - st.cfg.feeds.calendars.len())));
+    }
+    if calendar.pending.is_none() {
+        button(tr("Refresh"), Act::RefreshCalendar(i));
+    }
+    let (mut status, dot) = if calendar.pending.is_some() || calendar.checked.is_none() {
+        (tr("Connecting…").to_string(), c.accent)
+    } else if let Some(error) = data.error {
+        (calendar_error(error).to_string(), if data.synced.is_some() { c.warn } else { c.bad })
+    } else {
+        (tr("Connected").to_string(), c.good)
+    };
+    if let Some(time) = data.synced {
+        let day = smooth_core::date::Date::of(time);
+        let date = if day == st.today() { String::new() } else { format!("{} ", day.key()) };
+        let clock = st.clock(minutes(time));
+        let last = if data.error.is_some() { tr("Cached {}") } else { tr("Last sync {}") };
+        status = format!("{status} · {}", last.replace("{}", &format!("{date}{clock}")));
+    }
+    ui.p.circle(row.x + 4.0, row.cy(), 3.5, dot);
+    row.cut_left(15.0);
+    ui.text(&status, row, 12.5, 400, c.dim);
+    ui.out.spots[toggle_index].detail = status;
+    let mut line = area.cut_top(44.0);
+    let width = (line.w * 0.61).min(350.0);
+    let options = line.cut_right(width).center(width, 34.0);
+    let label = tr("Refresh interval (min)");
+    ui.text(label, line, 13.0, 400, c.dim);
+    let items: Vec<_> = CALENDAR_INTERVALS
+        .iter()
+        .map(|&minutes| {
+            let key = calendar.key.clone();
+            (minutes.to_string(), pref.minutes == minutes, Act::Set(Rc::new(move |c| c.feeds.calendar_settings.entry(key.clone()).or_default().minutes = minutes)))
+        })
+        .collect();
+    let start = ui.out.spots.len();
+    ui.segments(options, &items);
+    for spot in &mut ui.out.spots[start..] {
+        spot.detail = format!("{label} · {name}");
+    }
+
+    let label = tr("Calendar colour");
+    let mut line = area.cut_top(40.0);
+    let mut colors = line.cut_right(width);
+    ui.text(label, line, 13.0, 400, c.dim);
+    let auto = colors.cut_left(116.0).center(112.0, 30.0);
+    let key = calendar.key.clone();
+    let action = Act::Set(Rc::new(move |c| c.feeds.calendar_settings.entry(key.clone()).or_default().color = None));
+    let s = ui.button(auto, None, tr("Automatic"), if pref.color.is_none() { Kind::Normal } else { Kind::Quiet }, action);
+    s.role = Role::Radio(pref.color.is_none());
+    s.detail = format!("{label} · {name}");
+    for (hex, r) in SWATCHES.iter().zip(colors.columns(SWATCHES.len(), 0.0)) {
+        let color = smooth_core::ics::color(hex);
+        let on = color == pref.color;
+        ui.p.circle(r.cx(), r.cy(), 9.5, super::agenda::marker(c, color));
+        if on {
+            ui.p.ring(r.cx(), r.cy(), 12.5, 1.8, 1.0, c.text, c.text);
+        }
+        let key = calendar.key.clone();
+        let action = Act::Set(Rc::new(move |c| c.feeds.calendar_settings.entry(key.clone()).or_default().color = color));
+        let s = ui.spot(r.center(r.w, 30.0), hex, 12.0, action);
+        s.role = Role::Radio(on);
+        s.detail = format!("{label} · {name}");
     }
 }
 

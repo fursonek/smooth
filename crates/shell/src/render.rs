@@ -88,6 +88,46 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "settings-calendars" | "settings-discovery" => {
+            use smooth_core::config::{CalDav, CalendarSettings};
+            let account = |name: &str| CalDav {
+                color: Some(match name {
+                    "Studio" => 0x2dd4bf,
+                    "Travel" => 0xfb923c,
+                    _ => 0xa78bfa,
+                }),
+                name: name.into(),
+                url: format!("https://example.org/dav/{name}/"),
+                user: "ada@example.org".into(),
+                sealed: String::new(),
+            };
+            st.cfg.feeds.calendars.push("https://example.org/home.ics".into());
+            st.cfg.feeds.caldav.push(account("Studio"));
+            st.update_calendars();
+            st.calendars[0].data.name = "Family".into();
+            st.cfg.feeds.calendar_settings.insert(st.calendars[0].key.clone(), CalendarSettings { color: Some(0xf472b6), visible: false, minutes: 60 });
+            for cal in &mut st.calendars {
+                cal.checked = Some(Instant::now());
+                cal.data.synced = Some(st.now - 240);
+            }
+            st.calendars[0].data.error = Some(CalendarError::Network);
+            if name == "settings-discovery" {
+                st.discovery = Discovery::Finished(Ok(vec![account("Studio"), account("Travel"), account("Meetings")]));
+            }
+            What::Settings(Page::Calendars)
+        }
+        "settings-calendar-add" => What::Settings(Page::Calendars),
+        "event" => What::Event(Rc::new(st.events[0].clone()), false),
+        "events" | "busy-day" => {
+            for (name, hour) in [("Breakfast", 8), ("Planning", 11), ("Team lunch", 13)] {
+                st.own.push(OwnEvent { title: name.into(), start: st.day.at(hour * 60) });
+            }
+            if name == "events" {
+                What::Events
+            } else {
+                What::Home
+            }
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -646,7 +686,20 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.stash.items[1].pinned = true;
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
-    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
+    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event {
+        color: Some(match t {
+            "Design review" | "Release day" => 0x2dd4bf,
+            "Dinner with Ola" => 0xf472b6,
+            _ => 0xfb923c,
+        }),
+        calendar: if t == "Design review" { "Studio".into() } else { "Family".into() },
+        description: "Review the new calendar and agree on the final layout.\nBring the latest sketches and notes from the team.".into(),
+        title: t.into(),
+        place: place.into(),
+        start: day.add(d).at(m),
+        end: day.add(d).at(m + len),
+        all_day: false,
+    };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
     st.weather = Some(Weather {
