@@ -451,6 +451,16 @@ impl App {
         }
         self.check_focus();
         self.demand();
+        // Only visible app icons on the window's screen (or the sole main bar).
+        let replace = !self.run.trial && self.st.cfg.general.replace_taskbar && self.visible && !self.game;
+        win::minimize_targets(self.st.wins.iter().filter_map(|w| {
+            if !replace {
+                return None;
+            }
+            let screen = self.screen(if self.st.cfg.bar.all_screens { w.monitor } else { self.st.main })?;
+            let id = self.st.owner.get(&w.hwnd)?;
+            Some((w.hwnd, screen.minimize_rect(id)?))
+        }));
         crate::uia::publish(self);
     }
 

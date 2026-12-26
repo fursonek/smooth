@@ -1,4 +1,4 @@
-//! Windows and their messages. A window procedure only writes down what happened; the program
+//! Windows and their messages. Apart from synchronous queries, a window procedure records events and the program
 //! reads it later, so nothing is ever called back in the middle of something else.
 use smooth_platform::util::{hwnd, id};
 use std::cell::{Cell, RefCell};
@@ -68,6 +68,52 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+}
+
+// Windows asks for the minimize destination synchronously, even during a restore.
+// Keep only the last painted destinations here, without borrowing the running App.
+thread_local! {
+    static MIN_RECTS: RefCell<Vec<(isize, [i16; 4])>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn minimize_targets(targets: impl Iterator<Item = (isize, [i16; 4])>) {
+    MIN_RECTS.with_borrow_mut(|rects| {
+        rects.clear();
+        rects.extend(targets);
+    });
+}
+
+// The shell passes a window handle followed by four signed *shorts* on Windows 11.
+// Writing a Win32 RECT here would overwrite the end of the message.
+#[repr(C)]
+struct MinRect {
+    window: isize,
+    rect: [i16; 4],
+}
+
+fn answer_minimize(info: &mut MinRect) -> bool {
+    MIN_RECTS.with_borrow(|rects| {
+        let Some((_, rect)) = rects.iter().find(|(h, _)| *h == info.window) else { return false };
+        info.rect = *rect;
+        true
+    })
+}
+
+unsafe fn minimize_request(l: LPARAM) -> LRESULT {
+    // Only accept a synchronous request with the shell's temporary buffer on our own stack.
+    let (mut low, mut high) = (0, 0);
+    unsafe {
+        if InSendMessageEx(None) != ISMEX_SEND {
+            return LRESULT(0);
+        }
+        windows::Win32::System::Threading::GetCurrentThreadStackLimits(&mut low, &mut high);
+        let ptr = l.0 as *mut MinRect;
+        let start = low.max(std::ptr::addr_of!(l) as usize);
+        if !ptr.is_aligned() || ptr.addr() <= start || ptr.addr() > high.saturating_sub(size_of::<MinRect>()) {
+            return LRESULT(0);
+        }
+        LRESULT(answer_minimize(&mut *ptr) as isize)
+    }
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -206,6 +252,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             // ABN_FULLSCREENAPP and friends: look at the windows again.
             STRIP => push(Ev::Shell(4, 0)),
+            _ if m == shell && shell != 0 && w.0 == HSHELL_GETMINRECT as usize => return minimize_request(l),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
             _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
@@ -357,5 +404,33 @@ pub fn call(c: Call) -> Option<u32> {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
+    }
+}
+
+#[cfg(test)]
+mod minimize_tests {
+    use super::*;
+
+    #[test]
+    fn only_answer_for_current_app_icons() {
+        let mut info = MinRect { window: 20, rect: [1, 2, 3, 4] };
+        let icon = [-640, 50, -610, 80];
+        minimize_targets([(10, icon)].into_iter());
+        assert!(!answer_minimize(&mut info));
+        assert_eq!(info.rect, [1, 2, 3, 4]);
+        info.window = 10;
+        assert!(answer_minimize(&mut info));
+        assert_eq!(info.rect, icon);
+        minimize_targets(std::iter::empty());
+        assert!(!answer_minimize(&mut info));
+    }
+
+    #[test]
+    fn never_queue_the_temporary_minimize_buffer() {
+        IDS.set([0xc123, 0, 0]);
+        let result = unsafe { proc(HWND::default(), 0xc123, WPARAM(HSHELL_GETMINRECT as usize), LPARAM(0)) };
+        IDS.set([0; 3]);
+        assert_eq!(result.0, 0);
+        assert_eq!(next(), None, "the buffer is valid only during the call");
     }
 }
