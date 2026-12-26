@@ -126,7 +126,10 @@ impl List<'_, '_, '_> {
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        let row = self.a.w - 2.0 * ROW_PAD;
+        // Next to a short title there is room for more.
+        let beside = if sub.is_empty() { row - self.ui.p.measure(title, 13.5, 400) - 24.0 } else { 0.0 };
+        let w = (w * items.len() as f32).min(beside.max(row * 0.62));
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let v: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
