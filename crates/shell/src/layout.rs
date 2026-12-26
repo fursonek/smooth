@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, row, row_spaced, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -39,16 +39,22 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
     // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
-    let corner = items.pop_if(|i| i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
-    let mut placed = row(&items, ctx.w, GAP);
-    let corner = corner.filter(|c| {
-        let room = placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x);
-        if !room {
-            items.push(Item { kind: c.kind, w: c.w });
-            placed = row(&items, ctx.w, GAP);
-        }
-        room
-    });
+    let (mut placed, corner) = if st.cfg.bar.positions.is_empty() {
+        let corner = items.pop_if(|i| i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
+        let mut placed = row(&items, ctx.w, GAP);
+        let corner = corner.filter(|c| {
+            let room = placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x);
+            if !room {
+                items.push(Item { kind: c.kind, w: c.w });
+                placed = row(&items, ctx.w, GAP);
+            }
+            room
+        });
+        (placed, corner)
+    } else {
+        let pos: Vec<Option<f32>> = items.iter().map(|i| st.cfg.bar.positions.get(&i.kind).copied()).collect();
+        (row_spaced(&items, &pos, ctx.w, GAP, MARGIN), None)
+    };
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
