@@ -74,6 +74,20 @@ For the same reason a spring from a value to the same value is not started at al
 
 If Windows is set to show no animations, values jump and only short fades remain.
 
+### Window transitions
+
+[Dark preview](images/window-motion-dark.png) · [Light preview](images/window-motion-light.png) · [Polish preview](images/window-motion-pl.png)
+
+The **Shadow** slider changes the opacity of the shared shadow on existing surfaces. The nine-grid brush is built once. The light theme keeps its lighter shadow.
+
+**System** leaves window animations to Windows. **Scale**, **Sweep**, **Peel** and **Fade** are opt-in. When Windows pauses animations, only **Independent window animations** allows the selected transition to play. This does not change Windows settings.
+
+For a bar command the shell takes the last visible frame and the icon on that screen. For a title bar press it prepares a detached picture and waits for Windows to confirm minimisation. Dragging off the button discards the picture. The app still owns the click. A temporary guard suppresses the native animation for that window and is released on completion or cancellation.
+
+`core/window_motion.rs` maps each horizontal strip to two edges. Sweep draws the near edge in first. Peel moves a lit crease across the window. DirectComposition runs the transforms together, and a second click reverses the same picture from its current position.
+
+During restore, the picture covers the application while its client area is redrawn. After two matching bounds samples and a short settling period, the shell fades out the picture. The wait is bounded for windows that repaint continuously. If the foreground changes, Smooth does not try to take it back.
+
 ## Painting
 
 A view is a function `fn(&mut Ui)`. It draws itself and, in the same pass, records what it is made of: clickable spots with their action and
@@ -272,6 +286,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+- `smooth --render settings-motion out.png [light] [pl] [shadow=0.45]` shows the shadow slider and window transitions with Peel selected.
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
