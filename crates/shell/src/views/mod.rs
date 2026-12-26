@@ -45,10 +45,6 @@ pub mod topic {
     pub const ALL: u32 = u32::MAX;
 }
 
-/// `5 min`, `5分`.
-pub fn short_min(n: i64) -> String {
-    format!("{n}{}", if smooth_core::i18n::japanese() { "分" } else { " min" })
-}
 /// What a surface is called, for those who cannot see it.
 pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
@@ -244,7 +240,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, japanese: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let home = key(&st, &What::Home);
         st.tab = Tab::Todo;

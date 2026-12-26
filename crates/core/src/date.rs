@@ -1,5 +1,4 @@
 //! Civil dates. Times are "local seconds": seconds since 1970-01-01 on the user's own clock.
-use crate::i18n::japanese;
 use serde::{Deserialize, Serialize};
 
 pub const DAY: i64 = 86_400;
@@ -89,8 +88,6 @@ pub fn clock(minutes: i64, h24: bool) -> String {
     let (h, m) = (minutes / 60 % 24, minutes % 60);
     if h24 {
         format!("{h}:{m:02}")
-    } else if japanese() {
-        format!("{}{}:{m:02}", if h < 12 { "午前" } else { "午後" }, h % 12)
     } else {
         format!("{}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
     }
@@ -108,9 +105,6 @@ pub fn countdown(secs: i64) -> String {
 
 /// `4h 13m`, `8m`, `20s`.
 pub fn span(secs: i64) -> String {
-    if japanese() {
-        return span_ja(secs);
-    }
     if (1..60).contains(&secs) {
         return format!("{secs}s");
     }
@@ -124,22 +118,9 @@ pub fn span(secs: i64) -> String {
     }
 }
 
-fn span_ja(secs: i64) -> String {
-    if (1..60).contains(&secs) {
-        return format!("{secs}秒");
-    }
-    let some = |n: i64, unit: &str| if n > 0 { format!("{n}{unit}") } else { String::new() };
-    match (secs.max(0) + 30) / 60 {
-        m @ 1440.. => format!("{}日{}", m / 1440, some(m / 60 % 24, "時間")),
-        m @ 60.. => format!("{}時間{}", m / 60, some(m % 60, "分")),
-        m => format!("{m}分"),
-    }
-}
-
 /// The same without rounding, for what somebody has asked for: `1m 30s`.
 pub fn exact(secs: i64) -> String {
     match secs {
-        61..3600 if secs % 60 != 0 && japanese() => format!("{}分{}秒", secs / 60, secs % 60),
         61..3600 if secs % 60 != 0 => format!("{}m {}s", secs / 60, secs % 60),
         _ => span(secs),
     }
@@ -158,13 +139,6 @@ mod tests {
         assert_eq!(Date::new(2026, 12, 24).week_start(false), Date::new(2026, 12, 20));
         assert_eq!(Date::new(2026, 1, 31).add_months(1), Date::new(2026, 2, 28));
         assert_eq!(Date::new(2026, 1, 15).add_months(-1), Date::new(2025, 12, 15));
-    }
-    #[test]
-    fn formats_in_japanese() {
-        crate::i18n::set_language(crate::i18n::Language::Ja);
-        assert_eq!((clock(5, false), clock(785, false), clock(785, true)), ("午前0:05".into(), "午後1:05".into(), "13:05".into()));
-        assert_eq!([0, 4, 480, 7200, 4 * 3600 + 13 * 60, 90_000].map(span), ["0分", "4秒", "8分", "2時間", "4時間13分", "1日1時間"]);
-        assert_eq!(exact(90), "1分30秒");
     }
     #[test]
     fn formats() {
