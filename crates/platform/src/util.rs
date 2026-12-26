@@ -142,7 +142,8 @@ pub struct SystemLook {
     pub transparency: bool,
     pub animations: bool,
     pub h24: bool,
-    pub polish: bool,
+    /// The Windows display language, as a `smooth_core::i18n` language number.
+    pub lang: u8,
     /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
     pub accent: Option<u32>,
 }
@@ -159,7 +160,26 @@ pub fn system_look() -> SystemLook {
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            lang: {
+                // Primary language ids, and the locale name as a second opinion.
+                let id = windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff;
+                let name = text(&lang);
+                let by_name = [("pl", 1), ("hu", 2), ("de", 3), ("es", 4), ("fr", 5), ("pt", 6), ("it", 7), ("ru", 8), ("zh", 9), ("ja", 10), ("ko", 11)];
+                match id {
+                    0x15 => 1,
+                    0x0e => 2,
+                    0x07 => 3,
+                    0x0a => 4,
+                    0x0c => 5,
+                    0x16 => 6,
+                    0x10 => 7,
+                    0x19 => 8,
+                    0x04 => 9,
+                    0x11 => 10,
+                    0x12 => 11,
+                    _ => by_name.iter().find(|(prefix, _)| name.starts_with(prefix)).map_or(0, |(_, n)| *n),
+                }
+            },
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
