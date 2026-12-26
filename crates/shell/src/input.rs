@@ -25,7 +25,7 @@ pub enum Grab {
     Press {
         win: isize,
         slot: Slot,
-        place: Place,
+        place: Option<Place>,
         label: String,
         button: Button,
         x: f32,
@@ -120,7 +120,9 @@ impl App {
                     let (id, slot, place, scale) = (*id, *slot, *place, self.screens[n].scale);
                     self.grab = Grab::None;
                     self.squeeze(n, slot, false);
-                    self.feel(n, slot, place, None);
+                    if let Some(p) = place {
+                        self.feel(n, slot, p, None);
+                    }
                     self.point(n, None);
                     self.take_out(id, scale);
                 }
@@ -131,24 +133,40 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
-                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
+                    (Slot::Bar(Island::Apps), Some(_)) if far > ISLAND_DRAG && win::held(VK_SHIFT) && self.is_island(n, Slot::Bar(Island::Apps)) => {
                         let place = *place;
                         self.hide_tip();
-                        self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        self.close(false);
+                        self.squeeze(n, Slot::Bar(Island::Apps), false);
+                        if let Some(p) = place {
+                            self.feel(n, Slot::Bar(Island::Apps), p, None);
+                        }
+                        self.grab = Grab::Island(Island::Apps);
+                        self.drag_island(n, Island::Apps, x);
+                    }
+                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG && !win::held(VK_SHIFT) => {
+                        let place = *place;
+                        self.hide_tip();
+                        if let Some(p) = place {
+                            self.feel(n, Slot::Bar(Island::Apps), p, None);
+                        }
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.is_island(n, Slot::Bar(*i)) => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
+                        self.close(false);
                         self.squeeze(n, Slot::Bar(i), false);
-                        self.feel(n, Slot::Bar(i), place, None);
+                        if let Some(p) = place {
+                            self.feel(n, Slot::Bar(i), p, None);
+                        }
                         self.grab = Grab::Island(i);
                         self.drag_island(n, i, x);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
-                        let (place, px, py) = (*place, *px, *py);
+                        let (Some(place), px, py) = (*place, *px, *py) else { return };
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
                         let home = self.screens[n].nest(&self.st).unwrap_or_default();
                         self.feel(n, Slot::Pop, place, None);
@@ -355,8 +373,12 @@ impl App {
         }
         let Some((slot, place)) = hit else { return };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            // On an empty part of the bar the right button still means the bar's menu.
-            if self.is_island(n, slot) && button == Button::Right {
+            if self.is_island(n, slot) && button == Button::Left {
+                win::capture(Some(h));
+                self.squeeze(n, slot, true);
+                self.grab = Grab::Press { win: h, slot, place: None, label: String::new(), button, x, y, drag: None, take: None };
+            } else if self.is_island(n, slot) && button == Button::Right {
+                // On an empty part of the bar the right button still means the bar's menu.
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
@@ -393,7 +415,7 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
+                Grab::Press { win: h, slot, place: Some(place), label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
             }
         };
     }
@@ -433,6 +455,7 @@ impl App {
         match grab {
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
+                let Some(place) = place else { return };
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
@@ -471,7 +494,9 @@ impl App {
             }
             Grab::Press { slot, place, .. } => {
                 self.squeeze(n, slot, false);
-                self.feel(n, slot, place, None);
+                if let Some(p) = place {
+                    self.feel(n, slot, p, None);
+                }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
@@ -494,7 +519,9 @@ impl App {
             Grab::Press { win, slot, place, .. } => {
                 if let Some(n) = self.index(win) {
                     self.squeeze(n, slot, false);
-                    self.feel(n, slot, place, None);
+                    if let Some(p) = place {
+                        self.feel(n, slot, p, None);
+                    }
                 }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
@@ -590,16 +617,34 @@ impl App {
         }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((i, x));
+        let width = self.screens[n].ctx.w;
+        let w = self.screens[n].bar.iter().find(|b| b.0 == i).map_or(0.0, |b| b.1.rect.w);
+        let neighbors: Vec<(f32, f32)> = self.screens[n].bar.iter().filter(|b| b.0 != i).map(|b| (b.1.rect.x, b.1.rect.w)).collect();
+        let snapped_x = smooth_core::layout::snap_x(x - w / 2.0, w, width, crate::layout::MARGIN, crate::layout::GAP, &neighbors, 14.0);
+        let cx = snapped_x + w / 2.0;
+        self.shown.held = Some((i, cx));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        let norm = |rect_x: f32, rect_w: f32| -> f32 {
+            let inner = (width - 2.0 * crate::layout::MARGIN - rect_w).max(1.0);
+            ((rect_x - crate::layout::MARGIN) / inner).clamp(0.0, 1.0)
+        };
+        let mut positions = self.st.cfg.bar.positions.clone();
+        if positions.is_empty() {
+            for (k, s) in &self.screens[n].bar {
+                positions.insert(*k, norm(s.rect.x, s.rect.w));
+            }
+        }
+        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > cx).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
         order.insert(at, i);
-        if order != self.st.cfg.bar.order {
-            self.set(|c| c.bar.order = order);
+        positions.insert(i, norm(snapped_x, w));
+        if order != self.st.cfg.bar.order || positions != self.st.cfg.bar.positions {
+            self.set(|c| {
+                c.bar.order = order;
+                c.bar.positions = positions;
+            });
         }
     }
 
