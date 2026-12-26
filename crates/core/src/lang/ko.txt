@@ -553,3 +553,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Show recent apps = 최근 앱 표시
+Suggests up to 3 recently used unpinned apps on the bar = 최근에 사용한 고정되지 않은 앱을 최대 3개까지 표시합니다

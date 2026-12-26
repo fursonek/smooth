@@ -54,6 +54,27 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
 }
 
+pub fn recent_apps_width(st: &State) -> f32 {
+    let n = recent_bar_apps(st).len();
+    if n > 0 {
+        10.0 + n as f32 * SLOT
+    } else {
+        0.0
+    }
+}
+
+fn recent_bar_apps(st: &State) -> Vec<String> {
+    if !st.cfg.bar.recent_apps {
+        return vec![];
+    }
+    st.screen
+        .recent_apps(smooth_core::date::Date::of(st.now), 12)
+        .into_iter()
+        .filter(|id| !st.tasks.iter().any(|t| t.id == *id) && !st.cfg.bar.hidden_apps.contains(id) && st.apps.iter().any(|a| a.id == *id))
+        .take(3)
+        .collect()
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st) } else { H };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
@@ -512,6 +533,26 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
+    }
+    let recents = recent_bar_apps(st);
+    if !recents.is_empty() {
+        f.add(10.0, |ui, r| {
+            ui.p.fill(rect(r.cx() - 0.5, r.y + 11.0, 1.0, r.h - 22.0), 0.5, c.line);
+        });
+        for id in recents {
+            f.add(SLOT, |ui, r| {
+                let name = st.app_name(&id);
+                let s = ui.spot(r.center(38.0, 34.0), &name, 11.0, Act::Launch(id.clone()));
+                s.alt = Act::Open(What::Menu(Menu::App(id.clone())));
+                s.tip = Some(name.clone());
+                let key = st.cfg.bar.icons.get(&id).unwrap_or(&id);
+                let draw = match ui.st.icon(key) {
+                    Some(b) => Drawn::Icon(b, 0.88),
+                    None => Drawn::Letter(name),
+                };
+                ui.out.sprites.push(Sprite { key: format!("recent:{id}"), r: rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon), draw, magnify: true });
+            });
+        }
     }
     f.gap(5.0);
 }

@@ -552,3 +552,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Show recent apps = Afficher les applications récentes
+Suggests up to 3 recently used unpinned apps on the bar = Suggère jusqu'à 3 applications récentes non épinglées dans la barre
