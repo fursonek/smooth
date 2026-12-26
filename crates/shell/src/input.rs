@@ -565,16 +565,27 @@ impl App {
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
         if to != from {
-            let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
-            if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
-                move_item(&mut self.st.order, a, b);
-                self.windows();
+            if id == "__start__" {
+                self.set(|c| c.bar.start_pos = to);
+                self.dirty |= topic::APPS;
+            } else {
+                let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
+                if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
+                    move_item(&mut self.st.order, a, b);
+                    self.windows();
+                } else if centres[to].0 == "__start__" {
+                    self.set(|c| c.bar.start_pos = from);
+                    self.dirty |= topic::APPS;
+                }
             }
         }
     }
-    fn drop_app(&mut self, n: usize, _id: &str) {
+    fn drop_app(&mut self, n: usize, id: &str) {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
         self.dirty |= topic::APPS;
+        if id == "__start__" {
+            return;
+        }
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));

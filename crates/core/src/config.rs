@@ -181,6 +181,8 @@ pub struct Bar {
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    /// Show weather, date, and clock in the idle Pill instead of repeating them in Status.
+    pub unified_home: bool,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -192,6 +194,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Position of the Start button among app icons (draggable).
+    pub start_pos: usize,
 }
 
 impl Bar {
@@ -331,6 +335,7 @@ impl Default for Bar {
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
+            unified_home: false,
             magnify: true,
             middle_click_closes: false,
             labels: true,
@@ -340,6 +345,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            start_pos: 0,
         }
     }
 }

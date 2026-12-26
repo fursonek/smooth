@@ -220,6 +220,7 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    ShowDesktop,
 }
 
 #[derive(Clone, Debug, PartialEq)]

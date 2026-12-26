@@ -389,6 +389,25 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::ShowDesktop => {
+                self.close(false);
+                util::thread("show-desktop", || {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LWIN};
+                    let vk = |k: VIRTUAL_KEY, up: bool| INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 {
+                            ki: KEYBDINPUT {
+                                wVk: k,
+                                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                                ..Default::default()
+                            },
+                        },
+                    };
+                    let d = VIRTUAL_KEY(b'D' as u16);
+                    let seq = [vk(VK_LWIN, false), vk(d, false), vk(d, true), vk(VK_LWIN, true)];
+                    unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
+                });
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();
