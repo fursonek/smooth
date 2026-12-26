@@ -22,12 +22,11 @@ cargo test --workspace
 ```
 
 - Logic belongs in `core`, with a test. A bug that can be tested gets a test that failed before the fix.
-- A change to a view comes with a picture: `smooth --render home out.png`, dark and light, and once with `pl`, since Polish texts are longer.
+- A change to a view comes with a picture: `smooth --render home out.png`, dark and light, and with `pl` and `ru` to check longer labels.
 - Nothing may run while nothing happens. After a change to timers or animations, look at the processor time of an idle copy.
 - Anything near the taskbar must survive `taskkill /F` at any moment.
 - `unsafe` stays in `platform`, `compose` and the few window files of `shell`, close to the call that needs it.
-- Texts of the interface go through `tr("…")`. English is the key; Polish is in `crates/core/src/pl.txt`, one line each. Another language is
-  one more such file.
+- Texts of the interface go through `tr("…")`. English is the key. Keep `crates/core/src/pl.txt` and `crates/core/src/ru.txt` in sync, one entry per line.
 - New dependencies need a reason. There are few on purpose.
 
 ## Making a release
