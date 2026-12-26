@@ -196,7 +196,7 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
         text = narrow(&text).split_whitespace().map(|p| apart(w, p) + " ").collect();
     }
     let toks: Vec<&str> = text.split_whitespace().collect();
-    let low: Vec<String> = toks.iter().map(|t| t.trim_matches([',', ';']).to_lowercase()).collect();
+    let low: Vec<String> = toks.iter().map(|t| bare(t).to_lowercase()).collect();
     let mut day = None;
     let mut minutes = None;
     // The places of the words that make the title.
@@ -245,6 +245,17 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
     (!title.is_empty()).then_some(Entry { title, day: day.unwrap_or(page), minutes })
 }
 
+/// A word without the signs around it: `tomorrow.`, `3pm!`, `@3pm`. The points of `p.m.` and of `3.` belong to them.
+fn bare(word: &str) -> &str {
+    let word = word.trim_matches([',', ';']);
+    let word = word.strip_prefix('@').filter(|w| w.starts_with(|c: char| c.is_ascii_digit())).unwrap_or(word);
+    let end = word.trim_end_matches(['.', '!', '?']);
+    if word.ends_with('.') && (end.contains('.') || end.bytes().all(|b| b.is_ascii_digit())) {
+        word
+    } else {
+        end
+    }
+}
 /// The wide letters and signs of a Chinese or Japanese keyboard as ordinary ones.
 fn narrow(text: &str) -> String {
     let one = |c: char| match c {
@@ -451,6 +462,35 @@ mod tests {
             (got != (*title, *ahead, *time)).then(|| format!("{code}: {text} -> {got:?}"))
         });
         assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
+    }
+    #[test]
+    fn signs_around_a_day_and_a_time() {
+        let t = Date::new(2026, 12, 26); // Saturday
+        let p = |s: &str| read(&some(), s, t, t).map(|e| (e.title, e.day.days() - t.days(), e.minutes)).unwrap();
+        for s in ["Dentist 3 p.m.", "Dentist 3p.m.", "Dentist 3 p.m., please", "Dentist @3pm", "Dentist @ 3pm", "Dentist 3pm.", "Dentist 3pm!"] {
+            assert_eq!((p(s).1, p(s).2), (0, Some(900)), "{s}");
+        }
+        assert_eq!(p("Dentist 3 p.m."), ("Dentist".into(), 0, Some(900)));
+        assert_eq!(p("Dentist @3pm"), ("Dentist".into(), 0, Some(900)));
+        assert_eq!(p("Dentist 9 a.m. tomorrow"), ("Dentist".into(), 1, Some(540)));
+        assert_eq!(p("Dentist tomorrow."), ("Dentist".into(), 1, None));
+        assert_eq!(p("Dentist tomorrow! Bring the card."), ("Dentist Bring the card.".into(), 1, None));
+        assert_eq!(p("Write to sam@3pm.com"), ("Write to sam@3pm.com".into(), 0, None));
+        assert_eq!(p("Pay 12.50."), ("Pay 12.50.".into(), 0, None));
+        assert_eq!(p("Read chapter 3."), ("Read chapter 3.".into(), 0, None));
+    }
+    #[test]
+    fn this_day() {
+        let t = Date::new(2026, 12, 23); // Wednesday
+        let p = |s: &str| read(&some(), s, t, t).map(|e| (e.title, e.day.days() - t.days(), e.minutes)).unwrap();
+        assert_eq!(p("Exam this Friday"), ("Exam".into(), 2, None));
+        assert_eq!(p("This Friday exam"), ("exam".into(), 2, None));
+        assert_eq!(p("Exam this Friday 3pm"), ("Exam".into(), 2, Some(900)));
+        assert_eq!(p("Egzamin w ten piątek"), ("Egzamin".into(), 2, None));
+        assert_eq!(p("Kino w tę sobotę"), ("Kino".into(), 3, None));
+        assert_eq!(p("Read this tomorrow"), ("Read this".into(), 1, None));
+        assert_eq!(p("Watch this sun rise"), ("Watch this sun rise".into(), 0, None));
+        assert_eq!(p("Finish this report"), ("Finish this report".into(), 0, None));
     }
     #[test]
     fn a_page_of_another_day() {
