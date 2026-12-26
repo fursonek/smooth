@@ -20,6 +20,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, 376.0),
+        What::Notes => {
+            let body = if st.notes.is_empty() { 110.0 } else { st.notes.len().min(6) as f32 * 64.0 + 4.0 };
+            (380.0, (PAD * 2.0 + 36.0 + body).min(max))
+        }
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -57,6 +61,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
         What::Weather => return weather(ui, a),
+        What::Notes => return notes_panel(ui, a),
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
@@ -518,6 +523,11 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Notes {
+        let all: Vec<_> = st.notes.iter().collect();
+        draw_notes(ui, &all);
+        return;
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
@@ -539,6 +549,47 @@ pub fn body(ui: &mut Ui, w: &What) {
             let name = smooth_platform::util::file_stem(p);
             ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
         }
+    }
+}
+
+fn notes_panel(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut head = a.cut_top(28.0);
+    a.cut_top(8.0);
+    if !st.notes.is_empty() {
+        let w = ui.p.measure(tr("Clear everything"), 12.0, 600) + 18.0;
+        ui.button(head.cut_right(w), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+        head.cut_right(4.0);
+    }
+    let dnd = st.cfg.alerts.do_not_disturb;
+    let dnd_btn = head.cut_right(28.0);
+    if dnd {
+        ui.p.fill(dnd_btn, 14.0, c.accent.alpha(0.22));
+    }
+    ui.icon_button(dnd_btn, g::MOON, tr("Do not disturb"), Act::Set(std::rc::Rc::new(|cfg| cfg.alerts.do_not_disturb ^= true))).tip = Some(tr("Do not disturb").into());
+    ui.text(tr("Notifications"), head, 15.0, 600, c.text);
+    if st.notes.is_empty() {
+        ui.empty(a, g::BELL, tr("All quiet"), "");
+    } else {
+        ui.out.body = Some((a, st.notes.len() as f32 * 64.0));
+    }
+}
+
+fn draw_notes(ui: &mut Ui, notes: &[&smooth_platform::notify::Note]) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    for n in notes {
+        let mut r = a.cut_top(64.0);
+        let hit = rect(r.x, r.y + 1.0, r.w, 62.0);
+        ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
+        r.cut_left(8.0);
+        ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
+        r.cut_left(10.0);
+        ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+        ui.right(&super::home::ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
+        ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
+        let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
+        ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: smooth_compose::Align::Left, color: c.dim, wrap: true });
     }
 }
 

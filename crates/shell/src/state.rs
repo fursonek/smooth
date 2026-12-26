@@ -37,6 +37,7 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    Notes,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -228,6 +229,7 @@ pub enum Act {
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
+    TaskView,
     Update,
     ColorPicker,
     Quit,
