@@ -58,21 +58,29 @@ pub fn tr(en: &'static str) -> &'static str {
         en
     }
 }
+/// "Later" on a button that puts something off. Chinese has another word for this than for the later days of a calendar.
+pub fn not_now() -> &'static str {
+    if chinese() {
+        "稍後"
+    } else {
+        tr("Later")
+    }
+}
 pub fn known(en: &str) -> bool {
     table().contains_key(en) && table_zh().contains_key(en)
 }
 
-/// What is counted, in Chinese: a measure word and the thing, after the number.
+/// What is counted, in Chinese, with `#` for the number.
 fn counted_zh(many: &str) -> Option<&'static str> {
     Some(match many {
-        "windows" => "個視窗",
-        "agents wait for you" => "個 AI 代理在等你",
-        "agents at work" => "個 AI 代理工作中",
-        "items" => "個項目",
-        "characters" => "個字元",
-        "days" => "天前",
-        "accounts with limits" => "個有額度資料的帳號",
-        "resets left to use" => "次重設可用",
+        "windows" => "# 個視窗",
+        "agents wait for you" => "# 個 AI 代理在等你",
+        "agents at work" => "# 個 AI 代理工作中",
+        "items" => "# 個項目",
+        "characters" => "# 個字元",
+        "days" => "# 天前",
+        "accounts with limits" => "# 個有額度資料的帳號",
+        "resets left to use" => "還可重設 # 次",
         _ => return None,
     })
 }
@@ -80,7 +88,7 @@ fn counted_zh(many: &str) -> Option<&'static str> {
 /// `n` of something, with Polish plural forms: `plural(5, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"])`.
 pub fn plural(n: u64, one: &str, many: &str, pl: [&str; 3]) -> String {
     if let Some(what) = counted_zh(many).filter(|_| chinese()) {
-        return format!("{n} {what}");
+        return what.replace('#', &n.to_string());
     }
     let word = if polish() {
         match (n, n % 10, n % 100) {
@@ -180,6 +188,7 @@ mod tests {
             assert_eq!(en.matches("{}").count(), t.matches("{}").count(), "{en}");
         }
         assert_eq!(pl.len(), zh.len());
+        assert_eq!(counted_zh("resets left to use"), Some("還可重設 # 次"));
         assert_eq!(long_zh(crate::date::Date::new(2026, 12, 24)), "12 月 24 日 星期四");
     }
     #[test]
