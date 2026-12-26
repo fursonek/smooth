@@ -35,6 +35,8 @@ pub enum Key {
     Mute,
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
+    /// a key that may have switched the input method or its mode (Windows got it as well)
+    Typing,
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
@@ -44,6 +46,8 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+/// report `Key::Typing`
+pub static INPUT: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -312,6 +316,17 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
     }
 }
 
+/// whether this key can have switched the input method or its mode
+fn may_switch_input(v: VIRTUAL_KEY, down: bool) -> bool {
+    match v {
+        // The end of Win+Space, Alt+Shift or Ctrl+Space, or Shift on its own
+        VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_MENU | VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN | VK_CAPITAL => !down,
+        VK_ESCAPE => false,
+        // Keys of Japanese and Korean keyboards, some of which never report their release
+        _ => (VK_KANA.0..=VK_MODECHANGE.0).contains(&v.0) || (VK_DBE_ALPHANUMERIC.0..=VK_DBE_NOROMAN.0).contains(&v.0),
+    }
+}
+
 thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
 }
@@ -380,6 +395,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             SWITCHING.store(true, Relaxed);
                         }
                         p(key);
+                    } else if let Some(p) = post.as_ref().filter(|_| INPUT.load(Relaxed) && may_switch_input(VIRTUAL_KEY(k.vkCode as u16), down)) {
+                        p(Key::Typing);
                     }
                     v
                 });
@@ -456,6 +473,16 @@ mod tests {
         for keys in [&[(LWIN, true), (0x45, true), (0x45, false), (LWIN, false)][..], &[(LWIN, true), (VK_LSHIFT.0, true), (0x53, true), (0x53, false), (VK_LSHIFT.0, false), (LWIN, false)]] {
             assert!(run(&mut Machine::default(), &ALL, keys).iter().all(|v| *v == Verdict::default()));
         }
+    }
+    #[test]
+    fn keys_that_switch_the_input_method_are_noticed() {
+        for v in [VK_LWIN, VK_LSHIFT, VK_LMENU, VK_RCONTROL, VK_CAPITAL] {
+            assert!(may_switch_input(v, false) && !may_switch_input(v, true), "{v:?} counts once it is let go of");
+        }
+        for v in [VK_KANJI, VK_HANGUL, VK_CONVERT, VK_NONCONVERT, VK_IME_ON, VK_IME_OFF, VK_DBE_HIRAGANA, VK_DBE_SBCSCHAR, VK_DBE_DBCSCHAR] {
+            assert!(may_switch_input(v, true), "{v:?} counts at once");
+        }
+        assert!([VK_A, VK_SPACE, VK_ESCAPE, VK_RETURN, VK_F4].iter().all(|v| !may_switch_input(*v, true) && !may_switch_input(*v, false)), "ordinary typing");
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {

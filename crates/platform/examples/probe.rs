@@ -69,6 +69,10 @@ fn main() {
                 let _ = tx.send(net::Cmd::Devices);
                 wait(4000);
             }
+            "input" => {
+                let _tx = ime::start(show("input"));
+                wait(800);
+            }
             "power" => {
                 println!("{:?} {:?}", power::battery(), power::mode());
                 println!("{:?}", power::plans());

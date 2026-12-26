@@ -10,6 +10,7 @@ use std::rc::Rc;
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+const INPUT_H: f32 = 52.0;
 
 fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
@@ -55,12 +56,14 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            let input = if st.input.matters() { 8.0 + 62.0 } else { 0.0 };
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + input + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Input => (PAD * 2.0 + 48.0 + if st.input.modes().is_some() { 52.0 } else { 0.0 } + st.input.methods.len() as f32 * INPUT_H + 46.0).min(500.0),
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -88,6 +91,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
+        Quick::Input => input(ui, a),
     }
 }
 
@@ -112,7 +116,13 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
     let mut a = r.inset(11.0, 0.0);
     let i = a.cut_left(36.0).center(36.0, 36.0);
     ui.p.circle(i.cx(), i.cy(), 18.0, if on { c.accent } else { c.track });
-    ui.p.icon(glyph, i, 16.0, if on { c.on_accent } else { c.text });
+    let ink = if on { c.on_accent } else { c.text };
+    if glyph.is_alphabetic() {
+        // Letters stand for themselves, and the font of the glyphs has none
+        ui.center(&glyph.to_string(), i, 15.0, 600, ink);
+    } else {
+        ui.p.icon(glyph, i, 16.0, ink);
+    }
     a.cut_left(10.0);
     if let Some(m) = more {
         let b = a.cut_right(22.0);
@@ -187,6 +197,13 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
     let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
+    if st.input.matters() {
+        a.cut_top(8.0);
+        let sign = st.input.signs().1.and_then(|s| s.chars().next());
+        let native = st.input.modes().is_some_and(|m| m[0].1);
+        let page = Act::Open(What::Quick(Quick::Input));
+        wide(ui, a.cut_top(62.0), sign.unwrap_or(g::KEYBOARD), tr("Input method"), st.input.method().map_or("", |m| &m.name), native, page.clone(), Some(page));
+    }
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
         ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
@@ -351,6 +368,18 @@ fn power(ui: &mut Ui, mut a: Rect) {
     ui.button(a.cut_top(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
 }
 
+fn input(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
+    head(ui, &mut a, tr("Input method"), None);
+    ui.button(a.cut_bottom(36.0), None, tr("Language and region"), Kind::Normal, Act::Url("ms-settings:regionlanguage".into()));
+    a.cut_bottom(10.0);
+    if let Some([own, letters]) = st.input.modes() {
+        ui.segments(a.cut_top(40.0), &[(own.0.into(), own.1, Act::Native(true)), (letters.0.into(), letters.1, Act::Native(false))]);
+        a.cut_top(12.0);
+    }
+    ui.out.body = Some((a, st.input.methods.len() as f32 * INPUT_H));
+}
+
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     let c = ui.c;
     ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
@@ -432,6 +461,22 @@ pub fn body(ui: &mut Ui, q: Quick) {
             a.cut_top(4.0);
             sessions(ui, a);
         }
+        Quick::Input => {
+            for (i, m) in st.input.methods.iter().enumerate() {
+                let r = a.cut_top(INPUT_H).inset(0.0, 2.0);
+                let on = st.input.current == Some(i);
+                ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
+                ui.spot(r, &format!("{}, {}", m.name, m.language), 12.0, Act::Input(m.id)).role = Role::Radio(on);
+                let mut r = r.inset(14.0, 0.0);
+                if on {
+                    ui.p.icon(g::CHECK, r.cut_right(20.0), 13.0, c.accent);
+                }
+                ui.center(&smooth_core::ime::language(m.id.lang, &m.tag), r.cut_left(28.0), 15.0, 600, if on { c.accent } else { c.dim });
+                r.cut_left(12.0);
+                ui.text(&m.name, rect(r.x, r.cy() - 18.0, r.w, 19.0), 13.0, if on { 600 } else { 400 }, c.text);
+                ui.text(&m.language, rect(r.x, r.cy() + 1.0, r.w, 16.0), 11.5, 400, c.dim);
+            }
+        }
         Quick::Main if st.mixer => sessions(ui, a),
         _ => {}
     }
@@ -489,5 +534,16 @@ mod tests {
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
+    }
+
+    #[test]
+    fn tiles_of_some_computers_need_a_row_of_their_own() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let height = |st: &State| size(st, ctx, Quick::Main).1;
+        let plain = height(&st);
+        st.input.methods = vec![Default::default(); 2];
+        assert_eq!(height(&st), plain + 70.0, "a choice of input methods");
     }
 }

@@ -166,6 +166,7 @@ Looking for networks… = Đang tìm kiếm mạng…
 Devices = Thiết bị
 Bluetooth is off = Bluetooth đã tắt
 No paired devices = Chưa ghép nối thiết bị nào
+Input method = Bộ gõ
 Charging = Đang sạc
 Plugged in = Đã cắm nguồn
 On battery = Đang dùng pin

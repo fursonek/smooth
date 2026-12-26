@@ -165,6 +165,7 @@ Looking for networks… = ネットワークを探しています…
 Devices = デバイス
 Bluetooth is off = Bluetoothはオフです
 No paired devices = ペアリング済みのデバイスはありません
+Input method = 入力方式
 Charging = 充電中
 Plugged in = 電源に接続中
 On battery = バッテリー駆動中

@@ -163,6 +163,7 @@ Looking for networks… = Hledání sítí…
 Devices = Zařízení
 Bluetooth is off = Bluetooth je vypnutý
 No paired devices = Žádná spárovaná zařízení
+Input method = Metoda psaní
 Charging = Nabíjení
 Plugged in = Připojeno k napájení
 On battery = Na baterii

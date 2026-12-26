@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, ime, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -297,6 +297,15 @@ impl App {
             }
             Act::Disconnect => {
                 let _ = self.to.net.send(net::Cmd::Disconnect);
+            }
+            // Both are meant for the program below, so that one gets the keyboard back first
+            Act::Input(id) => {
+                self.close(true);
+                let _ = self.to.input.send(ime::Cmd::Use(id));
+            }
+            Act::Native(on) => {
+                self.close(true);
+                let _ = self.to.input.send(ime::Cmd::Native(on));
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);

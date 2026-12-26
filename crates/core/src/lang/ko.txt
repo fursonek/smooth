@@ -164,6 +164,7 @@ Looking for networks… = 네트워크 검색 중…
 Devices = 장치
 Bluetooth is off = Bluetooth가 꺼져 있습니다
 No paired devices = 페어링된 장치 없음
+Input method = 입력 방법
 Charging = 충전 중
 Plugged in = 전원 연결됨
 On battery = 배터리 사용 중

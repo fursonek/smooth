@@ -166,6 +166,7 @@ Looking for networks… = Procurando redes…
 Devices = Dispositivos
 Bluetooth is off = O Bluetooth está desligado
 No paired devices = Nenhum dispositivo emparelhado
+Input method = Digitação
 Charging = Carregando
 Plugged in = Na tomada
 On battery = Na bateria

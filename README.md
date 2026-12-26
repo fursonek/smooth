@@ -59,8 +59,8 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
-**Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
-mode, colour picker, night light, and the icons other programs keep in the notification area.
+**Quick settings** hold Wi-Fi, Bluetooth, input methods, sound output, a volume for every app, brightness (external
+monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
@@ -99,6 +99,9 @@ Click it to show the desktop and click again to bring your windows back. Drag it
 To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
 Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
+
+With more than one input method or keyboard layout, the bar shows the one you type with. For Japanese, Chinese and Korean it also shows
+whether you write signs of the language or letters, such as `あ` or `A`. Click it to change either.
 
 ## Your taskbar always comes back
 
@@ -192,7 +195,8 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
   Alt+Tab behave as usual there.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
-- Not tried at all: touch screens, input method editors, games in exclusive full screen, ARM64.
+- The sign for the input method has been tried with Japanese and both ways of writing Chinese. Korean has only been tested with made-up data.
+- Not tried at all: touch screens, games in exclusive full screen, ARM64.
 
 ## The code
 

@@ -55,6 +55,7 @@ pub enum Quick {
     Bluetooth,
     Sound,
     Power,
+    Input,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -209,6 +210,10 @@ pub enum Act {
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
+    /// type with this input method
+    Input(smooth_core::ime::Id),
+    /// write signs of the language (true) or letters
+    Native(bool),
     Output(String),
     Mixer,
     Mute,
@@ -377,6 +382,7 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
+    pub input: smooth_core::ime::Input,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
@@ -467,6 +473,7 @@ impl State {
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
+            input: Default::default(),
             battery: None,
             screens: vec![],
             mode: None,

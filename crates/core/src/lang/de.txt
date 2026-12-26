@@ -163,6 +163,7 @@ Looking for networks… = Suche nach Netzwerken…
 Devices = Geräte
 Bluetooth is off = Bluetooth ist aus
 No paired devices = Keine gekoppelten Geräte
+Input method = Eingabe
 Charging = Wird geladen
 Plugged in = Netzbetrieb
 On battery = Akkubetrieb

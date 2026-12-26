@@ -678,6 +678,7 @@ impl App {
         if let Some(f) = f {
             self.st.drafts.entry(f).or_default();
         }
+        self.look_at_input();
         self.dirty |= topic::EDIT;
     }
     fn place_caret(&mut self, n: usize, slot: Slot, f: Field, x: f32, select: bool) {
@@ -1059,6 +1060,7 @@ impl App {
                     toggle(self, What::Home, false);
                 }
             }
+            Key::Typing => self.look_at_input(),
             Key::Tray => {
                 self.open(What::Quick(Quick::Main), Some(self.here()), None);
                 // The icons only have places once Quick settings has been painted.

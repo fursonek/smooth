@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, ime, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -124,6 +124,7 @@ pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
     pub net: Sender<net::Cmd>,
+    pub input: Sender<ime::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
     pub light: Sender<power::Cmd>,
@@ -267,6 +268,7 @@ impl App {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
+            input: ime::start(link.post(Msg::Input)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
@@ -608,6 +610,10 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
+                // Not every switch goes through a key we know, but none happens without anybody there
+                if util::idle_seconds() < 3 {
+                    self.look_at_input();
+                }
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
@@ -760,6 +766,8 @@ impl App {
                 if what == 0x14 {
                     self.wallpaper();
                 }
+                // Languages are set up there as well
+                let _ = self.to.input.send(ime::Cmd::List);
                 let look = util::system_look();
                 if look != self.st.look {
                     self.st.look = look;
@@ -963,6 +971,13 @@ impl App {
                     self.dirty |= topic::NET;
                 }
             }
+            Msg::Input(i) => {
+                if st.input != i {
+                    st.input = i;
+                    keys::INPUT.store(st.input.matters(), Relaxed);
+                    self.dirty |= topic::INPUT;
+                }
+            }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
                     st.screens = v;
@@ -987,6 +1002,7 @@ impl App {
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
+                self.look_at_input();
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
@@ -1579,6 +1595,12 @@ impl App {
         }
         power_source_changed(before, b)
     }
+    /// see whether the input method or its mode has changed (Windows does not tell)
+    pub fn look_at_input(&self) {
+        if self.st.input.matters() && !self.game {
+            let _ = self.to.input.send(ime::Cmd::Look(self.st.field.is_some()));
+        }
+    }
     fn refresh_power(&mut self) {
         let _ = self.to.power.send(power::Pick::Refresh);
         let _ = self.to.light.send(power::Cmd::Refresh);
@@ -1719,6 +1741,10 @@ impl App {
                     }
                     Quick::Main => {
                         let _ = self.to.net.send(net::Cmd::Refresh);
+                        let _ = self.to.input.send(ime::Cmd::List);
+                    }
+                    Quick::Input => {
+                        let _ = self.to.input.send(ime::Cmd::List);
                     }
                     _ => {}
                 }
@@ -1809,7 +1835,9 @@ impl App {
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
-        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(_)))))
+        // The input method has a button of its own on the bar, so it does not close the other pages
+        let variant = |p: &What| matches!((p, w), (What::Quick(_), What::Quick(q)) if *q != Quick::Input);
+        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || variant(&p.what)))
     }
 
     // Things that happen to the user.

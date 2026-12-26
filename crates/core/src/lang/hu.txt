@@ -163,6 +163,7 @@ Looking for networks… = Hálózatok keresése…
 Devices = Eszközök
 Bluetooth is off = A Bluetooth ki van kapcsolva
 No paired devices = Nincsenek párosított eszközök
+Input method = Beviteli mód
 Charging = Töltés
 Plugged in = Csatlakoztatva a hálózathoz
 On battery = Akkumulátorról

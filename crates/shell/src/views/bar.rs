@@ -52,6 +52,12 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
     }
+    /// sign in the middle of the space the widest one of its kind takes
+    fn sign(&mut self, s: &str, kind: &[String], weight: u16, col: Color) {
+        let width = |s: &str| self.sh.measure(s, 13.0, weight, None).0;
+        let w = kind.iter().map(|k| width(k)).fold(width(s), f32::max).ceil() + 1.0;
+        self.add(w, |ui, r| ui.center(s, r, 13.0, weight, col));
+    }
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
@@ -288,6 +294,25 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+                });
+            }
+            if st.input.matters() {
+                let (language, mode) = st.input.signs();
+                let name = st.input.method().map_or("", |m| &m.name);
+                let now = mode.map_or(name.into(), |m| format!("{name}, {m}"));
+                chunk(f, tr("Input method"), now, Act::Toggle(What::Quick(Quick::Input)), &mut |f| {
+                    if let Some(l) = &language {
+                        let all: Vec<_> = st.input.methods.iter().map(|m| smooth_core::ime::language(m.id.lang, &m.tag)).collect();
+                        f.sign(l, &all, if mode.is_some() { 400 } else { 600 }, if mode.is_some() { c.dim } else { c.text });
+                    }
+                    if let (Some(m), Some(both)) = (mode, st.input.modes()) {
+                        if language.is_some() {
+                            f.gap(5.0);
+                        }
+                        f.sign(m, &both.map(|b| b.0.into()), 600, c.text);
+                    } else if language.is_none() {
+                        f.icon(g::KEYBOARD, 15.0, c.dim);
+                    }
                 });
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));

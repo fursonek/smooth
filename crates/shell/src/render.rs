@@ -12,6 +12,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
+use smooth_core::ime;
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
@@ -203,6 +204,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
+        "input" => What::Quick(Quick::Input),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
@@ -606,6 +608,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         failed: Some("Harbour Guest".into()),
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
     };
+    let method = |lang, name: &str, tag: &str, language: &str| ime::Method { id: ime::Id { lang, ..Default::default() }, name: name.into(), tag: tag.into(), language: language.into() };
+    st.input =
+        ime::Input {
+            methods: vec![method(0x411, "Microsoft IME", "ja-JP", "日本語"), method(0x409, "US", "en-US", "English")], current: Some(0), mode: Some(ime::Mode { open: true, conversion: 9 })
+        };
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
