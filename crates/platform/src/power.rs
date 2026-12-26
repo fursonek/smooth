@@ -20,6 +20,12 @@ pub struct Battery {
     pub saver: bool,
     pub minutes: Option<u32>,
 }
+impl Battery {
+    /// Plugged in, not actively charging, and below full — a hardware or Windows charge limit is holding it.
+    pub fn optimized_charging(&self) -> bool {
+        self.plugged && !self.charging && self.percent < 99
+    }
+}
 pub fn battery() -> Option<Battery> {
     let mut s = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut s).ok()? };
@@ -72,6 +78,68 @@ fn set_mode(m: Mode) {
     }
 }
 
+const SUB_ENERGYSAVER: GUID = GUID::from_u128(0xde830923_a562_41af_a086_e3a2c6bad2da);
+const ESBATTTHRESHOLD: GUID = GUID::from_u128(0xe69653ca_cf7f_4f05_aa73_cb833fa90ad4);
+
+fn active_scheme() -> Option<GUID> {
+    let mut p = std::ptr::null_mut();
+    // SAFETY: `p` receives a `LocalAlloc`-allocated `GUID` pointer from `PowerGetActiveScheme` on success, which is dereferenced only when non-null and freed with `LocalFree`.
+    unsafe {
+        if PowerGetActiveScheme(None, &mut p).is_err() || p.is_null() {
+            return None;
+        }
+        let g = *p;
+        let _ = LocalFree(Some(HLOCAL(p as _)));
+        Some(g)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SaverThresholds {
+    dc: u32,
+    ac: u32,
+}
+impl Default for SaverThresholds {
+    fn default() -> Self {
+        Self { dc: 20, ac: 0 }
+    }
+}
+/// Computes `(next_dc, next_ac)` to write for `ESBATTTHRESHOLD` and updates remembered pre-toggle thresholds.
+/// `next_ac` is `None` when the AC threshold does not need to be changed.
+fn saver_targets(saved: &mut SaverThresholds, on: bool, current_dc: Option<u32>, current_ac: Option<u32>, bat: Option<Battery>) -> (u32, Option<u32>) {
+    if on {
+        if let Some(dc) = current_dc.filter(|&v| v < 100) {
+            saved.dc = dc;
+        }
+        if let Some(ac) = current_ac.filter(|&v| v < 100) {
+            saved.ac = ac;
+        }
+        let ac = bat.is_some_and(|b| b.plugged).then_some(100);
+        (100, ac)
+    } else {
+        let dc = if bat.is_some_and(|b| u32::from(b.percent) <= saved.dc) { 0 } else { saved.dc };
+        let ac = if bat.is_some_and(|b| b.plugged && u32::from(b.percent) <= saved.ac) { 0 } else { saved.ac };
+        (dc, Some(ac))
+    }
+}
+fn set_saver(saved: &mut SaverThresholds, on: bool) {
+    let Some(scheme) = active_scheme() else { return };
+    let (mut dc_val, mut ac_val) = (0u32, 0u32);
+    // SAFETY: `scheme`, `SUB_ENERGYSAVER`, and `ESBATTTHRESHOLD` are valid `GUID` references and `dc_val`/`ac_val` are valid mutable `u32` out-pointers for the duration of each call.
+    let current_dc = (unsafe { PowerReadDCValueIndex(None, Some(&scheme), Some(&SUB_ENERGYSAVER), Some(&ESBATTTHRESHOLD), &mut dc_val) } == 0).then_some(dc_val);
+    // SAFETY: `scheme`, `SUB_ENERGYSAVER`, and `ESBATTTHRESHOLD` are valid `GUID` references and `ac_val` is a valid mutable `u32` out-pointer for the duration of the call.
+    let current_ac = unsafe { PowerReadACValueIndex(None, Some(&scheme), Some(&SUB_ENERGYSAVER), Some(&ESBATTTHRESHOLD), &mut ac_val) }.is_ok().then_some(ac_val);
+    let (dc, ac) = saver_targets(saved, on, current_dc, current_ac, battery());
+    // SAFETY: `scheme`, `SUB_ENERGYSAVER`, and `ESBATTTHRESHOLD` are valid `GUID` references for the duration of the `PowerWrite*` and `PowerSetActiveScheme` calls.
+    unsafe {
+        let _ = PowerWriteDCValueIndex(None, &scheme, Some(&SUB_ENERGYSAVER), Some(&ESBATTTHRESHOLD), dc);
+        if let Some(ac) = ac {
+            let _ = PowerWriteACValueIndex(None, &scheme, Some(&SUB_ENERGYSAVER), Some(&ESBATTTHRESHOLD), ac);
+        }
+        let _ = PowerSetActiveScheme(None, Some(&scheme));
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
     pub id: u128,
@@ -79,15 +147,8 @@ pub struct Plan {
     pub active: bool,
 }
 pub fn plans() -> Vec<Plan> {
+    let active = active_scheme().unwrap_or_else(GUID::zeroed);
     unsafe {
-        let mut p = std::ptr::null_mut();
-        let active = if PowerGetActiveScheme(None, &mut p).is_ok() && !p.is_null() {
-            let g = *p;
-            let _ = LocalFree(Some(HLOCAL(p as _)));
-            g
-        } else {
-            GUID::zeroed()
-        };
         let mut out = vec![];
         for i in 0.. {
             let (mut g, mut n) = (GUID::zeroed(), 16u32);
@@ -111,11 +172,13 @@ pub enum Pick {
     Refresh,
     Mode(Mode),
     Plan(u128),
+    Saver(bool),
 }
 /// Sets and tells the mode and the plans away from the interface: Windows takes a third of a second to say which mode is on.
 pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>)>) -> Sender<Pick> {
     let (tx, rx) = channel::<Pick>();
     crate::util::thread("schemes", move || {
+        let mut saved = SaverThresholds::default();
         let mut next = rx.recv().ok();
         while let Some(first) = next {
             for p in std::iter::once(first).chain(rx.try_iter()) {
@@ -123,6 +186,7 @@ pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>)>) -> Sender<Pick> {
                     Pick::Refresh => {}
                     Pick::Mode(m) => set_mode(m),
                     Pick::Plan(id) => set_plan(id),
+                    Pick::Saver(on) => set_saver(&mut saved, on),
                 }
             }
             let now = (mode(), plans());
@@ -397,6 +461,44 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn bat(plugged: bool, charging: bool, percent: u8) -> Battery {
+        Battery { percent, charging, plugged, saver: false, minutes: None }
+    }
+    #[test]
+    fn optimized_charging_detects_charge_limit_only() {
+        assert!(!bat(true, true, 80).optimized_charging());
+        assert!(bat(true, false, 80).optimized_charging());
+        assert!(bat(true, false, 98).optimized_charging());
+        assert!(!bat(true, false, 99).optimized_charging());
+        assert!(!bat(true, false, 100).optimized_charging());
+        assert!(!bat(false, false, 80).optimized_charging());
+    }
+    #[test]
+    fn saver_targets_remembers_and_restores_thresholds() {
+        let mut saved = SaverThresholds::default();
+        assert_eq!(saver_targets(&mut saved, true, Some(30), Some(0), Some(bat(false, false, 60))), (100, None));
+        assert_eq!(saved, SaverThresholds { dc: 30, ac: 0 });
+        assert_eq!(saver_targets(&mut saved, true, Some(100), Some(100), Some(bat(true, true, 60))), (100, Some(100)));
+        assert_eq!(saved, SaverThresholds { dc: 30, ac: 0 });
+        assert_eq!(saver_targets(&mut saved, true, None, None, Some(bat(true, false, 60))), (100, Some(100)));
+        assert_eq!(saved, SaverThresholds { dc: 30, ac: 0 });
+
+        let mut fresh = SaverThresholds::default();
+        assert_eq!(saver_targets(&mut fresh, true, Some(100), None, Some(bat(true, true, 60))), (100, Some(100)));
+        assert_eq!(fresh, SaverThresholds { dc: 20, ac: 0 });
+
+        assert_eq!(saver_targets(&mut saved, false, Some(100), Some(100), Some(bat(false, false, 50))), (30, Some(0)));
+        assert_eq!(saver_targets(&mut saved, false, Some(100), Some(100), Some(bat(false, false, 30))), (0, Some(0)));
+        assert_eq!(saver_targets(&mut saved, false, Some(100), Some(100), Some(bat(false, false, 15))), (0, Some(0)));
+
+        let mut defaults = SaverThresholds::default();
+        assert_eq!(saver_targets(&mut defaults, false, None, None, Some(bat(false, false, 60))), (20, Some(0)));
+        assert_eq!(saver_targets(&mut defaults, false, None, None, Some(bat(false, false, 20))), (0, Some(0)));
+
+        let mut ac_saved = SaverThresholds { dc: 20, ac: 50 };
+        assert_eq!(saver_targets(&mut ac_saved, false, Some(100), Some(100), Some(bat(true, true, 40))), (20, Some(0)));
+        assert_eq!(saver_targets(&mut ac_saved, false, Some(100), Some(100), Some(bat(true, true, 80))), (20, Some(50)));
+    }
     fn screen(id: isize, name: &str, primary: bool) -> crate::util::Monitor {
         crate::util::Monitor { id, name: name.into(), x: 0, y: 0, w: 1920, h: 1200, scale: 1.0, primary }
     }

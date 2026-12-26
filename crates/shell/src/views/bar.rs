@@ -227,11 +227,24 @@ pub fn volume_glyph(st: &State) -> char {
     }
 }
 pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
-    let i = (b.percent as usize + 5) / 10;
-    if b.plugged {
-        g::CHARGING[i.min(10)]
+    let i = ((b.percent as usize + 5) / 10).min(10);
+    if b.saver {
+        g::BATTERY_SAVER[i]
+    } else if b.charging || (b.plugged && !b.optimized_charging()) {
+        g::CHARGING[i]
     } else {
-        g::BATTERY[i.min(10)]
+        g::BATTERY[i]
+    }
+}
+pub fn battery_color(b: &smooth_platform::power::Battery, c: &Palette) -> Color {
+    if !b.plugged && b.percent <= 10 {
+        c.bad
+    } else if b.saver {
+        c.warn
+    } else if b.plugged {
+        c.good
+    } else {
+        c.text
     }
 }
 
@@ -305,7 +318,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
                 if let Some(b) = &st.battery {
                     f.gap(8.0);
-                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
+                    f.icon(battery_glyph(b), 17.0, battery_color(b, &c));
+                    if b.optimized_charging() {
+                        f.icon(g::HEART, 10.0, c.good);
+                    }
                     f.gap(3.0);
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
@@ -784,5 +800,55 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn battery_icon_and_color_states() {
+        use super::*;
+        use smooth_platform::power::Battery;
+
+        let c = Palette::new(true, smooth_core::color::rgb(0x7aa2f7), 0.0);
+        let bat = |percent, charging, plugged, saver| Battery { percent, charging, plugged, saver, minutes: None };
+
+        // Critical on battery: c.bad takes precedence over c.warn; glyph respects saver.
+        let crit = bat(10, false, false, false);
+        assert_eq!(battery_glyph(&crit), g::BATTERY[1]);
+        assert_eq!(battery_color(&crit, &c), c.bad);
+        let crit_saver = bat(10, false, false, true);
+        assert_eq!(battery_glyph(&crit_saver), g::BATTERY_SAVER[1]);
+        assert_eq!(battery_color(&crit_saver, &c), c.bad);
+
+        // Saver on battery.
+        let saver_bat = bat(20, false, false, true);
+        assert_eq!(battery_glyph(&saver_bat), g::BATTERY_SAVER[2]);
+        assert_eq!(battery_color(&saver_bat, &c), c.warn);
+
+        // Saver on AC.
+        let saver_ac = bat(80, false, true, true);
+        assert_eq!(battery_glyph(&saver_ac), g::BATTERY_SAVER[8]);
+        assert_eq!(battery_color(&saver_ac, &c), c.warn);
+
+        // Charging.
+        let charging = bat(60, true, true, false);
+        assert_eq!(battery_glyph(&charging), g::CHARGING[6]);
+        assert_eq!(battery_color(&charging, &c), c.good);
+
+        // Optimized charging (plugged, not charging, below full).
+        let opt = bat(80, false, true, false);
+        assert_eq!(battery_glyph(&opt), g::BATTERY[8]);
+        assert_eq!(battery_color(&opt, &c), c.good);
+
+        // Plugged full (99% and 100%).
+        let full_99 = bat(99, false, true, false);
+        assert_eq!(battery_glyph(&full_99), g::CHARGING[10]);
+        assert_eq!(battery_color(&full_99, &c), c.good);
+        let full_100 = bat(100, false, true, false);
+        assert_eq!(battery_glyph(&full_100), g::CHARGING[10]);
+        assert_eq!(battery_color(&full_100, &c), c.good);
+
+        // Normal on battery.
+        let normal = bat(50, false, false, false);
+        assert_eq!(battery_glyph(&normal), g::BATTERY[5]);
+        assert_eq!(battery_color(&normal, &c), c.text);
     }
 }

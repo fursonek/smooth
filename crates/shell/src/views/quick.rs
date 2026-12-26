@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
@@ -60,7 +60,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
-        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 128.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -185,8 +185,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
         Some(Act::Open(What::Quick(Quick::Sound))),
     );
     let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
-    let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
-    wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
+    let (saver, sub, act) = match st.battery {
+        Some(b) => (b.saver, if b.saver { tr("Battery saver") } else { plan }, Act::Saver(!b.saver)),
+        None => (st.mode == Some(Mode::Efficiency), plan, Act::Open(What::Quick(Quick::Power))),
+    };
+    wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), sub, saver, act, Some(Act::Open(What::Quick(Quick::Power))));
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
         ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
@@ -231,10 +234,20 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
     if let Some(b) = &st.battery {
-        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
-        foot.cut_left(6.0);
         let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
-        ui.text(&(smooth_core::i18n::percent(b.percent) + &left), foot, 12.5, 400, c.dim);
+        let label = smooth_core::i18n::percent(b.percent) + &left;
+        let heart = if b.optimized_charging() { 14.0 } else { 0.0 };
+        let w = (8.0 + 24.0 + heart + 6.0 + ui.p.measure(&label, 12.5, 400).ceil() + 8.0).min(foot.w);
+        let hit = rect(foot.x, foot.y, w, foot.h);
+        let s = ui.spot(hit, tr("Battery settings"), 10.0, Act::Url("ms-settings:powersleep".into()));
+        s.tip = Some(tr("Battery settings").into());
+        let mut row = hit.inset(8.0, 0.0);
+        ui.p.icon(battery_glyph(b), row.cut_left(24.0), 18.0, battery_color(b, &c));
+        if b.optimized_charging() {
+            ui.p.icon(g::HEART, row.cut_left(14.0), 10.0, c.good);
+        }
+        row.cut_left(6.0);
+        ui.text(&label, row, 12.5, 400, c.dim);
     } else if let Some(m) = st.in_use.microphone.first() {
         ui.p.icon(g::MIC, foot.cut_left(20.0), 14.0, c.warn);
         foot.cut_left(6.0);
@@ -319,22 +332,39 @@ fn power(ui: &mut Ui, mut a: Rect) {
     head(ui, &mut a, tr("Power"), None);
     if let Some(b) = &st.battery {
         let mut r = a.cut_top(64.0);
-        a.cut_top(12.0);
+        a.cut_top(8.0);
         ui.card(r);
         r = r.inset(16.0, 0.0);
         let ring = r.cut_left(44.0);
-        let col = if b.percent <= 15 && !b.plugged { c.bad } else { c.good };
+        let col = if b.percent <= 15 && !b.plugged {
+            c.bad
+        } else if b.saver {
+            c.warn
+        } else {
+            c.good
+        };
         ui.p.ring(ring.cx(), ring.cy(), 18.0, 4.5, b.percent as f32 / 100.0, col, c.track);
         r.cut_left(12.0);
         ui.text(&smooth_core::i18n::percent(b.percent), rect(r.x, r.cy() - 21.0, r.w, 22.0), 17.0, 600, c.text);
         let sub = if b.charging {
             tr("Charging").to_string()
+        } else if b.optimized_charging() {
+            tr("Optimized charging").to_string()
         } else if b.plugged {
             tr("Plugged in").to_string()
         } else {
             b.minutes.map_or(tr("On battery").to_string(), |m| tr("{} left").replace("{}", &smooth_core::i18n::span(m as i64 * 60)))
         };
         ui.text(&sub, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
+        let saver_row = a.cut_top(44.0);
+        a.cut_top(12.0);
+        ui.p.fill(saver_row, 13.0, c.card);
+        ui.toggle(saver_row, 14.0, 13.0, b.saver, tr("Battery saver"), Act::Saver(!b.saver));
+        let mut row = saver_row.inset(14.0, 0.0);
+        ui.p.icon(g::LEAF, row.cut_left(22.0), 15.0, if b.saver { c.warn } else { c.dim });
+        row.cut_left(8.0);
+        row.cut_right(54.0);
+        ui.text(tr("Battery saver"), row, 13.0, 500, c.text);
     }
     if let Some(m) = st.mode {
         ui.text(tr("Mode"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
