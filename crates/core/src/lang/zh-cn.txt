@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Show recent apps = 显示最近使用的应用
+Suggests up to 3 recently used unpinned apps on the bar = 在栏上推荐最多 3 个最近使用但未固定的应用

@@ -555,3 +555,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Show recent apps = Hiển thị ứng dụng gần đây
+Suggests up to 3 recently used unpinned apps on the bar = Gợi ý tối đa 3 ứng dụng chưa ghim được dùng gần đây trên thanh

@@ -552,3 +552,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Show recent apps = Legutóbbi alkalmazások megjelenítése
+Suggests up to 3 recently used unpinned apps on the bar = Legfeljebb 3 nemrég használt, nem rögzített alkalmazást ajánl a sávon

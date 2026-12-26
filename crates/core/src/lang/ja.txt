@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Show recent apps = 最近使ったアプリを表示
+Suggests up to 3 recently used unpinned apps on the bar = 最近使った未固定のアプリを最大3つバーに表示します

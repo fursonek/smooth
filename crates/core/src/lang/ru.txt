@@ -551,3 +551,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Show recent apps = Показывать недавние приложения
+Suggests up to 3 recently used unpinned apps on the bar = Показывает до 3 недавно использованных незакреплённых приложений на панели

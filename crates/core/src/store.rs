@@ -111,6 +111,21 @@ impl ScreenTime {
         v.truncate(n);
         v
     }
+    /// Most-used app ids over the last 7 days (including today), ordered by usage.
+    pub fn recent_apps(&self, today: Date, n: usize) -> Vec<String> {
+        let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+        for offset in 0..7 {
+            let key = today.add(-offset).key();
+            if let Some(day_map) = self.days.get(&key) {
+                for (app, secs) in day_map {
+                    *totals.entry(app.clone()).or_default() += *secs;
+                }
+            }
+        }
+        let mut v: Vec<_> = totals.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        v.into_iter().take(n).map(|(a, _)| a).collect()
+    }
 }
 
 /// Smooth is removed and the settings stay: what nobody would miss goes, copies of what is elsewhere and notes of the program to itself.
@@ -126,6 +141,15 @@ pub fn forget(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recent_apps_ranks_seven_day_usage() {
+        let mut s = ScreenTime::default();
+        let d = Date::new(2026, 5, 14);
+        s.add(d.add(-1), "Notepad", 90);
+        s.add(d, "Edge", 120);
+        s.add(d.add(-8), "OldApp", 999);
+        assert_eq!(s.recent_apps(d, 3), vec!["Edge", "Notepad"]);
+    }
     #[test]
     fn a_timer_goes_on() {
         let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true };
