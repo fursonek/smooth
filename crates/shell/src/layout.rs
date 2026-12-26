@@ -38,7 +38,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
+    // When last, dock the button at the edge without shifting the rest of the bar.
     let mut placed = row(&items, ctx.w, GAP);
+    if items.last().is_some_and(|i| i.kind == Island::Desktop) {
+        smooth_core::layout::dock_last(&mut placed, ctx.w, GAP, MARGIN + 6.0);
+    }
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
@@ -52,6 +56,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
+        if p.kind == Island::Desktop {
+            return (p.kind, rect(p.x, line - bar::DESKTOP / 2.0, p.w, bar::DESKTOP));
+        }
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
@@ -187,10 +194,27 @@ mod tests {
         }
     }
     #[test]
+    fn desktop_docks_and_can_be_removed() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(2048.0, 1152.0);
+        let before = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.order.push(Island::Desktop);
+        let mut after = islands(&st, &sh, &mut ctx, None);
+        let (kind, r) = after.pop().unwrap();
+        assert_eq!(kind, Island::Desktop);
+        assert_eq!(r.right(), ctx.w - MARGIN - 6.0);
+        assert_eq!(r.w, r.h);
+        assert_eq!(before, after);
+        st.cfg.bar.order.pop();
+        assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+    }
+    #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
         st.cfg.bar.order = Island::ALL.to_vec();
+        // Keep the desktop button inline for this test of the centred row.
+        st.cfg.bar.order.rotate_right(1);
         for w in [1920.0, 1366.0, 1080.0, 800.0] {
             let mut ctx = screen(w, 900.0).0;
             let v = islands(&st, &sh, &mut ctx, None);

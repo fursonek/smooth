@@ -27,6 +27,20 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// Centre the preceding islands and put the last one against the edge if there is room.
+pub fn dock_last<K>(row: &mut [Placed<K>], width: f32, gap: f32, margin: f32) {
+    let Some((last, rest)) = row.split_last_mut() else { return };
+    let x = width - margin - last.w;
+    let shift = ((last.w + gap) / 2.0).round();
+    if x < margin || rest.last().is_some_and(|p| p.x + shift + p.w + gap > x) {
+        return;
+    }
+    for p in rest {
+        p.x += shift;
+    }
+    last.x = x;
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -94,6 +108,17 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn docking_preserves_a_tight_row() {
+        let items = [Item { kind: 1, w: 60.0 }, Item { kind: 2, w: 20.0 }];
+        let mut tight = row(&items, 110.0, 8.0);
+        let before = tight.clone();
+        dock_last(&mut tight, 110.0, 8.0, 10.0);
+        assert_eq!(tight, before);
+        let mut wide = row(&items, 200.0, 8.0);
+        dock_last(&mut wide, 200.0, 8.0, 10.0);
+        assert_eq!((wide[0].x, wide[1].x), (70.0, 170.0));
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);
