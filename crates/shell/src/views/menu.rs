@@ -91,7 +91,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(g::EDIT, tr("Arrange the bars"), Act::Open(What::Arrange)),
+                i(g::APPS, tr("What is on the bars"), Act::Open(What::Settings(Page::Bar))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
@@ -115,6 +116,38 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
             }
             rows
+        }
+        Menu::Wifi(ssid) => {
+            let Some(w) = st.net.networks.iter().find(|w| w.ssid == *ssid) else { return vec![] };
+            let mut v = vec![if w.connected { i(g::CLOSE, tr("Disconnect"), Act::Disconnect) } else { i(g::WIFI[4], tr("Connect"), Act::Connect(ssid.clone(), w.secure && !w.known)) }];
+            v.push(i(g::SETTINGS, if w.connected { tr("Settings and DNS") } else { tr("Settings") }, Act::Network(ssid.clone())));
+            if w.known {
+                v.push(None);
+                v.push(bad(g::DELETE, tr("Forget"), Act::Forget(ssid.clone())));
+            }
+            v
+        }
+        Menu::Device(id) => {
+            let Some(d) = st.net.devices.iter().find(|d| d.id == *id) else { return vec![] };
+            let mut v = vec![];
+            if d.audio {
+                v.push(i(if d.connected { g::CLOSE } else { g::BLUETOOTH }, if d.connected { tr("Disconnect") } else { tr("Connect") }, Act::Device(id.clone(), !d.connected)));
+            }
+            v.extend([i(g::SETTINGS, tr("Settings"), Act::DevicePage(id.clone())), None, bad(g::DELETE, tr("Forget"), Act::ForgetDevice(id.clone()))]);
+            v
+        }
+        Menu::Near(id) => vec![i(g::BLUETOOTH, tr("Connect"), Act::Pair(id.clone())), i(g::SETTINGS, tr("Bluetooth in Windows settings"), Act::Url("ms-settings:bluetooth".into()))],
+        Menu::Tile(t) => {
+            let (v, at) = (&st.cfg.quick.tiles, st.cfg.quick.tiles.iter().position(|x| x == t));
+            let mut m = vec![];
+            if at.is_some_and(|n| n > 0) {
+                m.push(i(g::LEFT, tr("Move left"), Act::TileMove(*t, -1)));
+            }
+            if at.is_some_and(|n| n + 1 < v.len()) {
+                m.push(i(g::RIGHT, tr("Move right"), Act::TileMove(*t, 1)));
+            }
+            m.extend([i(g::EDIT, tr("Choose the tiles"), Act::Open(What::Quick(Quick::Tiles))), None, bad(g::UNPIN, tr("Remove"), Act::TileOn(*t, false))]);
+            m
         }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };

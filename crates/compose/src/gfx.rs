@@ -2,6 +2,7 @@
 use crate::painter::{Painter, Shared};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use windows::core::*;
 use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
@@ -23,8 +24,14 @@ pub struct Gfx {
     d3d: RefCell<ID3D11Device>,
     surfaces: CompositionGraphicsDevice,
     pub shared: Rc<Shared>,
-    /// Bumped when the graphics device is replaced; every surface must be painted again.
+    /// Another one when the graphics device is replaced; every surface must be painted again.
     generation: Cell<u64>,
+}
+
+/// No two devices have the same, not even those of different `Gfx`: pictures remember which one they were given to.
+fn next_generation() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Relaxed) + 1
 }
 
 /// Painting happens on the processor: a page is a few milliseconds of work, once, and every
@@ -53,7 +60,7 @@ impl Gfx {
             let d3d = d3d_device()?;
             let device = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
             let surfaces = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&device)?;
-            Ok(Rc::new(Gfx { compositor, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
+            Ok(Rc::new(Gfx { compositor, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(next_generation()) }))
         }
     }
     /// Only what is needed to measure text.
@@ -78,7 +85,7 @@ impl Gfx {
                 Ok(())
             })();
             if made.is_ok() {
-                self.generation.set(self.generation.get() + 1);
+                self.generation.set(next_generation());
             }
             made.is_ok()
         }

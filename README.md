@@ -12,12 +12,12 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 ## What it does
 
-**The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
-activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
-previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
-screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
-while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
-sides.
+**The dock and the top bar.** Your apps are at the bottom, everything else is at the top, one island per thing: music, weather,
+time, tray icons, Wi-Fi, sound and battery, memory, processor, disks, network, AI plan limits, GitHub activity, screen time,
+wallpaper. *Arrange the bars* lets you drag all of it to where you want it. Icons grow under the pointer, windows show live
+previews that can be dragged to where the window should go, a program that wants you turns amber. Both appear on every
+screen. Each has its own size and can hide by itself, always or only while a window reaches it: touch the edge of the
+screen and it comes out from under the pointer, spreading to both sides.
 
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
@@ -27,7 +27,7 @@ to hide these controls.
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.
 
-**The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
+**The pill** shows what matters now: the music with a live sound wave, a running timer, the next event, a
 notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
 
 - player with seeking, timer and focus mode;
@@ -78,15 +78,15 @@ and values for screen readers, and no movement when Windows is told to show no a
 
 Each of these can be handed back to Windows in the settings.
 
-Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
-If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
+Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels beside their bar without moving its icons:
+above the dock, below the top bar. Turn the switch off to let the islands expand again.
 
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen.
 
 To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
-You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
-Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
+You can also use *Settings → Bar → Tray icons*. Pinned icons come first and stay
+beside the arrow while the others are folded away behind it.
 
 ## Your taskbar always comes back
 

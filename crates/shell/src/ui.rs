@@ -15,6 +15,8 @@ pub mod g {
     pub const OFFLINE: char = '\u{F384}';
     pub const BLUETOOTH: char = '\u{E702}';
     pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
+    pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
+    pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
     pub const MUTE: char = '\u{E74F}';
     pub const POWER: char = '\u{E7E8}';
     pub const LOCK: char = '\u{E72E}';
@@ -72,6 +74,14 @@ pub mod g {
     pub const CODE: char = '\u{E943}';
     pub const HOME: char = '\u{E80F}';
     pub const HIDE: char = '\u{ED1A}';
+    pub const EYE: char = '\u{E7B3}';
+    pub const REFRESH: char = '\u{E72C}';
+    pub const HALF: char = '\u{E793}';
+    pub const CUP: char = '\u{EC32}';
+    pub const TASKS: char = '\u{E9D9}';
+    pub const TERMINAL: char = '\u{E756}';
+    pub const HOTSPOT: char = '\u{E88A}';
+    pub const VPN: char = '\u{E705}';
     pub const WINDOW: char = '\u{E8A7}';
     pub const FOCUS: char = '\u{F272}';
     pub const TODO: char = '\u{E9D5}';
@@ -85,8 +95,6 @@ pub mod g {
     pub const EDIT: char = '\u{E70F}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
-    pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
-    pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,22 +161,62 @@ impl PartialEq for Drawn {
     }
 }
 
+/// Something in a scrolled part that opens and closes, as the weeks around the one on show do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fold {
+    pub open: bool,
+    /// Where it begins, and how high it is when it is open.
+    pub y: f32,
+    pub full: f32,
+    /// What is left of it otherwise: from where in it, and how high.
+    pub part: (f32, f32),
+}
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
-    /// Where the scrolled part goes and how tall it is.
-    pub body: Option<(Rect, f32)>,
+    /// Where the scrolled parts go and how tall each of them is.
+    pub bodies: Vec<(Rect, f32)>,
+    pub fold: Option<Fold>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// Rings that turn while something is under way.
+    pub spins: Vec<(Rect, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+}
+
+impl Out {
+    /// The same, `z` times as large.
+    fn zoom(&mut self, z: f32) {
+        for s in &mut self.spots {
+            s.r = s.r.scale(z);
+            s.glow = s.glow.map(|g| g * z);
+        }
+        for s in &mut self.sprites {
+            s.r = s.r.scale(z);
+        }
+        for (r, h) in &mut self.bodies {
+            (*r, *h) = (r.scale(z), *h * z);
+        }
+        if let Some((r, q)) = &mut self.ring {
+            (*r, *q) = (r.scale(z), *q * z);
+        }
+        for (r, _) in self.wave.iter_mut().chain(&mut self.spins) {
+            *r = r.scale(z);
+        }
+        if let Some((r, _, s)) = &mut self.marquee {
+            *r = r.scale(z);
+            s.size *= z;
+        }
+    }
 }
 
 pub struct Ui<'a, 'p> {
@@ -177,6 +225,8 @@ pub struct Ui<'a, 'p> {
     pub c: Palette,
     pub out: Out,
     pub ctx: Ctx,
+    /// Paint what can be unfolded as if it were, whatever the state says.
+    pub unfold: bool,
 }
 
 /// What depends on the screen the view is on.
@@ -198,7 +248,26 @@ pub enum Kind {
 
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
-        Ui { p, st, c: st.pal, out: Out::default(), ctx }
+        Ui { p, st, c: st.pal, out: Out::default(), ctx, unfold: false }
+    }
+    /// A part that is scrolled by itself: where it goes, and how tall all of it is.
+    pub fn scrolls(&mut self, r: Rect, tall: f32) {
+        self.out.bodies.push((r, tall));
+    }
+    /// The same in other colours.
+    pub fn wearing(self, c: Palette) -> Self {
+        Ui { c, ..self }
+    }
+    /// Let something draw itself `z` times as large, on the whole area. For views without fields.
+    pub fn zoomed(&mut self, z: f32, draw: impl FnOnce(&mut Ui)) {
+        let (st, ctx, c) = (self.st, self.ctx, self.c);
+        let out = &mut self.out;
+        self.p.zoomed(z, |p| {
+            let mut ui = Ui::new(p, st, ctx).wearing(c);
+            draw(&mut ui);
+            *out = ui.out;
+            out.zoom(z);
+        });
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
@@ -238,6 +307,10 @@ impl<'a, 'p> Ui<'a, 'p> {
             pic: None,
         });
         self.out.spots.last_mut().unwrap()
+    }
+    /// Something is under way here.
+    pub fn busy(&mut self, r: Rect) {
+        self.out.spins.push((r, self.c.accent));
     }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);
@@ -320,7 +393,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = self.st.dots(f);
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(t.text.clone());
         if shown.is_empty() {

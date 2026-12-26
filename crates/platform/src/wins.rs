@@ -158,7 +158,7 @@ impl Lister {
 }
 
 pub fn foreground() -> isize {
-    unsafe { id(GetForegroundWindow()) }
+    crate::keys::behind(unsafe { id(GetForegroundWindow()) })
 }
 /// The window itself, or the main one if it is a dialog of it.
 pub fn root_owner(h: isize) -> isize {
@@ -168,6 +168,16 @@ pub fn pid(h: HWND) -> u32 {
     let mut p = 0;
     unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
     p
+}
+/// Whether a window can be seen, or has a menu open that can.
+pub fn shows(h: isize) -> bool {
+    unsafe {
+        let mut r = RECT::default();
+        let seen = IsWindowVisible(hwnd(h)).as_bool() && GetWindowRect(hwnd(h), &mut r).is_ok() && r.right - r.left > 1 && r.bottom - r.top > 1;
+        let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let menu = GetGUIThreadInfo(GetWindowThreadProcessId(hwnd(h), None), &mut g).is_ok() && g.flags.0 & (GUI_INMENUMODE.0 | GUI_POPUPMENUMODE.0) != 0;
+        seen || menu
+    }
 }
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
@@ -191,6 +201,12 @@ pub fn front(h: isize) {
         // Bring its open dialog, if there is one.
         let _ = SetForegroundWindow(GetLastActivePopup(hwnd(h)));
     }
+}
+
+/// Whether two processes are parts of one program: the same, or a helper in a folder below it, as Steam has for its menus.
+pub fn kin(a: u32, b: u32) -> bool {
+    let folder = |pid| crate::util::process_path(pid).and_then(|p| p.rfind('\\').map(|i| p[..=i].to_lowercase()));
+    a == b || matches!((folder(a), folder(b)), (Some(a), Some(b)) if a.len().min(b.len()) > 3 && !a.contains("\\windows\\") && (a.starts_with(&b) || b.starts_with(&a)))
 }
 
 /// Let whoever wants to come to the front, as far as this is ours to give.
@@ -431,6 +447,20 @@ pub enum Change {
     Moved,
     /// A taskbar window of Explorer was shown.
     Taskbar,
+    /// The Start menu of Windows, or its search, has come to the front; who was there before.
+    Start(isize),
+}
+/// The programs both of them belong to.
+fn is_start(h: HWND) -> bool {
+    crate::util::process_path(pid(h)).is_some_and(|p| {
+        let p = p.to_lowercase();
+        p.ends_with("\\startmenuexperiencehost.exe") || p.ends_with("\\searchhost.exe")
+    })
+}
+
+/// Is the Start menu of Windows, or its search, in front?
+pub fn start_in_front() -> bool {
+    is_start(unsafe { GetForegroundWindow() })
 }
 
 /// Report `Change::Moved` as well.
@@ -443,6 +473,7 @@ thread_local! {
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static FRONT: Cell<isize> = const { Cell::new(0) };
 }
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
@@ -454,7 +485,12 @@ pub fn watch(post: Post<Change>) {
         let what = match ev {
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
-                Change::Foreground
+                if is_start(h) {
+                    Change::Start(FRONT.get())
+                } else {
+                    FRONT.set(h.0 as isize);
+                    Change::Foreground
+                }
             }
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
@@ -512,7 +548,9 @@ pub fn watch(post: Post<Change>) {
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
-        follow(GetForegroundWindow());
+        let front = GetForegroundWindow();
+        FRONT.set(front.0 as isize);
+        follow(front);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);

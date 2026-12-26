@@ -1,16 +1,16 @@
-//! The pill's main panel: music, timer, things kept, the day.
+//! The panels of the pill and of the clock: music, timer, things kept, the day.
 use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
-use smooth_core::date::{clock, countdown, minutes};
+use smooth_core::config::Island;
+use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::i18n::{capital, long_date, month, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
-const LIST: f32 = 186.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -21,13 +21,11 @@ fn tab(st: &State) -> Option<Tab> {
     let t = tabs(st);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
-fn weeks(st: &State) -> usize {
-    if !st.month {
-        return 1;
-    }
-    let first = smooth_core::date::Date::new(st.day.y, st.day.m, 1);
+/// The first day of the month's first week, and how many weeks it touches.
+fn weeks(st: &State) -> (Date, usize) {
+    let first = Date::new(st.day.y, st.day.m, 1);
     let start = first.week_start(st.cfg.general.week_starts_monday);
-    ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7)
+    (start, ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7))
 }
 fn agenda_height(st: &State) -> f32 {
     let n = st.agenda(st.day).len();
@@ -38,38 +36,84 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+/// Whether there is music, a timer and the calendar. What has to do with time belongs to the clock (`day`), unless there
+/// is none on the bars.
+fn has(st: &State, day: bool) -> (bool, bool, bool) {
     let h = &st.cfg.home;
-    let mut y = PAD + 50.0 + 12.0;
-    if h.media && st.track.is_some() {
+    let time = day || st.cfg.bar.edge_of(Island::Clock).is_none();
+    (h.media && !day && st.track.is_some(), h.timer && time, h.calendar && time)
+}
+/// How high everything below the greeting is.
+fn tall(st: &State, day: bool) -> f32 {
+    let (music, time, calendar) = has(st, day);
+    let mut y = 0.0;
+    if music {
         y += 116.0 + 10.0;
     }
-    if h.timer {
+    if time {
         y += 52.0 + 10.0;
     }
-    if tab(st).is_some() {
-        y += 36.0 + 10.0 + LIST + 10.0;
+    if let Some(t) = tab(st) {
+        y += 36.0 + 10.0 + long(st, t) + 10.0;
     }
-    if h.calendar {
-        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+    if calendar {
+        let rows = if st.month { weeks(st).1 } else { 1 };
+        y += 34.0 + 22.0 + rows as f32 * WEEK + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
-    (W, y.min(ctx.h - 24.0))
+    y
+}
+const HEAD: f32 = PAD + 50.0 + 12.0;
+const WEEK: f32 = 40.0;
+/// The round buttons next to the clock.
+const ROUND: f32 = 36.0;
+pub fn size(st: &State, ctx: Ctx, day: bool) -> (f32, f32) {
+    (W, (HEAD + tall(st, day)).min(ctx.h - 24.0))
+}
+/// How many of a list are shown at first: the calendar below should not be out of reach.
+fn few(st: &State, t: Tab) -> usize {
+    let n = rows(st, t);
+    if st.more && t != Tab::Stash {
+        n
+    } else {
+        n.min(5)
+    }
+}
+/// How high a list is.
+fn long(st: &State, t: Tab) -> f32 {
+    let add = if t == Tab::Todo { 42.0 } else { 0.0 };
+    match few(st, t) {
+        0 => 140.0,
+        n => n as f32 * row_height(t) + foot(st, t, n) + add,
+    }
+}
+/// What is below a list.
+fn foot(st: &State, t: Tab, shown: usize) -> f32 {
+    if t == Tab::Todo && shown == rows(st, t) {
+        0.0
+    } else {
+        34.0
+    }
 }
 
-pub fn draw(ui: &mut Ui) {
+pub fn draw(ui: &mut Ui, day: bool) {
     let (st, c) = (ui.st, ui.c);
-    let h = &st.cfg.home;
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
-    let set = head.cut_right(36.0);
-    ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
-    if let Some(r) = st.update.newer() {
-        let b = head.cut_right(36.0).center(30.0, 30.0);
-        ui.p.fill(b, 15.0, c.accent.alpha(0.18));
-        ui.p.icon(g::DOWNLOAD, b, 14.0, c.accent);
-        ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), 15.0, Act::Open(What::Update));
+    // Digits have nothing below the line, so their middle is a little lower than that of the row.
+    let mut round = || {
+        let r = head.cut_right(ROUND).center(ROUND, ROUND).offset(0.0, 1.5);
         head.cut_right(8.0);
+        r
+    };
+    let set = round();
+    ui.p.fill(set, ROUND / 2.0, c.card);
+    ui.icon_button(set, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))).glow = Some(ROUND / 2.0);
+    if let Some(r) = st.update.newer() {
+        let b = round();
+        ui.p.fill(b, ROUND / 2.0, c.accent.alpha(0.18));
+        ui.p.icon(g::DOWNLOAD, b, 14.0, c.accent);
+        ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), ROUND / 2.0, Act::Open(What::Update));
     }
     let time = st.clock(minutes(st.now));
     let w = ui.p.measure(&time, 30.0, 600) + 6.0;
@@ -77,12 +121,19 @@ pub fn draw(ui: &mut Ui) {
     head.cut_right(10.0);
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+    // Everything below scrolls as one, lists included, down to the edge of the glass.
+    ui.scrolls(rect(a.x - 6.0, a.y, a.w + 12.0, a.h + PAD), tall(st, day));
+}
 
-    if h.media && st.track.is_some() {
+pub fn body(ui: &mut Ui, day: bool) {
+    let st = ui.st;
+    let mut a = ui.p.area().inset(6.0, 0.0);
+    let (music, time, days) = has(st, day);
+    if music {
         media(ui, a.cut_top(116.0));
         a.cut_top(10.0);
     }
-    if h.timer {
+    if time {
         timer(ui, a.cut_top(52.0));
         a.cut_top(10.0);
     }
@@ -100,14 +151,13 @@ pub fn draw(ui: &mut Ui) {
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
-        let mut list = a.cut_top(LIST);
+        let mut list = a.cut_top(long(st, on));
         a.cut_top(10.0);
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
             list.cut_bottom(6.0);
         }
-        let rows = rows(st, on);
-        if rows == 0 {
+        if rows(st, on) == 0 {
             match on {
                 Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
                 Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
@@ -119,11 +169,10 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            entries(ui, list, on, few(st, on));
         }
     }
-    if h.calendar {
+    if days {
         calendar(ui, a);
     }
 }
@@ -131,12 +180,12 @@ pub fn draw(ui: &mut Ui) {
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
-    let tint = music_color(st);
+    let tint = music_color(st, &ui.c);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
     match &st.cover {
-        Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
+        Some(k) => ui.p.image(&k.image, cover, 13.0, 1.0),
         None => {
             ui.p.fill(cover, 13.0, c.track);
             ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
@@ -253,14 +302,13 @@ pub fn ago(st: &State, utc: i64) -> String {
     }
 }
 
-pub fn body(ui: &mut Ui) {
+/// The first `n` things of a list.
+fn entries(ui: &mut Ui, mut a: Rect, t: Tab, n: usize) {
     let (st, c) = (ui.st, ui.c);
-    let Some(t) = tab(st) else { return };
-    let mut a = ui.p.area();
-    let h = row_height(t);
+    let (h, hidden) = (row_height(t), rows(st, t) - n);
     match t {
         Tab::Stash => {
-            for i in &st.stash.items {
+            for i in st.stash.items.iter().take(n) {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
                 let title = super::clips::title(i);
@@ -289,7 +337,7 @@ pub fn body(ui: &mut Ui) {
             ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
-            for (i, t) in st.todos.iter().enumerate() {
+            for (i, t) in st.todos.iter().enumerate().take(n) {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
                 let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
@@ -306,9 +354,12 @@ pub fn body(ui: &mut Ui) {
                 ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
                 ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
             }
+            if hidden > 0 {
+                ui.button(a.cut_top(34.0).center(170.0, 28.0), None, tr("Show everything"), Kind::Quiet, Act::More);
+            }
         }
         Tab::Notes => {
-            for n in &st.notes {
+            for n in st.notes.iter().take(n) {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
                 ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
@@ -321,7 +372,14 @@ pub fn body(ui: &mut Ui) {
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+            let a = a.cut_top(34.0);
+            if hidden > 0 {
+                let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
+                ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::More);
+                ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+            } else {
+                ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+            }
         }
     }
 }
@@ -341,16 +399,21 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
     ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
-    ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
+    ui.p.icon(if st.month { g::UP } else { g::DOWN }, t.cut_right(20.0), 10.0, c.dim);
     ui.text(&title, t, 14.0, 600, c.text);
 
-    let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
+    // The whole month is also painted while it unfolds or folds up.
+    let open = st.month || ui.unfold;
+    let (start, count) = weeks(st);
+    let this = st.day.week_start(monday);
+    let (first, shown) = if open { (start, count) } else { (this, 1) };
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
     }
-    for week in 0..weeks(st) {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
+    ui.out.fold = Some(Fold { open: st.month, y: a.y, full: count as f32 * WEEK, part: ((this.days() - start.days()) as f32 / 7.0 * WEEK, WEEK) });
+    for week in 0..shown {
+        for (i, r) in a.cut_top(WEEK).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
             let on = d == st.day;
             let q = r.center(36.0, 36.0);
@@ -361,7 +424,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             }
             let col = if on {
                 c.on_accent
-            } else if st.month && d.m != st.day.m {
+            } else if open && d.m != st.day.m {
                 c.faint
             } else {
                 c.text
@@ -386,7 +449,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         let past = if all_day { st.day < today } else { *end.max(start) < st.now };
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
         r.cut_left(18.0);
-        let when = if all_day { tr("All day").to_string() } else { clock(minutes(*start), st.h24()) };
+        let when = if all_day { tr("All day").to_string() } else { st.clock(minutes(*start)) };
         ui.text(&when, r.cut_left(62.0), 12.5, 600, c.dim);
         if let Some(k) = own {
             ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));

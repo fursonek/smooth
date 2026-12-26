@@ -1,5 +1,6 @@
 //! Settings. Each page is a list of rows; every change applies at once.
-use super::bar::{limit, utc};
+use super::arrange::{fits, hide_name, measures, set_hide, to_slide};
+use super::bar::{limit, percent_of, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
@@ -21,7 +22,7 @@ fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
-        Page::Bar => (g::APPS, tr("Bar")),
+        Page::Bar => (g::APPS, tr("Bars")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -61,9 +62,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     }
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
     let mut a = a.inset(26.0, 16.0);
-    let mut head = a.cut_top(42.0);
-    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(page(p).1, head, 20.0, 600, c.text);
+    ui.text(page(p).1, a.cut_top(42.0), 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
     let h = {
@@ -71,7 +70,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
         rows(&mut l, p);
         1e5 - l.a.h
     };
-    ui.out.body = Some((a, h + 12.0));
+    ui.scrolls(a, h + 12.0);
 }
 
 pub fn body(ui: &mut Ui, p: Page) {
@@ -151,6 +150,57 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    /// Where an island is: at the top, in the dock, or nowhere.
+    fn place(&mut self, i: Island) {
+        let at = self.ui.st.cfg.bar.edge_of(i);
+        let to = |e: Option<Edge>| Rc::new(move |c: &mut Config| c.bar.send(i, e)) as Change;
+        let mut v: Vec<Pick> = vec![(tr("Top bar"), at == Some(Edge::Top), to(Some(Edge::Top))), (tr("Dock"), at == Some(Edge::Bottom), to(Some(Edge::Bottom)))];
+        if !i.fixed() {
+            v.insert(0, (tr("Off"), at.is_none(), to(None)));
+        }
+        self.pick(island_name(i), "", &v);
+    }
+    fn level(&mut self, title: &str, sub: &str, now: &str, v: f32, slide: Slide) {
+        if let Some(q) = self.row(title, sub, 230.0) {
+            let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+            self.ui.right(now, rect(r.x - 60.0, q.y, 50.0, q.h), 12.5, 400, self.ui.c.dim);
+            self.ui.slider(r, v, None, title, slide);
+        }
+    }
+    /// How large a bar is and when it leaves.
+    fn bar(&mut self, e: Edge) {
+        let b = &self.ui.st.cfg.bar;
+        if e == Edge::Top {
+            self.toggle(tr("Everything on one bar"), tr("Always in the middle of the screen"), b.top_one, |c| c.bar.top_one ^= true);
+            if b.top_one {
+                self.pick(tr("Place"), "", &fits(b));
+                if b.top_fit == Fit::Float {
+                    let part = (b.top_gap - Bar::GAPS.0) / (Bar::GAPS.1 - Bar::GAPS.0);
+                    self.level(tr("Space around the bar"), tr("Above it, and below it before windows begin"), &format!("{}", b.top_gap), part, Slide::Gap);
+                }
+                for (label, now, v, slide) in measures(b) {
+                    if slide != Slide::Length {
+                        self.level(label, "", &now, v, slide);
+                    } else if b.top_fit != Fit::Full {
+                        self.level(label, tr("Never shorter than what is on it"), &now, v, slide);
+                    }
+                }
+            }
+        }
+        if e == Edge::Bottom || b.top_skin != Skin::Clear {
+            self.level(tr("Transparency"), tr("How much of what is behind it shows through"), &percent_of(b.clear(e)), b.clear(e), Slide::Clear(e));
+        }
+        self.level(tr("Size"), "", &percent_of(b.size(e)), to_slide(b.size(e)), Slide::Bar(e));
+        let hides: Vec<Pick> = Hide::ALL.iter().map(|h| (hide_name(*h), b.hide(e) == *h, set_hide(e, *h))).collect();
+        self.pick(tr("Hide by itself"), tr("Touch the edge to bring it back"), &hides);
+        match (b.hide(e), e) {
+            (Hide::Never, Edge::Top) => self.toggle(tr("Keep space for the bar"), tr("Maximised windows begin below it"), b.top_reserve, |c| c.bar.top_reserve ^= true),
+            (Hide::Never, Edge::Bottom) => self.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), b.dock_reserve, |c| c.bar.dock_reserve ^= true),
+            _ if b.edge_of(Island::Pill) != Some(e) => {}
+            (Hide::Covered, _) => self.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
+            (Hide::Always, _) => self.note(tr("The pill still comes out for notifications, codes and the volume.")),
+        }
+    }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
@@ -169,9 +219,11 @@ macro_rules! picks {
 
 pub fn island_name(i: Island) -> &'static str {
     match i {
-        Island::Status => tr("Clock and status"),
+        Island::Pill => tr("Music and activity"),
+        Island::Quick => tr("Wi-Fi, sound and battery"),
+        Island::Clock => tr("Date and time"),
+        Island::Weather => tr("Weather"),
         Island::Tray => tr("Tray icons"),
-        Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
@@ -193,7 +245,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
-            l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
+            l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12, tr("12 h without AM/PM") => Clock::Bare));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
@@ -205,7 +257,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
                 tr("Background"),
-                tr("Live blurs what is behind; wallpaper costs less"),
+                tr("Live blurs what is behind. On battery it is the wallpaper"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
             if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
@@ -224,8 +276,7 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Bar => {
-            l.section(tr("Position"));
-            l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.button(tr("Arrange the bars"), tr("Drag everything to where you want it"), tr("Arrange"), Act::Open(What::Arrange));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
@@ -235,24 +286,38 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
+            l.section(tr("Top bar"));
+            skins(l);
+            if cfg.bar.top_skin != Skin::Clear {
+                l.toggle(tr("Shadow"), "", cfg.bar.top_shadow, |c| c.bar.top_shadow ^= true);
+            }
+            l.bar(Edge::Top);
+            l.section(tr("Dock"));
+            l.bar(Edge::Bottom);
+            l.section(tr("Items"));
             l.pick(
-                tr("Hide by itself"),
-                tr("Touch the edge of the screen to bring it back"),
-                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
+                tr("Space between things"),
+                tr("Automatic fits the content, and is tighter the larger an item is"),
+                picks!(cfg.bar.spacing, bar.spacing; tr("Automatic") => Spacing::Auto, tr("Small") => Spacing::Small, tr("Normal") => Spacing::Normal, tr("Wide") => Spacing::Wide),
             );
-            match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
-                Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
-                Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+            l.toggle(tr("Show the tray icons"), tr("The arrow next to them does the same"), cfg.bar.tray_open, |c| c.bar.tray_open ^= true);
+            l.button(tr("Tray icons"), tr("Pinned ones stay beside the arrow"), tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+            l.section(tr("Date and time"));
+            l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12, tr("12 h without AM/PM") => Clock::Bare));
+            dates(l);
+            l.toggle(tr("Time before the date"), "", cfg.general.time_first, |c| c.general.time_first ^= true);
+            l.section(tr("Music"));
+            l.toggle(tr("Short song name"), tr("Only the name, without the artist, and it does not scroll"), cfg.bar.short_song, |c| c.bar.short_song ^= true);
+            l.section(tr("Size of each item"));
+            for i in Island::ALL.iter().copied().filter(|i| cfg.bar.edge_of(*i).is_some()) {
+                l.level(island_name(i), "", &percent_of(cfg.bar.own(i)), to_slide(cfg.bar.own(i)), Slide::Island(i));
             }
+            l.note(tr("This comes on top of the size of its bar. On one bar an item grows only as far as the bar is high."));
             l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
-                let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+            for i in Island::ALL.iter().copied().filter(|i| i.may_go(Edge::Top)) {
+                l.place(i);
             }
-            if cfg.bar.order.contains(&Island::Disk) {
+            if cfg.bar.edge_of(Island::Disk).is_some() {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
             l.section(tr("Apps"));
@@ -403,8 +468,7 @@ fn rows(l: &mut List, p: Page) {
             );
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
-            let on = cfg.bar.order.contains(&Island::Ai);
-            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
+            l.place(Island::Ai);
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
@@ -468,6 +532,69 @@ fn rows(l: &mut List, p: Page) {
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
+fn skin_name(s: Skin) -> &'static str {
+    match s {
+        Skin::Glass => tr("Glass"),
+        Skin::Clear => tr("Nothing behind it"),
+        Skin::Black => tr("Black"),
+        Skin::Graphite => tr("Graphite"),
+        Skin::Midnight => tr("Midnight"),
+        Skin::Ocean => tr("Ocean"),
+        Skin::Forest => tr("Forest"),
+        Skin::Plum => tr("Plum"),
+        Skin::Sunset => tr("Sunset"),
+        Skin::Rose => tr("Rose"),
+        Skin::Sky => tr("Sky"),
+        Skin::Paper => tr("Paper"),
+    }
+}
+/// How the bar writes the date: today, in every way there is.
+fn dates(l: &mut List) {
+    const COLS: usize = 4;
+    let cur = l.ui.st.cfg.general.date;
+    let mut r = l.a.cut_top(46.0 + DateStyle::ALL.len().div_ceil(COLS) as f32 * 38.0 + 8.0).inset(0.0, 3.0);
+    if l.dry {
+        return;
+    }
+    let (c, today) = (l.ui.c, l.ui.st.today());
+    l.ui.p.fill(r, 14.0, c.card);
+    r = r.inset(16.0, 0.0);
+    l.ui.text(tr("Date"), r.cut_top(42.0), 13.5, 400, c.text);
+    for row in DateStyle::ALL.chunks(COLS) {
+        for (s, cell) in row.iter().copied().zip(r.cut_top(38.0).columns(COLS, 6.0)) {
+            let (cell, on) = (cell.inset(0.0, 3.0), s == cur);
+            let name = if s == DateStyle::Off { tr("Only the time").to_string() } else { smooth_core::i18n::date(today, s) };
+            l.ui.p.fill(cell, 10.0, if on { c.accent } else { c.track });
+            l.ui.center(&name, cell.inset(4.0, 0.0), 12.5, if on { 600 } else { 400 }, if on { c.on_accent } else { c.text });
+            let spot = l.ui.spot(cell, &name, 10.0, Act::Set(Rc::new(move |c| c.general.date = s)));
+            (spot.role, spot.detail) = (Role::Radio(on), tr("Date").into());
+        }
+    }
+}
+/// What the top bar is made of.
+fn skins(l: &mut List) {
+    let cur = l.ui.st.cfg.bar.top_skin;
+    let step = 30.0;
+    let Some(q) = l.row(tr("Theme"), skin_name(cur), Skin::ALL.len() as f32 * step) else { return };
+    let c = l.ui.c;
+    for (n, s) in Skin::ALL.iter().copied().enumerate() {
+        let r = rect(q.right() - (Skin::ALL.len() - n) as f32 * step, q.cy() - 13.0, 26.0, 26.0);
+        let disc = r.center(20.0, 20.0);
+        match s.colours() {
+            Some([top, bottom, _]) => l.ui.p.fill_gradient(disc, 10.0, &[(0.0, smooth_core::color::rgb(top)), (1.0, smooth_core::color::rgb(bottom))], false),
+            None if s == Skin::Glass => l.ui.p.fill_gradient(disc, 10.0, &[(0.0, c.accent), (1.0, c.text)], true),
+            // A line through an empty place.
+            None => l.ui.center("∅", disc, 13.0, 400, c.dim),
+        }
+        l.ui.p.stroke(disc, 10.0, 1.0, c.faint);
+        if s == cur {
+            l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.accent, c.accent);
+        }
+        let name = skin_name(s);
+        let spot = l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.bar.top_skin = s)));
+        (spot.role, spot.detail) = (Role::Radio(s == cur), format!("{}: {}", tr("Top bar"), tr("Theme")));
+    }
+}
 fn accent(l: &mut List) {
     let st = l.ui.st;
     let cur = st.cfg.look.accent.clone();

@@ -27,7 +27,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0 + 44.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -139,7 +139,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let foot = a.cut_bottom(34.0);
             a.cut_bottom(10.0);
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
-            ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
+            ui.scrolls(a, st.wallpapers.len().div_ceil(3) as f32 * 88.0);
         }
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);
@@ -186,6 +186,7 @@ fn share(v: f32) -> String {
 }
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
+    ui.button(a.cut_bottom(34.0), Some(g::TASKS), tr("Open Task Manager"), Kind::Normal, Act::Url("taskmgr.exe".into()));
     ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
     for p in st.top.iter().take(TOP) {
@@ -199,12 +200,24 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
 
 fn weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let Some(w) = &st.weather else { return };
+    if st.choosing_town {
+        return towns(ui, a);
+    }
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
+    let gear = rect(a.right() - 30.0, a.y - 4.0, 34.0, 34.0);
+    ui.icon_button(gear, g::SETTINGS, tr("Choose a town"), Act::ChooseTown(true));
+    let Some(w) = &st.weather else {
+        ui.busy(rect(a.cx() - 12.0, a.cy() - 34.0, 24.0, 24.0));
+        ui.center(&tr("Getting the weather for {}").replace("{}", town), rect(a.x, a.cy() + 4.0, a.w, 20.0), 13.0, 400, c.dim);
+        return;
+    };
     let mut h = a.cut_top(64.0);
     ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
     h.cut_left(8.0);
-    ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
+    let now = degrees_in(st, w.temp);
+    let wide = ui.p.measure(&now, 38.0, 600) + 12.0;
+    ui.text(&now, h.cut_left(wide), 38.0, 600, c.text);
+    h.cut_right(36.0);
     ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
     ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
     a.cut_top(8.0);
@@ -236,6 +249,52 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         let k = (hi - lo).max(1.0);
         ui.p.fill(b, 2.5, c.track);
         ui.p.fill_gradient(rect(b.x + b.w * (l - lo) / k, b.y, (b.w * (h - l) / k).max(5.0), 5.0), 2.5, &[(0.0, c.accent), (1.0, c.warn)], true);
+    }
+}
+/// A town in the list of answers.
+const TOWN: f32 = 50.0;
+/// Another town for the weather, and how its degrees are written.
+fn towns(ui: &mut Ui, mut a: Rect) {
+    use smooth_core::config::Units;
+    let (st, c) = (ui.st, ui.c);
+    let mut h = a.cut_top(34.0);
+    if st.cfg.weather.town.is_some() {
+        ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::ChooseTown(false));
+        h.cut_left(8.0);
+    }
+    let items = [("°C", Units::Celsius), ("°F", Units::Fahrenheit)].map(|(l, u)| (l.to_string(), st.cfg.weather.units == u, Act::Set(std::rc::Rc::new(move |c| c.weather.units = u))));
+    ui.segments(h.cut_right(78.0).center(78.0, 30.0), &items);
+    ui.text(tr("Weather"), h, 15.0, 600, c.text);
+    a.cut_top(10.0);
+    ui.field(a.cut_top(38.0), Field::Town, tr("Search for a town"), Some(g::SEARCH), 13.0);
+    a.cut_top(10.0);
+    if !st.towns.is_empty() {
+        ui.scrolls(a, st.towns.len() as f32 * TOWN);
+    } else if st.asking_towns {
+        ui.busy(rect(a.cx() - 12.0, a.cy() - 12.0, 24.0, 24.0));
+    } else if st.draft(Field::Town).trim().chars().count() >= 2 {
+        ui.empty(a, g::PLACE, tr("No town of that name"), "");
+    } else {
+        let now = st.cfg.weather.town.as_ref();
+        ui.empty(a, g::PLACE, now.map_or(tr("Where are you?"), |t| &t.name), now.map_or("", |t| &t.region));
+    }
+}
+fn found_towns(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    for t in &st.towns {
+        let r = a.cut_top(TOWN).inset(0.0, 2.0);
+        let on = st.cfg.weather.town.as_ref() == Some(t);
+        ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
+        let s = ui.spot(r, &t.name, 12.0, Act::Town(t.clone()));
+        (s.role, s.detail) = (Role::Radio(on), t.region.clone());
+        let mut r = r.inset(14.0, 0.0);
+        if on {
+            ui.p.icon(g::CHECK, r.cut_right(20.0), 13.0, c.accent);
+        }
+        ui.p.icon(g::PLACE, r.cut_left(18.0), 14.0, c.dim);
+        r.cut_left(10.0);
+        ui.text(&t.name, rect(r.x, r.cy() - 18.0, r.w, 19.0), 13.0, 600, c.text);
+        ui.text(&t.region, rect(r.x, r.cy() + 1.0, r.w, 16.0), 11.5, 400, c.dim);
     }
 }
 fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
@@ -297,7 +356,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
         return;
     }
-    ui.out.body = Some((a, plans_height(st)));
+    ui.scrolls(a, plans_height(st));
 }
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
@@ -513,9 +572,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
         if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
             if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
                 let side = (shot.h - 16.0).min(104.0);
-                let tint = music_color(ui.st);
+                let tint = music_color(ui.st, &ui.c);
                 ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
-                ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
+                ui.p.image(&cover.image, shot.center(side, side), 10.0, 1.0);
                 return;
             }
         }
@@ -526,6 +585,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Weather {
+        return found_towns(ui, a);
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {

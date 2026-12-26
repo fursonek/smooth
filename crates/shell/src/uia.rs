@@ -72,7 +72,7 @@ fn snap(win: isize) -> Rc<Snap> {
     SNAPS.with_borrow(|s| s.get(&win).cloned().unwrap_or_default())
 }
 
-// Numbers for places: the surface, whether it is the scrolled part, and which one in it.
+// Numbers for places: the surface, the scrolled part if it is in one, and which one in it.
 const GROUP: usize = 0x7ffff;
 fn surface_no(s: Slot) -> usize {
     match s {
@@ -83,11 +83,11 @@ fn surface_no(s: Slot) -> usize {
     }
 }
 fn encode(s: Slot, p: Place) -> usize {
-    let (body, n) = match p {
+    let (part, n) = match p {
         Place::Chrome(n) => (0, n),
-        Place::Body(n) => (1, n),
+        Place::Body(b, n) => (b + 1, n),
     };
-    surface_no(s) << 20 | body << 19 | (n & 0x3ffff)
+    surface_no(s) << 20 | (part & 7) << 17 | (n & 0x1ffff)
 }
 pub fn decode(id: usize) -> Option<(Slot, Place)> {
     let slot = match id >> 20 {
@@ -96,8 +96,8 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         3 => Slot::Pop,
         n => Slot::Bar(*Island::ALL.get(n.checked_sub(4)?)?),
     };
-    let n = id & 0x3ffff;
-    Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))
+    let n = id & 0x1ffff;
+    Some((slot, (id >> 17 & 7).checked_sub(1).map_or(Place::Chrome(n), |b| Place::Body(b, n))))
 }
 
 /// Copy what is shown now.
@@ -106,7 +106,7 @@ pub fn publish(a: &App) {
         let mut out = Snap::default();
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
         for slot in slots {
-            let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
+            let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.shows(i))) else { continue };
             let group = surface_no(slot) << 20 | GROUP;
             let px = |r: Rect| crate::surface::px(r, s.scale);
             let node = Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false };
@@ -121,7 +121,7 @@ pub fn publish(a: &App) {
                 if field.is_some() && field == a.st.field {
                     out.focus = id;
                 }
-                let hidden = matches!(p, Place::Body(_)) && !f.page.in_view(r);
+                let hidden = !f.page.in_view(p, r);
                 out.nodes.push(Node {
                     id,
                     parent: group,
@@ -464,7 +464,7 @@ mod tests {
     fn numbers_lead_back_to_places() {
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
         for s in slots {
-            for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900)] {
+            for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0, 0), Place::Body(2, 900)] {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));
             }
         }

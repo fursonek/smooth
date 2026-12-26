@@ -88,6 +88,27 @@ pub fn long_date(d: crate::date::Date) -> String {
     }
 }
 
+/// A date the way somebody likes to read it on the bar.
+pub fn date(d: crate::date::Date, s: crate::config::DateStyle) -> String {
+    use crate::config::DateStyle::*;
+    let (day, year, short) = (weekday_short(d.weekday()), d.y, d.y.rem_euclid(100));
+    let month: String = month(d.m).chars().take(3).collect();
+    let words = if polish() { format!("{} {month} {year}", d.d) } else { format!("{month} {} {year}", d.d) };
+    match s {
+        Weekday => format!("{day} {}", d.d),
+        DayMonth => format!("{day} {} {month}", d.d),
+        Words => words,
+        WordsDay => format!("{day}, {words}"),
+        Dmy => format!("{:02}-{:02}-{year}", d.d, d.m),
+        DmyShort => format!("{:02}-{:02}-{short:02}", d.d, d.m),
+        DayDmy => format!("{day} {:02}-{:02}-{short:02}", d.d, d.m),
+        Slashes => format!("{:02}/{:02}/{year}", d.d, d.m),
+        Mdy => format!("{:02}/{:02}/{year}", d.m, d.d),
+        Iso => d.key(),
+        Off => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +123,8 @@ mod tests {
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "czwartek, 24 grudnia");
         set_polish(false);
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24");
+        use crate::config::DateStyle as S;
+        let all: Vec<String> = S::ALL.iter().map(|s| date(crate::date::Date::new(2026, 10, 2), *s)).collect();
+        assert_eq!(all, ["Fri 2", "Fri 2 Oct", "Oct 2 2026", "Fri, Oct 2 2026", "02-10-2026", "02-10-26", "Fri 02-10-26", "02/10/2026", "10/02/2026", "2026-10-02", ""]);
     }
 }

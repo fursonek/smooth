@@ -47,6 +47,8 @@ changes, because none of them has a size of its own.
 Three backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
 cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
 
+On battery Windows hands out plain black for the live one (seen on 11 26H2), so `App::glass` takes the wallpaper as long as the charger is out.
+A window that went through that stays black with the charger back in, while a new one is fine. Hence `App::renew`, which makes new windows and devices.
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 
@@ -73,6 +75,10 @@ and is wrong now and then: the compositor skips a value it believes to be there 
 For the same reason a spring from a value to the same value is not started at all.
 
 If Windows is set to show no animations, values jump and only short fades remain.
+
+What opens in the middle of a list (`ui::Fold`, the month in the home panel) is painted once, open, in three pieces: above, the part itself
+behind a window that grows, and below. The compositor moves them, and then the ordinary strips, already painted in their final state,
+take their place.
 
 ## Painting
 
@@ -117,6 +123,37 @@ not return within the time Windows allows, it would be removed without notice, s
 its idea of the held keys with the real one, since key releases disappear behind the lock screen and administrator prompts. And a release always
 goes where its press went: if Windows saw Ctrl go down and not come up, it would stay down for every program.
 
+While a program that runs as administrator is in front, Windows shows the hook nothing at all. But the Windows key is also registered as a
+hotkey, which is told in any case, and while the key is still down. A window nobody sees then takes the keyboard (`keys::step_in`), the hook
+sees the rest, and Win+E and the like are handed back to whoever was in front. `wins::foreground` answers as if nothing had happened.
+
+Should the Start menu of Windows open all the same, that menu coming to the front is reported like any other window (`wins::Change::Start`); ours then opens, Escape closes theirs, and ours asks for the keyboard until it has it (`App::claim`).
+
+## DNS
+
+Reading the settings of a connection is free, changing them takes an administrator. So the program starts a second copy of itself with
+`--dns <connection> <addresses>`, for which Windows asks, and which takes nothing but a number and addresses (`jobs::choose_dns`). The
+servers are set for the network, not for the adapter, so any other network goes on using its own.
+
+## Bluetooth
+
+`pair.rs` looks for devices with a `DeviceWatcher`, only while the page is open: it slows down music, so it starts by itself only if nothing is
+connected. Windows ends each search after half a minute. A device that shows a number is held back (`Question`) until somebody has compared
+it; leaving the page says no. A device is often there twice, once as low energy; the list shows it once, forgetting removes both.
+
+`Out::spins` declares rings that turn. The compositor turns them, and one that is declared again just goes on.
+
+## Dark and quiet
+
+`Config::darken` changes the theme and swaps a painted `top_skin` with `other_skin`, the one it had on the other side. "Quiet" also sets
+do not disturb in Windows (`quiet.rs`). There is no documented call for that; if it fails, only our own alerts are quiet.
+
+## Signing in
+
+Windows holds back whatever is under `Run` in the registry until the desktop has calmed down, about twenty seconds here. So *Start with
+Windows* also makes a task of the user's own (`platform/logon.rs`), which runs at once. Both start `smooth --startup`; the second one finds
+the first and leaves. The entry under `Run` is the switch: turned off in Task Manager, it stops the task as well.
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,
@@ -157,20 +194,74 @@ goes, and a screenshot that nobody took flies back into the pill.
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
 
-The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
+Each bar reserves its strip as an ordinary app bar, so maximised windows stay between them. A bar that hides by itself reserves nothing.
+Windows keeps one strip for a window, so the dock's belongs to the showing window and the top bar's to the input window.
 A second copy of the program (`--strip`, gone at once) says where the strip is: Windows hands the rectangle over in shared memory, but only
 between two processes, and the first `Shell_TrayWnd` it finds is our own.
 
+## Two bars
+
+The dock at the bottom and the bar at the top share the pair of windows of their screen. `config::Bar` has four lists, the left, middle and right
+part of the top bar and the dock (`Zone`), and an island is in one of them at most. The apps are always in the dock; the pill and the quick settings
+are always somewhere.
+
+- Each bar has a size of its own on top of the size of everything. `shell/layout.rs` lays a bar out as if it had its natural size, on a screen that
+  is larger or smaller instead, and scales the result; `Ui::zoomed` does the same for what is painted. Panels are not affected.
+- A panel belongs to the bar of the island it grows out of; what floats belongs to the nearer edge. The other bar may stay away meanwhile.
+- While `What::Arrange` is open, both bars are out and their islands can only be dragged. The settings change with every step of the way, so
+  the others make room at once. Over neither bar an island is taken off; it hangs on the pointer until it is let go.
+- With `top_one` the islands at the top lie on one piece of glass (`layout::base`, `Overlay::lay`) and give up their own (`Glass::strip`), except while
+  they are open, carried, showing a notification, or when the pill is out alone. A panel lies over its neighbours there instead of moving them.
+  Hanging from the edge, the glass goes on beyond the screen by its radius, which leaves those corners square. The bar is never shorter than what is
+  on it, and never lower: `Bar::resize` and `Bar::set_height` make room for each other.
+- An island may be larger or smaller than its bar (`Bar::sizes`, `Bar::zoom`). `bar::fitted` is what the layout counts with, `bar::rest` how high an island is
+  before that: on a bar in one piece it gives up the space around its content, and below `TWO` units the pill has one line instead of two.
+- The top bar may have colours of its own (`Skin`). `State::wears` says which palette something has, and `Cx::pal` carries it to whatever paints or
+  moves there, so nothing on a surface may ask `State::pal`. `Overlay::worn` adds the glass; without anything behind the islands (`Skin::Clear`)
+  what comes out of the bar still gets the usual one.
+- `Bar::gaps` is what every gap of an island is multiplied by (`Flow::gap`); with `Spacing::Auto` it falls as the island grows. `Flow::number` keeps
+  the room of as many eights as there are digits, so that an island moves only when a number gets longer.
+- Start floats above the dock instead of growing out of an island, since it is wider than any of them.
+- Before that there was one bar with one list, `order`. `Bar::split_up` reads such a file.
+
+## The window of the settings
+
+It is an ordinary window (`win::desk`), so that it can be left open, found with Alt+Tab and moved to another screen. To the rest of the program it is one
+more `Overlay`, the last in `App::screens`, with `desk` set and a single surface, which lets the mouse, the keyboard and screen readers work as they do on
+the bars. `App::bars` are the screens without it; whatever is about monitors must use that. `App::at_desk` says that the keyboard is there.
+While Windows moves or resizes it, our loop stands still; the ground behind the content follows by itself.
+
+## Scrolling
+
+A panel has one scrolled part at most (`Out::body`). The home panel makes it a list, or everything below the greeting when the screen is too low
+(`home::rolls`). The wheel only starts a spring in the compositor; the highlight stays away until `Tick::Rest`, and pictures that arrive are painted
+together (`Tick::Icons`), never while a list moves. The pictures of all apps are asked for soon after the list of apps is read (`Tick::Preload`) and stay.
+Every notch is a movement of its own, and the list is where all of them together have brought it (`parts::Roller`). To stop a running spring and start
+another costs the compositor a frame, which is a jerk at each notch.
+It sets out with part of that speed, because a spring that starts from rest feels as if it hung behind the hand; a touchpad gets all of it.
+The notches that follow pull more softly (`Motion::scroll`): with the stiff spring of the first one the list hurries and waits at each of them.
+
+## Transparency of the bars
+
+`top_clear` and `dock_clear` take away from the tint in `State::wears`, for islands only: panels stay readable. A painted theme lies on solid colour until then,
+and gets the blur of the other glass (`Overlay::dress`). Where glass is switched off there is nothing behind the tint at all.
+
+## Menus of the notification area
+
+A menu goes when its program is no longer in front, so it must get there first: `tray::click` lets anybody forward, since the menus of Steam come from another process than
+its icon. A click on a bar takes the keyboard from nobody; `App::send_guest_away` gives it back to whoever had it before.
+They belong to other programs, which take the keyboard for them. `core/tray_menu.rs` says what that means for our panel. `Shell_NotifyIconGetRect` asks `Shell_TrayWnd` with a `WM_COPYDATA` of kind 3, once for the
+corner (1) and once for the size (2); `tray::place` answers for the icon that was clicked last.
+
 ## Hiding
 
-What a screen shows of the bar is one of four things (`Side` in `shell/overlay.rs`): all of it, only the pill, only a panel in the middle
+What a screen shows of each bar is one of four things (`Side` in `shell/overlay.rs`): all of it, only the pill, only a panel in the middle
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
-- The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
-  if the rest of the bar follows.
-- With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
-- The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
+- A pill that comes out alone takes the middle of the screen, and slides to its place if the rest of its bar follows.
+- With nothing to show of either, the window is hidden too, so the system can hand the screen to a video or a game directly.
+- The input window keeps a thread of two pixels along the edge of a bar that is away. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about
   unseen while the mouse turns the view.
@@ -270,7 +361,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
+- `smooth --render <view> out.png [light] [pl] [scale=1.5] [room=600] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.

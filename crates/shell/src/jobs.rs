@@ -28,6 +28,8 @@ pub enum Msg {
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),
     Net(os::net::Net),
+    /// The addresses are now looked up by this service, or it was not to be.
+    Dns(String, bool),
     Screens(Vec<os::power::Screen>),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
@@ -266,9 +268,28 @@ pub fn describe(link: &Link, exe: String) {
         link.send(Msg::Name(exe, name));
     });
 }
+/// What the copy of this program that runs as administrator is asked for.
+pub const DNS: &str = "--dns";
+const ROUTER: &str = "auto";
+/// Choose who looks up addresses on this connection. Only an administrator may, so Windows asks for one.
+pub fn dns(link: &Link, interface: windows::core::GUID, name: String, servers: &[std::net::IpAddr]) {
+    let link = link.clone();
+    let list = servers.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(",");
+    let args = format!("{DNS} {:032x} {}", interface.to_u128(), if list.is_empty() { ROUTER } else { &list });
+    thread("dns", move || {
+        let ok = std::env::current_exe().is_ok_and(|exe| os::util::run_as_admin(&exe.to_string_lossy(), &args));
+        link.send(Msg::Dns(name, ok));
+    });
+}
+/// The other side of it. Nothing but a connection and addresses is taken.
+pub fn choose_dns(interface: &str, servers: &str) -> i32 {
+    let Ok(id) = u128::from_str_radix(interface, 16) else { return 2 };
+    let Some(v) = (if servers == ROUTER { Some(vec![]) } else { os::dns::parse(servers) }) else { return 2 };
+    os::dns::choose(windows::core::GUID::from_u128(id), &v).is_err() as i32
+}
 pub fn recent(link: &Link) {
     let link = link.clone();
-    thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
+    thread("recent", move || link.send(Msg::Recent(os::apps::recent(20))));
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();

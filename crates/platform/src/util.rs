@@ -166,6 +166,22 @@ pub fn system_look() -> SystemLook {
     }
 }
 
+/// Make Windows and its apps dark or light, as its own settings do.
+pub fn set_dark(dark: bool) {
+    const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
+        let _ = reg_set_u32(HKEY_CURRENT_USER, P, name, !dark as u32);
+    }
+    unsafe {
+        let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w!("ImmersiveColorSet").0 as isize), SMTO_ABORTIFHUNG, 200, None);
+    }
+}
+/// Keep the screen on, or no longer. Lasts as long as the thread that asks.
+pub fn keep_awake(on: bool) {
+    use windows::Win32::System::Power::*;
+    unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS }) };
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
     pub id: isize,
@@ -234,6 +250,28 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
+/// Run a program as administrator and wait for it; whether it did what it was to do. Windows asks the user first.
+pub fn run_as_admin(exe: &str, args: &str) -> bool {
+    unsafe {
+        let (exe, args) = (HSTRING::from(exe), HSTRING::from(args));
+        let mut i = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            lpVerb: w!("runas"),
+            lpFile: PCWSTR(exe.as_ptr()),
+            lpParameters: PCWSTR(args.as_ptr()),
+            nShow: SW_HIDE.0,
+            ..Default::default()
+        };
+        if ShellExecuteExW(&mut i).is_err() || i.hProcess.is_invalid() {
+            return false;
+        }
+        let mut code = 1;
+        let done = WaitForSingleObject(i.hProcess, 30_000) == WAIT_OBJECT_0 && GetExitCodeProcess(i.hProcess, &mut code).is_ok();
+        let _ = CloseHandle(i.hProcess);
+        done && code == 0
+    }
+}
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
@@ -288,6 +326,11 @@ pub fn idle_seconds() -> u32 {
         let _ = GetLastInputInfo(&mut i);
         windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(i.dwTime) / 1000
     }
+}
+
+/// Since Windows was started.
+pub fn up_seconds() -> u64 {
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() / 1000 }
 }
 
 pub fn user_name() -> String {

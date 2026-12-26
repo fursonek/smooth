@@ -1,7 +1,8 @@
 //! The first run: three short questions and nothing else.
+use super::arrange::{hide_name, set_hide};
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Edge, Theme};
+use smooth_core::config::{Edge, Hide, Theme};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -23,7 +24,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
             a.cut_top(62.0);
             ui.text(&format!("{} {}", tr("This is"), smooth_core::APP), a.cut_top(36.0), 26.0, 600, c.text);
             a.cut_top(6.0);
-            let h = ui.para(tr("A floating bar instead of the taskbar, and one pill in the middle that turns into whatever you need: music, search, notes, a timer."), a, 14.0, c.dim);
+            let h = ui.para(tr("A dock for your apps, a slim bar at the top, and one pill there that turns into whatever you need: music, search, notes, a timer."), a, 14.0, c.dim);
             a.cut_top(h + 20.0);
             for (gl, t) in [
                 (g::KEYBOARD, tr("The Windows key opens Start and search")),
@@ -47,10 +48,9 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 &[(tr("Dark").into(), t == Theme::Dark, set(Theme::Dark)), (tr("Light").into(), t == Theme::Light, set(Theme::Light)), (tr("Like Windows").into(), t == Theme::Auto, set(Theme::Auto))],
             );
             a.cut_top(14.0);
-            ui.text(tr("Place on the screen"), a.cut_top(26.0), 12.5, 600, c.dim);
-            let e = st.cfg.bar.edge;
-            let set = |e: Edge| Act::Set(Rc::new(move |c| c.bar.edge = e));
-            ui.segments(a.cut_top(42.0), &[(tr("Bottom").into(), e == Edge::Bottom, set(Edge::Bottom)), (tr("Top").into(), e == Edge::Top, set(Edge::Top))]);
+            ui.text(tr("Hide the dock"), a.cut_top(26.0), 12.5, 600, c.dim);
+            let items: Vec<_> = Hide::ALL.iter().map(|h| (hide_name(*h).to_string(), st.cfg.bar.dock_hide == *h, Act::Set(set_hide(Edge::Bottom, *h)))).collect();
+            ui.segments(a.cut_top(42.0), &items);
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(0)));
             ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(2)));
         }

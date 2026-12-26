@@ -53,6 +53,9 @@ pub enum Ev {
     Drop(isize, Vec<String>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
+    /// The window of the settings was moved or resized, or somebody closed it.
+    Placed(isize),
+    Closed(isize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +71,8 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    /// The window of the settings, a window like those of other programs, and how small it can be made.
+    static DESK: Cell<(isize, (i32, i32))> = const { Cell::new((0, (0, 0))) };
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -80,6 +85,9 @@ pub fn push(e: Ev) {
             if a == b {
                 q.pop_back();
             }
+        }
+        if matches!(e, Ev::Placed(_)) && q.back() == Some(&e) {
+            return;
         }
         q.push_back(e);
     });
@@ -118,7 +126,26 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         let me = id(h);
         let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
         let [shell, explorer, call] = IDS.get();
+        let (desk, least) = DESK.get();
+        // What Windows does with any window, it does with that one too.
+        let plain = me == desk
+            && match m {
+                WM_SETCURSOR => l.0 & 0xffff != HTCLIENT as isize,
+                WM_MOUSEACTIVATE | WM_SYSCOMMAND | WM_SYSKEYDOWN => true,
+                _ => false,
+            };
+        if plain {
+            return DefWindowProcW(h, m, w, l);
+        }
         match m {
+            WM_CLOSE if me == desk => push(Ev::Closed(me)),
+            WM_SIZE | WM_MOVE if me == desk => push(Ev::Placed(me)),
+            WM_GETMINMAXINFO if me == desk => (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: least.0, y: least.1 },
+            WM_DPICHANGED if me == desk => {
+                let r = &*(l.0 as *const RECT);
+                let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                push(Ev::Placed(me));
+            }
             WM_MOUSEMOVE => {
                 if WATCHED.replace(me) != me {
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
@@ -217,13 +244,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 
 pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
+const WINDOW: PCWSTR = w!("SmoothWindow");
 
 pub fn register() -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
-        for name in [CLASS, HOST] {
-            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
+        for name in [CLASS, HOST, WINDOW] {
+            // The picture of the program itself, for its title bar.
+            let icon = if name == WINDOW { LoadIconW(Some(hi.into()), PCWSTR(1 as _)).unwrap_or_default() } else { HICON::default() };
+            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, hIcon: icon, ..Default::default() };
             if RegisterClassW(&wc) == 0 {
                 return Err(Error::from_thread());
             }
@@ -271,6 +301,64 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         Ok((id(show), id(input)))
     }
 }
+/// A window like those of other programs, `w`×`h` units large inside, in the middle of the monitor that
+/// holds the point. `size`: how large a unit is there, apart from what the monitor says. Not shown yet.
+pub fn desk(title: &str, (w, h): (f32, f32), size: f32, at: (i32, i32)) -> Result<isize> {
+    use windows::Win32::UI::HiDpi::*;
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let m = MonitorFromPoint(POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTONEAREST);
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(m, &mut i);
+        let (mut dpi, mut same) = (96, 96);
+        let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+        let k = dpi as f32 / 96.0 * size;
+        let (style, ex) = (WS_OVERLAPPEDWINDOW, WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW);
+        let outer = |w: f32, h: f32| {
+            let mut r = RECT { left: 0, top: 0, right: (w * k) as i32, bottom: (h * k) as i32 };
+            let _ = AdjustWindowRectExForDpi(&mut r, style, false, ex, dpi);
+            (r.right - r.left, r.bottom - r.top)
+        };
+        let room = (i.rcWork.right - i.rcWork.left, i.rcWork.bottom - i.rcWork.top);
+        let (w, h) = outer(w, h);
+        let (w, h) = (w.min(room.0 - 24), h.min(room.1 - 24));
+        let least = outer(780.0, 420.0);
+        let win = CreateWindowExW(ex, WINDOW, &HSTRING::from(title), style, i.rcWork.left + (room.0 - w) / 2, i.rcWork.top + (room.1 - h) / 2, w, h, None, None, Some(hi.into()), None)?;
+        DESK.set((id(win), (least.0.min(w), least.1.min(h))));
+        Ok(id(win))
+    }
+}
+/// The part of it that is ours to paint, as if it were a screen: `None` while there is nothing to see of it.
+pub fn inside(h: isize) -> Option<smooth_platform::util::Monitor> {
+    unsafe {
+        let w = hwnd(h);
+        let (mut r, mut p) = (RECT::default(), POINT::default());
+        GetClientRect(w, &mut r).ok()?;
+        let _ = ClientToScreen(w, &mut p);
+        let scale = windows::Win32::UI::HiDpi::GetDpiForWindow(w) as f32 / 96.0;
+        (!IsIconic(w).as_bool() && r.right > 0 && r.bottom > 0).then(|| smooth_platform::util::Monitor { id: h, name: String::new(), x: p.x, y: p.y, w: r.right, h: r.bottom, scale, primary: false })
+    }
+}
+/// Its title bar in the colour of what is below.
+pub fn dye(h: isize, dark: bool, ground: smooth_core::color::Color) {
+    use windows::Win32::Graphics::Dwm::*;
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let (dark, colour) = (BOOL(dark as i32), q(ground.r) | q(ground.g) << 8 | q(ground.b) << 16);
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd(h), DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, 4);
+        let _ = DwmSetWindowAttribute(hwnd(h), DWMWA_CAPTION_COLOR, &colour as *const _ as _, 4);
+    }
+}
+/// Bring it to the front, whatever state it is in; `keys`: with the keyboard.
+pub fn present(h: isize, keys: bool) {
+    unsafe {
+        let _ = ShowWindow(hwnd(h), if IsIconic(hwnd(h)).as_bool() { SW_RESTORE } else { SW_SHOWNOACTIVATE });
+    }
+    if keys {
+        focus(h);
+    }
+}
+
 /// Let the window take clicks in these rounded boxes (`left, top, right, bottom, radius`) only.
 pub fn region(input: isize, boxes: &[(i32, i32, i32, i32, i32)]) {
     unsafe {

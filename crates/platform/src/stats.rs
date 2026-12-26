@@ -1,5 +1,5 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
@@ -46,6 +46,8 @@ pub struct Sampler {
     drives: std::collections::HashMap<u32, (i64, i64)>,
     per_process: std::collections::HashMap<u32, u64>,
     process_total: u64,
+    /// Asking a drive may wake it, and it does not fill up in seconds.
+    disks: Option<(Vec<Disk>, Instant)>,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -78,7 +80,10 @@ impl Sampler {
             (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
         }
         self.net = Some((rx, tx, now));
-        let mut disks = disks();
+        if self.disks.as_ref().is_none_or(|d| now - d.1 > Duration::from_secs(30)) {
+            self.disks = Some((disks(), now));
+        }
+        let mut disks = self.disks.as_ref().map_or(vec![], |d| d.0.clone());
         self.activity(&mut disks);
         Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
     }
