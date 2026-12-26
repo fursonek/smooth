@@ -150,6 +150,7 @@ pub struct App {
     pub link: Link,
     rx: Receiver<Msg>,
     host: isize,
+    _shell_hook: win::ShellHook,
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
@@ -232,7 +233,7 @@ impl App {
         let cfg = Config::load(&file("config.toml"));
         let look = util::system_look();
         win::register()?;
-        let host = win::host()?;
+        let (host, shell_hook) = win::host()?;
         let (link, rx) = Link::new(host);
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
@@ -263,6 +264,7 @@ impl App {
             link,
             rx,
             host,
+            _shell_hook: shell_hook,
             to,
             screens: vec![],
             shown: Shown::default(),
@@ -451,6 +453,16 @@ impl App {
         }
         self.check_focus();
         self.demand();
+        // Only visible app icons on the window's screen (or the sole main bar).
+        let replace = !self.run.trial && self.st.cfg.general.replace_taskbar && self.visible && !self.game;
+        win::minimize_targets(self.st.wins.iter().filter_map(|w| {
+            if !replace {
+                return None;
+            }
+            let screen = self.screen(if self.st.cfg.bar.all_screens { w.monitor } else { self.st.main })?;
+            let id = self.st.owner.get(&w.hwnd)?;
+            Some((w.hwnd, screen.minimize_rect(id)?))
+        }));
         crate::uia::publish(self);
     }
 
@@ -1165,6 +1177,8 @@ impl App {
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
+            // Monitor handles may have changed with the layout.
+            self.after(Tick::Windows, 0);
             if self.failed >= GIVE_BACK {
                 self.take_over();
             }

@@ -242,6 +242,15 @@ impl Overlay {
             0.55
         }
     }
+    /// The resting app icon, in physical desktop coordinates.
+    pub fn minimize_rect(&self, id: &str) -> Option<[i16; 4]> {
+        if !self.side.shows(Island::Apps) {
+            return None;
+        }
+        let bar = self.surface(Slot::Bar(Island::Apps))?;
+        let icon = bar.page.out.sprites.iter().find(|s| s.key == id)?;
+        icon_rect(icon.r.offset(bar.rect.x, bar.rect.y), self.scale, self.m.x, self.m.y)
+    }
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
@@ -865,9 +874,23 @@ impl Drop for Overlay {
     }
 }
 
+fn icon_rect(r: Rect, scale: f32, x: i32, y: i32) -> Option<[i16; 4]> {
+    let pixel = |origin: i32, dip: f32| i16::try_from(origin.checked_add((dip * scale).round() as i32)?).ok();
+    let rect = [pixel(x, r.x)?, pixel(y, r.y)?, pixel(x, r.right())?, pixel(y, r.bottom())?];
+    (rect[0] < rect[2] && rect[1] < rect[3]).then_some(rect)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn minimize_to_the_icon_in_desktop_pixels() {
+        let icon = rect(300.0, 20.0, 24.0, 24.0);
+        assert_eq!(icon_rect(icon, 1.25, -1920, 120), Some([-1545, 145, -1515, 175]));
+        assert_eq!(icon_rect(icon, 1.5, 0, -1080), Some([450, -1050, 486, -1014]));
+        assert_eq!(icon_rect(icon, 1.0, 32700, 0), None, "never wrap across the desktop");
+        assert_eq!(icon_rect(rect(0.0, 0.0, 0.0, 0.0), 1.0, 0, 0), None);
+    }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
