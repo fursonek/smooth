@@ -144,6 +144,8 @@ pub struct General {
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
+    /// The clock shows seconds: 14:32:05.
+    pub show_seconds: bool,
     pub week_starts_monday: bool,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
@@ -298,6 +300,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
+            show_seconds: false,
             week_starts_monday: true,
             welcomed: false,
             updates: true,
@@ -473,7 +476,9 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
+        assert!(!Config::parse("[general]\nname = \"Ada\"").general.show_seconds);
         c.bar.floating_panels = true;
+        c.general.show_seconds = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
