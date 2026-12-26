@@ -530,6 +530,8 @@ pub fn greeting(st: &State) -> String {
     let name = if st.cfg.general.name.is_empty() { st.user.split(' ').next().unwrap_or("") } else { &st.cfg.general.name };
     if name.is_empty() {
         hello.into()
+    } else if smooth_core::i18n::chinese() {
+        format!("{hello}，{name}")
     } else {
         format!("{hello}, {name}")
     }
