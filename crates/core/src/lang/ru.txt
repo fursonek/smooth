@@ -551,3 +551,6 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Magnification = Увеличение
+Expand on desktop = Увеличивать на рабочем столе
+Makes the apps island larger when all windows are minimised = Увеличивает панель приложений, когда все окна свёрнуты

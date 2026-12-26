@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Magnification = Büyütme
+Expand on desktop = Masaüstünde büyüt
+Makes the apps island larger when all windows are minimised = Tüm pencereler simge durumuna küçültüldüğünde uygulama adasını büyütür

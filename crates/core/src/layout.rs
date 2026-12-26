@@ -91,6 +91,70 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
     rect(within(at.0 - w / 2.0, work.x, work.right() - w), within(at.1 - h / 2.0, work.y, work.bottom() - h), w, h)
 }
 
+/// Parameters of Apple-style macOS Dock cosine-bell fisheye magnification.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DockWave {
+    /// Half-width (radius) of the cosine bell wave.
+    pub reach: f32,
+    /// Extra scale at the peak (`max_scale - 1.0`).
+    pub extra: f32,
+    /// Horizontal push amplitude per side (`~0.36 * reach`, or capped by available margin).
+    pub push: f32,
+    /// Vertical lift at the peak (negative for bottom bar, positive for top bar).
+    pub lift: f32,
+}
+
+/// Smooth Apple cosine bell `0.5 * (1 + cos(pi * u))` for `u` in `[-1, 1]`.
+pub fn dock_bell(u: f32) -> f32 {
+    let u = u.clamp(-1.0, 1.0);
+    0.5 * (1.0 + (std::f32::consts::PI * u).cos())
+}
+
+/// Exact antiderivative of `2 * dock_bell(u)` from `0` to `u`: `u + sin(pi * u) / pi`.
+pub fn dock_integral(u: f32) -> f32 {
+    let u = u.clamp(-1.0, 1.0);
+    u + (std::f32::consts::PI * u).sin() / std::f32::consts::PI
+}
+
+/// Total dock width expansion `ew` and midpoint shift `mid` for an icon strip `[min_c, max_c]`.
+pub fn dock_bounds(min_c: f32, max_c: f32, pointer_x: f32, k: f32, w: DockWave) -> (f32, f32) {
+    if w.reach <= 0.0 || k <= 0.0 || w.extra <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let dl = k * w.extra * w.push * dock_integral((min_c - pointer_x) / w.reach);
+    let dr = k * w.extra * w.push * dock_integral((max_c - pointer_x) / w.reach);
+    (dr - dl, 0.5 * (dl + dr))
+}
+
+/// `(scale, dx, dy)` for a single icon centered at `c` within `[min_c, max_c]`.
+pub fn dock_transform(c: f32, min_c: f32, max_c: f32, pointer_x: f32, k: f32, w: DockWave) -> (f32, f32, f32) {
+    if w.reach <= 0.0 || k <= 0.0 || w.extra <= 0.0 {
+        return (1.0, 0.0, 0.0);
+    }
+    let (_, mid) = dock_bounds(min_c, max_c, pointer_x, k, w);
+    let u = (c - pointer_x) / w.reach;
+    let bell = dock_bell(u);
+    let scale = 1.0 + k * w.extra * bell;
+    let dx = k * w.extra * w.push * dock_integral(u) - mid;
+    let dy = k * w.extra * w.lift * bell;
+    (scale, dx, dy)
+}
+
+/// Given rest icon centers `centers` and slot width, find the icon visually under `pointer_x`.
+pub fn dock_hit(centers: &[f32], slot_w: f32, pointer_x: f32, k: f32, w: DockWave) -> Option<usize> {
+    let (&min_c, &max_c) = (centers.first()?, centers.last()?);
+    let mut best: Option<(usize, f32)> = None;
+    for (i, &c) in centers.iter().enumerate() {
+        let (scale, dx, _) = dock_transform(c, min_c, max_c, pointer_x, k, w);
+        let half = slot_w * 0.5 * scale.max(1.0);
+        let dist = (pointer_x - (c + dx)).abs();
+        if dist <= half && best.is_none_or(|b| dist < b.1) {
+            best = Some((i, dist));
+        }
+    }
+    best.map(|b| b.0)
+}
+
 /// Tight bounding box `(x, y, w, h)` covering `boxes`, clamped to `0..w` and `0..h`.
 /// Empty input yields `(0, 0, 1, 1)` so an input window stays tiny and never spans the screen.
 pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32, i32, i32, i32) {
@@ -182,5 +246,31 @@ mod tests {
         assert_eq!(b, (400, 420, 1120, 660));
         assert!(b.2 < 1920 && b.3 < 1080);
         assert_eq!(input_bounds(&[(-40, 1030, 2000, 1120, 18)], 1920, 1080), (0, 1030, 1920, 50));
+    }
+    #[test]
+    fn apple_dock_wave_never_overlaps_and_frames_edges_exactly() {
+        let slot = 42.0;
+        let icon = 26.0;
+        let centers: Vec<f32> = (0..12).map(|i| 26.0 + i as f32 * slot).collect();
+        let (min_c, max_c) = (*centers.first().unwrap(), *centers.last().unwrap());
+        let wave = DockWave { reach: 150.0, extra: 0.85, push: 0.36 * 150.0, lift: -4.0 };
+        for step in 0..=40 {
+            let px = min_c + (max_c - min_c) * (step as f32 / 40.0);
+            let (ew, _) = dock_bounds(min_c, max_c, px, 1.0, wave);
+            let t0 = dock_transform(min_c, min_c, max_c, px, 1.0, wave);
+            let tn = dock_transform(max_c, min_c, max_c, px, 1.0, wave);
+            assert!((t0.1 + ew * 0.5).abs() < 1e-3, "left edge mismatch at px={px}");
+            assert!((tn.1 - ew * 0.5).abs() < 1e-3, "right edge mismatch at px={px}");
+            for pair in centers.windows(2) {
+                let (sa, dxa, _) = dock_transform(pair[0], min_c, max_c, px, 1.0, wave);
+                let (sb, dxb, _) = dock_transform(pair[1], min_c, max_c, px, 1.0, wave);
+                let right_a = pair[0] + dxa + icon * 0.5 * sa;
+                let left_b = pair[1] + dxb - icon * 0.5 * sb;
+                assert!(right_a < left_b, "overlap at px={px}: {right_a} >= {left_b}");
+            }
+        }
+        assert_eq!(dock_bounds(min_c, max_c, centers[5], 0.0, wave), (0.0, 0.0));
+        assert_eq!(dock_transform(centers[5], min_c, max_c, centers[5], 0.0, wave), (1.0, 0.0, 0.0));
+        assert_eq!(dock_hit(&centers, slot, centers[5], 1.0, wave), Some(5));
     }
 }

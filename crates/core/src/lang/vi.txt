@@ -555,3 +555,6 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Magnification = Độ phóng đại
+Expand on desktop = Phóng lớn trên màn hình nền
+Makes the apps island larger when all windows are minimised = Phóng lớn cụm ứng dụng khi tất cả cửa sổ được thu nhỏ

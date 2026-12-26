@@ -41,7 +41,6 @@ fn tile(k: f32) -> f32 {
     (TILE * k).round() / k
 }
 /// How much an icon grows right under the pointer.
-const GROWTH: f32 = 1.4;
 
 pub fn px(r: Rect, k: f32) -> Rect {
     let (x, y) = ((r.x * k).round(), (r.y * k).round());
@@ -218,7 +217,8 @@ impl Body {
 /// the pointer, the picture inside gives way and hops.
 struct Live {
     sprite: Sprite,
-    pic: Option<(ContainerVisual, Layer)>,
+    /// `(holder, mag, layer)`: `holder` sits at the rest slot; `mag` carries lens scale/push/lift.
+    pic: Option<(ContainerVisual, ContainerVisual, Layer)>,
     dot: Option<Frame>,
 }
 
@@ -472,12 +472,13 @@ impl Page {
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
                     if live.pic.is_none() {
-                        let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
-                        holder.Children()?.InsertAtTop(&l.visual)?;
+                        let (holder, mag, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
+                        mag.Children()?.InsertAtTop(&l.visual)?;
+                        holder.Children()?.InsertAtTop(&mag)?;
                         kids.InsertAtTop(&holder)?;
-                        live.pic = Some((holder, l));
+                        live.pic = Some((holder, mag, l));
                     }
-                    let (holder, l) = live.pic.as_ref().unwrap();
+                    let (holder, mag, l) = live.pic.as_ref().unwrap();
                     if fresh || changed || l.stale() {
                         // Twice the pixels where the picture may grow.
                         let more = if s.magnify { 2.0 } else { 1.0 };
@@ -487,6 +488,7 @@ impl Page {
                         })?;
                         l.stretch()?;
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
+                        mag.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
                     if fresh {
@@ -495,9 +497,9 @@ impl Page {
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
-                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
+                        mag.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                            cx.lens.attach_icon(&holder.cast()?, &mag.cast()?)?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
@@ -512,10 +514,19 @@ impl Page {
             live.sprite = s.clone();
             self.sprites.insert(s.key.clone(), live);
         }
+        if cx.st.cfg.bar.magnify && !cx.motion.reduced {
+            for s in &list {
+                if let Some(id) = s.key.strip_prefix("dot:") {
+                    if let (Some(dot), Some(icon)) = (self.sprites.get(&s.key).and_then(|l| l.dot.as_ref()), self.sprites.get(id).and_then(|l| l.pic.as_ref())) {
+                        let _ = cx.lens.attach_dot(&dot.visual.cast()?, &icon.0.cast()?);
+                    }
+                }
+            }
+        }
         let out = cx.motion.popover();
         for (_, l) in old {
             let v: Visual = match (&l.pic, &l.dot) {
-                (Some((holder, l)), _) => {
+                (Some((holder, _, l)), _) => {
                     zoom(&l.visual, None, 0.4, out)?;
                     holder.cast()?
                 }
@@ -527,6 +538,19 @@ impl Page {
         }
         self.out.sprites = list;
         Ok(())
+    }
+    /// Logical `(min_cx, max_cx)` of all magnified icons on this page.
+    pub fn magnify_bounds(&self) -> Option<(f32, f32)> {
+        let mut lo = f32::MAX;
+        let mut hi = f32::MIN;
+        for s in &self.out.sprites {
+            if s.magnify {
+                let cx = s.r.cx();
+                lo = lo.min(cx);
+                hi = hi.max(cx);
+            }
+        }
+        (lo <= hi).then_some((lo, hi))
     }
     /// Put a held sprite under the pointer.
     pub fn carry(&self, key: &str, x: f32, k: f32) -> Result<()> {
@@ -546,7 +570,7 @@ impl Page {
     }
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
-        let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
+        let Some((_, _, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
         let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
         let v: Visual = l.visual.cast()?;
         match p {
@@ -563,7 +587,7 @@ impl Page {
     pub fn emerge(&self, cx: &Cx, x: f32, after: Duration) -> Result<()> {
         let down = if cx.st.cfg.bar.edge == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
         for l in self.sprites.values().filter(|l| l.sprite.magnify) {
-            let Some((_, p)) = &l.pic else { continue };
+            let Some((_, _, p)) = &l.pic else { continue };
             let far = (l.sprite.r.cx() - x).abs();
             let after = after + cx.motion.wave(far * 2.2);
             let on = cx.motion.emerge((1.0 - far / 400.0).max(0.0));
@@ -578,7 +602,7 @@ impl Page {
             return Ok(());
         }
         match self.sprites.values().find(|l| l.sprite.draw == Drawn::Mark).and_then(|l| l.pic.as_ref()) {
-            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
+            Some((_, _, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
             None => Ok(()),
         }
     }

@@ -552,3 +552,6 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Magnification = Nagyítás
+Expand on desktop = Nagyítás az asztalon
+Makes the apps island larger when all windows are minimised = Nagyobbá teszi az alkalmazások sávját, ha minden ablak le van kicsinyítve
