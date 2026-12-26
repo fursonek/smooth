@@ -330,6 +330,14 @@ impl App {
                 let _ = self.to.power.send(power::Pick::Plan(id));
                 self.dirty |= topic::POWER;
             }
+            Act::Saver(on) => {
+                if let Some(b) = &mut self.st.battery {
+                    b.saver = on;
+                }
+                let _ = self.to.power.send(power::Pick::Saver(on));
+                self.dirty |= topic::POWER;
+                self.later(Tick::Power, 300);
+            }
 
             Act::Tray(i) => {
                 let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());

@@ -83,6 +83,7 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    Power,
 }
 
 struct TrayMenu {
@@ -714,6 +715,9 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::Power => {
+                self.power();
+            }
         }
     }
 
@@ -974,6 +978,7 @@ impl App {
                     (st.mode, st.plans) = (mode, plans);
                     self.dirty |= topic::POWER;
                 }
+                self.power();
             }
             Msg::InUse(v) => {
                 st.in_use = v;
