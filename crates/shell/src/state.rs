@@ -43,6 +43,8 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// How loud an app is, above its button.
+    Loudness(String),
     Settings(Page),
     Welcome(u8),
 }
@@ -172,6 +174,8 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    /// Type in the next language.
+    NextLanguage,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -320,6 +324,23 @@ pub struct Code {
     pub until: Instant,
 }
 
+/// The language the keyboard types in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Typing {
+    pub now: os::typing::Language,
+    /// Those there are to choose from.
+    pub all: Vec<os::typing::Language>,
+    /// What each of them calls itself.
+    pub names: Vec<String>,
+}
+impl Typing {
+    /// Its name, if there is a choice at all.
+    pub fn name(&self) -> Option<&str> {
+        let at = self.all.iter().position(|l| *l == self.now).filter(|_| self.all.len() > 1)?;
+        self.names.get(at).map(String::as_str).filter(|n| !n.is_empty())
+    }
+}
+
 /// A screenshot the pill has on offer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shot {
@@ -396,6 +417,9 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// The app whose volume was changed last, and how loud it is now.
+    pub turned: Option<os::audio::Turned>,
+    pub typing: Typing,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -482,6 +506,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            turned: None,
+            typing: Default::default(),
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -686,6 +712,16 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn the_language_is_named_only_where_there_is_a_choice() {
+        let mut t = Typing { now: 0x422, all: vec![0x422], names: vec!["українська".into()] };
+        assert_eq!(t.name(), None);
+        t.all.push(0x409);
+        t.names.push("English".into());
+        assert_eq!(t.name(), Some("українська"));
+        t.now = 0x415;
+        assert_eq!(t.name(), None, "not one of those that were known");
     }
     #[test]
     fn a_holiday_lasts_all_day() {

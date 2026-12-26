@@ -307,6 +307,25 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    /// How loud an app is now, above its button, in place of the pictures of its windows. Only while the pointer is on it.
+    pub fn show_loudness(&mut self, t: audio::Turned) {
+        let Some((win, slot @ Slot::Bar(Island::Apps), Some(place))) = self.hover else { return };
+        let Some(n) = self.index(win) else { return };
+        let Some(from) = self.screens[n].spot(slot, place).filter(|(s, _)| s.drag.as_ref() == Some(&t.id)).map(|(_, r)| r) else { return };
+        if self.soft {
+            self.close(false);
+        }
+        self.cancel(Tick::Tip);
+        self.shown.tip = Some(Panel { what: What::Loudness(t.id.clone()), monitor: self.screens[n].m.id, from });
+        self.st.turned = Some(t);
+        self.after(Tick::Seen, 1500);
+        self.dirty |= topic::VIEW | topic::LOUDNESS;
+    }
+    pub fn hide_loudness(&mut self) {
+        if matches!(&self.shown.tip, Some(p) if matches!(p.what, What::Loudness(_))) {
+            self.hide_tip();
+        }
+    }
     /// The pointer has rested on something long enough.
     pub fn show_tip(&mut self) {
         let Some((win, slot, Some(place))) = self.hover else { return };
@@ -606,14 +625,23 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if slot == Slot::Bar(Island::Apps) && matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(_))) {
+            // Only the buttons of apps can be dragged.
+            let Some(id) = place.and_then(|p| self.screens[n].spot(slot, p)?.0.drag.clone()) else { return };
+            if !self.st.cfg.bar.wheel_volume {
+                return;
+            }
+            let steps = self.wheel_steps(delta);
+            if steps != 0 {
+                self.app_volume(id, steps);
+            }
+            return;
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
-            // Fine wheels send many small steps.
-            self.turned += delta;
-            let steps = self.turned / 60;
+            let steps = self.wheel_steps(delta);
             if steps != 0 {
-                self.turned -= steps * 60;
                 self.volume(steps);
             }
             return;
@@ -625,6 +653,24 @@ impl App {
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
+    }
+    /// How many hundredths of the volume the wheel stands for. Fine wheels send many small steps.
+    fn wheel_steps(&mut self, delta: i32) -> i32 {
+        self.turned += delta;
+        let steps = self.turned / 60;
+        self.turned -= steps * 60;
+        steps
+    }
+    /// The same for one app. What it is now comes back as a message, as only the sound knows.
+    fn app_volume(&mut self, id: String, by: i32) {
+        let its = || self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id));
+        let mut programs: Vec<String> = its().map(|w| w.exe.clone()).chain(self.st.app(&id).map(|a| a.target.clone())).filter(|p| !p.is_empty()).collect();
+        let mut pids: Vec<u32> = its().map(|w| w.pid).collect();
+        programs.sort_unstable();
+        programs.dedup();
+        pids.sort_unstable();
+        pids.dedup();
+        let _ = self.to.audio.send(audio::Cmd::App { id, programs, pids, by });
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {

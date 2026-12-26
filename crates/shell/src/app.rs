@@ -46,6 +46,8 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    /// The volume of an app has been seen.
+    Seen,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -66,6 +68,8 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    /// Which language is typed now?
+    Typing,
     Weather,
     Calendars,
     Github,
@@ -264,7 +268,7 @@ impl App {
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         let to = Services {
-            audio: audio::start(link.post(Msg::Sound)),
+            audio: audio::start(link.post(Msg::Sound), link.post(Msg::Turned)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
@@ -610,8 +614,10 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
+            Tick::Typing => self.typing(),
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::Seen => self.hide_loudness(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -822,6 +828,12 @@ impl App {
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
+        const LANGUAGE: u32 = 8;
+        if code == LANGUAGE {
+            // The window in front is told at the same time, and may not have changed yet.
+            self.after(Tick::Typing, 30);
+            return;
+        }
         if code == FLASH && self.pass_to(h) {
             return;
         }
@@ -957,6 +969,12 @@ impl App {
                     }
                 }
             }
+            Msg::Turned(t) => {
+                // A pinned app that is closed has nothing to say, one that is open says that it is silent.
+                if t.volume.is_some() || self.open_windows(&t.id) > 0 {
+                    self.show_loudness(t);
+                }
+            }
             Msg::Net(n) => {
                 if st.net != n {
                     st.net = n;
@@ -983,6 +1001,7 @@ impl App {
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
+                self.after(Tick::Typing, 30);
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);
@@ -1443,8 +1462,22 @@ impl App {
         }
     }
 
+    /// Windows says when the language changes, but not to everybody and not always, so this is asked now and then too.
+    fn typing(&mut self) {
+        let t = &mut self.st.typing;
+        let (now, all) = (os::typing::language().unwrap_or(t.now), os::typing::languages());
+        if (now, &all) != (t.now, &t.all) {
+            if all != t.all {
+                t.names = all.iter().map(|l| os::typing::name(*l)).collect();
+            }
+            (t.now, t.all) = (now, all);
+            self.dirty |= topic::TYPING;
+        }
+    }
+
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
+        self.typing();
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };

@@ -53,11 +53,15 @@ fn main() {
                 }
             }
             "audio" => {
-                let tx = audio::start(show("sound"));
+                let tx = audio::start(show("sound"), show("turned"));
                 let _ = tx.send(audio::Cmd::Watch(true));
                 audio::listen(String::new(), show("levels"));
                 wait(700);
                 audio::stop_listening();
+            }
+            "typing" => {
+                let name = |l| typing::name(l);
+                println!("{:?} of {:?}", typing::language().map(name), typing::languages().into_iter().map(name).collect::<Vec<_>>());
             }
             "media" => {
                 let _tx = media::start(show("track"), show("players"));

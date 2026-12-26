@@ -197,8 +197,12 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    /// The wheel over an app changes its volume.
+    pub wheel_volume: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    /// The language of the keyboard, next to the clock. Only shown when there are several.
+    pub input_language: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -349,8 +353,10 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            wheel_volume: true,
             labels: true,
             disk: DiskShows::Free,
+            input_language: true,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -488,6 +494,16 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn the_input_language_and_the_wheel_work_until_switched_off() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.input_language && c.bar.wheel_volume);
+        c.bar.input_language = false;
+        c.bar.wheel_volume = false;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!saved.bar.input_language && !saved.bar.wheel_volume);
     }
 
     #[test]

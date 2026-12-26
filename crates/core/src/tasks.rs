@@ -102,6 +102,12 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
     })
 }
 
+/// Whether a program that makes a sound belongs to an app, given the programs of its windows and the one behind its
+/// shortcut. Often it is a helper that has no window.
+pub fn sounds_like(exe: &str, programs: &[String]) -> bool {
+    programs.iter().any(|p| match_app("", exe, &[(p, p)]).is_some())
+}
+
 /// Which task owns a media session? Each window supplies (task, app id, executable).
 /// Some players publish only a file name. Two browser profiles can share that file.
 pub fn media_owner<'a>(source: &str, windows: impl Iterator<Item = (&'a str, &'a str, &'a str)> + Clone) -> Option<&'a str> {
@@ -194,6 +200,18 @@ mod tests {
         // Already in front: that one stays, instead of the next one coming or it being put away.
         assert_eq!(to_show(&[1], 1), Some(1));
         assert_eq!(to_show(&[1, 2], 2), Some(2));
+    }
+    #[test]
+    fn the_program_that_makes_the_sound_of_an_app() {
+        let steam = s(&[r"C:\Steam\steam.exe"]);
+        assert!(sounds_like(r"C:\Steam\bin\cef\steamwebhelper.exe", &steam));
+        assert!(sounds_like(r"c:\steam\Steam.exe", &steam));
+        assert!(!sounds_like(r"C:\Steam\steamapps\common\Game\game.exe", &steam), "a game is not Steam");
+        let discord = s(&[r"C:\Discord\Update.exe"]);
+        assert!(sounds_like(r"C:\Discord\app-1.2\Discord.exe", &discord));
+        assert!(!sounds_like(r"C:\Spotify\Spotify.exe", &discord));
+        // System sounds have no program, and an app may have none either.
+        assert!(!sounds_like("", &discord) && !sounds_like("", &s(&[""])) && !sounds_like(r"C:\a.exe", &s(&[""])));
     }
     #[test]
     fn apps_that_were_opened() {
