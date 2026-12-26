@@ -144,6 +144,8 @@ pub struct SystemLook {
     pub h24: bool,
     pub polish: bool,
     pub russian: bool,
+    /// Акцентный цвет Windows в формате 0xrrggbb, может следовать за динамическими обоями
+    pub accent: Option<u32>,
 }
 impl SystemLook {
     pub fn language(self) -> smooth_core::config::Lang {
@@ -183,6 +185,8 @@ pub fn system_look() -> SystemLook {
             h24,
             polish: language == smooth_core::config::Lang::Pl,
             russian: language == smooth_core::config::Lang::Ru,
+            // В реестре хранится как 0xaabbggrr
+            accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
     }
 }
@@ -391,7 +395,7 @@ mod tests {
         {
             let lang = super::user_language(ui, locale);
             assert_eq!(lang, want);
-            let look = super::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: lang == Lang::Pl, russian: lang == Lang::Ru };
+            let look = super::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: lang == Lang::Pl, russian: lang == Lang::Ru, accent: None };
             assert_eq!(look.language(), want);
         }
     }
