@@ -302,6 +302,7 @@ On the bar of each screen = Na liště každé obrazovky
 All on main = Vše na hlavním
 Only its own = Pouze vlastní
 Floating panels = Plovoucí panely
+Unified bar = Sjednocená lišta
 Open panels without moving the icons on the bar = Otevírat panely bez posouvání ikon na liště
 Hide by itself = Skrývat automaticky
 Touch the screen edge to bring it back = Dotkněte se okraje obrazovky, aby se vrátila

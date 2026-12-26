@@ -192,6 +192,8 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    /// Draw one continuous glass dock behind all islands.
+    pub unified: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -349,6 +351,7 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            unified: false,
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,

@@ -8,7 +8,7 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -138,6 +138,7 @@ pub struct Overlay {
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
     /// The islands, and what opens above them.
+    dock: Glass,
     bars: ContainerVisual,
     panels: ContainerVisual,
     touch: Touch,
@@ -192,10 +193,12 @@ impl Overlay {
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
         let root = c.CreateContainerVisual()?;
         target.SetRoot(&root)?;
+        let dock = Glass::new(gfx, (m.w as f32, m.h as f32))?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
         root.Children()?.InsertAtTop(&touch.visual)?;
+        root.Children()?.InsertAtTop(&dock.root)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
@@ -207,6 +210,7 @@ impl Overlay {
             input_bounds: (0, 0, 1, 1),
             gfx: gfx.clone(),
             _target: target,
+            dock,
             bars,
             panels,
             touch,
@@ -397,6 +401,40 @@ impl Overlay {
             s.glass.pop_out(motion.popover())?;
             let c = self.carriers.iter().position(|c| c.0 == i).map(|k| self.carriers.remove(k).1);
             self.leaving.push((s, c));
+        }
+
+        if st.cfg.bar.unified && self.side == Side::Here {
+            let mut box_r: Option<Rect> = None;
+            for (i, r) in &places {
+                if *i == Island::ShowDesktop || grown.is_some_and(|(owner, _)| owner == *i) {
+                    continue;
+                }
+                box_r = Some(match box_r {
+                    None => *r,
+                    Some(b) => {
+                        let x0 = b.x.min(r.x);
+                        let y0 = b.y.min(r.y);
+                        let x1 = b.right().max(r.right());
+                        let y1 = b.bottom().max(r.bottom());
+                        rect(x0, y0, x1 - x0, y1 - y0)
+                    }
+                });
+            }
+            if let Some(b) = box_r {
+                let d = rect(b.x - 5.0, b.y - 4.0, b.w + 10.0, b.h + 8.0);
+                let shape = smooth_compose::Shape { rect: px(d, self.scale), radius: (d.h * 0.5).min(24.0) * self.scale };
+                if !self.dock.visible() {
+                    self.dock.style(&self.style, &st.pal)?;
+                    self.dock.move_to(shape, None)?;
+                    self.dock.show()?;
+                } else {
+                    self.dock.move_to(shape, if first || unseen { None } else { motion.follow() })?;
+                }
+            } else {
+                self.dock.hide()?;
+            }
+        } else if self.dock.visible() {
+            self.dock.hide()?;
         }
 
         if first {
@@ -762,6 +800,9 @@ impl Overlay {
             self.alone = alone;
         }
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        if side != Side::Here {
+            let _ = self.dock.hide();
+        }
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));

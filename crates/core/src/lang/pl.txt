@@ -301,6 +301,7 @@ On the bar of each screen = Na pasku każdego ekranu
 All on main = Główny: wszystko
 Only its own = Tylko własne
 Floating panels = Pływające panele
+Unified bar = Jednolity pasek
 Open panels without moving the icons on the bar = Otwieraj panele bez przesuwania ikon na pasku
 Hide by itself = Chowaj automatycznie
 Touch the screen edge to bring it back = Dotknij krawędzi ekranu, żeby wrócił
