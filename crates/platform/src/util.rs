@@ -166,6 +166,12 @@ pub fn system_look() -> SystemLook {
     }
 }
 
+/// True when Windows itself is in Chinese, so "Automatic" can pick the Chinese texts.
+pub fn chinese_ui() -> bool {
+    // 0x04 is the primary language id of Chinese (simplified and traditional alike).
+    unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x04 }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
     pub id: isize,
