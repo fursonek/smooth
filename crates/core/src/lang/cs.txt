@@ -342,6 +342,7 @@ Taken over from Windows = Převzato z Windows
 Windows key = Klávesa Windows
 Start, Win+1–9, Win+A, Win+N, Win+B, Win+S = Start, Win+1–9, Win+A, Win+N, Win+B, Win+S
 Live window switcher; type to filter, Del closes = Živý přepínač oken; psaním filtrujete, Del zavírá
+Alt+Tab on every screen = Alt+Tab na každé obrazovce
 Volume keys = Klávesy hlasitosti
 The pill shows the volume instead of the Windows bubble = Hlasitost ukazuje pilulka místo bubliny Windows
 All shortcuts = Všechny zkratky

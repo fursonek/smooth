@@ -154,6 +154,7 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
+    pub alt_tab_all_screens: bool,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
@@ -313,6 +314,7 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
+            alt_tab_all_screens: true,
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
