@@ -553,3 +553,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Hide pop-ups while presenting = 발표 중 팝업 숨기기
+Keeps alerts, login codes and screenshots off the pill in full screen = 전체 화면 중 알림, 로그인 코드, 스크린샷을 필에 표시하지 않습니다

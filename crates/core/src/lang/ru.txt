@@ -551,3 +551,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Hide pop-ups while presenting = Скрывать всплывающие окна при показе
+Keeps alerts, login codes and screenshots off the pill in full screen = Не показывает уведомления, коды и снимки в пилюле на полном экране

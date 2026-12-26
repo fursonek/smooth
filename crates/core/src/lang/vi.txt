@@ -555,3 +555,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Hide pop-ups while presenting = Ẩn thông báo nổi khi trình chiếu
+Keeps alerts, login codes and screenshots off the pill in full screen = Ẩn cảnh báo, mã đăng nhập và ảnh chụp trên thanh thuốc ở toàn màn hình

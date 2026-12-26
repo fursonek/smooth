@@ -552,3 +552,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Hide pop-ups while presenting = Masquer les pop-ups en présentation
+Keeps alerts, login codes and screenshots off the pill in full screen = Cache alertes, codes et captures sur la pilule en plein écran

@@ -266,6 +266,8 @@ pub struct Alerts {
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
+    /// Hide notifications, login codes and screenshots from the pill during presentations and full screen.
+    pub quiet_when_presenting: bool,
     pub muted: Vec<String>,
 }
 
@@ -376,7 +378,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, quiet_when_presenting: false, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -557,5 +559,12 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn quiet_when_presenting_keeps_its_default_and_round_trips() {
+        let mut c = Config::parse("[alerts]\nin_pill = true\n");
+        assert!(!c.alerts.quiet_when_presenting);
+        c.alerts.quiet_when_presenting = true;
+        assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).alerts.quiet_when_presenting);
     }
 }

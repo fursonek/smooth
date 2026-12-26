@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Hide pop-ups while presenting = Ocultar avisos al presentar
+Keeps alerts, login codes and screenshots off the pill in full screen = Mantiene alertas, códigos y capturas fuera de la píldora en pantalla completa

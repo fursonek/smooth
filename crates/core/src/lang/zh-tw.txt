@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Hide pop-ups while presenting = 簡報時隱藏彈出通知
+Keeps alerts, login codes and screenshots off the pill in full screen = 全螢幕時不在膠囊中顯示通知、驗證碼與截圖
