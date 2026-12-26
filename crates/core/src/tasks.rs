@@ -38,6 +38,17 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// The arguments that make a program open files: its own come first, then every path in quotes.
+pub fn arguments(own: &str, files: &[String]) -> String {
+    let quoted = files.iter().map(|f| {
+        // A backslash before the last quote would make that a part of the path, as in `"C:\"`.
+        let end = f.len() - f.trim_end_matches('\\').len();
+        format!("\"{f}{}\"", "\\".repeat(end))
+    });
+    let own = Some(own.trim().to_string()).filter(|o| !o.is_empty());
+    own.into_iter().chain(quoted).collect::<Vec<_>>().join(" ")
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -163,6 +174,12 @@ mod tests {
         // Already in front: that one stays, instead of the next one coming or it being put away.
         assert_eq!(to_show(&[1], 1), Some(1));
         assert_eq!(to_show(&[1, 2], 2), Some(2));
+    }
+    #[test]
+    fn files_are_handed_over_in_quotes() {
+        assert_eq!(arguments("", &s(&[r"C:\a b\c.txt"])), r#""C:\a b\c.txt""#);
+        assert_eq!(arguments(" --profile=\"One Two\" ", &s(&[r"C:\a.txt", r"D:\b.txt"])), r#"--profile="One Two" "C:\a.txt" "D:\b.txt""#);
+        assert_eq!(arguments("", &s(&[r"C:\", r"D:\x"])), r#""C:\\" "D:\x""#, "a disk keeps its quote");
     }
     #[test]
     fn pins_first_then_open_ones() {

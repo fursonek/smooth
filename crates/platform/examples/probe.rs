@@ -111,6 +111,12 @@ fn main() {
                     println!("  elsewhere: {} in {:?}", files::elsewhere(q, 8).len(), t.elapsed());
                 }
             }
+            // An app id, then the files.
+            "open" => {
+                let v: Vec<String> = std::env::args().skip(2).collect();
+                println!("{}", apps::open_with(&v[0], "", &v[1..]));
+                break;
+            }
             "tidy" => util::give_back(),
             // Time to look at the process from outside.
             "pause" => wait(4000),

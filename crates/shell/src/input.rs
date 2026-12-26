@@ -43,12 +43,21 @@ pub enum Grab {
     Window,
 }
 
+/// What something from another program is held over.
+#[derive(Clone, PartialEq)]
+pub enum Under {
+    App(String),
+    Window(isize),
+}
+
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+/// How long something is held over an app before its window comes, in milliseconds.
+const HOLD: u64 = 500;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -1129,13 +1138,71 @@ impl App {
                         self.open_soft(What::Home, m, r);
                     }
                 }
+                let under = self.takes(n, x, y);
+                self.point(n, under.is_some().then_some((x, y)));
+                // Pointing opens previews, but whoever holds something wants the window.
+                self.cancel(Tick::Tip);
+                self.hold(under);
                 self.cancel(Tick::Unhover);
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                self.point(n, None);
+                self.hold(None);
+                self.after(Tick::Unhover, 350);
+            }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    /// The app or the window at a point, for something dragged there from another program.
+    fn takes(&self, n: usize, x: f32, y: f32) -> Option<Under> {
+        let (slot, place) = self.screens[n].hit(&self.st, x, y)?;
+        match &self.screens[n].spot(slot, place?)?.0.act {
+            Act::App(id) => Some(Under::App(id.clone())),
+            Act::Window(w) => Some(Under::Window(*w)),
+            _ => None,
+        }
+    }
+    /// Windows repeats itself while nothing moves, so the time only starts over with something else.
+    fn hold(&mut self, under: Option<Under>) {
+        if under == self.under {
+            return;
+        }
+        self.cancel(Tick::Bring);
+        if under.is_some() {
+            self.after(Tick::Bring, HOLD);
+        }
+        self.under = under;
+    }
+    /// Held long enough: the window comes, so that things can be dropped into it. With several there is a choice.
+    pub fn bring(&mut self) {
+        let Some((win, slot, Some(place))) = self.hover else { return };
+        let Some(n) = self.index(win) else { return };
+        let (mon, from) = (self.screens[n].m.id, self.screens[n].spot(slot, place).map(|s| s.1).unwrap_or_default());
+        let one = match self.under.clone() {
+            Some(Under::Window(w)) => w,
+            Some(Under::App(id)) => match self.windows_of(&id, mon)[..] {
+                [] => return,
+                [w] => w,
+                _ => return self.open_soft(What::Windows(id), mon, from),
+            },
+            None => return,
+        };
+        self.close(false);
+        wins::activate(one);
+    }
+    pub fn dropped(&mut self, h: isize, (x, y): (i32, i32), files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        // Nobody says that it has left when it was dropped.
+        self.hold(None);
+        if let Some(n) = self.index(h) {
+            let (x, y) = self.screens[n].point(x, y);
+            let under = self.takes(n, x, y);
+            self.point(n, None);
+            if let Some(Under::App(id)) = under.filter(|_| !files.is_empty()) {
+                if smooth_platform::apps::opens_files(&id) {
+                    return self.open_with(id, files);
+                }
+            }
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
