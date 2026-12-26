@@ -157,9 +157,9 @@ pub fn duration(text: &str) -> Option<i64> {
             return Some(());
         }
         let k = match unit.as_str() {
-            "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
-            "m" | "min" | "mins" | "minutes" | "minut" => 60,
-            "s" | "sec" | "secs" | "sek" => 1,
+            "h" | "hr" | "hrs" | "hour" | "hours" | "godz" | "g" | "godzina" | "godzinę" | "godziny" | "godzin" => 3600,
+            "m" | "min" | "mins" | "minute" | "minutes" | "minut" | "minuta" | "minutę" | "minuty" => 60,
+            "s" | "sec" | "secs" | "second" | "seconds" | "sek" | "sekunda" | "sekundę" | "sekundy" | "sekund" => 1,
             _ => return None,
         };
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
@@ -279,6 +279,11 @@ mod tests {
             ("1..5h", 0),
             ("1.5", 0),
             ("5-10 min", 0),
+            ("1 minute", 60),
+            ("30 seconds", 30),
+            ("2 hrs 1 second", 7201),
+            ("1 godzinę 2 minuty", 3720),
+            ("45 sekund", 45),
             ("5/10m", 0),
             ("1 30m", 0),
             ("1h, 30m", 5400),
