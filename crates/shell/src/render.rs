@@ -585,6 +585,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
     st.net = os::net::Net {
+        devices_ready: true,
         online: true,
         name: "Lighthouse".into(),
         wireless: true,

@@ -44,10 +44,12 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    pub devices_ready: bool,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
     Refresh,
+    Devices,
     /// Look around for networks and devices.
     Scan,
     WifiPower(bool),
@@ -264,6 +266,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
+            let devices = scan || matches!(cmd, Cmd::Devices);
             match cmd {
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
@@ -307,6 +310,9 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                         Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
                     }
                 }
+            }
+            if devices {
+                net.devices_ready = true;
                 net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
             }
             if last.as_ref() != Some(&net) {

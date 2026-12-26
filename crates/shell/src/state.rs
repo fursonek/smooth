@@ -111,6 +111,7 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    Accent,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -141,6 +142,8 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Backup,
+    Restore(bool),
     None,
     Open(What),
     Toggle(What),
@@ -264,6 +267,8 @@ pub struct Toast {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
+    Charge(u8),
+    Bluetooth,
     /// Whoever sent it.
     Sender,
     /// A thread of T3 Code.

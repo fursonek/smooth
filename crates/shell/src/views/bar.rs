@@ -13,7 +13,7 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
+
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -112,6 +112,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 (
                     format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
                     match &t.to {
+                        To::Bluetooth => Act::Open(What::Quick(Quick::Bluetooth)),
+                        To::Charge(_) => Act::Open(What::Quick(Quick::Main)),
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
@@ -454,7 +456,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
+    f.add(st.cfg.bar.slot as f32, |ui, r| {
         let a = r.center(36.0, 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
@@ -464,7 +466,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        f.add(st.cfg.bar.slot as f32, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
@@ -501,7 +503,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(st.cfg.bar.slot as f32, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
@@ -609,7 +611,16 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            use smooth_core::config::Visualizer;
+            let (width, height) = match st.cfg.look.visualizer {
+                Visualizer::Off => (0.0, 0.0),
+                Visualizer::Wave => (26.0, 20.0),
+                Visualizer::Spectrum => (36.0, 26.0),
+                Visualizer::Mirror => (52.0, 26.0),
+            };
+            if width > 0.0 {
+                f.add(width, |ui, r| ui.out.wave = Some((r.center(width, height), music_color(st))));
+            }
             f.gap(16.0);
         }
         Pill::Timer => {
@@ -644,9 +655,16 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(8.0);
         }
         Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
+            let Some(Toast { note: n, to, .. }) = &st.toast else { return };
             f.gap(16.0);
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+                _ if matches!(to, To::Bluetooth) => ui.p.icon(g::BLUETOOTH, r, 24.0, c.accent),
+                _ if matches!(to, To::Charge(_)) => {
+                    if let To::Charge(frame) = to {
+                        let level = st.battery.map_or(0, |b| (b.percent as usize + 5) / 10);
+                        ui.p.icon(g::CHARGING[level * *frame as usize / 10], r, 26.0, c.good);
+                    }
+                }
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
                 Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
                 None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),

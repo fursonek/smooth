@@ -7,7 +7,7 @@ using System.Drawing;
 using Microsoft.Win32;
 using System.Security.Cryptography;
 [assembly: AssemblyTitle("Smooth Setup")]
-[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyVersion("0.6.0.0")]
 class Setup {
     const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string Approved = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
@@ -55,7 +55,8 @@ class Setup {
         var form = new Form { Text="Smooth Setup", Font=new Font("Segoe UI",10), ClientSize=new Size(470,285),
             FormBorderStyle=FormBorderStyle.FixedDialog, MaximizeBox=false, StartPosition=FormStartPosition.CenterScreen,
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath), BackColor=Color.White };
-        var title = new Label { Text="Install Smooth 0.5.0", Font=new Font("Segoe UI",17,FontStyle.Bold), AutoSize=true, Left=24, Top=20 };
+        bool upgrade = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Programs\Smooth\smooth.exe"));
+        var title = new Label { Text=upgrade ? "Update Smooth to 0.6.0" : "Install Smooth 0.6.0", Font=new Font("Segoe UI",17,FontStyle.Bold), AutoSize=true, Left=24, Top=20 };
         var body = new Label { Left=28, Top=74, Width=420, Height=125, Text="Windows 11 x64   /   Current user only\r\n\r\nSmooth replaces the taskbar and starts at sign-in. Clipboard history, notification code detection and local AI usage checks are on by default. You can change these in Settings." };
         var source = new LinkLabel { Text="Source and GPL license", AutoSize=true, Left=28, Top=231 };
         source.Click += delegate {
@@ -63,7 +64,7 @@ class Setup {
                 if (dialog.ShowDialog(form)==DialogResult.OK)
                     try { Extract("source.zip",dialog.FileName); } catch(Exception e) { MessageBox.Show(form,e.Message); }
         };
-        var button = new Button { Text="Install and start", Left=264, Top=220, Width=178, Height=42, BackColor=Color.FromArgb(0,94,172), ForeColor=Color.White, FlatStyle=FlatStyle.Flat };
+        var button = new Button { Text=upgrade ? "Update and restart" : "Install and start", Left=264, Top=220, Width=178, Height=42, BackColor=Color.FromArgb(0,94,172), ForeColor=Color.White, FlatStyle=FlatStyle.Flat };
         button.Click += delegate {
             button.Enabled=false; button.Text="Installing..."; button.Refresh();
             try { Install(false); form.Close(); }

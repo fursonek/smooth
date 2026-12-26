@@ -384,7 +384,11 @@ impl Page {
                         if let Some(w) = self.wave.take() {
                             self.drop_part(&w.2.visual);
                         }
-                        let w = Wave::new(cx.gfx, r, c)?;
+                        let w = {
+                            use smooth_core::config::Visualizer;
+                            let style = cx.st.cfg.look.visualizer;
+                            Wave::new(cx.gfx, r, c, style == Visualizer::Spectrum, style == Visualizer::Mirror)?
+                        };
                         kids.InsertAtTop(&w.visual)?;
                         self.wave = Some((r, c, w));
                     }
@@ -793,7 +797,7 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h).min(if matches!(self.what, What::Island(_)) { cx.st.cfg.bar.corners as f32 } else { f32::MAX }) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {

@@ -195,12 +195,34 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+            l.section("Configuration");
+            l.button("Back up settings", "Replaces the local snapshot, including private feed URLs", "Save", Act::Backup);
+            l.button("Restore settings", "Loads config.backup.toml from the Smooth data folder", "Restore", Act::Restore(false));
+            l.button("Previous settings", "Swap with the settings from before your last restore", "Undo", Act::Restore(true));
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
+            l.section("Colour presets");
+            for group in [
+                [("Classic", Finish::Classic, Theme::Auto, ""), ("AMOLED", Finish::Midnight, Theme::Dark, "#85caff"), ("Nord", Finish::Nord, Theme::Dark, "#88c0d0")],
+                [("Mocha", Finish::Mocha, Theme::Dark, "#cba6f7"), ("Pastel", Finish::Pastel, Theme::Light, "#c0588c"), ("Neon", Finish::Neon, Theme::Dark, "#19f7df")],
+            ] {
+                let options = group.map(|(name, finish, theme, accent)| {
+                    (
+                        name,
+                        cfg.look.finish == finish,
+                        Rc::new(move |c: &mut Config| {
+                            c.look.finish = finish;
+                            c.look.theme = theme;
+                            c.look.accent = accent.to_string();
+                        }) as Change,
+                    )
+                });
+                l.pick(if group[0].1 == Finish::Classic { "Essentials" } else { "Colourful" }, "", &options);
+            }
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
@@ -212,7 +234,18 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            l.pick("Live blur", "Extra softness on live glass", picks!(cfg.look.blur,look.blur;"Native"=>0,"Soft"=>6,"Frost"=>16));
+            l.pick("Edge reflection", "Light along the glass rim", picks!(cfg.look.shine,look.shine;"Off"=>0,"Subtle"=>60,"Normal"=>100,"Bright"=>180));
             accent(l);
+            l.field("Custom accent", "Enter a six-digit hex colour", Field::Accent, "#68A7FF");
+            l.section("Pill");
+            l.pick(
+                "Visualizer",
+                "Live audio bands",
+                picks!(cfg.look.visualizer,look.visualizer;"Off"=>Visualizer::Off,"Wave"=>Visualizer::Wave,"Bars"=>Visualizer::Spectrum,"Mirror"=>Visualizer::Mirror),
+            );
+            l.toggle("Charging animation", "When power connects", cfg.look.charge_popup, |c| c.look.charge_popup ^= true);
+            l.toggle("Bluetooth popups", "Battery shown when available", cfg.look.bluetooth_popup, |c| c.look.bluetooth_popup ^= true);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
@@ -264,6 +297,11 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
+            l.pick("Icon spacing", "", picks!(cfg.bar.slot,bar.slot;"Tight"=>38,"Normal"=>42,"Wide"=>50));
+            l.pick("Island corners", "", picks!(cfg.bar.corners,bar.corners;"Square"=>5,"Soft"=>13,"Round"=>32));
+            if cfg.bar.magnify {
+                l.pick("Hover zoom", "", picks!(cfg.bar.zoom,bar.zoom;"Low"=>35,"Medium"=>65,"Full"=>100));
             }
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);

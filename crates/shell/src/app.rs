@@ -36,6 +36,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Devices,
+    ChargeFrame,
     Minute,
     Second,
     Stats,
@@ -324,7 +326,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Devices, Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -511,6 +513,21 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::Devices => {
+                if self.st.cfg.look.bluetooth_popup && self.visible {
+                    let _ = self.to.net.send(net::Cmd::Devices);
+                }
+                self.after(Tick::Devices, 8000);
+            }
+            Tick::ChargeFrame => {
+                if let Some(Toast { to: To::Charge(frame), .. }) = &mut self.st.toast {
+                    if *frame < 10 {
+                        *frame += 1;
+                        self.dirty |= topic::NOTES;
+                        self.after(Tick::ChargeFrame, 85);
+                    }
+                }
+            }
             Tick::Minute => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
@@ -876,8 +893,26 @@ impl App {
             }
             Msg::Net(n) => {
                 if st.net != n {
+                    let joined = if st.net.devices_ready && st.cfg.look.bluetooth_popup {
+                        n.devices
+                            .iter()
+                            .filter(|d| d.connected && !st.net.devices.iter().any(|old| old.connected && old.name == d.name))
+                            .map(|d| match d.battery {
+                                Some(p) => format!("{} · {}%", d.name, p),
+                                None => d.name.clone(),
+                            })
+                            .collect::<Vec<_>>()
+                    } else {
+                        vec![]
+                    };
                     st.net = n;
                     self.dirty |= topic::NET;
+                    if !joined.is_empty() && !self.quiet() && !self.game {
+                        self.say("Bluetooth connected", &joined.join(", "));
+                        if let Some(t) = &mut self.st.toast {
+                            t.to = To::Bluetooth;
+                        }
+                    }
                 }
             }
             Msg::Screens(v) => {
@@ -1095,7 +1130,27 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        let mut p = Palette::new(dark, accent, cfg.look.tint);
+        use smooth_core::color::rgb;
+        use smooth_core::config::Finish;
+        let base = match cfg.look.finish {
+            Finish::Classic => None,
+            Finish::Midnight => Some(0x000000),
+            Finish::Nord => Some(0x2e3440),
+            Finish::Mocha => Some(0x1e1e2e),
+            Finish::Pastel => Some(0xffedf6),
+            Finish::Neon => Some(0x170d30),
+        };
+        if let Some(base) = base {
+            let base = rgb(base);
+            if dark == (cfg.look.finish != Finish::Pastel) {
+                p.solid = base;
+                p.tint = (base.mix(p.accent, 0.06).alpha(p.tint.0.a), base.alpha(p.tint.1.a));
+                p.card = base.mix(p.accent, 0.12).alpha(p.card.a);
+            }
+        }
+        p.rim = p.rim.alpha((p.rim.a * cfg.look.shine as f32 / 100.0).min(1.0));
+        self.st.pal = p;
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1425,6 +1480,15 @@ impl App {
     fn power(&mut self) {
         let b = power::battery();
         if b != self.st.battery {
+            if let (Some(old), Some(new)) = (self.st.battery, b) {
+                if !old.plugged && new.plugged && self.st.cfg.look.charge_popup && !self.quiet() && !self.game {
+                    self.say(if new.charging { "Charging" } else { "Power connected" }, &format!("Battery · {}%", new.percent));
+                    if let Some(t) = &mut self.st.toast {
+                        t.to = To::Charge(if self.motion.reduced { 10 } else { 0 });
+                    }
+                    self.after(Tick::ChargeFrame, 85);
+                }
+            }
             self.st.battery = b;
             self.dirty |= topic::POWER;
         }
@@ -1572,7 +1636,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Accent, &c.look.accent), (Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -1986,7 +2050,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.corners != now.bar.corners || was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;

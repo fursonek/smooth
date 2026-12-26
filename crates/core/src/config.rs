@@ -49,6 +49,8 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(Visualizer { Wave, Spectrum, Mirror, Off });
+choice!(Finish { Classic, Midnight, Nord, Mocha, Pastel, Neon });
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -154,6 +156,12 @@ pub struct General {
 #[serde(default)]
 pub struct Look {
     pub theme: Theme,
+    pub finish: Finish,
+    pub visualizer: Visualizer,
+    pub blur: u8,
+    pub shine: u8,
+    pub charge_popup: bool,
+    pub bluetooth_popup: bool,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
@@ -182,6 +190,9 @@ pub struct Bar {
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    pub slot: u8,
+    pub corners: u8,
+    pub zoom: u8,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -308,6 +319,12 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
+            finish: Finish::Classic,
+            visualizer: Visualizer::Wave,
+            blur: 0,
+            shine: 100,
+            charge_popup: true,
+            bluetooth_popup: true,
             glass: Glass::Live,
             tint: 0.62,
             accent: String::new(),
@@ -332,6 +349,9 @@ impl Default for Bar {
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
+            slot: 42,
+            corners: 32,
+            zoom: 100,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
@@ -424,6 +444,11 @@ impl Config {
         c
     }
     pub fn repair(&mut self) {
+        self.bar.slot = self.bar.slot.clamp(38, 56);
+        self.bar.corners = self.bar.corners.clamp(4, 32);
+        self.bar.zoom = self.bar.zoom.clamp(25, 100);
+        self.look.blur = self.look.blur.min(24);
+        self.look.shine = self.look.shine.min(200);
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
@@ -438,6 +463,17 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+    }
+    pub fn restore(path: &Path) -> std::io::Result<Self> {
+        let text = std::fs::read_to_string(path)?;
+        let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid Smooth backup");
+        let table: toml::Table = toml::from_str(&text).map_err(|_| invalid())?;
+        if !["general", "bar", "look"].iter().all(|key| table.get(*key).is_some_and(|x| x.is_table())) {
+            return Err(invalid());
+        }
+        let mut cfg: Self = toml::from_str(&text).map_err(|_| invalid())?;
+        cfg.repair();
+        Ok(cfg)
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -456,6 +492,29 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn personalization_migrates_and_clamps() {
+        let c = Config::parse("[bar]\nicon_size=28.0\n[look]\naccent='#778899'");
+        assert_eq!(c.bar.slot, 42);
+        assert_eq!(c.bar.icon_size, 28.0);
+        assert_eq!(c.look.visualizer, Visualizer::Wave);
+        assert_eq!(c.look.accent, "#778899");
+        let c = Config::parse("[bar]\nslot=0\nzoom=255\n[look]\nblur=255");
+        assert_eq!((c.bar.slot, c.bar.zoom, c.look.blur), (38, 100, 24));
+    }
+    #[test]
+    fn backup_roundtrip_and_reject_invalid() {
+        let path = std::env::temp_dir().join(format!("smooth-test-{}-backup.toml", std::process::id()));
+        let mut c = Config::default();
+        c.look.finish = Finish::Mocha;
+        c.look.visualizer = Visualizer::Mirror;
+        c.bar.slot = 50;
+        c.save(&path).unwrap();
+        assert_eq!(Config::restore(&path).unwrap(), c);
+        std::fs::write(&path, "[look]\nblur='oops'").unwrap();
+        assert!(Config::restore(&path).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
