@@ -19,6 +19,7 @@ pub mod stash;
 pub mod store;
 pub mod tasks;
 pub mod toast;
+pub mod touchpad;
 pub mod tray_menu;
 pub mod usage;
 

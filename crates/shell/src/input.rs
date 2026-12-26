@@ -1,6 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
+use crate::jobs::Msg;
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
@@ -13,7 +14,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use smooth_platform::{audio, clipboard, keys, taskbar, touchpad, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -1087,6 +1088,10 @@ impl App {
                 }
                 self.choose(if back { -1 } else { 1 });
             }
+            Key::Swipe(back) => {
+                self.key(Key::Switch(back));
+                touchpad::follow(self.link.post(Msg::Key));
+            }
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
@@ -1144,6 +1149,7 @@ impl App {
     pub fn clear_switch(&mut self) {
         self.cancel(Tick::Switcher);
         keys::SWITCHING.store(false, Relaxed);
+        keys::SWIPING.store(false, Relaxed);
         self.st.switch.clear();
         self.switch_all.clear();
     }
