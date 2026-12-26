@@ -1145,6 +1145,13 @@ impl App {
             Lang::Auto => sys.polish,
             Lang::En => false,
             Lang::Pl => true,
+            Lang::Es => false,
+        });
+        smooth_core::i18n::set_spanish(match cfg.general.language {
+            Lang::Auto => sys.spanish,
+            Lang::En => false,
+            Lang::Pl => false,
+            Lang::Es => true,
         });
         let dark = match cfg.look.theme {
             Theme::Dark => true,
