@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::discord::Channel;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -344,6 +345,11 @@ impl App {
                     util::open(&u);
                 });
             }
+            Act::Discord(c) => {
+                if let Some(target) = c.target(util::handles("discord")) {
+                    self.act(Act::Url(target), at);
+                }
+            }
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);
@@ -581,6 +587,32 @@ impl App {
                     });
                 } else if !from.is_empty() {
                     self.say(tr("There is no such file"), &from);
+                }
+            }
+            Field::Discord => match smooth_core::discord::link(&text) {
+                Some(link) => {
+                    clear(self);
+                    self.st.channel = Some(link);
+                    self.st.drafts.insert(Field::DiscordName, TextBox::default());
+                    self.set_field(Some(Field::DiscordName));
+                    self.dirty |= topic::VIEW;
+                }
+                None if text.is_empty() => {}
+                None => self.say(tr("That is not a link to a channel"), ""),
+            },
+            Field::DiscordName => {
+                let new = self.st.channel.as_ref().and_then(|l| Channel::new(l, &text, &self.st.cfg.feeds.discord));
+                if let Some(new) = new {
+                    clear(self);
+                    self.st.channel = None;
+                    self.set_field(None);
+                    self.set(|c| {
+                        // The same channel again only gets another name.
+                        match c.feeds.discord.iter_mut().find(|k| k.link == new.link) {
+                            Some(k) => *k = new,
+                            None => c.feeds.discord.push(new),
+                        }
+                    });
                 }
             }
             Field::Name | Field::Font | Field::Github => self.set_field(None),

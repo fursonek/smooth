@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, tr, weekday_short};
@@ -14,6 +14,8 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// The box a notification pushes out of the pill.
+const NOTE_H: f32 = 66.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -62,7 +64,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast => 62.0,
+        Pill::Toast => NOTE_H + PILL_H,
         _ => PILL_H,
     }
 }
@@ -71,12 +73,16 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
-        let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
+        let s = ui.spot(a, &whole.0, (a.h / 2.0).min(24.0), whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
-        s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
+        s.tip = match i {
+            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Discord => Some(s.label.clone()),
+            _ => None,
+        };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
@@ -135,6 +141,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Discord => w("Discord"),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -422,6 +429,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
+        Island::Discord => f.add(20.0, |ui, r| match st.discord() {
+            Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(20.0, 20.0)),
+            None => ui.p.icon(g::CHAT, r, 16.0, c.dim),
+        }),
         Island::Wallpaper => {
             f.x = 5.0;
             f.add(74.0, |ui, r| {
@@ -645,25 +656,35 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Toast => {
             let Some(Toast { note: n, .. }) = &st.toast else { return };
+            // The box grows away from the edge; the row that stays is the one next to it.
+            let (top, base) = if st.cfg.bar.edge == Edge::Bottom { (0.0, NOTE_H) } else { (PILL_H, 0.0) };
             f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+            f.add(32.0, |ui, r| {
+                let r = rect(r.x, top, r.w, NOTE_H);
+                match smooth_core::color::Color::parse(&n.body) {
+                    _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
+                    Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+                    None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+                    None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+                }
             });
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(180.0, 330.0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, top + 13.0, r.w, 20.0), 13.5, 600, c.text);
+                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, top + 34.0, r.w, 18.0), 12.5, 400, c.dim);
             });
             f.gap(8.0);
             f.add(30.0, |ui, r| {
-                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+                ui.icon_button(rect(r.x, top, r.w, NOTE_H).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
             });
             f.gap(12.0);
+            let width = f.x;
+            if let Some(ui) = &mut f.ui {
+                ui.p.fill(rect(18.0, if base > 0.0 { NOTE_H } else { PILL_H } - 0.5, width - 36.0, 1.0), 0.0, c.line);
+                ui.center(&greeting(st), rect(0.0, base, width, PILL_H), 13.5, 600, c.text);
+            }
         }
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
@@ -766,6 +787,17 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_program_goes_before_a_link_of_the_same_name() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = crate::state::State::new(Default::default(), look);
+        assert!(st.discord().is_none());
+        for id in ["com.epicgames.launcher://apps/1?action=launch", "com.squirrel.Discord.Discord"] {
+            let remove = smooth_core::removal::Remove::List;
+            st.apps.push(smooth_platform::apps::App { id: id.into(), name: "Discord".into(), target: String::new(), place: String::new(), remove });
+        }
+        assert_eq!(st.discord().unwrap().id, "com.squirrel.Discord.Discord");
+    }
     #[test]
     fn codes_are_split_in_half() {
         assert_eq!(super::spaced("482913"), "482 913");

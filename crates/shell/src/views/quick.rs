@@ -15,6 +15,25 @@ fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
 }
 
+/// The same icons by name: they arrive in any order, and the list is longer than its window.
+fn tray_by_name(st: &State) -> Vec<usize> {
+    let mut v = tray(st);
+    v.sort_by_cached_key(|i| tray_label(st, *i).to_lowercase());
+    v
+}
+
+#[test]
+fn tray_icons_are_listed_by_name() {
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let mut st = State::new(Default::default(), look);
+    for tip in ["Steam", "discord", "Claude"] {
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.tip = tip.into();
+        icon.image = Some(std::sync::Arc::new(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }));
+        st.tray.push(icon);
+    }
+    assert_eq!(tray_by_name(&st), [2, 1, 0]);
+}
 fn tray_label(st: &State, i: usize) -> String {
     let tip = &st.tray[i].tip;
     if tip.is_empty() {
@@ -358,7 +377,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
     let mut a = ui.p.area();
     match q {
         Quick::Tray => {
-            for i in tray(st) {
+            for i in tray_by_name(st) {
                 let r = a.cut_top(46.0).inset(0.0, 2.0);
                 let key = st.tray[i].pin_key.clone();
                 let label = tray_label(st, i);

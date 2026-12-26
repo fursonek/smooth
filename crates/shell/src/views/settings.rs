@@ -181,6 +181,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Discord => "Discord",
     }
 }
 
@@ -434,6 +435,12 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+            l.section("Discord");
+            for k in &cfg.feeds.discord {
+                let link = k.link.clone();
+                l.button(&k.name, &k.server, tr("Remove"), Act::Set(Rc::new(move |c| c.feeds.discord.retain(|x| x.link != link))));
+            }
+            l.button(tr("Channels"), tr("A link from Discord; no account is needed"), tr("Add a channel link"), Act::Open(What::Widget(Island::Discord)));
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }

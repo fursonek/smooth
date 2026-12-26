@@ -114,6 +114,9 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The link of a channel, and then what to call it.
+    Discord,
+    DiscordName,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -208,6 +211,7 @@ pub enum Act {
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
+    Discord(smooth_core::discord::Channel),
     Reveal(String),
     Copy(String),
     Town(Town),
@@ -415,6 +419,8 @@ pub struct State {
     pub selected: usize,
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
+    /// The link of a channel that has no name yet.
+    pub channel: Option<String>,
     pub switch: Vec<isize>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
@@ -496,6 +502,7 @@ impl State {
             selected: 0,
             screen_day: 0,
             wifi_ask: None,
+            channel: None,
             switch: vec![],
             monitor: 0,
             main: 0,
@@ -549,6 +556,10 @@ impl State {
             return a.name.clone();
         }
         self.names.get(id).cloned().unwrap_or_else(|| os::util::file_stem(id))
+    }
+    /// The program itself. The launcher of a shop can have an entry of the same name, which is only a link.
+    pub fn discord(&self) -> Option<&os::apps::App> {
+        self.apps.iter().filter(|a| a.name == "Discord").min_by_key(|a| a.id.contains("://"))
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
