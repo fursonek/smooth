@@ -519,3 +519,5 @@ Expiry date = 到期日期
 Start date = 开始日期
 Expires {} = {} 到期
 For monthly or yearly plans, enter the start date. Otherwise enter the expiry date. = 月订阅和年订阅填写开始日期，自动计算到期日。也可以选择「到期日」直接填写。
+Outer ring = 外环
+Inner ring = 内环

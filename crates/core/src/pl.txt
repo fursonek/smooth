@@ -519,3 +519,5 @@ Expiry date = Data końca
 Start date = Data początku
 Expires {} = Do {}
 For monthly or yearly plans, enter the start date. Otherwise enter the expiry date. = Dla miesiąca lub roku wpisz datę rozpoczęcia. Możesz też podać datę końca.
+Outer ring = Zewnętrzny
+Inner ring = Wewnętrzny

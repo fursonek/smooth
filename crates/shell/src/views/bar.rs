@@ -74,10 +74,12 @@ pub fn draw(ui: &mut Ui, i: Island) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
-        s.detail = detail(st, i);
+        if i == Island::Ai {
+            (s.detail, s.tip) = quota_text(st);
+        } else {
+            s.detail = detail(st, i);
+        }
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
-        // Without words on it, it says them when pointed at.
-        s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
@@ -90,14 +92,6 @@ fn detail(st: &State, i: Island) -> String {
         Island::Cpu => percent(s.cpu),
         Island::Disk => s.disks.first().map_or(String::new(), |d| format!("{}: {} {}", d.letter, bytes(d.free), tr("free"))),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
-        Island::Ai => {
-            let mut all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
-            let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
-            if st.cfg.ai.tripo == smooth_core::config::Seat::Bar {
-                all.push(format!("Tripo {}", st.tripo.points()));
-            }
-            what + &all.join(", ")
-        }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         _ => String::new(),
     }
@@ -144,10 +138,75 @@ pub(super) fn agy_missing(st: &State) -> bool {
     st.cfg.ai.antigravity && !st.accounts.iter().any(|p| p.id.starts_with("agy-"))
 }
 
-/// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
-    let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+/// Ring order is independent of the order returned by agy. Only combine visible models.
+struct BarLimits<'a> {
+    dual: Option<[f32; 2]>,
+    singles: Vec<(&'a smooth_core::usage::Plan, f32)>,
+}
+
+fn bar_limits<'a>(cfg: &Ai, plans: &'a [smooth_core::usage::Plan], now: i64) -> BarLimits<'a> {
+    use smooth_core::config::Seat;
+    let mut singles: Vec<_> =
+        plans.iter().zip(smooth_core::usage::seats(cfg, plans)).filter(|(_, seat)| *seat == Seat::Bar).filter_map(|(p, _)| Some((p, p.main(cfg.number, now)?.used / 100.0))).collect();
+    let ids = ["agy-Gemini", "agy-Claude/GPT"];
+    let [outer, inner] = ids.map(|id| singles.iter().find(|(p, _)| p.id == id).map(|(_, value)| *value));
+    let dual = outer.zip(inner).map(|(gemini, claude)| [gemini, claude]);
+    if dual.is_some() {
+        singles.retain(|(p, _)| !ids.contains(&p.id.as_str()));
+    }
+    BarLimits { dual, singles }
+}
+
+const AGY_MODELS: [&str; 2] = ["Gemini", "Claude/GPT"];
+
+fn quota_text(st: &State) -> (String, Option<String>) {
+    let cfg = &st.cfg.ai;
+    let limits = bar_limits(cfg, &st.accounts, utc(st));
+    let mut all = Vec::new();
+    let mut tip = None;
+    if let Some(pair) = limits.dual {
+        let rings = [tr("Outer ring"), tr("Inner ring")];
+        let pair = [0, 1].map(|i| format!("{} {} {}", rings[i], AGY_MODELS[i], percent(cfg.shown(pair[i])))).join(" · ");
+        tip = Some(pair.clone());
+        all.push(pair);
+    }
+    all.extend(limits.singles.iter().map(|(p, v)| format!("{} {}", p.name, percent(cfg.shown(*v)))));
+    let what = if cfg.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
+    if cfg.tripo == smooth_core::config::Seat::Bar {
+        all.push(format!("Tripo {}", st.tripo.points()));
+    }
+    let text = what + &all.join(", ");
+    if cfg.detail == Detail::Rings {
+        tip = Some(text.clone());
+    }
+    (text, tip)
+}
+
+fn antigravity_rings(f: &mut Flow, cfg: &Ai, used: [f32; 2]) {
+    let c = f.c;
+    let colors = [load_color(&c, used[0]), if used[1] > 0.8 { load_color(&c, used[1]) } else { c.text.mix(c.accent, 0.15) }];
+    f.add(28.0, |ui, r| {
+        for (i, radius) in [12.7, 9.2].into_iter().enumerate() {
+            ui.p.ring(r.cx(), r.cy(), radius, 2.2, cfg.shown(used[i]), colors[i], load_track(&c, used[i]));
+        }
+        ui.provider("Antigravity", r.center(13.0, 13.0));
+    });
+    if cfg.detail == Detail::Rings {
+        return;
+    }
+    f.gap(5.0);
+    for i in 0..2 {
+        if i == 1 {
+            f.gap(3.0);
+            f.text("/", 12.0, 400, c.faint);
+            f.gap(3.0);
+        }
+        if cfg.detail == Detail::Names {
+            f.text(AGY_MODELS[i], 12.5, 400, c.dim);
+            f.gap(4.0);
+        }
+        f.sized(&percent(cfg.shown(used[i])), "88%", 13.0, 600, colors[i].mix(c.text, 0.24));
+    }
 }
 
 pub fn percent(v: f32) -> String {
@@ -341,13 +400,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let cfg = &st.cfg.ai;
             let pending = agy_missing(st);
             let show_tripo = cfg.tripo == smooth_core::config::Seat::Bar;
-            let branded = show_tripo || pending || on_bar(st).any(|(p, _)| crate::icons::provider(&p.maker, c.dark).is_some());
-            if cfg.detail == Detail::Rings && !branded && on_bar(st).next().is_some() {
+            let limits = bar_limits(cfg, &st.accounts, utc(st));
+            let branded = show_tripo || pending || limits.dual.is_some() || limits.singles.iter().any(|(p, _)| crate::icons::provider(&p.maker, c.dark).is_some());
+            if cfg.detail == Detail::Rings && !branded && !limits.singles.is_empty() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
-                    for (i, (_, w)) in on_bar(st).take(3).enumerate() {
-                        let v = w.used / 100.0;
+                    for (i, &(_, v)) in limits.singles.iter().take(3).enumerate() {
                         ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
                     }
                 });
@@ -365,8 +424,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 any = true;
             }
-            for (p, w) in on_bar(st) {
-                let v = w.used / 100.0;
+            if let Some(pair) = limits.dual {
+                antigravity_rings(f, cfg, pair);
+                any = true;
+            }
+            for (p, v) in limits.singles {
                 let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
@@ -772,6 +834,32 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dual_ring_order_respects_seats_and_selected_windows() {
+        use smooth_core::config::{Ai, Number, Seat};
+        use smooth_core::usage::{Plan, Window};
+        let window = |used, length| Window { used, resets_at: 5000, length, label: String::new() };
+        let plans = [
+            Plan { id: "agy-Claude/GPT".into(), windows: vec![window(100.0, 604800)], ..Default::default() },
+            Plan { id: "magpie-Codex-A".into(), windows: vec![window(60.0, 604800)], ..Default::default() },
+            Plan { id: "agy-Gemini".into(), windows: vec![window(75.0, 604800), window(25.0, 18000)], ..Default::default() },
+        ];
+        let mut cfg = Ai { antigravity: true, number: Number::Fullest, ..Default::default() };
+        let bars = super::bar_limits(&cfg, &plans, 1000);
+        assert_eq!(bars.dual, Some([0.75, 1.0]));
+        assert_eq!(bars.singles.len(), 1);
+        assert_eq!(bars.singles[0].0.id, "magpie-Codex-A");
+        cfg.number = Number::Session;
+        assert_eq!(super::bar_limits(&cfg, &plans, 1000).dual, Some([0.25, 1.0]));
+        for seat in [Seat::Panel, Seat::Hidden] {
+            cfg.accounts.insert("agy-Claude/GPT".into(), seat);
+            let bars = super::bar_limits(&cfg, &plans, 1000);
+            assert!(bars.dual.is_none());
+            assert_eq!(bars.singles.len(), 2);
+            assert!(bars.singles.iter().all(|(p, _)| p.id != "agy-Claude/GPT"));
+        }
+    }
+
     #[test]
     fn codes_are_split_in_half() {
         assert_eq!(super::spaced("482913"), "482 913");

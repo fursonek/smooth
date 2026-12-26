@@ -80,6 +80,23 @@ pub fn run(args: &[String]) -> Result<()> {
                 st.cfg.ai.save_subscription(id, Expiry::parse(&start.key()));
             }
         }
+        if has("dual-demo") {
+            use smooth_core::config::Detail;
+            st.cfg.ai.antigravity = true;
+            st.cfg.ai.detail = if has("rings") {
+                Detail::Rings
+            } else if has("names") {
+                Detail::Names
+            } else {
+                Detail::Numbers
+            };
+            let mut group = |name: &str, used| {
+                let window = Window { used, length: 604800, resets_at: os::util::now() + 300000, label: String::new() };
+                st.accounts.insert(0, Plan { id: format!("agy-{name}"), name: name.into(), maker: "Antigravity".into(), windows: vec![window], seen: os::util::now(), ..Default::default() });
+            };
+            group("Claude/GPT", if has("depleted") { 100.0 } else { 62.0 });
+            group("Gemini", if has("depleted") { 78.0 } else { 24.0 });
+        }
         st.sync_subscriptions(true);
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
