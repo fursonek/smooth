@@ -129,6 +129,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.1, h.2))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -717,6 +718,19 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(12.0);
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
+        }
+        Pill::Hint => {
+            let Some((glyph, what, how, _)) = &st.hint else { return };
+            f.gap(16.0);
+            f.icon(*glyph, 16.0, c.accent);
+            f.gap(11.0);
+            let w = f.sh.measure(what, 13.0, 600, None).0.min(230.0).ceil() + 1.0;
+            f.add(w, |ui, r| ui.text(what, r, 13.0, 600, c.text));
+            if !how.is_empty() {
+                f.gap(8.0);
+                f.text(how, 12.5, 400, c.dim);
+            }
+            f.gap(18.0);
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;

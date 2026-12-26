@@ -552,3 +552,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Small changes = Drobné změny
+Caps Lock and another sound output show for a moment = Caps Lock a jiný zvukový výstup se na chvíli zobrazí

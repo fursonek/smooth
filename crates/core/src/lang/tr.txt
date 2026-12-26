@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Small changes = Küçük değişiklikler
+Caps Lock and another sound output show for a moment = Caps Lock ve başka bir ses çıkışı kısa süre gösterilir

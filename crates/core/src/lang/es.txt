@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Small changes = Pequeños cambios
+Caps Lock and another sound output show for a moment = Bloq Mayús y otra salida de sonido se muestran un momento

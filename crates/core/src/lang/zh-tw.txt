@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Small changes = 細微變化
+Caps Lock and another sound output show for a moment = 短暫顯示大寫鎖定和音效輸出的切換

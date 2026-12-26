@@ -552,3 +552,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Small changes = Apró változások
+Caps Lock and another sound output show for a moment = A Caps Lock és a másik hangkimenet egy pillanatra megjelenik
