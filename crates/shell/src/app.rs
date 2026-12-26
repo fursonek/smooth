@@ -1644,6 +1644,7 @@ impl App {
             What::Home => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
+                self.st.fold();
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
