@@ -26,8 +26,10 @@ cargo test --workspace
 - Nothing may run while nothing happens. After a change to timers or animations, look at the processor time of an idle copy.
 - Anything near the taskbar must survive `taskkill /F` at any moment.
 - `unsafe` stays in `platform`, `compose` and the few window files of `shell`, close to the call that needs it.
-- Texts of the interface go through `tr("…")`. English is the key; Polish is in `crates/core/src/pl.txt`, one line each. Another language is
-  one more such file.
+- Texts of the interface go through `tr("…")`. English is the key; the other languages are files in `crates/core/src/lang/`, one line each. Forms of a number
+  (`plural`) are a line with the English `one|many` as the key. The top of a file says how the language names its months and days and which plural
+  rule it follows. Another language is one more such file and one line in `LOCALES` in `i18n.rs`; the list in the settings, the detection of the
+  language of Windows and `--render` pick it up, and a test checks that the file has everything the others have.
 - New dependencies need a reason. There are few on purpose.
 
 ## Making a release

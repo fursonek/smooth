@@ -142,32 +142,13 @@ pub struct SystemLook {
     pub transparency: bool,
     pub animations: bool,
     pub h24: bool,
-    pub polish: bool,
-    pub russian: bool,
+    /// Code of the language Windows is in, one of `smooth_core::i18n`
+    pub language: &'static str,
     /// Акцентный цвет Windows в формате 0xrrggbb, может следовать за динамическими обоями
     pub accent: Option<u32>,
 }
-impl SystemLook {
-    pub fn language(self) -> smooth_core::config::Lang {
-        use smooth_core::config::Lang;
-        if self.russian {
-            Lang::Ru
-        } else if self.polish {
-            Lang::Pl
-        } else {
-            Lang::En
-        }
-    }
-}
-fn user_language(ui_language: u16, locale: &str) -> smooth_core::config::Lang {
-    use smooth_core::config::Lang;
-    match ui_language & 0x3ff {
-        0x15 => Lang::Pl,
-        0x19 => Lang::Ru,
-        _ if locale.starts_with("pl") => Lang::Pl,
-        _ if locale.starts_with("ru") => Lang::Ru,
-        _ => Lang::En,
-    }
+fn user_language(ui_language: u16, locale: &str) -> &'static str {
+    smooth_core::i18n::detect(ui_language & 0x3ff, locale)
 }
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -183,8 +164,7 @@ pub fn system_look() -> SystemLook {
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: language == smooth_core::config::Lang::Pl,
-            russian: language == smooth_core::config::Lang::Ru,
+            language,
             // В реестре хранится как 0xaabbggrr
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
@@ -389,14 +369,8 @@ pub fn give_back() {
 mod tests {
     #[test]
     fn follows_supported_windows_languages() {
-        use smooth_core::config::Lang;
-        for (ui, locale, want) in
-            [(0x0419, "en-US", Lang::Ru), (0x0415, "ru-RU", Lang::Pl), (0x0419, "pl-PL", Lang::Ru), (0x0409, "ru-RU", Lang::Ru), (0x0409, "pl-PL", Lang::Pl), (0x0409, "de-DE", Lang::En)]
-        {
-            let lang = super::user_language(ui, locale);
-            assert_eq!(lang, want);
-            let look = super::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: lang == Lang::Pl, russian: lang == Lang::Ru, accent: None };
-            assert_eq!(look.language(), want);
+        for (ui, locale, want) in [(0x0419, "en-US", "ru"), (0x0415, "ru-RU", "pl"), (0x0419, "pl-PL", "ru"), (0x0409, "ru-RU", "ru"), (0x0409, "pl-PL", "pl"), (0x0409, "de-DE", "en")] {
+            assert_eq!(super::user_language(ui, locale), want);
         }
     }
     #[test]
