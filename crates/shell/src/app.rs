@@ -987,6 +987,7 @@ impl App {
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
+                self.after(Tick::Look, 60);
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
@@ -1476,7 +1477,7 @@ impl App {
             } else {
                 self.take_over();
             }
-            for s in &self.screens {
+            for s in &mut self.screens {
                 s.vanish(game);
             }
             self.dirty |= topic::CLOCK;
@@ -1615,6 +1616,9 @@ impl App {
     pub fn screen(&self, id: isize) -> Option<&Overlay> {
         self.screens.iter().find(|s| s.m.id == id)
     }
+    fn screen_mut(&mut self, id: isize) -> Option<&mut Overlay> {
+        self.screens.iter_mut().find(|s| s.m.id == id)
+    }
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
@@ -1645,7 +1649,7 @@ impl App {
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         if self.game && matches!(what, What::Start | What::Switcher) {
-            if let Some(screen) = self.screen(monitor) {
+            if let Some(screen) = self.screen_mut(monitor) {
                 screen.vanish(false);
             }
         }
@@ -1667,7 +1671,10 @@ impl App {
         // A game can keep recentering the pointer until it loses foreground focus.
         let switcher = what == What::Switcher;
         if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
-            if let Some(h) = self.screen(monitor).map(|s| s.input) {
+            if let Some(h) = self.screen_mut(monitor).map(|s| {
+                s.show_input();
+                s.input
+            }) {
                 let front = wins::foreground();
                 if front != h {
                     if !self.screens.iter().any(|s| s.input == front) {
@@ -1776,7 +1783,7 @@ impl App {
         }
         self.before = 0;
         if self.game {
-            if let Some(screen) = self.screen(p.monitor) {
+            if let Some(screen) = self.screen_mut(p.monitor) {
                 screen.vanish(true);
             }
         }
