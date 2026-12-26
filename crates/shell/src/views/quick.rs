@@ -1,8 +1,8 @@
-//! Quick settings: what the status island grows into.
+//! Quick settings: what the island with network, sound and battery grows into.
 use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Island, Theme, Tile};
+use smooth_core::config::{Island, Tile};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
@@ -17,8 +17,18 @@ const DEVICE: f32 = 58.0;
 const FACT: f32 = 28.0;
 const SERVICE: f32 = 50.0;
 
-fn tray(st: &State) -> Vec<usize> {
+/// The icons worth showing, by their place in the list.
+pub fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
+}
+/// The same with the pinned ones first, and how many those are.
+pub fn tray_in_order(st: &State) -> (Vec<usize>, usize) {
+    let pins = &st.cfg.bar.tray_pins;
+    let (mut all, rest): (Vec<usize>, Vec<usize>) = tray(st).into_iter().partition(|i| pins.contains(&st.tray[*i].pin_key));
+    all.sort_by_key(|i| pins.iter().position(|k| *k == st.tray[*i].pin_key));
+    let n = all.len();
+    all.extend(rest);
+    (all, n)
 }
 
 fn tray_label(st: &State, i: usize) -> String {
@@ -34,12 +44,12 @@ pub(super) fn toggle_pin(key: String) -> Act {
     Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_pin(&key)))
 }
 
-pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
+pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect, size: f32) {
     let tip = tray_label(ui.st, i);
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
-    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(size, size));
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
@@ -73,7 +83,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Tiles => (PAD * 2.0 + 48.0 + tiles_height(st)).min(680.0),
         Quick::Network => (PAD * 2.0 + 48.0 + 46.0 + about(st)).min(680.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Sound => (PAD * 2.0 + 48.0 + 50.0 + outputs(st) + 46.0).min(680.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
@@ -90,7 +100,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             if n == 0 {
                 ui.center(tr("No tray icons"), a, 13.0, 400, ui.c.dim);
             } else {
-                ui.out.body = Some((a, n as f32 * 46.0));
+                ui.scrolls(a, n as f32 * 46.0);
             }
         }
         Quick::Wifi => wifi(ui, a),
@@ -99,7 +109,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             head_to(ui, &mut a, &ui.st.wifi_at, None, Quick::Wifi);
             ui.button(a.cut_bottom(36.0), None, tr("More in Windows settings"), Kind::Normal, Act::Url("ms-settings:network-wifi".into()));
             a.cut_bottom(10.0);
-            ui.out.body = Some((a, about(ui.st)));
+            ui.scrolls(a, about(ui.st));
         }
         Quick::Bluetooth => bluetooth(ui, a),
         Quick::Device => {
@@ -110,21 +120,31 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             head_to(ui, &mut a, name, None, Quick::Bluetooth);
             ui.button(a.cut_bottom(36.0), None, tr("More in Windows settings"), Kind::Normal, Act::Url("ms-settings:bluetooth".into()));
             a.cut_bottom(10.0);
-            ui.out.body = Some((a, about_device(ui.st)));
+            ui.scrolls(a, about_device(ui.st));
         }
         Quick::Tiles => {
             let mut a = a;
             head(ui, &mut a, tr("Choose the tiles"), None);
-            ui.out.body = Some((a, tiles_height(ui.st)));
+            ui.scrolls(a, tiles_height(ui.st));
         }
         Quick::Sound => {
             let mut a = a;
             head(ui, &mut a, tr("Sound"), None);
             let st = ui.st;
-            ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
+            ui.button(a.cut_bottom(36.0), None, tr("Sound settings"), Kind::Normal, Act::Url("ms-settings:sound".into()));
+            a.cut_bottom(10.0);
+            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+            ui.slider(a.cut_top(38.0), v, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+            a.cut_top(12.0);
+            ui.scrolls(a, outputs(st));
         }
         Quick::Power => power(ui, a),
     }
+}
+
+/// How high the outputs and the apps that make sound are together.
+fn outputs(st: &State) -> f32 {
+    28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)
 }
 
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
@@ -282,7 +302,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     if st.mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
-        ui.out.body = Some((tiles, session_height(st)));
+        ui.scrolls(tiles, session_height(st));
     } else {
         for row in st.cfg.quick.tiles.chunks(4) {
             for (t, r) in row.iter().zip(tiles.cut_top(66.0).columns(4, 8.0)) {
@@ -300,7 +320,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.text(tr("In the background"), heading, 12.5, 600, c.dim);
         for row in icons.chunks(TRAY_COLS) {
             for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
-                tray_icon(ui, *i, r.center(38.0, 38.0));
+                tray_icon(ui, *i, r.center(38.0, 38.0), 16.0);
             }
         }
         a.cut_top(8.0);
@@ -340,7 +360,7 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
         // A heading above the one we are in, and one above the rest.
         let on = st.net.networks.iter().any(|w| w.connected) as u8 as f32;
         let ask = st.wifi_ask.is_some() as u8 as f32 * 46.0;
-        ui.out.body = Some((a, (1.0 + on) * SECTION + st.net.networks.len() as f32 * DEVICE + ask));
+        ui.scrolls(a, (1.0 + on) * SECTION + st.net.networks.len() as f32 * DEVICE + ask);
     }
 }
 
@@ -359,7 +379,7 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
         let heads = 1 + (on > 0) as usize + (all > on) as usize;
         let near = if n.near.is_empty() { 60.0 } else { n.near.len() as f32 * DEVICE };
         let pin = if n.pin.is_some() { PIN } else { 0.0 };
-        ui.out.body = Some((a, heads as f32 * SECTION + all as f32 * DEVICE + near + pin));
+        ui.scrolls(a, heads as f32 * SECTION + all as f32 * DEVICE + near + pin);
     }
 }
 
@@ -637,9 +657,7 @@ fn about_tile(st: &State, t: Tile) -> (char, &'static str, Option<bool>, Act) {
     match t {
         Tile::Quiet => (g::BELL, tr("Quiet"), Some(quiet), Act::Set(Rc::new(move |c| c.alerts.do_not_disturb = !quiet))),
         Tile::Focus => (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
-        Tile::Dark => {
-            (if dark { g::MOON } else { g::SUN }, if dark { tr("Dark") } else { tr("Light") }, Some(dark), Act::Set(Rc::new(move |c| c.look.theme = if dark { Theme::Light } else { Theme::Dark })))
-        }
+        Tile::Dark => (if dark { g::MOON } else { g::SUN }, if dark { tr("Dark") } else { tr("Light") }, Some(dark), Act::Dark(!dark)),
         Tile::Screenshot => (g::PICTURE, tr("Screenshot"), None, url("ms-screenclip:")),
         Tile::Picker => (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
         Tile::Night => (g::NIGHT, tr("Night light"), None, url("ms-settings:nightlight")),

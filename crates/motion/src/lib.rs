@@ -172,6 +172,19 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    /// A list following the wheel. A notch glides, so that several of them become one movement;
+    /// the small steps of a touchpad are smooth already and must not lag behind the fingers.
+    /// Also returns how much of its highest speed it sets out with.
+    /// `going`: it is on its way already. The first notch has to be answered at once; those after it are pulled
+    /// more softly, or the list would hurry and wait at every one of them.
+    pub fn scroll(&self, notch: bool, going: bool) -> (Option<Spring>, f32) {
+        let (omega, kick) = match (notch, going) {
+            (true, false) => (28.0, 0.35),
+            (true, true) => (18.0, 0.0),
+            _ => (60.0, 1.0),
+        };
+        ((!self.reduced).then(|| Spring::new(omega, 1.0)), kick)
+    }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
     }
@@ -231,6 +244,20 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_sets_out_at_once_and_stops_at_its_end() {
+        let m = Motion { style: Style::Springy, speed: Speed::Normal, reduced: false };
+        for (notch, going) in [(true, false), (true, true), (false, true)] {
+            let (s, kick) = m.scroll(notch, going);
+            let s = s.unwrap();
+            let at = |ms: i32| s.sample(0.0, kick * s.omega * 100.0, 100.0, ms as f32 / 1000.0).0;
+            assert!((0..900).all(|t| at(t) <= 100.01), "never beyond it");
+            assert!(at(600) > 99.5);
+            // Those that follow may take their time.
+            assert!(going && notch || at(30) > 25.0);
+        }
+    }
 
     #[test]
     fn arrives_and_overshoots_as_configured() {

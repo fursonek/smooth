@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Edge, Fit, Island, Skin};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [pl] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
+/// `what out.png [light] [pl] [scale=1.5] [room=600] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
 /// picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -38,6 +38,8 @@ pub fn run(args: &[String]) -> Result<()> {
         smooth_core::i18n::set_polish(has("pl"));
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
+        // How high the screen is.
+        let room: f32 = val("room").and_then(|s| s.parse().ok()).unwrap_or(1080.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
@@ -53,7 +55,7 @@ pub fn run(args: &[String]) -> Result<()> {
                 st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
                 if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
                     let tint = smooth_core::color::accent(&p.rgba());
-                    st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), tint));
+                    st.cover = Some(Cover::new(Arc::new(p), tint));
                 }
                 st
             };
@@ -66,7 +68,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, scale, room)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -142,6 +144,40 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Home
         }
+        "arrange" => {
+            st.arranging = true;
+            What::Arrange
+        }
+        "bar-small" => {
+            let b = &mut st.cfg.bar;
+            (b.top_one, b.top_fit, b.top_height, b.top_size, b.top_skin, b.short_song) = (true, Fit::Full, 26.0, 0.9, Skin::Midnight, true);
+            st.cfg.ai.detail = smooth_core::config::Detail::Numbers;
+            st.code = None;
+            return Some(vec![]);
+        }
+        "bar-paper" | "bar-clear" => {
+            st.cfg.bar.top_skin = if name == "bar-paper" { Skin::Paper } else { Skin::Clear };
+            st.cfg.bar.top_shadow = false;
+            st.cfg.bar.set_own(Island::Quick, 1.4);
+            return Some(vec![]);
+        }
+        "bar-float" | "bar-edge" | "bar-full" => {
+            st.cfg.bar.top_one = true;
+            st.cfg.bar.top_fit = match name {
+                "bar-float" => Fit::Float,
+                "bar-edge" => Fit::Edge,
+                _ => Fit::Full,
+            };
+            return Some(vec![]);
+        }
+        "arrange-one" => {
+            (st.arranging, st.cfg.bar.top_one) = (true, true);
+            What::Arrange
+        }
+        "arranging" => {
+            st.arranging = true;
+            return Some(vec![]);
+        }
         "switcher" => What::Switcher,
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
@@ -176,7 +212,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             match name {
                 "tray-bar" => {
-                    st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Ai));
+                    st.cfg.bar.tray_open = false;
                     st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
                     st.code = None;
                     return Some(vec![]);
@@ -352,9 +388,9 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                         views::draw(&mut ui, &what);
                         out = ui.out;
                     });
-                    if let Some((a, h)) = out.body {
+                    for (n, &(a, h)) in out.bodies.iter().enumerate() {
                         p.clip(a);
-                        p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
+                        p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what, n));
                         p.unclip();
                     }
                 })?;
@@ -408,20 +444,34 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
 }
 
-fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
-    for i in (1..=14).rev() {
+/// The colours a view would have where it usually is, and whether it casts a shadow there.
+fn worn(st: &State, w: &What) -> (Palette, bool) {
+    let i = match w {
+        What::Island(i) => *i,
+        What::Quick(_) => Island::Quick,
+        What::Home => Island::Pill,
+        What::Day => Island::Clock,
+        What::Weather => Island::Weather,
+        _ => return (st.pal, true),
+    };
+    let e = st.cfg.bar.edge_of(i).unwrap_or(Edge::Top);
+    (st.wears(e, w), e == Edge::Bottom || !st.bare(w) || st.cfg.bar.top_shadow)
+}
+fn glass(p: &mut Painter, (pal, shade): (Palette, bool), r: Rect, radius: f32) {
+    for i in (1..=14).rev().filter(|_| shade) {
         let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if pal.dark { 0.018 } else { 0.007 }));
     }
-    p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-    p.stroke(r, radius, 1.0, st.pal.rim);
+    p.fill_gradient(r, radius, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
+    p.stroke(r, radius, 1.0, pal.rim);
 }
 
 /// One view the way the compositor would show it.
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
-        let mut ui = Ui::new(p, st, ctx);
+        let pal = worn(st, w).0;
+        let mut ui = Ui::new(p, st, ctx).wearing(pal);
         views::draw(&mut ui, w);
         out = ui.out;
         if let Some((r, q)) = out.ring {
@@ -433,7 +483,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         if let Some((r, c)) = out.wave {
             for i in 0..5 {
                 let h = r.h * [0.45, 0.8, 1.0, 0.6, 0.3][i];
-                p.fill(rect(r.x + i as f32 * 5.6, r.cy() - h / 2.0, 3.4, h), 1.7, c);
+                let step = r.w / 5.0;
+                p.fill(rect(r.x + i as f32 * step + step * 0.19, r.cy() - h / 2.0, step * 0.62, h), step * 0.31, c);
             }
         }
         if let Some((r, t, s)) = &out.marquee {
@@ -445,11 +496,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         for (_, r) in &out.thumbs {
             p.fill_gradient(*r, 9.0, &[(0.0, rgb(0x2b3350)), (1.0, rgb(0x10131f))], false);
         }
-        if let Some((r, h)) = out.body {
+        for (n, &(r, h)) in out.bodies.iter().enumerate() {
             p.clip(r);
             p.inner(rect(r.x, r.y, r.w, h), |p| {
-                let mut ui = Ui::new(p, st, ctx);
-                views::body(&mut ui, w);
+                let mut ui = Ui::new(p, st, ctx).wearing(pal);
+                views::body(&mut ui, w, n);
                 let o = ui.out;
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
@@ -463,11 +514,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, room: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: room };
     let (w, h) = match list.first() {
-        None => (1920.0, 130.0),
+        None => (1920.0, 180.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -482,16 +533,23 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         match list.first() {
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
+                let base = layout::base(st, sh, ctx);
+                if let Some(b) = base {
+                    glass(p, worn(st, &What::Island(Island::Clock)), b.glass, b.radius);
+                }
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    // The two bars, without the screen between them.
+                    let r = if r.cy() > ctx.h / 2.0 { r.offset(0.0, h - ctx.h) } else { r };
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    if base.is_none() || r.cy() > h / 2.0 {
+                        glass(p, worn(st, &what), r, views::radius(&what, r.h));
+                    }
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, worn(st, x), r, views::radius(x, r.h));
                 view(p, st, ctx, x, r);
             }
         }
@@ -503,7 +561,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
+    cfg.bar.right = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Ai, Island::Quick];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -511,19 +569,21 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
+    st.me = os::account::Account { picture: String::new(), mail: "ada@example.com".into(), login: "ada".into(), computer: "STUDIO".into(), windows: "Windows 11 25H2".into() };
+    st.up = 3 * 3600 + 20 * 60;
     let picture = match wall {
         Some(f) => os::image::load(f, if accent.is_some() { 4096 } else { 480 }).ok(),
         None => None,
     };
     if let (None, Some(a)) = (&picture, accent) {
         st.accent = a;
-        st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
+        st.cfg.bar.remove(Island::Wallpaper);
     }
     if let Some(mut p) = picture {
         match accent {
             Some(a) => {
                 st.accent = a;
-                st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
+                st.cfg.bar.remove(Island::Wallpaper);
             }
             None => {
                 st.accent = smooth_core::color::accent(&p.rgba()).unwrap_or(st.accent);
@@ -581,7 +641,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     let cover = Arc::new(Pixels { w: 96, h: 96, bgra: cover });
     let tint = smooth_core::color::accent(&cover.rgba());
-    st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
+    st.cover = Some(Cover::new(cover.clone(), tint));
     st.track = Some(os::media::Track {
         app: "MSEdge".into(),
         title: "Northern Lights".into(),
@@ -638,7 +698,6 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
             chosen: vec!["94.140.14.14".into(), "94.140.15.15".into()],
         })),
     };
-    st.wifi_ask = Some("Library".into());
     st.wifi_at = "Lighthouse".into();
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });

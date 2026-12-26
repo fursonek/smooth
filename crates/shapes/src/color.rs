@@ -146,6 +146,11 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// For glass that is painted: whether light or dark text goes on it follows from its colour.
+    pub fn painted(top: Color, bottom: Color, accent: Color) -> Self {
+        let dark = top.contrast(Color::WHITE) >= top.contrast(rgb(0x101014));
+        Self { tint: (top, bottom), solid: top, ..Self::new(dark, accent, 0.95) }
+    }
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);

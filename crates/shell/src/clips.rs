@@ -168,7 +168,7 @@ impl App {
         if self.panel() != Some(&What::Clips) || self.shown.menu.is_some() {
             return;
         }
-        let Some((h, slot, Some(place @ Place::Body(_)))) = self.hover else { return };
+        let Some((h, slot, Some(place @ Place::Body(..)))) = self.hover else { return };
         let Some(Act::Paste(id)) = self.screens.iter().find(|s| s.input == h).and_then(|s| s.spot(slot, place)).map(|(s, _)| s.act.clone()) else { return };
         if let Some(i) = self.st.clips.iter().position(|c| *c == id).filter(|i| *i != self.st.selected) {
             self.st.selected = i;

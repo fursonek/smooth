@@ -169,6 +169,16 @@ pub fn pid(h: HWND) -> u32 {
     unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
     p
 }
+/// Whether a window can be seen, or has a menu open that can.
+pub fn shows(h: isize) -> bool {
+    unsafe {
+        let mut r = RECT::default();
+        let seen = IsWindowVisible(hwnd(h)).as_bool() && GetWindowRect(hwnd(h), &mut r).is_ok() && r.right - r.left > 1 && r.bottom - r.top > 1;
+        let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let menu = GetGUIThreadInfo(GetWindowThreadProcessId(hwnd(h), None), &mut g).is_ok() && g.flags.0 & (GUI_INMENUMODE.0 | GUI_POPUPMENUMODE.0) != 0;
+        seen || menu
+    }
+}
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
@@ -191,6 +201,12 @@ pub fn front(h: isize) {
         // Bring its open dialog, if there is one.
         let _ = SetForegroundWindow(GetLastActivePopup(hwnd(h)));
     }
+}
+
+/// Whether two processes are parts of one program: the same, or a helper in a folder below it, as Steam has for its menus.
+pub fn kin(a: u32, b: u32) -> bool {
+    let folder = |pid| crate::util::process_path(pid).and_then(|p| p.rfind('\\').map(|i| p[..=i].to_lowercase()));
+    a == b || matches!((folder(a), folder(b)), (Some(a), Some(b)) if a.len().min(b.len()) > 3 && !a.contains("\\windows\\") && (a.starts_with(&b) || b.starts_with(&a)))
 }
 
 /// Let whoever wants to come to the front, as far as this is ours to give.

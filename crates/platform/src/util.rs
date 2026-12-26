@@ -250,22 +250,6 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
-/// Open a file with the program that changes such files.
-pub fn edit(path: &str) -> bool {
-    unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
-}
-/// Show a file selected in its folder.
-pub fn reveal(path: &str) {
-    run("explorer.exe", &format!("/select,\"{path}\""), false);
-}
-
-/// Ask Windows for the right to bring a window forward. It is granted to whoever sent the last input.
-pub fn earn_foreground() {
-    unsafe {
-        SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
-    }
-}
-
 /// Run a program as administrator and wait for it; whether it did what it was to do. Windows asks the user first.
 pub fn run_as_admin(exe: &str, args: &str) -> bool {
     unsafe {
@@ -288,6 +272,22 @@ pub fn run_as_admin(exe: &str, args: &str) -> bool {
         done && code == 0
     }
 }
+/// Open a file with the program that changes such files.
+pub fn edit(path: &str) -> bool {
+    unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
+}
+/// Show a file selected in its folder.
+pub fn reveal(path: &str) {
+    run("explorer.exe", &format!("/select,\"{path}\""), false);
+}
+
+/// Ask Windows for the right to bring a window forward. It is granted to whoever sent the last input.
+pub fn earn_foreground() {
+    unsafe {
+        SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
+    }
+}
+
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -326,6 +326,11 @@ pub fn idle_seconds() -> u32 {
         let _ = GetLastInputInfo(&mut i);
         windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(i.dwTime) / 1000
     }
+}
+
+/// Since Windows was started.
+pub fn up_seconds() -> u64 {
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() / 1000 }
 }
 
 pub fn user_name() -> String {

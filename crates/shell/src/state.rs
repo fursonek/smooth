@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island, Tile};
+use smooth_core::config::{Agents, AppsOn, Config, Edge, Island, Skin, Tile};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -24,7 +24,10 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    /// Music and what was kept.
     Home,
+    /// The day: timer, lists and calendar.
+    Day,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -34,8 +37,6 @@ pub enum What {
     /// A new version, and what is new in it.
     Update,
     Switcher,
-    /// The day: timer, lists and calendar.
-    Day,
     Quick(Quick),
     Widget(Island),
     Weather,
@@ -47,6 +48,8 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+    /// While it is open, the islands can be put anywhere.
+    Arrange,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +141,17 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    /// The size of a bar.
+    Bar(Edge),
+    /// That of one island, on top of its bar's.
+    Island(Island),
+    /// How long and how high the top bar is in one piece.
+    Length,
+    Height,
+    /// Around it where it floats.
+    Gap,
+    /// How much of its colour a bar gives up.
+    Clear(Edge),
     IconSize,
 }
 
@@ -202,6 +216,8 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
+    /// The whole list in the home panel.
+    More,
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -232,6 +248,7 @@ pub enum Act {
     ForgetDevice(String),
     /// Look around for networks or devices, whichever is on show.
     Scan,
+    Dark(bool),
     WindowsDark(bool),
     Awake(bool),
     TileOn(Tile, bool),
@@ -374,6 +391,21 @@ pub enum Pill {
     Idle,
 }
 
+/// The picture of what is playing.
+pub struct Cover {
+    pub from: Arc<Pixels>,
+    pub image: Rc<Bitmap>,
+    /// The same without anything to recognise, to put something on.
+    pub soft: Rc<Bitmap>,
+    pub tint: Option<Color>,
+}
+impl Cover {
+    pub fn new(p: Arc<Pixels>, tint: Option<Color>) -> Self {
+        let (w, h, soft) = smooth_core::blur::soft(&p.bgra, p.w as usize, p.h as usize);
+        Cover { image: Bitmap::new(p.w, p.h, p.bgra.clone()), soft: Bitmap::new(w as u32, h as u32, soft), tint, from: p }
+    }
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -383,6 +415,9 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    pub me: os::account::Account,
+    /// For how many seconds the computer has been on.
+    pub up: u64,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -401,7 +436,7 @@ pub struct State {
 
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
-    pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    pub cover: Option<Cover>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
@@ -447,6 +482,8 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    /// All of a long list in the home panel, not only its beginning.
+    pub more: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -476,6 +513,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// The bars are being arranged: every island can be dragged, and none does anything else.
+    pub arranging: bool,
 }
 
 impl State {
@@ -489,6 +528,8 @@ impl State {
             accent,
             now,
             user: String::new(),
+            me: Default::default(),
+            up: 0,
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
@@ -543,6 +584,7 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            more: false,
             drafts: Default::default(),
             field: None,
             results: vec![],
@@ -563,6 +605,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            arranging: false,
         }
     }
     pub fn today(&self) -> Date {
@@ -573,15 +616,15 @@ impl State {
         match self.cfg.general.clock {
             Clock::Auto => self.look.h24,
             Clock::H24 => true,
-            Clock::H12 => false,
+            Clock::H12 | Clock::Bare => false,
         }
     }
     pub fn clock(&self, minutes: i64) -> String {
-        smooth_core::date::clock(minutes, self.h24())
-    }
-    /// Is this field to be shown as dots?
-    pub fn dots(&self, f: Field) -> bool {
-        f == Field::WifiPassword && !self.peek
+        let s = smooth_core::date::clock(minutes, self.h24());
+        if self.cfg.general.clock == smooth_core::config::Clock::Bare {
+            return s.trim_end_matches(['A', 'P', 'M', ' ']).into();
+        }
+        s
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
@@ -591,6 +634,37 @@ impl State {
     pub fn newest(&self) -> usize {
         let kept = |id: &u64| self.stash.get(*id).is_some_and(|i| i.pinned);
         self.clips.iter().position(|id| !kept(id)).filter(|_| self.draft(Field::Clips).trim().is_empty()).unwrap_or(0)
+    }
+    /// The colours of something that belongs to a bar. The top bar may have its own.
+    pub fn wears(&self, e: Edge, w: &What) -> Palette {
+        let mut p = self.dyed(e, w);
+        // Panels keep theirs: there is more to read on them.
+        if self.bare(w) {
+            let left = 1.0 - self.cfg.bar.clear(e);
+            p.tint = (p.tint.0.alpha(p.tint.0.a * left), p.tint.1.alpha(p.tint.1.a * left));
+            p.rim = p.rim.alpha(p.rim.a * left.max(0.3));
+        }
+        p
+    }
+    fn dyed(&self, e: Edge, w: &What) -> Palette {
+        let skin = self.cfg.bar.top_skin;
+        match skin.colours() {
+            _ if e == Edge::Bottom => self.pal,
+            Some(c) => {
+                let [top, bottom, accent] = c.map(smooth_core::color::rgb);
+                // A colour somebody chose counts here too.
+                Palette::painted(top, bottom, Color::parse(&self.cfg.look.accent).unwrap_or(accent))
+            }
+            None if skin == Skin::Clear && self.bare(w) => {
+                let none = |c: Color| c.alpha(0.0);
+                Palette { tint: (none(self.pal.tint.0), none(self.pal.tint.1)), rim: none(self.pal.rim), ..self.pal }
+            }
+            None => self.pal,
+        }
+    }
+    /// Whether it can do without anything behind it. What comes out of the bar cannot.
+    pub fn bare(&self, w: &What) -> bool {
+        matches!(w, What::Island(i) if *i != Island::Pill || self.pill() != Pill::Toast)
     }
     /// The picture for an app or file, or nothing yet; a missing one is asked for.
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
@@ -604,6 +678,10 @@ impl State {
         }
     }
     /// The app behind a notification. Some programs send theirs under a name of their own.
+    /// Is this field to be shown as dots?
+    pub fn dots(&self, f: Field) -> bool {
+        f == Field::WifiPassword && !self.peek
+    }
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, &n.app);
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));

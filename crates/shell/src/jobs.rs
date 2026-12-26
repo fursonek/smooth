@@ -289,7 +289,7 @@ pub fn choose_dns(interface: &str, servers: &str) -> i32 {
 }
 pub fn recent(link: &Link) {
     let link = link.clone();
-    thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
+    thread("recent", move || link.send(Msg::Recent(os::apps::recent(20))));
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();

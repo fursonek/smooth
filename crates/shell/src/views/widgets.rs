@@ -139,7 +139,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let foot = a.cut_bottom(34.0);
             a.cut_bottom(10.0);
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
-            ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
+            ui.scrolls(a, st.wallpapers.len().div_ceil(3) as f32 * 88.0);
         }
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);
@@ -212,10 +212,12 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         return;
     };
     let mut h = a.cut_top(64.0);
-    h.cut_right(36.0);
     ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
     h.cut_left(8.0);
-    ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
+    let now = degrees_in(st, w.temp);
+    let wide = ui.p.measure(&now, 38.0, 600) + 12.0;
+    ui.text(&now, h.cut_left(wide), 38.0, 600, c.text);
+    h.cut_right(36.0);
     ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
     ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
     a.cut_top(8.0);
@@ -267,7 +269,7 @@ fn towns(ui: &mut Ui, mut a: Rect) {
     ui.field(a.cut_top(38.0), Field::Town, tr("Search for a town"), Some(g::SEARCH), 13.0);
     a.cut_top(10.0);
     if !st.towns.is_empty() {
-        ui.out.body = Some((a, st.towns.len() as f32 * TOWN));
+        ui.scrolls(a, st.towns.len() as f32 * TOWN);
     } else if st.asking_towns {
         ui.busy(rect(a.cx() - 12.0, a.cy() - 12.0, 24.0, 24.0));
     } else if st.draft(Field::Town).trim().chars().count() >= 2 {
@@ -354,7 +356,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
         return;
     }
-    ui.out.body = Some((a, plans_height(st)));
+    ui.scrolls(a, plans_height(st));
 }
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
@@ -570,9 +572,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
         if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
             if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
                 let side = (shot.h - 16.0).min(104.0);
-                let tint = music_color(ui.st);
+                let tint = music_color(ui.st, &ui.c);
                 ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
-                ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
+                ui.p.image(&cover.image, shot.center(side, side), 10.0, 1.0);
                 return;
             }
         }

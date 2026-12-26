@@ -1,7 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{grows_from, panel_owner, Slot};
+use crate::overlay::{panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -34,7 +34,7 @@ impl App {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
-                if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
+                if matches!(at.slot, Slot::Bar(i) if self.shown.panel.as_ref().is_some_and(|p| p.root(&self.st) != Some(i))) {
                     self.close(false);
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
@@ -227,6 +227,10 @@ impl App {
                 self.st.day = d;
                 self.dirty |= topic::VIEW;
             }
+            Act::More => {
+                self.st.more = true;
+                self.dirty |= topic::VIEW;
+            }
             Act::Month => {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
@@ -282,9 +286,6 @@ impl App {
                     self.join(ssid, None);
                 }
             }
-            Act::Disconnect => {
-                let _ = self.to.net.send(net::Cmd::Disconnect);
-            }
             Act::Forget(ssid) => {
                 let _ = self.to.net.send(net::Cmd::Forget(ssid));
                 if self.panel() == Some(&What::Quick(Quick::Network)) {
@@ -310,6 +311,9 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::Password);
             }
             Act::Dns(name, servers) => self.dns(name, &servers),
+            Act::Disconnect => {
+                let _ = self.to.net.send(net::Cmd::Disconnect);
+            }
             Act::Device(id, on) => {
                 // At once, so that it is seen to be under way.
                 (self.st.net.pairing, self.st.net.missed) = (Some((id.clone(), on)), None);
@@ -354,6 +358,7 @@ impl App {
                 }
                 self.dirty |= topic::NET;
             }
+            Act::Dark(on) => self.set(|c| c.darken(on)),
             Act::WindowsDark(on) => {
                 self.st.look.dark = on;
                 self.dirty |= topic::VIEW;
@@ -461,8 +466,8 @@ impl App {
             Act::Town(t) => {
                 self.new_town();
                 self.st.choosing_town = false;
-                self.dirty |= topic::VIEW;
                 self.set_field(None);
+                self.dirty |= topic::VIEW;
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
@@ -581,11 +586,25 @@ impl App {
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
             let x = screen.m.x + (at.x * screen.scale).round() as i32;
             let y = screen.m.y + (at.y * screen.scale).round() as i32;
+            let pid = tray::owner_pid(&t);
             // Some programs open their menu with the left button too.
             if c == tray::Click::Right || self.shown.panel.is_none() {
-                self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
+                self.begin_tray_menu(screen.input, t.hwnd, pid);
             }
             tray::click(&t, c, x, y);
+            let before = Some(wins::foreground()).filter(|h| !self.is_bar(*h)).or(self.guest.map(|g| g.0)).unwrap_or(0);
+            self.guest = Some((before, pid));
+        }
+    }
+    fn join(&mut self, ssid: String, password: Option<String>) {
+        // At once, so that it is seen to be under way.
+        (self.st.net.joining, self.st.net.failed) = (Some(ssid.clone()), None);
+        let _ = self.to.net.send(net::Cmd::Connect(ssid, password));
+        self.dirty |= topic::NET;
+    }
+    fn dns(&mut self, name: String, servers: &[std::net::IpAddr]) {
+        if let Some(i) = self.st.net.info.as_ref().and_then(|i| i.interface) {
+            crate::jobs::dns(&self.link, i, name, servers);
         }
     }
     pub fn copy(&self, t: &str) -> bool {
@@ -606,17 +625,6 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
-    fn join(&mut self, ssid: String, password: Option<String>) {
-        // At once, so that it is seen to be under way.
-        (self.st.net.joining, self.st.net.failed) = (Some(ssid.clone()), None);
-        let _ = self.to.net.send(net::Cmd::Connect(ssid, password));
-        self.dirty |= topic::NET;
-    }
-    fn dns(&mut self, name: String, servers: &[std::net::IpAddr]) {
-        if let Some(i) = self.st.net.info.as_ref().and_then(|i| i.interface) {
-            crate::jobs::dns(&self.link, i, name, servers);
-        }
-    }
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -672,8 +680,8 @@ impl App {
                 if let Some(t) = self.st.towns.first().cloned() {
                     self.new_town();
                     self.st.choosing_town = false;
-                    self.dirty |= topic::VIEW;
                     self.set_field(None);
+                    self.dirty |= topic::VIEW;
                     self.set(|c| c.weather.town = Some(t));
                 }
             }

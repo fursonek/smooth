@@ -1,7 +1,7 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, span, ui_color};
+use crate::glass::{fade, go, put, single, span, ui_color};
 use crate::painter::TextStyle;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -33,6 +33,69 @@ pub fn glide(v: &impl Interface, x: f32, y: f32, on: Option<Spring>) -> Result<(
             put(&v, h!("Offset.X"), x)?;
             put(&v, h!("Offset.Y"), y)
         }
+    }
+}
+
+/// The place of a list that is scrolled. Every pull is a movement of its own, and the list is where all of them
+/// together have brought it. So nothing that moves is ever stopped to start anew, which takes the compositor a
+/// frame and shows as a jerk at each notch of the wheel.
+pub struct Roller {
+    props: CompositionPropertySet,
+    /// What each of them ends at, and which one is next.
+    ends: [f32; Roller::PULLS],
+    next: usize,
+}
+
+impl Roller {
+    /// By the time the first one's turn comes again it has long come to rest.
+    const PULLS: usize = 16;
+
+    pub fn new(gfx: &Gfx) -> Result<Roller> {
+        let props = gfx.compositor.CreatePropertySet()?;
+        for i in 0..Self::PULLS {
+            props.InsertScalar(&Self::name(i), 0.0)?;
+        }
+        Ok(Roller { props, ends: [0.0; Self::PULLS], next: 0 })
+    }
+    fn name(i: usize) -> HSTRING {
+        HSTRING::from(format!("p{i}"))
+    }
+    /// Let `v` go up and down with the list, `by` times as far.
+    pub fn carry(&self, v: &impl Interface, by: f32) -> Result<()> {
+        let all: Vec<_> = (0..Self::PULLS).map(|i| format!("r.p{i}")).collect();
+        let x = self.props.Compositor()?.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("k * ({})", all.join(" + "))))?;
+        x.SetReferenceParameter(h!("r"), &self.props)?;
+        x.SetScalarParameter(h!("k"), by)?;
+        v.cast::<Visual>()?.StartAnimation(h!("Offset.Y"), &x)
+    }
+    /// Where it is going, in pixels.
+    fn end(&self) -> f32 {
+        self.ends.iter().sum()
+    }
+    /// Pull it to `y`. `kick`: how much of the highest speed that still comes to rest there it sets out with; a spring
+    /// takes its time to start, which feels as if it hung behind the hand.
+    pub fn go(&mut self, y: f32, (on, kick): (Option<Spring>, f32)) -> Result<()> {
+        let Some(s) = on else {
+            for i in 0..Self::PULLS {
+                self.ends[i] = if i == 0 { y } else { 0.0 };
+                self.props.InsertScalar(&Self::name(i), self.ends[i])?;
+                put(&self.props, &Self::name(i), self.ends[i])?;
+            }
+            return Ok(());
+        };
+        let way = y - self.end();
+        if way == 0.0 {
+            return Ok(());
+        }
+        let i = self.next;
+        self.next = (i + 1) % Self::PULLS;
+        self.ends[i] += way;
+        let x = self.props.Compositor()?.CreateSpringScalarAnimation()?;
+        x.SetDampingRatio(s.zeta)?;
+        x.SetPeriod(span(s.period()))?;
+        x.SetInitialVelocity(kick * s.omega * way)?;
+        x.SetFinalValue(&single(self.ends[i])?)?;
+        self.props.StartAnimation(&Self::name(i), &x)
     }
 }
 
@@ -123,6 +186,9 @@ pub struct Wave {
     pub visual: ShapeVisual,
     props: CompositionPropertySet,
     shapes: Vec<CompositionSpriteShape>,
+    even: LinearEasingFunction,
+    /// Where each bar is or is going.
+    at: Cell<[f32; 5]>,
 }
 const BAR: [&HSTRING; 5] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e")];
 
@@ -151,7 +217,7 @@ impl Wave {
             visual.Shapes()?.Append(&s)?;
             shapes.push(s);
         }
-        let w = Wave { visual, props, shapes };
+        let w = Wave { visual, props, shapes, even: c.CreateLinearEasingFunction()?, at: Cell::new([0.0; 5]) };
         w.color(gfx, col)?;
         Ok(w)
     }
@@ -162,12 +228,20 @@ impl Wave {
     /// Loudness of each bar, 0–1; it is reached in `time`.
     pub fn set(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
         let c = self.props.Compositor()?;
-        for (n, v) in BAR.iter().zip(levels) {
+        let mut at = self.at.get();
+        for ((n, v), was) in BAR.iter().zip(levels).zip(&mut at) {
+            let v = v.clamp(0.0, 1.0);
+            // Too little to be seen; this comes thirty times a second. All the way down always counts.
+            if (v - *was).abs() < 0.015 && (v > 0.0 || *was == 0.0) {
+                continue;
+            }
             let a = c.CreateScalarKeyFrameAnimation()?;
-            a.InsertKeyFrameWithEasingFunction(1.0, v.clamp(0.0, 1.0), &c.CreateLinearEasingFunction()?)?;
+            a.InsertKeyFrameWithEasingFunction(1.0, v, &self.even)?;
             a.SetDuration(span(time))?;
             self.props.StartAnimation(n, &a)?;
+            *was = v;
         }
+        self.at.set(at);
         Ok(())
     }
 }

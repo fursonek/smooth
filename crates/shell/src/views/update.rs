@@ -76,7 +76,7 @@ pub fn draw(ui: &mut Ui) {
         a.cut_top(16.0);
         let h = places(ui.p.shared(), r, a.w).1;
         if h > 0.0 {
-            ui.out.body = Some((a, h));
+            ui.scrolls(a, h);
         }
         if !u.busy() {
             let label = tr("All changes");
