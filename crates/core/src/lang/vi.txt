@@ -555,3 +555,4 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Periodically asks Claude Code for usage limits = Thỉnh thoảng yêu cầu chương trình tự tra cứu hạn mức

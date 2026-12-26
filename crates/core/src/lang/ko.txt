@@ -553,3 +553,4 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Periodically asks Claude Code for usage limits = 주기적으로 프로그램에 사용 한도 확인을 요청합니다

@@ -291,6 +291,8 @@ pub struct Ai {
     pub t3: bool,
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
+    /// Ask the installed Claude Code CLI for /usage only when explicitly enabled.
+    pub claude_cli: bool,
     pub codex: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
@@ -392,7 +394,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, claude_cli: false, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {

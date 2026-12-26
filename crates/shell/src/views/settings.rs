@@ -388,6 +388,9 @@ fn rows(l: &mut List, p: Page) {
             let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
             ways.retain(|w| w.1 != Claude::App || st.found.claude);
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
+            if st.found.claude_code {
+                l.toggle("Claude Code /usage", tr("Periodically asks Claude Code for usage limits"), cfg.ai.claude_cli, |c| c.ai.claude_cli ^= true);
+            }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };

@@ -554,3 +554,4 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Periodically asks Claude Code for usage limits = 定期的にプログラムに使用上限の確認を依頼します

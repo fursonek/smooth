@@ -198,6 +198,60 @@ pub fn claude_app(json: &str, now: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// What Claude Code prints for `/usage`, as its JSON: a line such as
+/// `Current week (all models): 79% used · resets Dec 26, 5pm (Europe/Warsaw)` for each limit.
+/// `local`: from Unix seconds to the user's own clock.
+pub fn claude_says(json: &str, now: i64, local: impl Fn(i64) -> i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let here = local(now);
+    let one = |line: &str| {
+        let (what, rest) = line.trim().strip_prefix("Current ")?.split_once(": ")?;
+        let (used, rest) = rest.split_once("% used")?;
+        let (name, of) = what.split_once(" (").unwrap_or((what, ""));
+        let of = of.trim_end_matches(')').trim_end_matches(" only");
+        let resets_at = rest.split_once("resets ").and_then(|r| said(r.1.split(" (").next()?, here)).map_or(0, |t| {
+            // Its own clock may be changed until then.
+            let guess = t - (here - now);
+            t - (local(guess) - guess)
+        });
+        Some(Window {
+            label: if of == "all models" { String::new() } else { of.into() },
+            used: used.trim().parse::<f32>().ok().filter(|u| u.is_finite())?.clamp(0.0, 100.0),
+            resets_at,
+            length: match name {
+                "session" => 5 * 3600,
+                "week" => 7 * DAY,
+                _ => return None,
+            },
+        })
+    };
+    let windows: Vec<_> = v.get("result")?.as_str()?.lines().filter_map(one).collect();
+    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen: now, spare: 0 })
+}
+/// The next `5pm`, `5:59pm` or `Dec 26, 5pm`, on the clock that shows `here` now.
+fn said(text: &str, here: i64) -> Option<i64> {
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let (mut month, mut day, mut time) = (None, None, None);
+    for w in text.to_lowercase().split([' ', ',']) {
+        if let Some(m) = w.get(..3).and_then(|w| MONTHS.iter().position(|m| *m == w)) {
+            month = Some(m as u8 + 1);
+        } else if let Some((t, noon)) = w.strip_suffix("am").map(|t| (t, 0)).or_else(|| w.strip_suffix("pm").map(|t| (t, 12))) {
+            let (h, m) = t.split_once(':').unwrap_or((t, "0"));
+            let (h, m) = (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?);
+            time = ((1..=12).contains(&h) && (0..60).contains(&m)).then_some((h % 12 + noon) * 60 + m);
+        } else if let Ok(d) = w.parse::<u8>() {
+            day = Some(d);
+        }
+    }
+    let (today, time) = (Date::of(here), time?);
+    let Some((m, d)) = month.zip(day) else {
+        let t = today.at(time);
+        return Some(if t < here { t + DAY } else { t });
+    };
+    // No year is given, and in December the next one may be meant.
+    [today.y, today.y + 1].into_iter().map(|y| Date::new(y, m, d)).filter(|d| d.d >= 1 && d.d <= d.month_len()).map(|d| d.at(time)).find(|t| *t > here - DAY)
+}
+
 /// The last limits recorded in a Codex session file (one JSON object per line).
 pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     jsonl.lines().rev().filter(|l| l.contains("rate_limits")).find_map(|l| {
@@ -333,6 +387,31 @@ mod tests {
         }
         assert_eq!(merge(vec![line(100_500, 95_000), app()])[0].windows[0].resets_at, 0, "that one was over before");
         assert_eq!(merge(vec![app(), line(120_000, 102_000)])[0].windows, [win(5.0, 120_000, 18000)], "a newer one counts whole");
+    }
+    #[test]
+    fn reads_what_claude_says() {
+        // 25 December 2026, 22:00 on a clock six hours behind.
+        let here = Date::new(2026, 12, 25).at(22 * 60);
+        let (now, local) = (here + 6 * 3600, |t: i64| t - 6 * 3600);
+        let say = |t: &str| claude_says(&serde_json::json!({ "result": t, "num_turns": 0 }).to_string(), now, local);
+        let p = say("You are using your subscription\n\nCurrent session: 12% used · resets 1:30am (America/Mexico_City)\nCurrent week (all models): 79% used · resets Dec 26, 5pm (America/Mexico_City)\nCurrent week (Sonnet only): 0% used\n\nLast 24h · 7 requests\n  97%  Start fresh").unwrap();
+        let week = Date::new(2026, 12, 26).at(17 * 60) + 6 * 3600;
+        assert_eq!(p.windows, [win(12.0, now + 3 * 3600 + 1800, 18000), win(79.0, week, 7 * DAY), Window { label: "Sonnet".into(), ..win(0.0, 0, 7 * DAY) }]);
+        assert_eq!((p.id.as_str(), p.seen, p.main(Number::Fullest, now).unwrap().used), ("claude", now, 79.0));
+        for bad in ["", "Total cost: $0.0000", "Current week: lots% used", "Current month: 5% used", "Current week: NaN% used"] {
+            assert_eq!(say(bad), None, "{bad}");
+        }
+        assert_eq!((claude_says("nope", now, local), claude_says("{}", now, local)), (None, None));
+    }
+    #[test]
+    fn knows_when_claude_means() {
+        let here = Date::new(2026, 12, 30).at(12 * 60);
+        let at = |y, m, d, min| Some(Date::new(y, m, d).at(min));
+        assert_eq!((said("3pm", here), said("12am", here), said("12:05pm", here)), (at(2026, 12, 30, 900), at(2026, 12, 31, 0), at(2026, 12, 30, 725)));
+        assert_eq!((said("Jan 2, 5pm", here), said("Dec 31 at 9:59am", here)), (at(2027, 1, 2, 1020), at(2026, 12, 31, 599)));
+        for bad in ["", "soon", "Dec 26", "Feb 31, 5pm", "13pm", "5:75pm", "pm", "ąęś"] {
+            assert_eq!(said(bad, here), None, "{bad}");
+        }
     }
     #[test]
     fn reads_the_last_codex_line() {

@@ -168,7 +168,7 @@ pub fn failed(e: &Error) {
 
 const FLAG: &str = "--claude-statusline";
 
-fn claude_settings() -> PathBuf {
+pub fn claude_settings() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| folder("USERPROFILE", ".claude")).join("settings.json")
 }
 /// How the settings of Claude Code were before Smooth first changed them.

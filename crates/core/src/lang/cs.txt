@@ -552,3 +552,4 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Periodically asks Claude Code for usage limits = Občas požádá program, aby sám zjistil limity
