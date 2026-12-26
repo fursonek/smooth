@@ -160,7 +160,8 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
-        What::Pad | What::Preview(_) => (520f32.min(ctx.w - 24.), 480f32.min(ctx.h - 90.)),
+        What::Pad => crate::productivity::pad_size(st, ctx),
+        What::Preview(_) => (520f32.min(ctx.w - 24.), 480f32.min(ctx.h - 90.)),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,

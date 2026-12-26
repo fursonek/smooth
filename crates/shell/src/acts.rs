@@ -617,7 +617,10 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Note(_) => self.set_field(None),
+            Field::Note(_) => {
+                self.set_field(None);
+                self.set_field(crate::productivity::empty_note(&self.st));
+            }
             Field::Download => self.tool(crate::productivity::Action::Download),
             Field::Exclude | Field::ProfileName(_) | Field::FolderName(_) | Field::Name | Field::Accent | Field::Font | Field::Github => self.set_field(None),
         }

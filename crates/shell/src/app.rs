@@ -1611,10 +1611,12 @@ impl App {
                 }
             }
             What::Pad => {
+                self.st.tools.deleted = Default::default();
                 let notes: [String; 3] = store::load(&file("quick-notes.json"));
                 for (i, note) in notes.iter().enumerate() {
                     self.st.drafts.entry(Field::Note(i)).or_insert_with(|| TextBox::new(note));
                 }
+                self.set_field(crate::productivity::empty_note(&self.st));
             }
             What::Preview(path) => self.preview_file(path.clone()),
             What::Clips => self.open_clips(),
@@ -1675,6 +1677,7 @@ impl App {
         let Some(p) = self.shown.panel.take() else { return };
         self.commit_field();
         self.set_field(None);
+        self.st.tools.deleted = Default::default();
         self.forget_password();
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);

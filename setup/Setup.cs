@@ -7,7 +7,7 @@ using System.Drawing;
 using Microsoft.Win32;
 using System.Security.Cryptography;
 [assembly: AssemblyTitle("Smooth Setup")]
-[assembly: AssemblyVersion("0.7.1.0")]
+[assembly: AssemblyVersion("0.7.3.0")]
 class Setup {
     const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string Approved = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
@@ -56,7 +56,7 @@ class Setup {
             FormBorderStyle=FormBorderStyle.FixedDialog, MaximizeBox=false, StartPosition=FormStartPosition.CenterScreen,
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath), BackColor=Color.White };
         bool upgrade = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Programs\Smooth\smooth.exe"));
-        var title = new Label { Text=upgrade ? "Update Smooth to 0.7.1" : "Install Smooth 0.7.1", Font=new Font("Segoe UI",17,FontStyle.Bold), AutoSize=true, Left=24, Top=20 };
+        var title = new Label { Text=upgrade ? "Update Smooth to 0.7.3" : "Install Smooth 0.7.3", Font=new Font("Segoe UI",17,FontStyle.Bold), AutoSize=true, Left=24, Top=20 };
         var body = new Label { Left=28, Top=74, Width=420, Height=185, Text="Windows 11 x64   /   Current user only\r\n\r\nSmooth replaces the taskbar and starts at sign-in. Clipboard history, notification code detection and local AI usage checks are on by default. You can change these in Settings.\r\n\r\nSmooth converts the clipboard index to Windows account encryption. Older builds cannot read it. Images stay separate." };
         var source = new LinkLabel { Text="Source and GPL license", AutoSize=true, Left=28, Top=291 };
         source.Click += delegate {

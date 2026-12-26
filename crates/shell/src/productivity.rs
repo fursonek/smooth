@@ -18,6 +18,8 @@ use std::{
 };
 #[derive(Clone, Debug)]
 pub enum Action {
+    DeleteNote(usize),
+    UndoNote(usize),
     Desktops,
     Assign(String, usize),
     Snap(isize, usize),
@@ -30,6 +32,7 @@ pub enum Action {
 }
 #[derive(Default)]
 pub struct Tools {
+    pub deleted: [Option<String>; 3],
     preview: String,
     image: Option<std::rc::Rc<smooth_compose::Bitmap>>,
     generation: u64,
@@ -53,6 +56,12 @@ impl App {
     pub fn tool(&mut self, act: Action) {
         use Action::*;
         match act {
+            DeleteNote(i) | UndoNote(i) => {
+                let undo = matches!(act, UndoNote(_));
+                if change_note(&mut self.st, i, undo, &crate::app::file("quick-notes.json")).is_err() {
+                    self.say("Could not save notes", "Nothing was changed");
+                }
+            }
             Desktops => {
                 self.close(false);
                 smooth_platform::keys::task_view();
@@ -336,25 +345,176 @@ pub fn draw(ui: &mut crate::ui::Ui, w: &What) {
             ui.para(&ui.st.tools.preview, a, 14., c.text);
         }
     } else {
-        ui.text("Quick notes", head, 19., 600, c.text);
-        ui.text("Use # for a heading, - for a list, or > for a quote. Enter saves.", a.cut_top(30.), 12., 400, c.dim);
-        let h = a.h / 3.;
-        for i in 0..3 {
-            let mut row = a.cut_top(h).inset(0., 4.);
-            ui.p.fill(row, 16., c.card);
-            row = row.inset(12., 10.);
-            ui.field(row.cut_bottom(34.), Field::Note(i), "Write a note…", None, 13.);
-            let text = ui.st.draft(Field::Note(i));
-            let (label, size, color) = if let Some(t) = text.strip_prefix("# ") {
-                (t.to_string(), 19., c.accent)
-            } else if let Some(t) = text.strip_prefix("- ") {
-                (format!("•  {t}"), 15., c.text)
-            } else if let Some(t) = text.strip_prefix("> ") {
-                (format!("“{t}”"), 15., c.dim)
-            } else {
-                (text.to_string(), 15., c.text)
-            };
-            ui.para(&label, row.inset(4., 2.), size, color);
-        }
+        draw_pad(ui, head, a);
     }
+}
+
+pub fn empty_note(st: &State) -> Option<Field> {
+    (0..3).map(Field::Note).find(|&f| st.draft(f).trim().is_empty())
+}
+
+fn editor(st: &State) -> Option<Field> {
+    st.field.filter(|f| matches!(f, Field::Note(_))).or_else(|| empty_note(st))
+}
+
+fn saved_notes(st: &State) -> impl Iterator<Item = Field> + '_ {
+    let editing = editor(st);
+    (0..3).map(Field::Note).filter(move |&f| Some(f) != editing && !st.draft(f).trim().is_empty())
+}
+
+// Commit to disk before updating the editor or consuming an undo slot.
+fn change_note(st: &mut State, i: usize, undo: bool, path: &Path) -> std::io::Result<()> {
+    let field = Field::Note(i);
+    let mut notes: [String; 3] = std::array::from_fn(|n| st.draft(Field::Note(n)).to_owned());
+    let replacement = if undo {
+        if !notes[i].is_empty() {
+            return Ok(());
+        }
+        let Some(text) = st.tools.deleted[i].clone() else { return Ok(()) };
+        text
+    } else {
+        if notes[i].trim().is_empty() || st.field == Some(field) {
+            return Ok(());
+        }
+        String::new()
+    };
+    let before = std::mem::replace(&mut notes[i], replacement);
+    smooth_core::store::save(path, &notes)?;
+    st.tools.deleted[i] = (!undo).then_some(before);
+    st.drafts.insert(field, smooth_core::edit::TextBox::new(&notes[i]));
+    if st.field.is_none() || st.field == Some(field) {
+        st.field = empty_note(st);
+    }
+    Ok(())
+}
+
+fn undo_available(st: &State, i: usize) -> bool {
+    st.tools.deleted[i].is_some() && st.draft(Field::Note(i)).is_empty()
+}
+
+const NOTE_ROW: f32 = 66.0;
+pub fn pad_size(st: &State, ctx: crate::ui::Ctx) -> (f32, f32) {
+    let height = 86.0 + if editor(st).is_some() { 92.0 } else { 0.0 } + NOTE_ROW * (saved_notes(st).count() + (0..3).filter(|&i| undo_available(st, i)).count()) as f32;
+    (448f32.min(ctx.w - 24.), height.min(ctx.h - 90.))
+}
+
+fn draw_pad(ui: &mut crate::ui::Ui, mut head: smooth_core::Rect, mut a: smooth_core::Rect) {
+    use crate::ui::{g, Kind, Role};
+    let c = ui.c;
+    let mark = head.cut_left(32.).center(30., 30.);
+    ui.p.fill(mark, 9., c.accent.alpha(0.17));
+    ui.p.icon(g::EDIT, mark, 16., c.accent);
+    head.cut_left(10.);
+    ui.text("Quick notes", head, 19., 600, c.text);
+    let notes: Vec<_> = saved_notes(ui.st).collect();
+    let count = notes.len();
+    head.cut_right(8.);
+    ui.center(&format!("{count} / 3"), head.cut_right(44.), 12., 500, c.dim);
+    a.cut_top(8.);
+    if let Some(f) = editor(ui.st) {
+        let mut row = a.cut_top(52.);
+        ui.p.fill(row, 15., c.well);
+        let active = ui.st.field == Some(f);
+        ui.p.stroke(row.inset(0.6, 0.6), 14.5, 1.2, if active { c.accent.alpha(0.72) } else { c.line });
+        let save = row.cut_right(78.).inset(7., 8.);
+        let empty = ui.st.draft(f).trim().is_empty();
+        ui.button(save, None, "Save", if empty { Kind::Normal } else { Kind::Primary }, Act::Submit(f));
+        let spot = ui.spot(row, "Write a note", 14., Act::Field(f));
+        spot.role = Role::Field;
+        spot.glow = None;
+        ui.edit(row.inset(15., 0.), f, "Write a note…", 15.);
+        let mut hint = a.cut_top(34.).inset(3., 0.);
+        ui.text("# Heading     - List     > Quote", hint, 12., 400, c.dim);
+        ui.center("Enter to save", hint.cut_right(78.), 12., 400, c.dim);
+        a.cut_top(6.);
+    }
+    for i in 0..3 {
+        let f = Field::Note(i);
+        let undo = undo_available(ui.st, i);
+        if !undo && !notes.contains(&f) {
+            continue;
+        }
+        let mut row = a.cut_top(NOTE_ROW).inset(0., 4.);
+        ui.p.fill(row, 14., c.well);
+        if undo {
+            let button = row.cut_right(88.).inset(9., 12.);
+            ui.text("Note deleted", row.inset(16., 0.), 14., 400, c.dim);
+            ui.button(button, None, "Undo", Kind::Normal, Act::Tool(Action::UndoNote(i)));
+            continue;
+        }
+        let text = ui.st.draft(f).to_owned();
+        row.cut_right(5.);
+        let trash = row.cut_right(34.).center(32., 32.);
+        ui.icon_button(trash, g::DELETE, "Delete note", Act::Tool(Action::DeleteNote(i))).tip = Some("Delete note".into());
+        let copy = row.cut_right(34.).center(32., 32.);
+        ui.icon_button(copy, g::COPY, "Copy note", Act::Copy(text.clone())).tip = Some("Copy note".into());
+        let edit = ui.spot(row, &format!("Edit {text}"), 14., Act::Field(f));
+        edit.tip = Some("Edit note".into());
+        ui.p.icon(g::EDIT, row.cut_right(28.), 13., c.dim);
+        let (label, size, color) = if let Some(t) = text.strip_prefix("# ") {
+            (t.to_string(), 17., c.accent)
+        } else if let Some(t) = text.strip_prefix("- ") {
+            (format!("•  {t}"), 14., c.text)
+        } else if let Some(t) = text.strip_prefix("> ") {
+            (format!("“{t}”"), 14., c.dim)
+        } else {
+            (text, 14., c.text)
+        };
+        row.cut_left(16.);
+        row.cut_right(5.);
+        let h = ui.p.height(&label, size, 400, row.w).min(44.);
+        ui.para(&label, row.center(row.w, h), size, color);
+    }
+}
+
+#[test]
+fn pad_only_shows_saved_notes_and_one_editor() {
+    use smooth_core::edit::TextBox;
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let mut st = State::new(Default::default(), look);
+    let ctx = crate::ui::Ctx { apps: 10, monitor: 1, w: 1920., h: 1080. };
+    st.field = empty_note(&st);
+    assert_eq!(pad_size(&st, ctx).1, 178.0);
+    for n in 0..3 {
+        assert_eq!(editor(&st), Some(Field::Note(n)));
+        st.drafts.insert(Field::Note(n), TextBox::new("Draft"));
+        assert_eq!(saved_notes(&st).count(), n);
+        st.field = empty_note(&st);
+        assert_eq!(saved_notes(&st).count(), n + 1);
+    }
+    assert_eq!(editor(&st), None);
+    st.field = Some(Field::Note(1));
+    assert_eq!(saved_notes(&st).collect::<Vec<_>>(), vec![Field::Note(0), Field::Note(2)]);
+    st.drafts.insert(Field::Note(1), TextBox::default());
+    assert_eq!(empty_note(&st), Some(Field::Note(1)));
+}
+
+#[test]
+fn delete_and_undo_notes_independently() {
+    use smooth_core::{edit::TextBox, store};
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let mut st = State::new(Default::default(), look);
+    let dir = std::env::temp_dir().join(format!("smooth-note-test-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("notes.json");
+    for (i, text) in ["One", "Two", "Three"].iter().enumerate() {
+        st.drafts.insert(Field::Note(i), TextBox::new(text));
+    }
+    std::fs::write(&path, b"blocked").unwrap();
+    assert!(change_note(&mut st, 0, false, &path.join("unwritable")).is_err());
+    assert_eq!(st.draft(Field::Note(0)), "One");
+    change_note(&mut st, 0, false, &path).unwrap();
+    change_note(&mut st, 2, false, &path).unwrap();
+    assert!(undo_available(&st, 0) && undo_available(&st, 2));
+    let read = || store::load::<[String; 3]>(&path);
+    assert_eq!(read(), ["", "Two", ""]);
+    change_note(&mut st, 0, true, &path).unwrap();
+    assert_eq!(read(), ["One", "Two", ""]);
+    assert_eq!(st.field, Some(Field::Note(2)));
+    st.drafts.insert(Field::Note(2), TextBox::new("New draft"));
+    change_note(&mut st, 2, true, &path).unwrap();
+    assert_eq!(st.draft(Field::Note(2)), "New draft");
+    assert!(!undo_available(&st, 2));
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

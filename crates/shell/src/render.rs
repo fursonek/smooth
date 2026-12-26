@@ -84,7 +84,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "tools" => What::Menu(Menu::Tools),
-        "pad" => What::Pad,
+        "pad" | "pad-saved" | "pad-full" | "pad-undo" => {
+            let count = match name {
+                "pad-saved" => 2,
+                "pad-undo" => 1,
+                "pad-full" => 3,
+                _ => 0,
+            };
+            for (i, text) in ["# Weekend plans", "- Pick up the film prints on Saturday", "> Leave room for a little spontaneity"].iter().take(count).enumerate() {
+                st.drafts.insert(Field::Note(i), TextBox::new(text));
+            }
+            if name == "pad-undo" {
+                st.tools.deleted[1] = Some("Example".into());
+            }
+            st.field = crate::productivity::empty_note(st);
+            What::Pad
+        }
         "snap" => What::Menu(Menu::Snap(0)),
         "home" => What::Home,
         "month" => {
