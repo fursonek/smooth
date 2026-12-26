@@ -126,6 +126,8 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    PillWidth,
+    PillEdge,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -593,16 +595,17 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
-        let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
+        let tells = self.cfg.bar.tells();
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| tells && *t > now);
+        let shot = self.shot.map(|s| s.until).filter(|t| tells && *t > now);
+        if tells && self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
         } else if toast.is_some() {
             Pill::Toast
-        } else if self.code.as_ref().is_some_and(|c| c.until > now) {
+        } else if self.code.as_ref().is_some_and(|c| tells && c.until > now) {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer

@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, PillShape};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -21,6 +21,11 @@ const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
+
+/// A notch at the top, and the stroke that is even less. The stroke on the notch tells where it is.
+pub const NOTCH_H: f32 = 32.0;
+pub const LINE: (f32, f32) = (96.0, 4.0);
+const MARK: (f32, f32) = (34.0, 2.0);
 
 /// Lays things out from left to right. Without a painter it only measures.
 struct Flow<'u, 'a, 'p> {
@@ -58,12 +63,51 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st) } else { H };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
-    (f.x.ceil(), h)
+    let w = f.x.ceil();
+    (if i == Island::Pill { pill_width(st, w) } else { w }, h)
+}
+/// Nothing the user has to know of right now.
+fn quiet(st: &State) -> bool {
+    matches!(st.pill(), Pill::Idle | Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents)
+}
+/// A pill that is only its shape, without anything in it.
+pub fn bare(st: &State) -> bool {
+    match st.cfg.bar.shape() {
+        PillShape::Island => false,
+        PillShape::Notch => !st.cfg.bar.pill_words && quiet(st),
+        PillShape::Line | PillShape::Hidden => quiet(st),
+    }
+}
+/// Closed, and clicks go to what is behind it.
+pub fn through(st: &State) -> bool {
+    st.cfg.bar.lets_through() && bare(st)
+}
+/// `w`: what its content needs.
+fn pill_width(st: &State, w: f32) -> f32 {
+    match (st.cfg.bar.shape(), st.pill()) {
+        (PillShape::Line, _) if bare(st) => LINE.0,
+        (PillShape::Hidden, _) if bare(st) => MARK.0,
+        (PillShape::Notch, _) if bare(st) => st.cfg.bar.pill_width,
+        // These have their own idea of where things are.
+        (PillShape::Notch, p) if !matches!(p, Pill::Toast | Pill::Shot) => w.max(st.cfg.bar.pill_width),
+        _ => w,
+    }
 }
 pub fn pill_height(st: &State) -> f32 {
-    match st.pill() {
-        Pill::Toast => 62.0,
-        _ => PILL_H,
+    match (st.pill(), st.cfg.bar.shape()) {
+        (Pill::Toast, _) => 62.0,
+        (Pill::Shot, _) | (_, PillShape::Island) => PILL_H,
+        (_, PillShape::Line) if bare(st) => LINE.1,
+        (_, PillShape::Hidden) if bare(st) => MARK.1,
+        _ => NOTCH_H,
+    }
+}
+/// The stroke at the top of a notch, also when it has opened.
+pub fn mark(ui: &mut Ui) {
+    let bar = &ui.st.cfg.bar;
+    if bar.shape() == PillShape::Notch || bar.shape() == PillShape::Hidden && bar.pill_mark {
+        let a = ui.p.area();
+        ui.p.fill(rect(a.cx() - MARK.0 / 2.0, a.y + 3.0, MARK.0, MARK.1), MARK.1 / 2.0, ui.c.accent);
     }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
@@ -71,7 +115,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
-        let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
+        // Joined to the edge, its light has square corners there too.
+        let up = if i == Island::Pill && st.cfg.bar.joined() { a.h / 2.0 } else { 0.0 };
+        let s = ui.spot(rect(a.x, a.y - up, a.w, a.h + up), &whole.0, a.h / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
@@ -82,7 +128,24 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    let mut x = 0.0;
+    if i == Island::Pill {
+        if !(bare(st) && st.cfg.bar.shape() == PillShape::Hidden) {
+            mark(ui);
+        }
+        if bare(st) {
+            if st.cfg.bar.shape() == PillShape::Line || st.cfg.bar.shape() == PillShape::Hidden && st.cfg.bar.pill_mark {
+                let a = ui.p.area();
+                ui.p.fill(a, a.h / 2.0, c.accent);
+            }
+            return;
+        }
+        // In the middle of a notch that is wider than it needs.
+        let mut f = Flow { ui: None, sh, c, x, h };
+        pill(&mut f, st);
+        x = ((ui.p.area().w - f.x.ceil()) / 2.0).max(0.0).round();
+    }
+    island(&mut Flow { ui: Some(ui), sh, c, x, h }, st, ctx, i);
 }
 
 /// What an island says, in words.
@@ -554,6 +617,8 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
+    // A notch has room for one line.
+    let low = f.h < 40.0;
     match st.pill() {
         Pill::Idle => {
             f.gap(18.0);
@@ -567,8 +632,8 @@ fn pill(f: &mut Flow, st: &State) {
             let Some(a) = list.first() else { return };
             let waits = a.phase.waits();
             f.gap(11.0);
-            f.add(26.0, |ui, r| match st.t3() {
-                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
+            f.add(if low { 20.0 } else { 26.0 }, |ui, r| match st.t3() {
+                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(r.w, r.w)),
                 None => ui.p.icon(g::CODE, r, 16.0, c.dim),
             });
             f.gap(10.0);
@@ -580,7 +645,7 @@ fn pill(f: &mut Flow, st: &State) {
             };
             let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
             f.add(w.clamp(60.0, 230.0), |ui, r| {
-                if n > 1 {
+                if n > 1 || low {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
                 ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
@@ -591,19 +656,20 @@ fn pill(f: &mut Flow, st: &State) {
         Pill::Media => {
             let Some(t) = &st.track else { return };
             f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
+            f.add(if low { 22.0 } else { 30.0 }, |ui, r| {
+                let r = r.center(r.w, r.w);
                 match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    Some(k) => ui.p.image(&k.1, r, r.w * 0.3, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
             f.gap(10.0);
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
+            let under = if low { 0.0 } else { f.sh.measure(&t.artist, 11.5, 400, None).0 };
+            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(under).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
             f.add(shown, |ui, r| {
                 let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+                let (title, artist) = if t.artist.is_empty() || low { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);
                 if full > r.w && st.cfg.look.marquee && st.look.animations {
                     ui.out.marquee = Some((title, t.title.clone(), style));
@@ -615,7 +681,7 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, if low { 14.0 } else { 20.0 }), music_color(st))));
             f.gap(16.0);
         }
         Pill::Timer => {
@@ -623,7 +689,7 @@ fn pill(f: &mut Flow, st: &State) {
             let left = t.left().as_secs_f32();
             f.gap(10.0);
             f.add(28.0, |ui, r| {
-                ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, left / t.total.max(1) as f32, c.accent, c.track);
+                ui.p.ring(r.cx(), r.cy(), if low { 10.0 } else { 12.0 }, 3.0, left / t.total.max(1) as f32, c.accent, c.track);
                 ui.p.icon(if t.focus { g::FOCUS } else { g::TIMER }, r, 11.0, c.dim);
             });
             f.gap(10.0);
@@ -643,7 +709,8 @@ fn pill(f: &mut Flow, st: &State) {
             );
             f.gap(10.0);
             f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
+                let side = if low { 26.0 } else { 30.0 };
+                let r = r.center(side, side);
                 let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
                 ui.icon_button(r, gl, l, Act::TimerPause);
             });

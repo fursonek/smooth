@@ -104,6 +104,9 @@ pub struct Glass {
     pressed: Cell<bool>,
     lifted: Cell<f32>,
     fade_until: Cell<Option<Instant>>,
+    /// Its upper edge is the edge of the screen: square corners, and it does not leave it.
+    joined: Cell<bool>,
+    veiled: Cell<bool>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
 }
@@ -114,7 +117,7 @@ impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
         let c = &gfx.compositor;
         let props = c.CreatePropertySet()?;
-        for n in NAMES.iter().chain(&[h!("ax"), h!("ay")]) {
+        for n in NAMES.iter().chain(&[h!("ax"), h!("ay"), h!("up")]) {
             props.InsertScalar(n, 0.0)?;
         }
         let expr = |e: &HSTRING| -> Result<ExpressionAnimation> {
@@ -122,15 +125,16 @@ impl Glass {
             x.SetReferenceParameter(h!("g"), &props)?;
             Ok(x)
         };
-        const POS: &str = "Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay)";
-        let pos2 = expr(&HSTRING::from(POS))?;
+        // Joined to the edge of the screen, the outline goes on beyond it, with the round corners out of sight.
+        let pos2 = expr(h!("Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay - g.up * g.r)"))?;
+        let outline = expr(h!("Vector2(g.w, g.h + g.up * g.r)"))?;
         let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
         let size = expr(h!("Vector2(g.w, g.h)"))?;
         let radius = expr(h!("Vector2(Min(g.r, g.h / 2), Min(g.r, g.h / 2))"))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
         geo.StartAnimation(h!("Offset"), &pos2)?;
-        geo.StartAnimation(h!("Size"), &size)?;
+        geo.StartAnimation(h!("Size"), &outline)?;
         geo.StartAnimation(h!("CornerRadius"), &radius)?;
 
         let root = c.CreateContainerVisual()?;
@@ -151,8 +155,8 @@ impl Glass {
         let rim = c.CreateShapeVisual()?;
         rim.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         let line = c.CreateRoundedRectangleGeometry()?;
-        line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
-        line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
+        line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay - g.up * g.r + 0.5)"))?)?;
+        line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h + g.up * g.r - 1, 0))"))?)?;
         line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
@@ -180,6 +184,8 @@ impl Glass {
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
+            joined: Cell::new(false),
+            veiled: Cell::new(false),
             frost: RefCell::new(None),
         })
     }
@@ -280,6 +286,27 @@ impl Glass {
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]
     }
 
+    /// Hang on the upper edge of the screen, or let go of it.
+    pub fn join(&self, on: bool) -> Result<()> {
+        if self.joined.replace(on) == on {
+            return Ok(());
+        }
+        put(&self.root, h!("Offset.Y"), 0.0)?;
+        self.lifted.set(0.0);
+        self.props.InsertScalar(h!("up"), on as u8 as f32)
+    }
+    /// Without rim and shadow, for something that is no more than a stroke.
+    pub fn plain(&self, on: bool) -> Result<()> {
+        self.rim.SetIsVisible(!on)?;
+        self.shadow.SetIsVisible(!on)
+    }
+    /// Be there, but out of sight.
+    pub fn veil(&self, on: bool, time: Duration) -> Result<()> {
+        if self.veiled.replace(on) == on {
+            return Ok(());
+        }
+        fade(&self.root, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO)
+    }
     /// Change the resting point without moving anything.
     pub fn set_anchor(&self, ax: f32, ay: f32) -> Result<()> {
         if self.anchor.get() == (ax, ay) {
@@ -347,11 +374,12 @@ impl Glass {
             return Ok(());
         }
         let r = self.target().rect;
-        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
+        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: if self.joined.get() { r.y } else { r.cy() }, Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
     /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
     pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {
+        let dy = if self.joined.get() { 0.0 } else { dy };
         if self.lifted.replace(dy) == dy {
             return Ok(());
         }
