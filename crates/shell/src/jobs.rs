@@ -453,6 +453,58 @@ fn codex() -> Option<Plan> {
     })
 }
 
+/// A new desktop picture, if today's is not there yet. Asked for often: most of the time there is nothing to do.
+pub fn daily(subject: smooth_core::config::Subject, size: (u32, u32)) {
+    static ONE: Mutex<()> = Mutex::new(());
+    thread("daily picture", move || {
+        let Ok(_one) = ONE.try_lock() else { return };
+        if let Err(e) = put_up(subject, size) {
+            eprintln!("no new desktop picture: {e}");
+        }
+    });
+}
+fn put_up(subject: smooth_core::config::Subject, size: (u32, u32)) -> Result<(), String> {
+    use smooth_core::{pictures, store};
+    /// Pictures of earlier days that stay, to go back to.
+    const KEPT: usize = 10;
+    const LARGEST: usize = 40 << 20;
+    let note = data_dir().join("wallpaper.json");
+    let last: pictures::Last = store::load(&note);
+    let day = Date::of(os::util::local_now()).days();
+    if !last.due(day, subject) {
+        return Ok(());
+    }
+    let id = pictures::of_day(|u| os::web::get(u).ok(), subject, day, size).ok_or("no answer")?;
+    let dir = data_dir().join("wallpapers");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let url = pictures::address(&id, size).ok_or("no address")?;
+    let bytes = os::web::fetch(&url, LARGEST, |_| {}).map_err(|e| e.message())?;
+    let end = pictures::ending(&bytes).filter(|_| bytes.len() <= LARGEST).ok_or("not a picture")?;
+    let file = dir.join(format!("{id}.{end}"));
+    store::write_atomic(&file, &bytes).map_err(|e| e.to_string())?;
+    let shown = match os::wallpaper::current(0, 0) {
+        os::wallpaper::Picture::File(f) => Some(PathBuf::from(f)),
+        _ => None,
+    };
+    // The user's own picture is copied first, so it can be chosen again.
+    if let Some(own) = shown.as_ref().filter(|p| p.parent() != Some(dir.as_path())) {
+        let end = own.extension().map_or("jpg".into(), |e| e.to_string_lossy().into_owned());
+        std::fs::copy(own, dir.join(format!("yours-{}.{end}", os::util::now()))).map_err(|e| e.to_string())?;
+    }
+    if !os::wallpaper::set(&file.to_string_lossy()) {
+        return Err("Windows did not take it".into());
+    }
+    store::save(&note, &pictures::Last { day, subject, id }).map_err(|e| e.to_string())?;
+    // Windows goes on reading the picture before for a moment, so that one stays in any case.
+    let files = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|f| pictures::fetched(&f.file_name().to_string_lossy()));
+    let mut old: Vec<_> = files.filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path()))).collect();
+    old.sort_by(|a, b| b.cmp(a));
+    for (_, f) in old.into_iter().skip(KEPT).filter(|(_, f)| *f != file && Some(f) != shown.as_ref()) {
+        let _ = std::fs::remove_file(f);
+    }
+    Ok(())
+}
+
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
 pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) {
     let link = link.clone();

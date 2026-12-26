@@ -49,6 +49,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// What the new desktop picture of every day shows.
+    Subject { Nature, Space, City, Minimal, Calm, Anime, Ghibli, Photos, Bing }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -128,6 +132,7 @@ pub struct Config {
     pub alerts: Alerts,
     pub games: Games,
     pub feeds: Feeds,
+    pub wallpaper: Wallpaper,
     pub ai: Ai,
 }
 
@@ -268,6 +273,14 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wallpaper {
+    /// Put a new picture on the desktop every day.
+    pub daily: bool,
+    pub subject: Subject,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -418,6 +431,7 @@ impl Config {
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
+            wallpaper: section(&t, "wallpaper"),
             ai: section(&t, "ai"),
         };
         c.repair();

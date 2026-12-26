@@ -214,6 +214,20 @@ fn rows(l: &mut List, p: Page) {
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+            l.section(tr("Desktop picture"));
+            l.toggle(tr("New picture every day"), tr("Fetched from Wallhaven, Picsum or Bing"), cfg.wallpaper.daily, |c| c.wallpaper.daily ^= true);
+            if cfg.wallpaper.daily {
+                l.pick(
+                    tr("Subject"),
+                    "",
+                    picks!(cfg.wallpaper.subject, wallpaper.subject; tr("Nature") => Subject::Nature, tr("Space") => Subject::Space, tr("City") => Subject::City, tr("Minimal") => Subject::Minimal),
+                );
+                l.pick(
+                    tr("Or"),
+                    "",
+                    picks!(cfg.wallpaper.subject, wallpaper.subject; tr("Landscape") => Subject::Calm, "Anime" => Subject::Anime, "Ghibli" => Subject::Ghibli, tr("Photos") => Subject::Photos, "Bing" => Subject::Bing),
+                );
+            }
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
@@ -442,7 +456,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub, a new desktop picture every day (Wallhaven, Picsum, Bing). Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
