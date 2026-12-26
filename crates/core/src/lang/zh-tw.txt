@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Shortcuts in Start = 開始功能表捷徑
+File Explorer = 檔案總管
+Downloads = 下載
+Documents = 文件

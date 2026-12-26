@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Shortcuts in Start = Başlat kısayolları
+File Explorer = Dosya Gezgini
+Downloads = İndirilenler
+Documents = Belgeler

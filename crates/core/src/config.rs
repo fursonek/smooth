@@ -254,6 +254,11 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Explorer shortcuts in the footer of Start.
+    pub shortcut_explorer: bool,
+    pub shortcut_downloads: bool,
+    pub shortcut_documents: bool,
+    pub shortcut_pictures: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -371,7 +376,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, shortcut_explorer: true, shortcut_downloads: true, shortcut_documents: true, shortcut_pictures: true }
     }
 }
 impl Default for Alerts {

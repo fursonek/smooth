@@ -38,6 +38,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// A pinned app being reordered inside Start.
+    StartPin(String, Slot),
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -138,6 +140,14 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
+                    (_, Some(key)) if far > APP_DRAG && key.starts_with("start:") => {
+                        let (slot, place) = (*slot, *place);
+                        let id = key["start:".len()..].to_string();
+                        self.hide_tip();
+                        self.feel(n, slot, place, None);
+                        self.grab = Grab::StartPin(id.clone(), slot);
+                        self.drag_start_pin(n, slot, &id, x, y);
+                    }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
@@ -172,6 +182,10 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::StartPin(id, slot) => {
+                let (id, slot) = (id.clone(), *slot);
+                self.drag_start_pin(n, slot, &id, x, y);
+            }
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -475,6 +489,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::StartPin(..) => {}
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -511,7 +526,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            Grab::Text(..) | Grab::StartPin(..) => {}
         }
     }
 
@@ -587,6 +602,22 @@ impl App {
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
+        }
+    }
+    fn drag_start_pin(&mut self, n: usize, slot: Slot, id: &str, x: f32, y: f32) {
+        let Some(s) = self.screens[n].surface(slot) else { return };
+        let (lx, ly) = (x - s.rect.x, y - s.rect.y);
+        let tiles: Vec<(String, Rect)> = s.page.body_drags().into_iter().filter_map(|(k, r)| Some((k.strip_prefix("start:")?.to_string(), r))).collect();
+        let Some(target) = tiles.iter().min_by(|a, b| (a.1.cx() - lx).hypot(a.1.cy() - ly).total_cmp(&(b.1.cx() - lx).hypot(b.1.cy() - ly))) else {
+            return;
+        };
+        if target.0 == id {
+            return;
+        }
+        let mut pins = crate::views::start::pinned(&self.st);
+        if let (Some(from), Some(to)) = (pins.iter().position(|p| p == id), pins.iter().position(|p| p == &target.0)) {
+            move_item(&mut pins, from, to);
+            self.set(|c| c.bar.start_pins = Some(pins));
         }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {

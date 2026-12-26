@@ -262,6 +262,25 @@ pub fn reveal(path: &str) {
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Folder {
+    Explorer,
+    Downloads,
+    Documents,
+    Pictures,
+}
+
+/// Path to open for a standard Explorer shortcut, respecting redirected known folders.
+pub fn folder_target(f: Folder) -> String {
+    let id = match f {
+        Folder::Explorer => return "explorer.exe".into(),
+        Folder::Downloads => &FOLDERID_Downloads,
+        Folder::Documents => &FOLDERID_Documents,
+        Folder::Pictures => &FOLDERID_Pictures,
+    };
+    unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()) }.unwrap_or_else(|| "explorer.exe".into())
+}
+
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
     unsafe {
