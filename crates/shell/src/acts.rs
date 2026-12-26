@@ -131,11 +131,13 @@ impl App {
                     // Do not wait for the player to answer.
                     if let Some(t) = &mut self.st.track {
                         (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                        self.st.hold_music = self.st.over_pill.is_some();
                         self.dirty |= topic::MEDIA;
                     }
                 }
                 let _ = self.to.media.send(c);
             }
+            Act::Player(id) => self.show(&id),
             Act::Timer(s) => self.timer(s, false),
             Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
             Act::TimerPause => {

@@ -862,7 +862,15 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                // While the line is being dragged it stays under the pointer.
+                let held = matches!(&self.grab, crate::input::Grab::Slide(Slide::Seek, ..));
+                let place = st.track.as_ref().filter(|_| held).map(|o| (o.title.clone(), o.position, o.at));
                 st.track = t;
+                if let (Some((title, position, at)), Some(t)) = (place, &mut st.track) {
+                    if t.title == title {
+                        (t.position, t.at) = (position, at);
+                    }
+                }
                 self.dirty |= topic::MEDIA;
             }
             Msg::Levels(v) => {
@@ -1170,6 +1178,7 @@ impl App {
     }
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
+        (self.st.over_pill, self.st.hold_music) = (None, false);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
