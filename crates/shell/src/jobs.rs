@@ -393,7 +393,7 @@ pub struct Found {
 pub fn agents(link: &Link) {
     let link = link.clone();
     thread("agents", move || {
-        let rows = os::agents::root().and_then(|r| os::agents::read(&r));
+        let rows = os::agents::read();
         link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
     });
 }

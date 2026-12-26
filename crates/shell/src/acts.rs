@@ -207,7 +207,7 @@ impl App {
                     self.st.toast = None;
                     self.dirty |= topic::NOTES;
                 }
-                if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
+                if let Some(link) = smooth_platform::agents::link(&id) {
                     self.act(Act::Url(link), at);
                 }
             }

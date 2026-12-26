@@ -112,6 +112,19 @@ fn main() {
                     println!("  elsewhere: {} in {:?}", files::elsewhere(q, 8).len(), t.elapsed());
                 }
             }
+            // Ten times what the pill would hear, with time in between to change something.
+            "agents" => {
+                let mut was = agents::Stamp::default();
+                for _ in 0..10 {
+                    let now = agents::stamp();
+                    if now != was {
+                        was = now;
+                        let v = agents::read().map(|r| smooth_core::agents::agents(&r));
+                        println!("{:?} {:?}", t.elapsed(), v.as_ref().map(|v| v.iter().map(|a| (a.phase, agents::link(&a.id).is_some())).collect::<Vec<_>>()));
+                    }
+                    wait(2000);
+                }
+            }
             "tidy" => util::give_back(),
             // Time to look at the process from outside.
             "pause" => wait(4000),

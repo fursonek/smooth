@@ -21,6 +21,13 @@ pub struct Row {
     pub background: String,
 }
 
+/// In the order in which the database is asked.
+impl From<[String; 9]> for Row {
+    fn from([id, title, project, parent, run, status, queued, request, background]: [String; 9]) -> Row {
+        Row { id, title, project, parent, run, status, queued: queued == "1", request, background }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     /// Stopped by the user, or never started.
@@ -119,6 +126,13 @@ pub fn wsl(settings: &str) -> Option<Wsl> {
     on("wslBackendEnabled").then(|| Wsl { distro, only: on("wslOnly") })
 }
 
+/// What the reader in WSL says: the environment there and its threads, `None` when it does not understand them.
+/// The outer `None` is for a line of somebody else.
+pub fn told(line: &str) -> Option<(String, Option<Vec<Row>>)> {
+    let (env, rows): (String, Option<Vec<[String; 9]>>) = serde_json::from_str(line).ok()?;
+    Some((env, rows.map(|r| r.into_iter().map(Row::from).collect())))
+}
+
 /// What the user may want to hear about since the last look. A thread seen for the first time is no news:
 /// it has only been renamed or opened again.
 pub fn news<'a>(was: &[Agent], now: &'a [Agent]) -> Vec<&'a Agent> {
@@ -179,6 +193,16 @@ mod tests {
         // T3 Code stays on Windows unless the first of the two is on as well.
         for off in [r#"{"wslBackendEnabled":false,"wslDistro":"Ubuntu","wslOnly":true}"#, r#"{"wslOnly":true}"#, "{}", "[]", "", r#"{"wslBackendEnabled":"true"}"#] {
             assert_eq!(wsl(off), None, "{off}");
+        }
+    }
+    #[test]
+    fn the_reader_in_wsl_is_understood() {
+        let (env, rows) = told(r#"["e1", [["a", "Zażółć", "p", "", "1", "running", "1", "", "[]"]]]"#).unwrap();
+        let queued = Row { title: "Zażółć".into(), project: "p".into(), queued: true, background: "[]".into(), ..row("a", "running") };
+        assert_eq!((env.as_str(), rows), ("e1", Some(vec![queued])));
+        assert_eq!(told(r#"["e1", null]"#), Some(("e1".into(), None)));
+        for other in ["Welcome to Ubuntu", "", "{}", r#"["e1"]"#, r#"["e1", [["too", "few"]]]"#] {
+            assert_eq!(told(other), None, "{other}");
         }
     }
     #[test]
