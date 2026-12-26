@@ -1065,8 +1065,23 @@ impl App {
                 self.open_menu(What::Menu(Menu::WinX), mon, x, y);
             }
             Key::LangSwitch => {
-                keys::next_keyboard_lang();
-                self.after(Tick::Windows, 60);
+                let layouts = keys::keyboard_layouts();
+                if layouts.len() > 1 {
+                    let cur = keys::active_hkl();
+                    let next_i = layouts.iter().position(|l| l.hkl == cur).map_or(0, |i| (i + 1) % layouts.len());
+                    let chosen = layouts[next_i].clone();
+                    keys::set_keyboard_layout(chosen.hkl);
+                    self.st.kbd_layouts = layouts;
+                    self.st.kbd_lang = Some(chosen.code);
+                    self.st.kbd_until = Some(Instant::now() + Duration::from_millis(1600));
+                    self.dirty |= topic::PILL;
+                    for s in &self.screens {
+                        s.land(Island::Pill, self.motion);
+                    }
+                } else {
+                    keys::next_keyboard_lang();
+                    self.after(Tick::Windows, 60);
+                }
             }
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {

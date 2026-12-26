@@ -4,7 +4,7 @@ use crate::Post;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
-use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME};
+use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME, LOCALE_SLOCALIZEDDISPLAYNAME};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -341,23 +341,80 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
-/// Two-letter code and short display name of the foreground window's keyboard layout when more than one layout is installed.
-pub fn keyboard_lang() -> Option<String> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KbdLayout {
+    pub hkl: isize,
+    pub code: String,
+    pub name: String,
+}
+
+fn locale_str(lcid: u32, kind: u32) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetLocaleInfoW(lcid, kind, Some(&mut buf)) };
+    if n <= 1 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(&buf[..n as usize - 1])
+    }
+}
+
+/// All installed keyboard layouts, with short uppercase code and clean display name.
+pub fn keyboard_layouts() -> Vec<KbdLayout> {
     unsafe {
-        if GetKeyboardLayoutList(None) <= 1 {
-            return None;
+        let count = GetKeyboardLayoutList(None);
+        if count <= 1 {
+            return vec![];
         }
+        let mut hkls = vec![HKL::default(); count as usize];
+        let got = GetKeyboardLayoutList(Some(&mut hkls)) as usize;
+        hkls.truncate(got);
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for hkl in hkls {
+            let lcid = (hkl.0 as usize & 0xFFFF) as u32;
+            if !seen.insert(hkl.0 as isize) {
+                continue;
+            }
+            let code = locale_str(lcid, LOCALE_SISO639LANGNAME).to_uppercase();
+            if code.is_empty() {
+                continue;
+            }
+            let full = locale_str(lcid, LOCALE_SLOCALIZEDDISPLAYNAME);
+            let name = full.split(" (").next().unwrap_or(&full).trim().to_string();
+            let name = if name.is_empty() { code.clone() } else { name };
+            out.push(KbdLayout { hkl: hkl.0 as isize, code, name });
+        }
+        out
+    }
+}
+
+/// Active keyboard layout handle for the foreground window.
+pub fn active_hkl() -> isize {
+    unsafe {
         let fg = GetForegroundWindow();
         let tid = if fg.0.is_null() { 0 } else { GetWindowThreadProcessId(fg, None) };
-        let hkl = GetKeyboardLayout(tid);
-        let lcid = (hkl.0 as usize & 0xFFFF) as u32;
-        let mut buf = [0u16; 16];
-        let n = GetLocaleInfoW(lcid, LOCALE_SISO639LANGNAME, Some(&mut buf));
-        if n <= 1 {
-            return None;
-        }
-        Some(String::from_utf16_lossy(&buf[..n as usize - 1]).to_uppercase())
+        GetKeyboardLayout(tid).0 as isize
     }
+}
+
+/// Ask the foreground window to switch to a specific keyboard layout handle.
+pub fn set_keyboard_layout(hkl: isize) {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            let _ = PostMessageW(Some(fg), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(hkl));
+        }
+    }
+}
+
+/// Two-letter code and short display name of the foreground window's keyboard layout when more than one layout is installed.
+pub fn keyboard_lang() -> Option<String> {
+    if unsafe { GetKeyboardLayoutList(None) } <= 1 {
+        return None;
+    }
+    let lcid = (active_hkl() as usize & 0xFFFF) as u32;
+    let code = locale_str(lcid, LOCALE_SISO639LANGNAME).to_uppercase();
+    (!code.is_empty()).then_some(code)
 }
 /// Ask the foreground window to switch to the next installed keyboard layout.
 pub fn next_keyboard_lang() {

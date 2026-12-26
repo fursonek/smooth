@@ -1934,7 +1934,10 @@ impl App {
             let changed = self.st.kbd_lang.is_some() && now.is_some();
             self.st.kbd_lang = now;
             if changed && self.st.cfg.alerts.kbd_pill {
-                self.st.kbd_until = Some(Instant::now() + Duration::from_millis(1200));
+                if self.st.kbd_layouts.is_empty() {
+                    self.st.kbd_layouts = smooth_platform::keys::keyboard_layouts();
+                }
+                self.st.kbd_until = Some(Instant::now() + Duration::from_millis(1600));
                 self.dirty |= topic::PILL;
                 for s in &self.screens {
                     s.land(Island::Pill, self.motion);
