@@ -174,6 +174,56 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     })
 }
 
+/// Output of `agy usage --json` from the Google Antigravity CLI.
+/// Each quota group becomes its own plan under `maker = "Antigravity"` so independent model pools
+/// (e.g. Gemini vs. Claude and GPT) can be placed on the bar or in the panel separately.
+pub fn antigravity(json: &str, seen: i64) -> Vec<Plan> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
+    if v.get("status").and_then(Value::as_str).is_some_and(|s| s != "SUCCESS") {
+        return vec![];
+    }
+    let Some(groups) = v.pointer("/command/data/groups").or_else(|| v.get("groups")).and_then(Value::as_array) else {
+        return vec![];
+    };
+    let multi = groups.len() > 1;
+    let mut plans = vec![];
+    for g in groups {
+        let raw_name = g.get("name").and_then(Value::as_str).unwrap_or_default().trim();
+        let group = raw_name.strip_suffix(" Models").or_else(|| raw_name.strip_suffix(" models")).unwrap_or(raw_name).trim();
+        let Some(buckets) = g.get("buckets").and_then(Value::as_array) else { continue };
+        let mut windows: Vec<Window> = buckets
+            .iter()
+            .filter_map(|b| {
+                let rem = num(b, &["remaining_fraction", "remainingFraction"])?;
+                let used = ((1.0 - rem) * 100.0).clamp(0.0, 100.0) as f32;
+                let resets_at = b.get("reset_time").or_else(|| b.get("resetTime")).and_then(moment).unwrap_or(0);
+                let len = match b.get("window").and_then(Value::as_str).unwrap_or_default() {
+                    "5h" => 5 * 3600,
+                    "daily" => DAY,
+                    "weekly" => 7 * DAY,
+                    "monthly" => 30 * DAY,
+                    _ => 0,
+                };
+                Some(Window { label: String::new(), used, resets_at, length: len })
+            })
+            .collect();
+        if windows.is_empty() {
+            continue;
+        }
+        windows.sort_by_key(|w| w.length);
+        let (id, name) = if multi && !group.is_empty() {
+            let slug: String =
+                group.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect::<String>().split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+            let id = if slug.is_empty() { format!("antigravity:{}", plans.len()) } else { format!("antigravity:{slug}") };
+            (id, group.to_string())
+        } else {
+            ("antigravity".into(), "Antigravity".into())
+        };
+        plans.push(Plan { id, name, maker: "Antigravity".into(), windows, seen, spare: 0 });
+    }
+    plans
+}
+
 /// One of the files in which T3 Code keeps what it knows about a provider.
 pub fn t3(json: &str) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -261,6 +311,43 @@ mod tests {
         assert_eq!(p.windows, [win(34.0, 1000, 18000), win(58.5, 2000, 7 * DAY)]);
         assert_eq!(claude(r#"{"rate_limits":{}}"#, 0), None);
         assert_eq!(claude("nope", 0), None);
+    }
+    #[test]
+    fn reads_antigravity() {
+        let j = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[
+                {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.41,"reset_time":"2026-12-30T09:08:21Z"},
+                {"id":"gemini-5h","window":"5h","remaining_fraction":0.46,"reset_time":"2026-12-26T09:14:36Z"}
+            ]},
+            {"name":"Claude and GPT models","buckets":[
+                {"id":"3p-weekly","window":"weekly","remaining_fraction":1},
+                {"id":"3p-5h","window":"5h","remaining_fraction":1}
+            ]}
+        ]}}}"#;
+        let plans = antigravity(j, 42);
+        assert_eq!(plans.len(), 2);
+        assert_eq!((plans[0].id.as_str(), plans[0].name.as_str(), plans[0].maker.as_str(), plans[0].seen), ("antigravity:gemini", "Gemini", "Antigravity", 42));
+        assert_eq!(plans[0].windows.len(), 2);
+        assert_eq!(plans[0].windows[0].label, "");
+        assert!((plans[0].windows[0].used - 54.0).abs() < 0.01);
+        assert_eq!(plans[0].windows[0].length, 5 * 3600);
+        assert!((plans[0].windows[1].used - 59.0).abs() < 0.01);
+        assert_eq!(plans[0].windows[1].length, 7 * DAY);
+        assert_eq!((plans[1].id.as_str(), plans[1].name.as_str(), plans[1].maker.as_str()), ("antigravity:claude-and-gpt", "Claude and GPT", "Antigravity"));
+        assert_eq!(plans[1].windows[0].used, 0.0);
+        assert_eq!(plans[1].windows[0].resets_at, 0);
+        // First group lands on the bar by default; second waits in the panel.
+        assert_eq!(seats(&Ai::default(), &plans), [Seat::Bar, Seat::Panel]);
+        // Single group uses plain "Antigravity" id and name.
+        let one = antigravity(r#"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.25}]}]}}}"#, 0);
+        assert_eq!(one.len(), 1);
+        assert_eq!((one[0].id.as_str(), one[0].name.as_str()), ("antigravity", "Antigravity"));
+        assert_eq!(one[0].windows, [win(75.0, 0, 5 * 3600)]);
+        for bad in
+            ["", "{}", r#"{"status":"ERROR","command":{"data":{"groups":[{"buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}"#, r#"{"status":"SUCCESS","command":{"data":{"groups":[]}}}"#]
+        {
+            assert!(antigravity(bad, 0).is_empty(), "{bad}");
+        }
     }
     #[test]
     fn reads_the_last_codex_line() {

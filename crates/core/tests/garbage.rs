@@ -106,6 +106,12 @@ fn plan_limits() {
         ],
         |t| drop(usage::codex(t, 0)),
     );
+    feed(
+        &[
+            r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.41,"reset_time":"2026-12-30T09:08:21Z"},{"window":"5h","remaining_fraction":0.46}]}]}}}"#,
+        ],
+        |t| usage::antigravity(t, 0).into_iter().for_each(look),
+    );
 }
 
 #[test]

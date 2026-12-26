@@ -369,6 +369,11 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            if st.found.antigravity {
+                l.toggle("Antigravity", tr("Reads your limits from the agy CLI"), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+            } else {
+                l.row("Antigravity", tr("Not on this PC. Uses the agy CLI to read your limits"), 0.0);
+            }
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {

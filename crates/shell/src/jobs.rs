@@ -362,6 +362,8 @@ fn age(p: &std::path::Path) -> Option<i64> {
 pub struct Found {
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// Whether the Antigravity CLI (`agy`) is on this PC.
+    pub antigravity: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -381,7 +383,8 @@ pub fn agents(link: &Link) {
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
-pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
+/// When `force` is true (e.g. opening the AI limits panel), cached CLI results older than 15s are refreshed.
+pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, force: bool) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
         let f = claude_file();
@@ -389,12 +392,18 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.codex {
             all.extend(codex());
         }
+        let agy = find_agy();
+        if cfg.antigravity {
+            if let Some(exe) = &agy {
+                all.extend(antigravity(exe, force));
+            }
+        }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { t3: files.map(|_| t3.len()), antigravity: agy.is_some(), own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -407,12 +416,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(own);
         }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
+        // Built-in services first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            id if id == "antigravity" || id.starts_with("antigravity:") => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         link.send(Msg::Limits(all, found));
     });
@@ -429,6 +439,85 @@ fn fetched(url: &str) -> String {
     kept.push((url.into(), Instant::now(), text.clone()));
     text
 }
+/// Locate the Google Antigravity CLI (`agy.exe`) on PATH or in its default install folder.
+fn find_agy() -> Option<PathBuf> {
+    let in_path = std::env::var_os("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).map(|d| d.join("agy.exe"));
+    let default = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"agy\bin\agy.exe"));
+    in_path.chain(default).find(|p| p.is_file())
+}
+/// Ask `agy usage --json` at most every five minutes, or sooner after a window resets / on explicit open.
+fn antigravity(exe: &std::path::Path, force: bool) -> Vec<Plan> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    struct Cache {
+        at: Instant,
+        ttl: u64,
+        plans: Vec<Plan>,
+    }
+    static KEPT: Mutex<Option<Cache>> = Mutex::new(None);
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let now = os::util::now();
+    let last = {
+        let g = KEPT.lock().unwrap();
+        if let Some(c) = g.as_ref() {
+            let reset_passed = c.plans.iter().flat_map(|p| &p.windows).any(|w| w.resets_at > 0 && now >= w.resets_at);
+            let ttl = if force || reset_passed { c.ttl.min(15) } else { c.ttl };
+            if c.at.elapsed().as_secs() < ttl {
+                return c.plans.clone();
+            }
+            c.plans.clone()
+        } else {
+            vec![]
+        }
+    };
+    // At most one `agy` process at a time; concurrent callers reuse the last reading.
+    if BUSY.swap(true, SeqCst) {
+        return last;
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            BUSY.store(false, SeqCst);
+        }
+    }
+    let _guard = Guard;
+    let fresh = (|| -> Vec<Plan> {
+        let Ok(mut child) = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn() else {
+            return vec![];
+        };
+        // Drain stdout concurrently so output larger than the 4 KB pipe buffer cannot deadlock `try_wait`.
+        let Some(mut stdout) = child.stdout.take() else { return vec![] };
+        let reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf);
+            buf
+        });
+        let since = Instant::now();
+        let ok = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break s.success(),
+                Ok(None) if since.elapsed() < Duration::from_secs(15) => std::thread::sleep(Duration::from_millis(50)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break false;
+                }
+            }
+        };
+        let bytes = reader.join().unwrap_or_default();
+        if ok {
+            usage::antigravity(&String::from_utf8_lossy(&bytes), os::util::now())
+        } else {
+            vec![]
+        }
+    })();
+    let (ttl, plans) = if !fresh.is_empty() { (290, fresh) } else { (30, last) };
+    *KEPT.lock().unwrap() = Some(Cache { at: Instant::now(), ttl, plans: plans.clone() });
+    plans
+}
+
 fn codex() -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
     let root = PathBuf::from(std::env::var_os("USERPROFILE")?).join(r".codex\sessions");
