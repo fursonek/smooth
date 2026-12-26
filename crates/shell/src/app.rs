@@ -8,7 +8,7 @@ use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
-use smooth_compose::{Bitmap, Gfx};
+use smooth_compose::{gfx::Preload, Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
@@ -239,16 +239,19 @@ pub fn file(name: &str) -> PathBuf {
 }
 
 impl App {
-    pub fn new(run: Run) -> Result<App> {
+    pub fn new(run: Run, preload: Option<Preload>) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
         let cfg = Config::load(&file("config.toml"));
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
+        if !run.startup {
+            win::subscribe(host);
+        }
         let (link, rx) = Link::new(host);
         // At logon, overlap private storage startup with compositor creation.
         let stash = run.startup.then(|| std::thread::Builder::new().name("load stash".into()).spawn(crate::privacy::load).ok()).flatten();
-        let gfx = Gfx::new()?;
+        let gfx = Gfx::with_preload(preload)?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         if run.startup {
@@ -341,14 +344,17 @@ impl App {
         }
         a.build(!run.startup)?;
         if run.startup {
-            // Commit the dock before listing other processes or waiting for Explorer.
             let _ = a.settle();
+            let _ = a.gfx.compositor.RequestCommitAsync();
             a.after(Tick::ConnectExplorer, 1);
             a.after(Tick::Windows, 120);
         } else {
             a.take_over();
         }
         // Everything else arrives while the bar is already there.
+        if run.startup {
+            win::subscribe(a.host);
+        }
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
@@ -2291,13 +2297,13 @@ impl App {
 }
 
 /// Start the interface and stay in it until the end.
-pub fn start(run: Run) -> Result<()> {
+pub fn start(run: Run, preload: Option<Preload>) -> Result<()> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
     // Animations need it for as long as the thread runs.
     let _queue =
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
-    App::new(run)?.main_loop();
+    App::new(run, preload)?.main_loop();
     Ok(())
 }

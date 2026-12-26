@@ -57,7 +57,9 @@ fn main() {
         }
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    smooth_core::i18n::set_polish(util::system_look().polish);
+    if !matches!(first, "--startup" | "--guard" | "--watch") {
+        smooth_core::i18n::set_polish(util::system_look().polish);
+    }
     match first {
         "--startup-on" | "--startup-off" => end(install::configure_startup(first == "--startup-on")),
         "--startup" => {
@@ -109,12 +111,15 @@ fn run(trial: bool, welcome: bool, startup: bool) {
             _ => std::thread::sleep(Duration::from_millis(50)),
         }
     }
+    let preload = if startup { smooth_compose::Gfx::preload() } else { None };
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { startup, trial, welcome, hands_off: var("SMOOTH_TEST").is_some(), screens };
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
-        taskbar::give_back(PATIENCE);
+        if taskbar::hidden() {
+            taskbar::give_back(PATIENCE);
+        }
         guard::start();
     }
     let before = std::panic::take_hook();
@@ -123,7 +128,7 @@ fn run(trial: bool, welcome: bool, startup: bool) {
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);
     }));
-    match std::panic::catch_unwind(|| app::start(how)) {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || app::start(how, preload))) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             taskbar::give_back(PATIENCE);

@@ -59,7 +59,7 @@ fn task_xml(sid: &str, path: &str) -> String {
 <RegistrationInfo><Description>Start Smooth at sign-in for this user. Managed by Smooth startup settings.</Description></RegistrationInfo>
 <Triggers><LogonTrigger><UserId>{sid}</UserId></LogonTrigger></Triggers>
 <Principals><Principal id="User"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
-<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>
+<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority></Settings>
 <Actions Context="User"><Exec><Command>{command}</Command><Arguments>--startup</Arguments></Exec></Actions>
 </Task>"#
     )
@@ -106,7 +106,7 @@ fn sign_in_is_interactive_and_battery_safe() {
     let xml = task_xml("S-1-5-21-123", r"C:\A & B\smooth.exe");
     assert!(xml.contains(r"<Command>C:\A &amp; B\smooth.exe</Command>"));
     assert_eq!(xml.matches("<UserId>S-1-5-21-123</UserId>").count(), 2);
-    for value in ["InteractiveToken", "LeastPrivilege", "--startup", "DisallowStartIfOnBatteries>false", "StopIfGoingOnBatteries>false", "PT0S"] {
+    for value in ["InteractiveToken", "LeastPrivilege", "--startup", "DisallowStartIfOnBatteries>false", "StopIfGoingOnBatteries>false", "PT0S", "<Priority>4</Priority>"] {
         assert!(xml.contains(value));
     }
 }

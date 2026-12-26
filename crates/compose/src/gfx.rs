@@ -44,16 +44,35 @@ fn d3d_device() -> Result<ID3D11Device> {
     }
 }
 
+// D3D11 devices support multithreaded creation/use. Keep the single-threaded
+// D2D factory and the compositor on the dispatcher thread.
+pub struct Preload(std::thread::JoinHandle<Result<ID3D11Device>>);
+
 impl Gfx {
+    pub fn preload() -> Option<Preload> {
+        std::thread::Builder::new()
+            .name("graphics device".into())
+            .spawn(d3d_device)
+            .ok()
+            .map(Preload)
+    }
     /// The calling thread needs a dispatcher queue.
     pub fn new() -> Result<Rc<Gfx>> {
+        Self::with_preload(None)
+    }
+
+    pub fn with_preload(preload: Option<Preload>) -> Result<Rc<Gfx>> {
         unsafe {
             let compositor = Compositor::new()?;
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let d3d = d3d_device()?;
+            let d3d = match preload.and_then(|job| job.0.join().ok()).and_then(Result::ok) {
+                Some(d) => d,
+                None => d3d_device()?,
+            };
             let device = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
             let surfaces = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&device)?;
-            Ok(Rc::new(Gfx { compositor, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
+            let shared = Rc::new(Shared::new(&factory)?);
+            Ok(Rc::new(Gfx { compositor, shared, factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
         }
     }
     /// Only what is needed to measure text.
