@@ -46,6 +46,18 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it.
 
+For faster file and folder results, turn on *Settings → Start and search → Fast file search*. Type at least two characters,
+try several words in any order, or use `*.pdf` to find an extension. Scroll the results with the mouse wheel or touchpad,
+or use the arrow keys and Page Up / Page Down. The counter shows your position in the loaded results. A **+** means
+more matches will load as you get closer to the bottom. Press Enter to open the selected item.
+
+Smooth keeps names and paths in memory while it runs.
+It builds the index in the background on each start and watches for changes. Windows Search can still fill gaps.
+
+The optional index covers your profile and data on fixed local drives. It skips hidden and system items, links and junctions,
+other profiles, Windows and program folders, AppData, `.git` and `node_modules`. It never reads file contents. Turn it off
+to release the memory and use only Windows Search.
+
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,

@@ -94,6 +94,33 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+/// Keep the same item selected while either the apps or the files are refreshed.
+/// Return whether its row moved so the panel can bring it back into view.
+fn replace(st: &mut State, hits: Vec<Hit>, files: bool) -> bool {
+    let before = st.selected;
+    let selected = st.results.get(before).filter(|_| before != 0).map(|h| (h.icon.clone(), h.title.clone()));
+    st.results.retain(|h| matches!(h.icon, IconRef::File(_)) != files);
+    st.results.extend(hits);
+    sort(&mut st.results);
+    let found = selected.and_then(|(icon, title)| st.results.iter().position(|h| h.icon == icon && h.title == title));
+    st.selected = found.unwrap_or(before.min(st.results.len().saturating_sub(1)));
+    st.selected != before
+}
+
+pub fn set_files(st: &mut State, files: Vec<&smooth_platform::files::Hit>) -> bool {
+    let q = st.draft(Field::Search).trim();
+    let mut hits = Vec::with_capacity(files.len());
+    for file in files {
+        let mut hit = file_hit(file);
+        // The stable sort preserves the order of file matches within each score.
+        if st.cfg.search.index_files() {
+            hit.score = if file.name.eq_ignore_ascii_case(q) { 900 } else { 140 };
+        }
+        hits.push(hit);
+    }
+    replace(st, hits, true)
+}
+
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let q = query.trim();
@@ -166,16 +193,14 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     v
 }
 pub fn sort(v: &mut [Hit]) {
-    v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
+    // Give files one tie-break key. Comparing names here would shuffle earlier pages on every load.
+    let key = |h: &Hit| if matches!(h.icon, IconRef::File(_)) { usize::MAX } else { h.title.len() };
+    v.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| key(a).cmp(&key(b))));
 }
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
-pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
-    let mut v = results(st, query);
-    if !v.is_empty() {
-        v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
-        sort(&mut v);
-    }
-    v
+pub fn refresh(st: &mut State, query: &str) -> bool {
+    let hits = results(st, query);
+    replace(st, hits, false)
 }
 
 #[cfg(test)]
@@ -250,12 +275,53 @@ mod tests {
         assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
     }
     #[test]
+    fn late_files_keep_the_selection_and_their_actions() {
+        let mut st = state();
+        st.cfg.search.fast_files = true;
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("memo"));
+        st.results = results(&st, "memo");
+        let file = |name: &str| smooth_platform::files::Hit { name: name.into(), path: format!(r"C:\{name}"), folder: false };
+        let (a, b, c) = (file("memo.txt"), file("memo.pdf"), file("memo"));
+        set_files(&mut st, vec![&a, &b]);
+        st.selected = st.results.iter().position(|h| h.title == b.name).unwrap();
+        set_files(&mut st, vec![&a, &b, &c]);
+        assert_eq!(st.results[0].title, c.name);
+        let picked = &st.results[st.selected];
+        assert_eq!(picked.title, b.name);
+        assert!(matches!(&picked.act, Act::Url(p) if p == &b.path));
+        assert!(matches!(&picked.more[0].2, Act::Reveal(p) if p == &b.path));
+        set_files(&mut st, vec![]);
+        assert!(st.selected < st.results.len());
+    }
+    #[test]
+    fn loading_more_keeps_the_selected_path_and_file_actions_beyond_the_first_screen() {
+        let mut st = state();
+        st.cfg.search.fast_files = true;
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("memo"));
+        st.results = results(&st, "memo");
+        let mut files: Vec<_> = (0..180).map(|i| smooth_platform::files::Hit { name: "memo.txt".into(), path: format!(r"C:\{i}\memo.txt"), folder: false }).collect();
+        set_files(&mut st, files[..64].iter().collect());
+        st.selected = st.results.iter().position(|h| matches!(&h.icon, IconRef::File(p) if p == &files[52].path)).unwrap();
+        let before = st.selected;
+        files.insert(0, smooth_platform::files::Hit { name: "memo".into(), path: r"C:\memo".into(), folder: true });
+        set_files(&mut st, files.iter().collect());
+        assert_eq!(st.selected, before + 1);
+        let chosen = &st.results[st.selected];
+        assert!(matches!(&chosen.act, Act::Url(p) if p == r"C:\52\memo.txt"));
+        assert!(matches!(&chosen.more[1].2, Act::Copy(p) if p == r"C:\52\memo.txt"));
+        let paths = st.results.iter().filter_map(|h| if let IconRef::File(p) = &h.icon { Some(p) } else { None });
+        assert!(paths.eq(files.iter().map(|f| &f.path)));
+    }
+    #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {
         let mut st = state();
-        let mut prev = results(&st, "notep");
-        prev.push(file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false }));
+        st.results = results(&st, "notep");
+        st.results.push(file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false }));
         st.apps.retain(|a| a.id != "notepad");
-        let after = refresh(&st, "notep", &prev);
+        st.selected = st.results.len() - 1;
+        refresh(&mut st, "notep");
+        let after = &st.results;
+        assert!(matches!(after[st.selected].icon, IconRef::File(_)));
         assert!(!after.iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "notepad")));
         assert!(after.iter().any(|h| matches!(&h.icon, IconRef::File(p) if p == r"C:\notes.txt")));
     }

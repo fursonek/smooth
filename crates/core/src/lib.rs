@@ -6,6 +6,7 @@ pub mod config;
 pub mod date;
 pub mod edit;
 pub mod feeds;
+pub mod file_index;
 pub mod i18n;
 pub mod ics;
 pub mod layout;

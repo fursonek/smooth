@@ -6,7 +6,7 @@ use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
 use crate::uia::Ask;
-use crate::views::topic;
+use crate::views::{start, topic};
 use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
@@ -616,6 +616,26 @@ impl App {
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
+        if self.shown.menu.is_some() || self.st.draft(Field::Search).trim().is_empty() {
+            return;
+        }
+        let Some((top, bottom)) = self.screens[n].surface(slot).filter(|s| s.what == What::Start).and_then(|s| s.page.viewport()) else { return };
+        // Tab focus would otherwise scroll back to its row on the next repaint.
+        self.show_focus(None);
+        if let Some((at, end)) = smooth_core::search::scrolled(self.st.selected, self.st.results.len(), top, bottom, start::ROW) {
+            if at != self.st.selected {
+                self.st.selected = at;
+                self.dirty |= topic::SEARCH;
+            }
+            self.more_results(end);
+        }
+    }
+
+    /// Fetch while there is still room to scroll, including when the pointer is over the preview.
+    fn more_results(&mut self, end: usize) {
+        if self.st.more_files && end + 2 * start::ROWS >= self.st.results.len() {
+            self.to.files.more(self.st.draft(Field::Search).trim());
+        }
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {
@@ -714,7 +734,15 @@ impl App {
         match f {
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
-                self.later(Tick::Files, 120);
+                self.st.more_files = false;
+                self.reveal = true;
+                self.cancel(Tick::Files);
+                self.to.files.cancel();
+                let q = self.st.draft(f).trim();
+                if self.st.cfg.search.files && q.chars().nth(1).is_some() {
+                    self.to.files.lookup(q);
+                    self.later(Tick::Files, 120);
+                }
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => self.later(Tick::Towns, 350),
@@ -755,10 +783,19 @@ impl App {
             _ if self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
-            VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
+            VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT if searching && !menu && self.focus.is_none() => {
+                let n = self.st.results.len();
                 if n > 0 {
-                    self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
+                    let page = (start::ROWS - 1) as isize;
+                    let by = match k {
+                        VK_PRIOR => -page,
+                        VK_NEXT => page,
+                        VK_UP => -1,
+                        _ => 1,
+                    };
+                    self.st.selected = smooth_core::search::step(self.st.selected, n, by, self.st.more_files);
+                    self.more_results(self.st.selected + 1);
+                    self.reveal = true;
                     self.dirty |= topic::SEARCH;
                 }
                 return;
@@ -867,6 +904,11 @@ impl App {
         }
         if self.st.field.is_some() && self.st.field != self.home_field() {
             self.set_field(None);
+        }
+        if let Some(Act::Result(i)) = act {
+            self.st.selected = i;
+            self.more_results(i + 1);
+            self.dirty |= topic::SEARCH;
         }
         self.show_focus(Some((self.screens[n].input, slot, p)));
     }

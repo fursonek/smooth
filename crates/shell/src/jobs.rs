@@ -49,7 +49,9 @@ pub enum Msg {
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
-    Files(String, Vec<os::files::Hit>),
+    IndexReady,
+    /// Query generation, whether these came from memory, and the matches.
+    Files(u64, bool, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
@@ -275,26 +277,133 @@ pub fn wallpapers(link: &Link) {
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
 }
 
-static QUERY: AtomicU64 = AtomicU64::new(0);
-pub fn files(link: &Link, query: String) {
-    let link = link.clone();
-    let turn = QUERY.fetch_add(1, SeqCst) + 1;
-    thread("files", move || {
-        const MAX: usize = 8;
-        // Something else may be typed in the meantime.
-        let current = || QUERY.load(SeqCst) == turn;
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
-        if current() {
-            link.send(Msg::Files(query.clone(), hits.clone()));
-        }
-        if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
-            if !more.is_empty() && current() {
-                hits.extend(more);
-                link.send(Msg::Files(query, hits));
+// Grow the ranked prefix only when someone scrolls. One extra match tells us if there is another page.
+const FIRST_FILES: usize = 64;
+type Request = (u64, String, usize);
+
+/// Windows can take a while to answer. Its queue must never hold up a search in memory.
+pub struct Files {
+    turn: Arc<AtomicU64>,
+    windows: Sender<Request>,
+    fast: Option<(os::files::Fast, Sender<Request>)>,
+    local: Vec<os::files::Hit>,
+    other: Vec<os::files::Hit>,
+    limit: usize,
+    windows_requested: usize,
+    more: bool,
+}
+
+impl Files {
+    fn empty(windows: Sender<Request>) -> Self {
+        Self { turn: Default::default(), windows, fast: None, local: vec![], other: vec![], limit: FIRST_FILES, windows_requested: 0, more: false }
+    }
+
+    pub fn new(link: &Link, fast: bool) -> Self {
+        let (windows, rx) = channel::<Request>();
+        let mut files = Self::empty(windows);
+        let (out, latest) = (link.clone(), files.turn.clone());
+        thread("files", move || {
+            while let Ok((id, query, max)) = rx.recv() {
+                let current = || latest.load(SeqCst) == id;
+                if !current() {
+                    continue;
+                }
+                let mut hits = os::files::search_while(&query, max, current).unwrap_or_default();
+                if hits.len() < max && current() {
+                    let early = !hits.is_empty() && max == FIRST_FILES + 1;
+                    if early {
+                        out.send(Msg::Files(id, false, hits.clone()));
+                    }
+                    let more = os::files::elsewhere_while(&query, max - hits.len(), current);
+                    if early && more.is_empty() {
+                        continue;
+                    }
+                    hits.extend(more);
+                }
+                if current() {
+                    out.send(Msg::Files(id, false, hits));
+                }
             }
+        });
+        files.enable(link, fast);
+        files
+    }
+
+    pub fn enable(&mut self, link: &Link, on: bool) {
+        self.cancel();
+        self.fast = on.then(|| {
+            let fast = os::files::Fast::new(link.post(|()| Msg::IndexReady));
+            let (tx, rx) = channel::<Request>();
+            let (out, latest, index) = (link.clone(), self.turn.clone(), fast.index.clone());
+            thread("file-names", move || {
+                while let Ok((id, query, max)) = rx.recv() {
+                    let current = || latest.load(SeqCst) == id;
+                    if current() {
+                        let hits = index.read().unwrap().search(&query, max, current);
+                        if current() {
+                            out.send(Msg::Files(id, true, hits));
+                        }
+                    }
+                }
+            });
+            (fast, tx)
+        });
+    }
+
+    pub fn cancel(&mut self) {
+        self.turn.fetch_add(1, SeqCst);
+        self.local.clear();
+        self.other.clear();
+        self.limit = FIRST_FILES;
+        self.windows_requested = 0;
+        self.more = false;
+    }
+
+    pub fn lookup(&self, query: &str) {
+        if let Some((_, tx)) = &self.fast {
+            let _ = tx.send((self.turn.load(SeqCst), query.into(), self.limit + 1));
         }
-    });
+    }
+
+    pub fn supplement(&mut self, query: &str) {
+        if self.local.len() <= self.limit && self.windows_requested < self.limit {
+            self.windows_requested = self.limit;
+            let _ = self.windows.send((self.turn.load(SeqCst), query.into(), self.limit + 1));
+        }
+    }
+
+    pub fn more(&mut self, query: &str) {
+        // Many wheel events can arrive before either worker answers.
+        if !std::mem::take(&mut self.more) {
+            return;
+        }
+        let local = self.local.len() > self.limit;
+        self.limit *= 2;
+        if local {
+            self.lookup(query);
+        } else {
+            self.supplement(query);
+        }
+    }
+
+    pub fn receive(&mut self, turn: u64, local: bool, hits: Vec<os::files::Hit>, query: &str) -> Option<(Vec<&os::files::Hit>, bool)> {
+        if turn != self.turn.load(SeqCst) {
+            return None;
+        }
+        if local {
+            self.local = hits;
+            // The first page waits for the typing delay. On later pages, fill any gap right away.
+            if self.limit > FIRST_FILES {
+                self.supplement(query);
+            }
+        } else {
+            self.other = hits;
+        }
+        let mut hits = smooth_core::file_index::combine(&self.local, &self.other, self.limit + 1);
+        self.more = hits.len() > self.limit;
+        hits.truncate(self.limit);
+        Some((hits, self.more))
+    }
 }
 
 pub fn weather(link: &Link, t: &Town) {
@@ -479,4 +588,71 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn prefetch_once_per_page_and_cancel_when_typing() {
+        let (tx, rx) = channel();
+        let mut files = Files::empty(tx);
+        let batch = |n: usize| (0..n).map(|i| os::files::Hit { name: format!("note-{i}"), path: format!("notes/{i}"), folder: false }).collect();
+        files.supplement("note");
+        let (turn, _, max) = rx.try_recv().unwrap();
+        assert_eq!(max, FIRST_FILES + 1);
+        let (hits, more) = files.receive(turn, false, batch(max), "note").unwrap();
+        assert!(more);
+        assert_eq!(hits.len(), FIRST_FILES);
+        for _ in 0..10 {
+            files.more("note");
+        }
+        let (_, _, next) = rx.try_recv().unwrap();
+        assert!(next > max);
+        assert!(rx.try_recv().is_err());
+        let (hits, more) = files.receive(turn, false, batch(max + 1), "note").unwrap();
+        assert_eq!(hits.len(), max + 1);
+        assert!(!more);
+        files.more("note");
+        assert!(rx.try_recv().is_err());
+        files.cancel();
+        files.supplement("photo");
+        assert_eq!(rx.try_recv().unwrap(), (turn + 1, "photo".into(), max));
+        assert!(files.receive(turn, false, batch(next), "note").is_none());
+    }
+
+    #[test]
+    fn local_results_fill_first_and_windows_picks_up_at_the_end() {
+        let (tx, rx) = channel();
+        let mut files = Files::empty(tx);
+        let batch = |n: usize| (0..n).map(|i| os::files::Hit { name: "test".into(), path: format!("{i}/test"), folder: false }).collect();
+        let (hits, more) = files.receive(0, true, batch(FIRST_FILES + 1), "test").unwrap();
+        assert!(more);
+        assert_eq!(hits.len(), FIRST_FILES);
+        files.supplement("test");
+        assert!(rx.try_recv().is_err());
+        files.more("test");
+        let (hits, _) = files.receive(0, true, batch(FIRST_FILES + 10), "test").unwrap();
+        assert_eq!(hits.len(), FIRST_FILES + 10);
+        let (_, _, max) = rx.try_recv().unwrap();
+        let (hits, more) = files.receive(0, false, batch(max), "test").unwrap();
+        assert!(more);
+        assert_eq!(hits.len(), max - 1);
+        assert_eq!(hits.last().unwrap().path, format!("{}/test", max - 2));
+    }
+
+    #[test]
+    fn late_windows_answers_cannot_replace_newer_searches() {
+        let mut files = Files::empty(channel().0);
+        let hit = |name: &str| os::files::Hit { name: name.into(), path: name.into(), folder: false };
+        files.cancel();
+        assert!(files.receive(0, false, vec![hit("old")], "doc").is_none());
+        files.receive(1, true, vec![hit("doc")], "doc");
+        let (hits, _) = files.receive(1, false, vec![hit("DOC"), hit("document")], "doc").unwrap();
+        assert_eq!(hits, [&hit("doc"), &hit("document")]);
+        files.cancel();
+        assert!(files.receive(1, true, vec![hit("doc")], "document").is_none());
+        assert!(files.receive(2, false, vec![], "document").unwrap().0.is_empty());
+    }
 }

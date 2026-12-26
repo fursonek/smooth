@@ -129,6 +129,7 @@ pub struct Services {
     pub stats: Sender<Option<bool>>,
     pub clips: Sender<()>,
     pub loader: Loader,
+    pub files: jobs::Files,
 }
 
 /// How it was started.
@@ -254,6 +255,7 @@ impl App {
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
+            files: jobs::Files::new(&link, st.cfg.search.index_files()),
         };
         let mut a = App {
             gfx,
@@ -430,7 +432,6 @@ impl App {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
         }
-        let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
         if std::mem::take(&mut self.reveal) {
             if let Some((n, slot)) = self.front() {
@@ -440,6 +441,8 @@ impl App {
                 });
             }
         }
+        // Revealing a selection can paint another strip and request its icons.
+        let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         if !wanted.is_empty() {
             self.thin_out();
         }
@@ -589,9 +592,9 @@ impl App {
                 }
             }
             Tick::Files => {
-                let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q);
+                let q = self.st.draft(Field::Search).trim();
+                if self.panel() == Some(&What::Start) && self.st.cfg.search.files && q.chars().nth(1).is_some() {
+                    self.to.files.supplement(q);
                 }
             }
             Tick::Towns => {
@@ -988,11 +991,19 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
-            Msg::Files(q, v) => {
-                if st.draft(Field::Search).trim() == q {
-                    st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
-                    crate::search::sort(&mut st.results);
+            Msg::IndexReady => {
+                let q = st.draft(Field::Search).trim();
+                if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Start) && st.cfg.search.index_files() && q.chars().nth(1).is_some() {
+                    self.to.files.lookup(q);
+                }
+            }
+            Msg::Files(id, local, hits) => {
+                if !st.cfg.search.files || !self.shown.panel.as_ref().is_some_and(|p| p.what == What::Start) {
+                    return;
+                }
+                if let Some((files, more)) = self.to.files.receive(id, local, hits, st.draft(Field::Search).trim()) {
+                    st.more_files = more;
+                    self.reveal |= crate::search::set_files(st, files);
                     self.dirty |= topic::SEARCH;
                 }
             }
@@ -1250,8 +1261,7 @@ impl App {
         if q.trim().is_empty() {
             return;
         }
-        self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
-        self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+        self.reveal |= crate::search::refresh(&mut self.st, &q);
     }
 
     /// Exchange pins that cannot be started for the apps they stand for.
@@ -1499,6 +1509,9 @@ impl App {
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         let fresh = self.panel() != Some(&what);
+        if fresh && self.panel() == Some(&What::Start) {
+            self.end_search();
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
@@ -1539,8 +1552,10 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
+                self.to.files.cancel();
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
+                self.st.more_files = false;
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
@@ -1589,12 +1604,21 @@ impl App {
             _ => {}
         }
     }
+    fn end_search(&mut self) {
+        self.st.results = vec![];
+        self.st.more_files = false;
+        self.to.files.cancel();
+        self.cancel(Tick::Files);
+    }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        if p.what == What::Start {
+            self.end_search();
+        }
         self.commit_field();
         self.set_field(None);
         self.forget_password();
@@ -1977,6 +2001,9 @@ impl App {
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
+        }
+        if was.search.index_files() != now.search.index_files() || was.search.files != now.search.files {
+            self.to.files.enable(&self.link, now.search.index_files());
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);

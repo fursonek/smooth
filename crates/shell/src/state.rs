@@ -408,6 +408,7 @@ pub struct State {
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
+    pub more_files: bool,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
@@ -491,6 +492,7 @@ impl State {
             drafts: Default::default(),
             field: None,
             results: vec![],
+            more_files: false,
             clips: vec![],
             sort: Sort::All,
             selected: 0,
