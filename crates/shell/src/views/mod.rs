@@ -42,6 +42,7 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const SNIP: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -49,6 +50,7 @@ pub mod topic {
 pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
+        What::Notice => tr("Notifications").into(),
         What::Home => tr("Home").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
@@ -73,10 +75,9 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Pill) => MEDIA | ICONS | PILL | LISTS,
+        What::Island(I::Status) | What::Notice => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | PILL | TIMER | NOTES | ICONS | AGENDA | LISTS,
         What::Island(I::Tray) => TRAY | ICONS,
-        What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -84,8 +85,9 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Home => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Widget(I::Pill) => MEDIA | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -96,8 +98,9 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
-        What::Menu(_) => VIEW,
-        What::Tip(_) => 0,
+        What::Menu(_) | What::Island(I::System) => VIEW,
+        What::Island(I::Screenshot) => SNIP,
+        What::Tip(_) | What::Island(I::ShowDesktop) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -133,15 +136,8 @@ pub fn change(old: &Key, new: &Key) -> Change {
 pub fn key(st: &State, w: &What) -> Key {
     use smooth_core::config::Island as I;
     let (shell, content) = match w {
-        What::Island(I::Pill) => (
-            match st.pill() {
-                Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
-                Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
-                Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
-                p => format!("{p:?}"),
-            },
-            String::new(),
-        ),
+        What::Island(I::Pill) if st.showing_shot() => (format!("shot:{}", st.shot.unwrap().id), String::new()),
+        What::Island(I::Pill) => (st.track.as_ref().map_or_else(|| "idle".into(), |t| format!("media:{}", t.title)), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
@@ -149,6 +145,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Windows(_) => ("windows".into(), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -158,6 +155,7 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
+        What::Notice => bar::notice_size(st, sh),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
@@ -177,7 +175,16 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
 
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
-    matches!((a, b), (What::Tip(a), What::Tip(b)) if swatch(a).is_some() && swatch(b).is_some())
+    match (a, b) {
+        (What::Tip(a), What::Tip(b)) => swatch(a).is_some() && swatch(b).is_some(),
+        (What::Windows(_), What::Windows(_)) => true,
+        _ => false,
+    }
+}
+/// Whether it shows live pictures of windows. Those cannot glide with the glass, so once it is open
+/// it changes at once, and the pictures with it.
+pub fn live(w: &What) -> bool {
+    matches!(w, What::Windows(_) | What::Switcher)
 }
 /// A tip that names a colour shows it too.
 fn swatch(t: &str) -> Option<smooth_core::color::Color> {
@@ -187,10 +194,12 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
+        What::Island(smooth_core::config::Island::ShowDesktop) => 0.0,
+        What::Island(_) | What::Notice => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
+        What::Widget(smooth_core::config::Island::Screenshot) => 12.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
     }
@@ -199,6 +208,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
+        What::Notice => bar::notice(ui),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
@@ -256,5 +266,7 @@ mod tests {
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
+        let (a, b) = (What::Windows("a".into()), What::Windows("b".into()));
+        assert!(change(&key(&st, &a), &key(&st, &b)) == Change::InPlace && flows(&a, &b), "the pictures of the next app do not fade in");
     }
 }

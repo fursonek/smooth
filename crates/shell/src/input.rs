@@ -138,7 +138,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && !matches!(i, Island::Pill | Island::ShowDesktop) && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -237,20 +237,14 @@ impl App {
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
-                let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
-                if let Slot::Bar(i) = slot {
-                    self.screens[k].lift(&self.st, i, false, self.motion);
-                }
+                let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.hover(cx, None));
                 if slot == Slot::Bar(Island::Apps) {
                     self.screens[k].magnify(None, self.motion);
                 }
             }
         }
         if let Some((_, slot, place)) = hit {
-            let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
-            if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
-                self.screens[n].lift(&self.st, i, true, self.motion);
-            }
+            let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.hover(cx, place));
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
             }
@@ -274,7 +268,8 @@ impl App {
         self.hide_tip();
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
-        let rest = if calling { 1000 } else { 450 };
+        let desktop = matches!(hit, Some((_, Slot::Bar(Island::ShowDesktop), Some(_))));
+        let rest = if calling || desktop { 1000 } else { 450 };
         let windows = match &spot {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
@@ -301,8 +296,9 @@ impl App {
             self.after(Tick::Tip, rest);
         }
     }
-    fn hide_tip(&mut self) {
+    pub fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
+        self.desktop_peek = None;
         if self.shown.tip.take().is_some() {
             self.dirty |= topic::VIEW;
         }
@@ -316,6 +312,20 @@ impl App {
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
+        if matches!(s.act, Act::ShowDesktop) && !self.run.hands_off {
+            // The timer can expire while a display or the bar itself is being hidden.
+            let screen = &self.screens[n];
+            let (x, y) = self.pointer();
+            let (x, y) = screen.desktop_point(x, y);
+            if screen.side != Side::Here || !r.contains(x, y) || self.game {
+                return;
+            }
+            self.desktop_peek = win::DesktopPeek::start();
+            if self.desktop_peek.is_some() {
+                return;
+            }
+            // The regular Show desktop tooltip is still useful when Peek is unavailable.
+        }
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
                 if self.soft || self.shown.panel.is_none() {
@@ -414,7 +424,7 @@ impl App {
     /// The glass gives way a little under the finger.
     fn squeeze(&mut self, n: usize, slot: Slot, down: bool) {
         let on = if down { self.motion.feedback() } else { self.motion.bounce() };
-        let island = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(i)) if *i != Island::Apps);
+        let island = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(i)) if !matches!(i, Island::Apps | Island::ShowDesktop));
         // Letting go always counts, whatever the island has become since.
         if !down || island && !self.motion.reduced {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.glass.press(down, on));
@@ -593,7 +603,7 @@ impl App {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
         // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.0 != Island::ShowDesktop && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
@@ -1003,7 +1013,7 @@ impl App {
                 let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (w, s, p));
                 if hit == over {
                     if let Some((_, slot, place)) = over {
-                        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
+                        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.hover(cx, place));
                     }
                 } else {
                     self.point(n, Some((x, y)));

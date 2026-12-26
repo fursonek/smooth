@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, keys, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -27,9 +27,10 @@ pub struct At {
 
 impl App {
     pub fn show_desktop(&mut self) {
+        self.hide_tip();
         self.close(false);
         if !taskbar::toggle_desktop() {
-            self.say(tr("Show desktop"), tr("That did not work"));
+            keys::show_desktop();
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
@@ -348,15 +349,22 @@ impl App {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
+            Act::Snip(seconds) => {
+                self.close(true);
+                self.st.snip_seconds = seconds;
+                // Even an immediate snip needs the panel out of the picture.
+                self.later(Tick::Snip, if seconds == 0 { 350 } else { 1000 });
+                self.dirty |= topic::SNIP;
+            }
+            Act::CancelSnip => {
+                self.cancel(Tick::Snip);
+                self.st.snip_seconds = 0;
+                self.dirty |= topic::SNIP;
+            }
             Act::Url(u) => {
                 self.expect();
                 self.close(false);
-                let shot = u.starts_with("ms-screenclip:");
                 util::thread("open", move || {
-                    if shot {
-                        // Our own panel should not be in the picture.
-                        std::thread::sleep(Duration::from_millis(350));
-                    }
                     util::open(&u);
                 });
             }
@@ -411,6 +419,11 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::Fold => {
+                // A panel of an island that goes would be left hanging.
+                self.close(false);
+                self.set(|c| c.bar.folded ^= true);
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();
@@ -501,7 +514,7 @@ impl App {
             let ((left, top), (right, bottom)) = (point(at.from.x, at.from.y), point(at.from.right(), at.from.bottom()));
             // Some programs open their menu with the left button too.
             if c == tray::Click::Right || self.shown.panel.is_none() {
-                self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
+                self.begin_tray_menu(screen.input, &t);
             }
             tray::click(&t, c, x, y, RECT { left, top, right, bottom });
         }

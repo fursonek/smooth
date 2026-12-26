@@ -13,6 +13,7 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+const SNIP_DELAYS: [u8; 3] = [0, 3, 5];
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -27,6 +28,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
+            Island::Pill => (428.0, 124.0),
+            Island::Screenshot => (8.0 + 50.0 * SNIP_DELAYS.len() as f32, 44.0),
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
@@ -68,6 +71,20 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
+        Island::Pill => super::home::media(ui),
+        Island::Screenshot => {
+            // A short panel gets the same thin glass as the bar. Keep the times legible over windows.
+            let row = ui.p.area();
+            ui.p.fill(row, 12.0, c.solid.alpha(0.8));
+            for (seconds, r) in SNIP_DELAYS.into_iter().zip(row.inset(4.0, 4.0).columns(SNIP_DELAYS.len(), 0.0)) {
+                if seconds != 0 {
+                    ui.p.fill(rect(r.x, r.cy() - 8.0, 1.0, 16.0), 0.0, c.track);
+                }
+                let label = format!("{seconds}s");
+                ui.center(&label, r, 13.0, 600, c.text);
+                ui.spot(r, &label, 8.0, Act::Snip(seconds));
+            }
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };

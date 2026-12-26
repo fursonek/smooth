@@ -44,11 +44,14 @@ A `Glass` is a backdrop, a tint, a rim, a shadow and content. All of them are ti
 set**: x, y, width, height, corner radius. The springs run on those numbers. The parts cannot drift apart while the shape
 changes, because none of them has a size of its own.
 
-Three backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
-cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
+The see-through setting uses a translucent tint on the bar that becomes opaque as a panel grows.
+Wallpaper uses a blurred picture. Solid also applies when Windows transparency is off.
 
-The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
-blur between backdrop and tint that takes care of those (`Glass::over`).
+A single `Band` holds the optional full-width host backdrop brush and the one-pixel divider. While a notification
+or Twinkle Tray animates, Windows can tint the previous frame repeatedly. The bar keeps the colours sampled from
+two exposed rows at the edges of the strip and accounts for the shadows already cast there by its controls.
+The controls continue updating. Since one window can show several alerts in succession, the bar checks that the
+last banner and tray popup have gone before fading back to the current backdrop.
 
 ## Movement
 
@@ -177,7 +180,7 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
-- The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
+- The islands form a centred row. Show desktop has its own strip at the far right, outside that row. A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
@@ -283,7 +286,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `bar-expanded`, `widget-screenshot`, `widget-pill`, `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

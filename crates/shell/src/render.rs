@@ -3,7 +3,7 @@
 use crate::state::*;
 use crate::ui::*;
 use crate::{layout, views};
-use smooth_compose::{Bitmap, Gfx, Painter};
+use smooth_compose::{Band, Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Agents, Config, Island};
@@ -87,7 +87,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
-        "bar" => return Some(vec![]),
+        "bar" | "bar-expanded" => {
+            st.cfg.bar.folded = name == "bar";
+            st.code = None;
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -236,7 +240,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 if mode == "next" {
                     st.events[0].start = st.now + 720;
                 }
-                What::Island(Island::Pill)
+                if mode == "music" || st.activity().is_none() {
+                    What::Island(Island::Pill)
+                } else {
+                    What::Notice
+                }
             }
             _ => return None,
         },
@@ -467,6 +475,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         }
         match list.first() {
             None => {
+                let y = h - layout::STRIP;
+                if st.cfg.bar.blur {
+                    p.fill(rect(0.0, y, w, layout::STRIP), 0.0, Band::tint(&st.pal));
+                }
+                p.fill_gradient(rect(0.0, y, w, 1.0 / scale), 0.0, &Band::divider(&st.pal), true);
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
@@ -489,7 +502,9 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
+    if wall.is_some() {
+        cfg.bar.order.insert(0, Island::Wallpaper);
+    }
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];

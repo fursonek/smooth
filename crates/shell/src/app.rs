@@ -38,10 +38,13 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Tick {
     Minute,
     Second,
+    Snip,
     Stats,
     /// Something the pill shows has run out.
     Pill,
     Windows,
+    /// Look once more at what is behind the bar.
+    Fresh,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -83,6 +86,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Resume the backdrop of one bar after a flyout finishes animating.
+    ResumeGlass(isize),
 }
 
 struct TrayMenu {
@@ -90,6 +95,7 @@ struct TrayMenu {
     pid: u32,
     input: isize,
     focus: MenuFocus,
+    held_glass: bool,
 }
 
 /// After this many failures the taskbar comes back while we keep trying.
@@ -165,6 +171,9 @@ pub struct App {
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
+    /// How often `Tick::Fresh` is still to come.
+    fresh: u8,
+    last_toast: Option<Instant>,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
@@ -173,6 +182,7 @@ pub struct App {
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
+    pub desktop_peek: Option<win::DesktopPeek>,
     /// Where it is, on which input window.
     pub pointer: Option<(isize, f32, f32)>,
     /// Where the last event had it, on the desktop.
@@ -288,11 +298,14 @@ impl App {
             dirty: topic::ALL,
             timers: vec![],
             unsaved: Unsaved::default(),
+            fresh: 0,
+            last_toast: None,
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
             hover: None,
+            desktop_peek: None,
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
@@ -446,6 +459,18 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
+        // A replacement in the same Windows banner, or a Smooth-only alert,
+        // can resize the clock without a new window event.
+        let toast = self.st.toast.as_ref().map(|t| t.until);
+        if self.last_toast != toast {
+            self.last_toast = toast;
+            for n in 0..self.screens.len() {
+                let screen = &self.screens[n];
+                if screen.hold_glass(&self.st) {
+                    self.later(Tick::ResumeGlass(screen.input), 700);
+                }
+            }
+        }
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -493,7 +518,7 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.row().iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -510,13 +535,13 @@ impl App {
             self.cancel(Tick::Stats);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let player = self.panel() == Some(&What::Widget(Island::Pill));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if player && playing {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -556,7 +581,19 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.panel() == Some(&What::Widget(Island::Pill)) { topic::MEDIA } else { 0 };
+            }
+            Tick::Snip => {
+                self.st.snip_seconds = self.st.snip_seconds.saturating_sub(1);
+                self.dirty |= topic::SNIP;
+                if self.st.snip_seconds > 0 {
+                    self.after(Tick::Snip, 1000);
+                } else {
+                    self.expect();
+                    util::thread("snip", || {
+                        util::open("ms-screenclip:");
+                    });
+                }
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -564,7 +601,8 @@ impl App {
                     _ => None,
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-                let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let row = self.st.cfg.bar.row();
+                let disk_bar = bar && row.contains(&Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -596,6 +634,16 @@ impl App {
             Tick::Windows => {
                 self.windows();
                 self.look_around();
+                // Until the animations of Windows are surely over.
+                self.fresh = 6;
+                self.after(Tick::Fresh, 0);
+            }
+            Tick::Fresh => {
+                self.freshen();
+                self.fresh = self.fresh.saturating_sub(1);
+                if self.fresh > 0 {
+                    self.after(Tick::Fresh, 150);
+                }
             }
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
@@ -608,6 +656,7 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
+                self.freshen();
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
@@ -714,6 +763,19 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::ResumeGlass(input) => {
+                // A notification can overlap a tray popup that still needs the same colours.
+                if self.tray_menu.as_ref().is_some_and(|m| m.held_glass && m.input == input) {
+                    return;
+                }
+                if let Some(screen) = self.screens.iter_mut().find(|s| s.input == input) {
+                    if screen.banner_visible() {
+                        self.after(Tick::ResumeGlass(input), 500);
+                    } else {
+                        screen.resume_glass(&self.st);
+                    }
+                }
+            }
         }
     }
 
@@ -781,6 +843,9 @@ impl App {
                 self.refresh_power();
             }
             Ev::Visible(on) => {
+                if !on {
+                    self.hide_tip();
+                }
                 self.screen_time();
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
@@ -834,7 +899,8 @@ impl App {
             }
             return;
         }
-        if ACTIVATED.contains(&code) {
+        // Keep the capture surface above both the bar and its input window.
+        if ACTIVATED.contains(&code) && !wins::screen_clipping(wins::foreground()) {
             self.activated();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
@@ -989,6 +1055,15 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Banner { monitor, window }) => {
+                // The notification history arrives too late to protect the first frames.
+                if let Some(screen) = self.screens.iter_mut().find(|s| s.m.id == monitor) {
+                    let input = screen.input;
+                    if screen.banner(st, window) {
+                        self.later(Tick::ResumeGlass(input), 700);
+                    }
+                }
+            }
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
                 if self.bubble.1.window(Instant::now()) {
@@ -1199,7 +1274,7 @@ impl App {
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
     }
-    /// Without transparency in Windows there is nothing to blur.
+    /// Without transparency in Windows nothing may show through.
     fn solid(&self) -> bool {
         !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
     }
@@ -1274,6 +1349,7 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        self.hide_tip();
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1443,11 +1519,20 @@ impl App {
         }
     }
 
+    fn freshen(&self) {
+        if !self.game {
+            self.screens.iter().for_each(|s| s.freshen(&self.st));
+        }
+    }
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
+        // Preserve the bar underneath a snip so dismissing it doesn't replay the entrance.
+        if wins::screen_clipping(front) {
+            return;
+        }
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
@@ -1618,6 +1703,7 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.hide_tip();
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -1628,7 +1714,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Home | What::Weather | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -1706,6 +1792,7 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
+                self.st.tab = if self.st.cfg.home.notifications { Tab::Notes } else { Tab::Todo };
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
@@ -1793,8 +1880,7 @@ impl App {
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
-        self.shown.tip = None;
-        self.cancel(Tick::Tip);
+        self.hide_tip();
         self.focus = None;
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
@@ -1880,15 +1966,20 @@ impl App {
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
-    pub fn begin_tray_menu(&mut self, input: isize, window: isize, pid: u32) {
+    pub fn begin_tray_menu(&mut self, input: isize, icon: &tray::Icon) {
+        let pid = tray::owner_pid(icon);
         if pid == 0 || self.run.hands_off {
             return;
         }
+        self.clear_tray_menu();
         let panel = self.tray_in_panel();
         if panel && wins::foreground() != input {
             win::focus(input);
         }
-        self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting });
+        // During both of Twinkle Tray's transitions the desktop compositor can
+        // repeatedly tint its previous frame. Hold only the background colours.
+        let held_glass = icon.pin_key.starts_with("app:twinkle tray:") && self.screens.iter().find(|s| s.input == input).is_some_and(|s| s.hold_glass(&self.st));
+        self.tray_menu = Some(TrayMenu { window: icon.hwnd, pid, input, focus: MenuFocus::Waiting, held_glass });
         // On the bar nothing waits to be closed, so a slow program may take its time.
         self.later(Tick::TrayMenu, if panel { 500 } else { 3000 });
     }
@@ -1904,7 +1995,11 @@ impl App {
         self.tray_menu.as_ref().is_some_and(|m| matches!(m.focus, MenuFocus::Waiting) || wins::menu_of(m.pid, |h| self.st.wins.iter().any(|w| w.hwnd == h)))
     }
     fn clear_tray_menu(&mut self) {
-        self.tray_menu = None;
+        if let Some(menu) = self.tray_menu.take().filter(|m| m.held_glass) {
+            // Focus leaves before the final frames of the flyout animation.
+            let resume = Tick::ResumeGlass(menu.input);
+            self.later(resume, if self.waiting(resume) { 700 } else { 350 });
+        }
         self.cancel(Tick::TrayMenu);
     }
 
@@ -2179,7 +2274,7 @@ impl App {
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size || was.bar.blur != now.bar.blur {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;
@@ -2215,6 +2310,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.hide_tip();
         self.screen_time();
         self.save();
         audio::stop_listening();

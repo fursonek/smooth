@@ -382,6 +382,8 @@ fn age(p: &std::path::Path) -> Option<i64> {
 pub struct Found {
     /// A change to local sign-in state can mean a different account.
     pub codex_since: Option<i64>,
+    /// Whether there is a Claude Code to ask.
+    pub claude_code: bool,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
     /// The Claude app writes its limits down here.
@@ -410,11 +412,15 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     thread("limits", move || {
         let f = claude_file();
         let app = claude_app_file();
-        let claude = app.is_some();
+        let exe = claude_exe();
+        let (app_found, exe_found) = (app.is_some(), exe.is_some());
         let mut all = vec![];
         if cfg.claude {
             all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)));
             all.extend(app.and_then(claude_app));
+        }
+        if let Some(exe) = exe.filter(|_| cfg.claude_cli) {
+            all.extend(claude(&link, &cfg, exe));
         }
         let home = cfg.codex.then(codex_home).flatten();
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
@@ -426,7 +432,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude: app_found, claude_code: exe_found, own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -451,6 +457,79 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             link.send(Msg::Limits(all, found));
         }
     });
+}
+/// The Claude Code program. The app store's folder is left out: the `claude` there is the desktop app.
+fn claude_exe() -> Option<PathBuf> {
+    let home = std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(r".local\bin"));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = home.into_iter().chain(std::env::split_paths(&path)).filter(|d| d.is_absolute() && !d.to_string_lossy().to_lowercase().contains("windowsapps"));
+    dirs.map(|d| d.join("claude.exe")).find(|f| f.is_file())
+}
+/// The last answer of Claude Code, and when it was asked.
+struct Asked {
+    at: Instant,
+    plan: Option<Plan>,
+    busy: bool,
+    /// It took the question for a message to the model, which uses up the very limit.
+    never: bool,
+}
+/// What Claude Code said last. An answer takes it a quarter of a minute of hard work, so it is asked
+/// seldom, and the answer comes with the next reading.
+fn claude(link: &Link, cfg: &smooth_core::config::Ai, exe: PathBuf) -> Option<Plan> {
+    static KEPT: Mutex<Option<Asked>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap();
+    let plan = kept.as_ref().and_then(|k| k.plan.clone());
+    let due = kept.as_ref().is_none_or(|k| {
+        let ago = k.at.elapsed();
+        !k.busy && !k.never && (ago >= Duration::from_secs(3600) || ago >= Duration::from_secs(1200) && claude_used(ago))
+    });
+    if due {
+        *kept = Some(Asked { at: Instant::now(), plan: plan.clone(), busy: true, never: false });
+        let (link, cfg) = (link.clone(), cfg.clone());
+        thread("claude", move || {
+            let said = ask_claude(&exe).unwrap_or_default();
+            let cost = serde_json::from_str::<serde_json::Value>(&said).ok().and_then(|v| v.get("total_cost_usd")?.as_f64()).unwrap_or(0.0);
+            let new = usage::claude_says(&said, os::util::now(), os::util::to_local);
+            if let Some(k) = KEPT.lock().unwrap().as_mut() {
+                (k.busy, k.never) = (false, cost > 0.0);
+                k.plan = new.or(k.plan.take());
+            }
+            limits(&link, &cfg);
+        });
+    }
+    plan
+}
+/// Whether any session of Claude Code was written to in the time that has passed since.
+fn claude_used(since: Duration) -> bool {
+    let files = |d: PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten();
+    let fresh = |f: std::fs::DirEntry| f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() < since);
+    files(crate::install::claude_settings().with_file_name("projects")).any(|p| files(p.path()).any(fresh))
+}
+/// Ask for the usage report. Stop polling if the CLI treats it as a paid prompt.
+fn ask_claude(exe: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
+    let mut c = Command::new(exe);
+    c.args(["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--tools", "", "--settings", r#"{"disableAllHooks":true}"#]);
+    c.current_dir(data_dir()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = c.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0).spawn().ok()?;
+    let mut out = child.stdout.take()?;
+    let text = std::thread::spawn(move || {
+        let mut s = String::new();
+        out.read_to_string(&mut s).map(|_| s)
+    });
+    let end = Instant::now() + Duration::from_secs(180);
+    while child.try_wait().ok()?.is_none() {
+        if Instant::now() > end {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    text.join().ok()?.ok()
 }
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {

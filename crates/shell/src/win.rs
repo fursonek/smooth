@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -31,7 +31,35 @@ pub enum Ime {
     End,
 }
 
-/// What happened, in the order it happened. The first number is the window, points are desktop pixels.
+/// Keep desktop Peek separate from Win+D. It only affects composition while held.
+type ActivatePreview = unsafe extern "system" fn(BOOL, HWND, HWND, u32, *mut std::ffi::c_void) -> HRESULT;
+pub struct DesktopPeek(ActivatePreview);
+
+impl DesktopPeek {
+    pub fn start() -> Option<Self> {
+        // DwmpActivateLivePreview is an optional ordinal export on Windows 11.
+        // dwmapi is already loaded for our overlay windows.
+        let activate = unsafe {
+            let f = GetProcAddress(GetModuleHandleW(w!("dwmapi.dll")).ok()?, PCSTR(113 as _))?;
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, ActivatePreview>(f)
+        };
+        Self::set(activate, true).ok()?;
+        Some(Self(activate))
+    }
+
+    fn set(activate: ActivatePreview, on: bool) -> Result<()> {
+        const DESKTOP: u32 = 3;
+        unsafe { activate(on.into(), HWND::default(), HWND::default(), DESKTOP, std::ptr::null_mut()).ok() }
+    }
+}
+
+impl Drop for DesktopPeek {
+    fn drop(&mut self) {
+        let _ = Self::set(self.0, false);
+    }
+}
+
+/// What happened, in the order it happened. The first number is the window, points are its pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
     Move(isize, i32, i32),
@@ -336,6 +364,7 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
             let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
             let on = BOOL(1);
             use windows::Win32::Graphics::Dwm::*;
+            // Lets the brush see what is behind the window.
             let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
             // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
@@ -375,6 +404,66 @@ pub fn raise(h: isize) {
 pub fn destroy(h: isize) {
     unsafe {
         let _ = DestroyWindow(hwnd(h));
+    }
+}
+
+/// Sample two lines of colour, above and below the controls. No window contents
+/// or taskbar labels are needed for the temporary background.
+pub fn bar_colours(x: i32, width: i32, top: i32, bottom: i32) -> Option<smooth_platform::image::Pixels> {
+    unsafe {
+        let desktop = GetDC(None);
+        if desktop.is_invalid() {
+            return None;
+        }
+        let dc = CreateCompatibleDC(Some(desktop));
+        let bitmap = CreateCompatibleBitmap(desktop, width, 2);
+        let ok = if dc.is_invalid() || bitmap.is_invalid() {
+            false
+        } else {
+            let old = SelectObject(dc, bitmap.into());
+            let copied = BitBlt(dc, 0, 0, width, 1, Some(desktop), x, top, SRCCOPY).is_ok() && BitBlt(dc, 0, 1, width, 1, Some(desktop), x, bottom, SRCCOPY).is_ok();
+            SelectObject(dc, old);
+            copied
+        };
+        ReleaseDC(None, desktop);
+        let _ = DeleteDC(dc);
+        let pixels = ok.then(|| smooth_platform::image::from_hbitmap(bitmap)).flatten();
+        let _ = DeleteObject(bitmap.into());
+        let mut pixels = pixels?;
+        for pixel in pixels.bgra.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        Some(pixels)
+    }
+}
+
+/// An invisible window at the very back, behind the bar. The window manager blurs what is behind a window
+/// only when something there changes, and does not count the end of its own animations: a window that
+/// shrank into the bar leaves its last picture behind. This one coming or going counts.
+pub struct Nudge {
+    win: isize,
+    on: Cell<bool>,
+}
+impl Nudge {
+    pub fn new() -> Nudge {
+        let style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let win = unsafe { CreateWindowExW(style, w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) }.map_or(0, |h| {
+            let _ = unsafe { SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA) };
+            id(h)
+        });
+        Nudge { win, on: Cell::new(false) }
+    }
+    /// Have what is seen through this part of the desktop blurred anew.
+    pub fn poke(&self, x: i32, y: i32, w: i32, h: i32) {
+        let on = !self.on.replace(!self.on.get());
+        unsafe {
+            let _ = SetWindowPos(hwnd(self.win), Some(HWND_BOTTOM), x, y, w, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER | if on { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW });
+        }
+    }
+}
+impl Drop for Nudge {
+    fn drop(&mut self) {
+        destroy(self.win);
     }
 }
 /// Make the thread that owns a window look at the list of events.

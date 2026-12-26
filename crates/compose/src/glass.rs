@@ -2,7 +2,6 @@
 //!
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
-use crate::effect::Effect;
 use crate::gfx::Gfx;
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
@@ -12,7 +11,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::{IReference, PropertyValue, TimeSpan};
-use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
 
@@ -30,8 +28,8 @@ pub fn span(d: Duration) -> TimeSpan {
 /// How the glass is made; shared by all pieces on one screen.
 #[derive(Clone)]
 pub enum Backdrop {
-    /// What is behind the window, blurred live by the compositor.
-    Live,
+    /// Bars let what is behind them show through, panels do not.
+    Clear,
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
     Solid,
@@ -41,6 +39,8 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    shadow_strength: f32,
+    scale: f32,
 }
 
 impl GlassStyle {
@@ -55,8 +55,38 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, shadow_strength: strength, scale })
     }
+
+    /// The captured edges already contain the shadows of the bar controls.
+    /// Remove that darkening before drawing the controls over them again.
+    pub fn unshade(&self, row: &mut [u8], y: f32, control: Rect) {
+        let reach = self.shadow_reach;
+        let corner = (22.0 * self.scale).round();
+        let opacity = if matches!(self.backdrop, Backdrop::Clear) { THIN_SHADOW } else { 1.0 };
+        let start = (control.x - reach).max(0.0) as usize;
+        let end = ((control.right() + reach) as usize).min(row.len() / 4);
+        let dy = y + 0.5 - control.cy() - (reach * 0.18).round();
+        for x in start..end {
+            let dx = x as f32 + 0.5 - control.cx();
+            let alpha = shadow_at(dx.abs() - control.w / 2.0, dy.abs() - control.h / 2.0, reach, corner, self.shadow_strength);
+            let transmission = 1.0 - alpha * opacity;
+            for c in &mut row[x * 4..x * 4 + 3] {
+                *c = (*c as f32 / transmission.max(0.5)).round() as u8;
+            }
+        }
+    }
+}
+
+const THIN_SHADOW: f32 = 0.4;
+
+fn shadow_at(x: f32, y: f32, reach: f32, corner: f32, strength: f32) -> f32 {
+    let (qx, qy) = (x + corner, y + corner);
+    let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
+    // A wide soft fall-off plus a tight contact shadow.
+    let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
+    let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
+    ((soft + tight) * strength).clamp(0.0, 1.0)
 }
 
 fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
@@ -66,12 +96,7 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
     for y in 0..n {
         for x in 0..n {
             let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
-            let (qx, qy) = (px - edge + corner, py - edge + corner);
-            let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
-            // A wide soft fall-off plus a tight contact shadow.
-            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
-            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
-            let a = ((soft + tight) * strength).clamp(0.0, 1.0);
+            let a = shadow_at(px - edge, py - edge, reach, corner, strength);
             out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
         }
     }
@@ -102,10 +127,9 @@ pub struct Glass {
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
-    lifted: Cell<f32>,
     fade_until: Cell<Option<Instant>>,
-    /// Blurs what other glass of the same window shows underneath.
-    frost: RefCell<Option<SpriteVisual>>,
+    /// Nothing may show through, however small it is.
+    dense: Cell<bool>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -178,21 +202,14 @@ impl Glass {
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
-            lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
-            frost: RefCell::new(None),
+            dense: Cell::new(false),
         })
     }
 
-    /// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
-    /// without this the text underneath would shine through. Call it before `style`.
-    pub fn over(&self) -> Result<()> {
-        let v = self.gfx.compositor.CreateSpriteVisual()?;
-        v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
-        v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
-        self.backdrop.Parent()?.Children()?.InsertAbove(&v, &self.backdrop)?;
-        self.frost.replace(Some(v));
-        Ok(())
+    /// For glass that lies on other glass, whose text would shine through. Call it before `style`.
+    pub fn over(&self) {
+        self.dense.set(true);
     }
     /// A formula in which `g` is the shape.
     fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {
@@ -204,30 +221,18 @@ impl Glass {
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
         match &s.backdrop {
-            Backdrop::Live => {
-                if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &behind)?;
-                    self.backdrop.SetBrush(&brush)?;
-                } else {
-                    self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
-                }
-            }
+            Backdrop::Clear | Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
             Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
-            Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
-        if let Some(f) = &*self.frost.borrow() {
-            let live = matches!(s.backdrop, Backdrop::Live);
-            if live {
-                let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
-                brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
-                f.SetBrush(&brush)?;
+        // As high as a bar it is thin; it fills up while it grows into a panel. The shadow lies under it and would
+        // show through as black, so it is thin there too.
+        let thin = matches!(s.backdrop, Backdrop::Clear) && !self.dense.get();
+        for (v, least) in [(&self.backdrop, if p.dark { 0.2 } else { 0.6 }), (&self.shadow, THIN_SHADOW)] {
+            if thin {
+                v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("Lerp({least}, 1, Clamp(g.h / {} - 1, 0, 1))", 60.0 * s.scale)))?)?;
+            } else {
+                put(v, h!("Opacity"), 1.0)?;
             }
-            f.SetIsVisible(live)?;
         }
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
@@ -258,6 +263,37 @@ impl Glass {
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    /// A slim pane at the screen edge, without the floating islands' shadow.
+    pub fn edge_style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+        let c = &self.gfx.compositor;
+        match (&s.backdrop, c.CreateHostBackdropBrush()) {
+            (Backdrop::Clear | Backdrop::Wallpaper(_), Ok(blur)) => self.backdrop.SetBrush(&blur)?,
+            _ => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+        }
+        let gradient = |stops: &[(f32, Color)]| -> Result<CompositionLinearGradientBrush> {
+            let brush = c.CreateLinearGradientBrush()?;
+            brush.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            brush.SetEndPoint(Vector2 { X: 0.38, Y: 1.0 })?;
+            for &(at, color) in stops {
+                brush.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(color))?)?;
+            }
+            Ok(brush)
+        };
+        let tint = p.solid.mix(p.accent, 0.16);
+        let glint = Color::WHITE.mix(p.accent, 0.15);
+        // A broad reflection keeps the narrow strip free of a hard highlight.
+        self.tint.SetBrush(&gradient(&[(0.0, glint.alpha(0.10)), (0.52, tint.alpha(0.16)), (1.0, tint.mix(glint, 0.20).alpha(0.12))])?)?;
+        let rim = gradient(&[(0.0, glint.alpha(0.20)), (0.60, p.text.alpha(0.075)), (1.0, glint.alpha(0.11))])?;
+        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)
+    }
+
+    pub fn reveal_edge(&self, on: bool, time: Duration) -> Result<()> {
+        let opacity = on as u8 as f32;
+        fade(&self.backdrop, None, opacity * 0.36, time, Duration::ZERO)?;
+        fade(&self.tint, None, opacity, time, Duration::ZERO)?;
+        fade(&self.rim, None, opacity, time, Duration::ZERO)
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -350,13 +386,6 @@ impl Glass {
         self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
-    /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
-    pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {
-        if self.lifted.replace(dy) == dy {
-            return Ok(());
-        }
-        go(&self.root, h!("Offset.Y"), None, dy, on, Duration::ZERO)
-    }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(h!("Vector3(g.px, g.py, 0)"))?;
@@ -395,6 +424,100 @@ impl Glass {
             Some(t) if now >= t => self.hide().map(|_| None),
             other => Ok(other),
         }
+    }
+}
+
+/// What lies behind the whole bar, from one side of the screen to the other: live blur under a tint.
+pub struct Band {
+    gfx: Rc<Gfx>,
+    /// Goes below everything else.
+    pub back: ContainerVisual,
+    /// Goes above everything else and shows what is there anyway. If one icon moves, Windows would draw only its place
+    /// again, and the blur comes out differently there than around it: a block with hard edges. This looks at the whole
+    /// bar, so the whole bar is drawn again.
+    pub sheet: SpriteVisual,
+    blur: SpriteVisual,
+    tint: SpriteVisual,
+    still: SpriteVisual,
+    held: Cell<bool>,
+    divider: SpriteVisual,
+}
+
+impl Band {
+    pub fn divider(p: &Palette) -> [(f32, Color); 5] {
+        let ink = p.line.mix(p.accent, 0.2);
+        let strength = if p.dark { 0.30 } else { 0.21 };
+        [(0.0, 0.2), (0.24, 0.7), (0.5, 1.0), (0.76, 0.7), (1.0, 0.2)].map(|(at, weight)| (at, ink.alpha(strength * weight)))
+    }
+    pub fn tint(p: &Palette) -> Color {
+        p.tint.0.alpha(p.tint.0.a * 0.6)
+    }
+    pub fn new(gfx: &Rc<Gfx>) -> Result<Band> {
+        let c = &gfx.compositor;
+        let (back, sheet, blur, tint) = (c.CreateContainerVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        for v in [&blur, &tint] {
+            v.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+            back.Children()?.InsertAtTop(v)?;
+        }
+        let still = c.CreateSpriteVisual()?;
+        still.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        back.Children()?.InsertAtTop(&still)?;
+        let divider = c.CreateSpriteVisual()?;
+        back.Children()?.InsertAtTop(&divider)?;
+        sheet.SetBrush(&c.CreateBackdropBrush()?)?;
+        sheet.SetOpacity(0.004)?;
+        Ok(Band { gfx: gfx.clone(), back, sheet, blur, tint, still, held: Cell::new(false), divider })
+    }
+    pub fn held(&self) -> bool {
+        self.held.get()
+    }
+    /// Stretch the two already-tinted edge colours behind the controls.
+    pub fn hold(&self, width: u32, rows: &[u8]) -> Result<()> {
+        let layer = self.gfx.layer()?;
+        layer.paint(width as f32, 2.0, 1.0, |p| p.raw(width, 2, rows))?;
+        layer.stretch()?;
+        self.still.SetBrush(layer.brush())?;
+        fade(&self.still, None, 1.0, Duration::ZERO, Duration::ZERO)?;
+        self.held.set(true);
+        Ok(())
+    }
+    pub fn resume(&self, animate: bool) -> Result<()> {
+        self.held.set(false);
+        if animate && fade(&self.still, Some(1.0), 0.0, Duration::from_millis(180), Duration::ZERO).is_ok() {
+            return Ok(());
+        }
+        self.still.SetBrush(None)
+    }
+    pub fn place(&self, r: Rect, docked_top: bool) -> Result<()> {
+        for v in [self.back.cast::<Visual>()?, self.sheet.cast()?] {
+            v.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+            v.SetSize(Vector2 { X: r.w, Y: r.h })?;
+        }
+        // One physical pixel on the edge facing the desktop, like the rims of the islands.
+        self.divider.SetSize(Vector2 { X: r.w, Y: 1.0 })?;
+        self.divider.SetOffset(Vector3 { X: 0.0, Y: if docked_top { r.h - 1.0 } else { 0.0 }, Z: 0.0 })
+    }
+    pub fn style(&self, s: &GlassStyle, p: &Palette, blur: bool) -> Result<()> {
+        self.resume(false)?;
+        let c = &self.gfx.compositor;
+        match (&s.backdrop, c.CreateHostBackdropBrush()) {
+            (Backdrop::Clear | Backdrop::Wallpaper(_), Ok(b)) => self.blur.SetBrush(&b)?,
+            _ => self.blur.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+        }
+        self.tint.SetBrush(&c.CreateColorBrushWithColor(ui_color(Self::tint(p)))?)?;
+        let rule = c.CreateLinearGradientBrush()?;
+        rule.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+        rule.SetEndPoint(Vector2 { X: 1.0, Y: 0.0 })?;
+        for (at, colour) in Self::divider(p) {
+            rule.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(colour))?)?;
+        }
+        self.divider.SetBrush(&rule)?;
+        self.blur.SetIsVisible(blur)?;
+        self.tint.SetIsVisible(blur)?;
+        self.sheet.SetIsVisible(blur)
+    }
+    pub fn show(&self, on: bool, time: Duration) -> Result<()> {
+        fade(&self.back, None, on as u8 as f32, time, Duration::ZERO)
     }
 }
 
