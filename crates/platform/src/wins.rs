@@ -74,6 +74,18 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
     click_through(ex) || ex.contains(WS_EX_NOACTIVATE)
 }
 
+/// The capture surface takes focus and covers the monitor. Its editor is a normal app window.
+pub fn screen_clipping(h: isize) -> bool {
+    let w = hwnd(h);
+    let ex = unsafe { WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32) };
+    ex.contains(WS_EX_TOOLWINDOW) && process_path(pid(w)).is_some_and(|path| clipping_host(&path))
+}
+
+fn clipping_host(path: &str) -> bool {
+    let name = path.rsplit('\\').next().unwrap_or(path);
+    name.eq_ignore_ascii_case("SnippingTool.exe") || name.eq_ignore_ascii_case("ScreenClippingHost.exe")
+}
+
 /// Would the taskbar show it?
 fn on_taskbar(h: HWND) -> bool {
     unsafe {
@@ -706,6 +718,13 @@ mod tests {
         assert!(!bubble_size(screen, screen), "Task View");
         assert!(!bubble_size(RECT { left: 2200, top: 300, right: 3500, bottom: 700 }, screen), "Alt+Tab");
         assert!(!bubble_size(RECT::default(), screen));
+    }
+    #[test]
+    fn clipping_hosts_are_matched_by_executable_name() {
+        assert!(clipping_host(r"C:\Program Files\WindowsApps\Microsoft.ScreenSketch\SnippingTool.exe"));
+        assert!(clipping_host(r"C:\Windows\SystemApps\SCREENCLIPPINGHOST.EXE"));
+        assert!(!clipping_host(r"C:\OtherSnippingTool.exe"));
+        assert!(!clipping_host(r"C:\SnippingTool.exe\other.exe"));
     }
     #[test]
     fn click_through_and_overlay_styles() {

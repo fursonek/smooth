@@ -834,7 +834,8 @@ impl App {
             }
             return;
         }
-        if ACTIVATED.contains(&code) {
+        // Keep the capture surface above both the bar and its input window.
+        if ACTIVATED.contains(&code) && !wins::screen_clipping(wins::foreground()) {
             self.activated();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
@@ -1448,6 +1449,10 @@ impl App {
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
+        // Preserve the bar underneath a snip so dismissing it doesn't replay the entrance.
+        if wins::screen_clipping(front) {
+            return;
+        }
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
