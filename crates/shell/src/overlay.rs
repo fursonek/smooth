@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Arrange, Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -46,11 +46,17 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
+    if floats(st, w) {
         None
     } else {
         panel_owner(w)
     }
+}
+
+/// Whether a panel that could grow out of an island floats over the bar instead. Start does when the apps stand apart from
+/// the pill: it belongs to its button.
+pub fn floats(st: &State, w: &What) -> bool {
+    panel_owner(w).is_some() && (st.cfg.bar.floating_panels || matches!(w, What::Start) && st.cfg.bar.arrange != Arrange::Together)
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -116,6 +122,8 @@ pub struct Shown {
     pub picker: Option<Panel>,
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
+    /// The whole bar is being pulled along the edge.
+    pub sliding: bool,
     pub cargo: Option<Cargo>,
 }
 
@@ -165,7 +173,7 @@ pub struct Overlay {
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
     pub side: Side,
-    /// The pill is out without the others, so it takes the middle of the screen.
+    /// The pill is out without the others, so it takes the place of the whole row.
     alone: bool,
     /// What was out of sight goes to its new place unseen.
     unseen: bool,
@@ -309,9 +317,9 @@ impl Overlay {
                 });
             }
         }
-        if self.alone {
+        if self.alone && st.cfg.bar.arrange == Arrange::Together {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
-                p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
+                p.1.x = smooth_core::layout::start(p.1.w, self.ctx.w, st.cfg.bar.along, layout::MARGIN);
             }
         }
         if let Some((i, x)) = shown.held {
@@ -336,7 +344,7 @@ impl Overlay {
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
                     let spring = match panel {
-                        _ if held || unseen => None,
+                        _ if held || unseen || shown.sliding => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -390,7 +398,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if floats(st, w) => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -879,6 +887,17 @@ mod tests {
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
+        }
+    }
+    #[test]
+    fn start_opens_at_apps_that_stand_apart() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        for arrange in [Arrange::AppsLeft, Arrange::AppsMiddle] {
+            st.cfg.bar.arrange = arrange;
+            assert_eq!(grows_from(&st, &What::Start), None);
+            assert_eq!(grows_from(&st, &What::Home), Some(Island::Pill));
+            assert!(!floats(&st, &What::Widget(Island::Github)));
         }
     }
     #[test]

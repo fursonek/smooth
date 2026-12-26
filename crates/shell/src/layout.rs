@@ -3,8 +3,8 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
+use smooth_core::config::{Arrange, Edge, Island};
+use smooth_core::layout::{fit_apps, grow, grow_apart, row, spread, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -38,7 +38,16 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
-    let mut placed = row(&items, ctx.w, GAP);
+    let arrange = st.cfg.bar.arrange;
+    let apps = items.iter().position(|i| i.kind == Island::Apps);
+    let mut placed = match (arrange, apps) {
+        (Arrange::Together, _) | (_, None) => row(&items, ctx.w, GAP, st.cfg.bar.along, MARGIN),
+        (Arrange::AppsLeft, Some(a)) => {
+            let apps = items.remove(a);
+            spread(&[apps], None, &items, ctx.w, GAP, MARGIN)
+        }
+        (Arrange::AppsMiddle, Some(a)) => spread(&items[..a], Some(items[a]), &items[a + 1..], ctx.w, GAP, MARGIN),
+    };
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
@@ -47,6 +56,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             Ordering::Equal => 0.5,
             Ordering::Greater => 0.0,
         };
+        let grow = if arrange == Arrange::Together { grow } else { grow_apart };
         placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
@@ -137,14 +147,19 @@ mod tests {
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();
         for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (1080.0, 1920.0)] {
-            for grown in [None, Some((Island::Pill, (456.0, 700.0))), Some((Island::Status, (384.0, 500.0)))] {
-                let (mut ctx, st) = screen(w, h);
+            let panels = [None, Some((Island::Pill, (456.0, 700.0))), Some((Island::Status, (384.0, 500.0)))];
+            for (grown, along, arrange) in
+                panels.into_iter().flat_map(|g| [0.0, 0.2, 0.5, 1.0].map(|a| (g, a, Arrange::Together)).into_iter().chain([(g, 0.5, Arrange::AppsLeft), (g, 0.5, Arrange::AppsMiddle)]))
+            {
+                let (mut ctx, mut st) = screen(w, h);
+                (st.cfg.bar.along, st.cfg.bar.arrange) = (along, arrange);
                 let v = islands(&st, &sh, &mut ctx, grown);
                 assert!(v.iter().any(|i| i.0 == Island::Pill));
                 if let Some((i, s)) = grown {
                     let r = v.iter().find(|x| x.0 == i).unwrap().1;
                     assert_eq!((r.w, r.h), s);
                 }
+                assert!(v.windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x + 0.01), "{arrange:?} {v:?} on {w}x{h}");
                 for (i, r) in &v {
                     assert!(r.x >= 0.0 && r.right() <= w && r.y >= 0.0 && r.bottom() <= h, "{i:?} {r:?} on {w}x{h}");
                 }

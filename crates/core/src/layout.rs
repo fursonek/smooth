@@ -1,4 +1,4 @@
-//! Where the islands go: side by side, the whole row in the middle of the screen.
+//! Where the islands go: side by side, the whole row in the middle of the screen or anywhere else along its edge.
 
 use crate::{rect, Rect};
 
@@ -15,14 +15,96 @@ pub struct Placed<K> {
     pub w: f32,
 }
 
-/// A row of islands, centred as a whole.
-pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
+/// Where something of width `w` begins, `along` the way from the left end of the screen to the right one.
+/// What is too wide for the screen is centred.
+pub fn start(w: f32, width: f32, along: f32, margin: f32) -> f32 {
+    let free = width - w;
+    if free <= margin * 2.0 {
+        return (free / 2.0).round();
+    }
+    (margin + (free - margin * 2.0) * along).round()
+}
+
+/// How close to the middle the row has to be to stay there.
+const SNAP: f32 = 14.0;
+
+/// The new place of a row of width `w` that was at `from` and has been pulled by `dx`.
+pub fn slide(from: f32, dx: f32, w: f32, width: f32, margin: f32) -> f32 {
+    let free = width - w - margin * 2.0;
+    if free < 1.0 {
+        return from;
+    }
+    let to = (from + dx / free).clamp(0.0, 1.0);
+    if (to - 0.5).abs() * free < SNAP {
+        0.5
+    } else {
+        to
+    }
+}
+
+/// A row of islands, placed as a whole.
+pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32, along: f32, margin: f32) -> Vec<Placed<K>> {
     let total = items.iter().map(|i| i.w + gap).sum::<f32>() - gap;
-    let mut x = ((width - total) / 2.0).round();
+    let mut x = start(total, width, along, margin);
     let mut out = Vec::with_capacity(items.len());
     for i in items {
         out.push(Placed { kind: i.kind, x, w: i.w });
         x += i.w + gap;
+    }
+    out
+}
+
+/// Islands at both ends and `mid` between them, in the middle of the screen if the others leave that free.
+pub fn spread<K: Copy>(left: &[Item<K>], mid: Option<Item<K>>, right: &[Item<K>], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let mut out = Vec::with_capacity(left.len() + right.len() + 1);
+    let mut from = margin;
+    for i in left {
+        out.push(Placed { kind: i.kind, x: from, w: i.w });
+        from += i.w + gap;
+    }
+    let to = width - margin - right.iter().map(|i| i.w + gap).sum::<f32>();
+    let mut next = to + gap;
+    if let Some(m) = mid {
+        let x = ((width - m.w) / 2.0).round().min(to - m.w).max(from);
+        out.push(Placed { kind: m.kind, x, w: m.w });
+        next = next.max(x + m.w + gap);
+    } else {
+        next = next.max(from);
+    }
+    for i in right {
+        out.push(Placed { kind: i.kind, x: next, w: i.w });
+        next += i.w + gap;
+    }
+    out
+}
+
+/// Like `grow`, for islands with free space between them: only those in the way move.
+pub fn grow_apart<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
+    let old = row[at];
+    let taken = |v: &[Placed<K>]| v.iter().map(|p| p.w + gap).sum::<f32>();
+    // Leave room for all the others if there is enough for everybody.
+    let (first, last) = (margin + taken(&row[..at]), width - margin - taken(&row[at + 1..]) - w);
+    let (first, last) = if first <= last { (first, last) } else { (margin, (width - margin - w).max(margin)) };
+    let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(first, last), w, ..old };
+    let mut out = vec![new];
+    let mut end = new.x - gap;
+    for p in row[..at].iter().rev() {
+        let x = p.x.min(end - p.w);
+        if x < margin {
+            break;
+        }
+        out.insert(0, Placed { x, ..*p });
+        end = x - gap;
+    }
+    let mut start = new.x + new.w + gap;
+    for p in &row[at + 1..] {
+        let x = p.x.max(start);
+        if x + p.w > width - margin {
+            break;
+        }
+        out.push(Placed { x, ..*p });
+        start = x + p.w + gap;
     }
     out
 }
@@ -111,15 +193,59 @@ mod tests {
     #[test]
     fn the_row_is_centred_whatever_is_in_it() {
         for items in [vec![it('p', 230.0)], vec![it('s', 232.0), it('p', 230.0), it('a', 346.0), it('i', 96.0)], vec![it('p', 200.0), it('a', 300.0)]] {
-            let p = row(&items, 1920.0, 8.0);
+            let p = row(&items, 1920.0, 8.0, 0.5, 8.0);
             let last = p.last().unwrap();
             assert!(even(&p) && p.len() == items.len(), "{p:?}");
             assert!((p[0].x - (1920.0 - last.x - last.w)).abs() <= 1.0, "{p:?}");
         }
     }
     #[test]
+    fn the_row_reaches_both_ends() {
+        let items = [it('s', 200.0), it('p', 200.0)];
+        let ends = |along| {
+            let p = row(&items, 1000.0, 8.0, along, 8.0);
+            (p[0].x, p[1].x + p[1].w)
+        };
+        assert_eq!(ends(0.0), (8.0, 416.0));
+        assert_eq!(ends(1.0), (584.0, 992.0));
+        assert_eq!(start(1100.0, 1000.0, 0.0, 8.0), -50.0, "too wide: the same is missing on both sides");
+    }
+    #[test]
+    fn a_pulled_row_follows_the_pointer() {
+        // 584 free units between the margins.
+        let to = slide(0.5, -100.0, 400.0, 1000.0, 8.0);
+        assert_eq!(start(400.0, 1000.0, to, 8.0), start(400.0, 1000.0, 0.5, 8.0) - 100.0);
+        assert_eq!((slide(0.5, 900.0, 400.0, 1000.0, 8.0), slide(0.5, -900.0, 400.0, 1000.0, 8.0)), (1.0, 0.0));
+        assert_eq!(slide(0.0, 285.0, 400.0, 1000.0, 8.0), 0.5, "the middle holds on to it");
+        assert_eq!(slide(0.3, 50.0, 990.0, 1000.0, 8.0), 0.3, "nowhere to go");
+    }
+    #[test]
+    fn apps_stand_between_the_ends() {
+        let (s, p, a) = (it('s', 200.0), it('p', 200.0), it('a', 400.0));
+        let at = |v: Vec<Placed<char>>| v.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>();
+        assert_eq!(at(spread(&[s], Some(a), &[p], 2000.0, 8.0, 8.0)), [('s', 8.0), ('a', 800.0), ('p', 1792.0)]);
+        assert_eq!(at(spread(&[a], None, &[s, p], 2000.0, 8.0, 8.0)), [('a', 8.0), ('s', 1584.0), ('p', 1792.0)]);
+        // No room in the middle: beside the others, never over them.
+        assert_eq!(at(spread(&[s, p], Some(a), &[], 1000.0, 8.0, 8.0)), [('s', 8.0), ('p', 216.0), ('a', 424.0)]);
+        assert_eq!(at(spread(&[], Some(a), &[s, p], 1000.0, 8.0, 8.0)), [('a', 176.0), ('s', 584.0), ('p', 792.0)]);
+    }
+    #[test]
+    fn only_who_is_in_the_way_moves() {
+        let r = spread(&[it('s', 200.0)], Some(it('a', 400.0)), &[it('p', 200.0)], 2000.0, 8.0, 8.0);
+        let p = grow_apart(&r, 's', 400.0, 1.0, 2000.0, 8.0, 8.0);
+        assert_eq!((p[0].x, p[1], p[2]), (8.0, r[1], r[2]));
+        let p = grow_apart(&r, 's', 900.0, 1.0, 2000.0, 8.0, 8.0);
+        assert_eq!((p[0].x, p[1].x, p[2]), (8.0, 916.0, r[2]));
+        let p = grow_apart(&r, 'p', 900.0, 0.0, 2000.0, 8.0, 8.0);
+        assert_eq!((p[0], p[1].x, p[2].x), (r[0], 684.0, 1092.0));
+        // It would cover the one at the end, which has nowhere to go.
+        let r = spread(&[it('a', 400.0)], None, &[it('p', 200.0), it('s', 200.0)], 2000.0, 8.0, 8.0);
+        let p = grow_apart(&r, 'p', 900.0, 0.5, 2000.0, 8.0, 8.0);
+        assert_eq!((p[0], p[1].x, p[2]), (r[0], 884.0, r[2]));
+    }
+    #[test]
     fn neighbours_step_back_from_the_one_that_grows() {
-        let r = row(&[it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1200.0, 8.0);
+        let r = row(&[it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1200.0, 8.0, 0.5, 8.0);
         let p = grow(&r, 'p', 400.0, 0.5, 1200.0, 8.0, 8.0);
         assert!(even(&p) && p.len() == 3);
         assert_eq!(p[1].x + 200.0, r[1].x + 100.0, "it stays over the same place");
@@ -129,7 +255,7 @@ mod tests {
     }
     #[test]
     fn what_grows_stays_on_the_screen() {
-        let r = row(&[it('w', 100.0), it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1000.0, 8.0);
+        let r = row(&[it('w', 100.0), it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1000.0, 8.0, 0.5, 8.0);
         let p = grow(&r, 's', 400.0, 1.0, 1000.0, 8.0, 8.0);
         assert_eq!(p[0], Placed { kind: 's', x: 8.0, w: 400.0 });
         assert!(even(&p) && p.last().unwrap().x + p.last().unwrap().w <= 992.0);

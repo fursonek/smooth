@@ -8,10 +8,10 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Arrange, Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item};
+use smooth_core::layout::{drop_index, move_item, slide};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -39,6 +39,8 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// The whole bar being pulled along the edge: where the pointer took it, and where the bar was.
+    Bar(f32, f32),
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -126,6 +128,14 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    // With Ctrl it is the whole bar, whatever is under the pointer.
+                    (Slot::Bar(_), _) if far > ISLAND_DRAG && self.pulls_bar() && self.is_island(n, *slot) => {
+                        let (slot, place, px) = (*slot, *place, *px);
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.take_bar(n, px);
+                        self.drag_bar(n, x);
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
@@ -167,6 +177,7 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::Bar(..) => self.drag_bar(n, x),
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -353,6 +364,9 @@ impl App {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            } else if self.is_island(n, slot) && button == Button::Left && self.pulls_bar() {
+                win::capture(Some(h));
+                self.take_bar(n, x);
             } else {
                 self.set_field(self.home_field());
             }
@@ -466,6 +480,10 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::Bar(..) => {
+                self.shown.sliding = false;
+                self.dirty |= topic::VIEW;
+            }
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -493,6 +511,10 @@ impl App {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
                 }
+            }
+            Grab::Bar(..) => {
+                self.shown.sliding = false;
+                self.dirty |= topic::VIEW;
             }
             Grab::Island(..) => {
                 self.shown.held = None;
@@ -541,6 +563,8 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            // The middle is easy to find again.
+            Slide::Along => self.set(|c| c.bar.along = if (v - 0.5).abs() < 0.03 { 0.5 } else { v }),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -579,6 +603,29 @@ impl App {
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
         }
+    }
+    /// Ctrl takes hold of the whole bar, as long as it is one row.
+    fn pulls_bar(&self) -> bool {
+        win::held(VK_CONTROL) && self.st.cfg.bar.arrange == Arrange::Together
+    }
+    /// From here on the bar goes where the pointer goes.
+    fn take_bar(&mut self, n: usize, x: f32) {
+        self.hide_tip();
+        if self.shown.panel.is_some() {
+            self.close(false);
+        }
+        self.point(n, None);
+        self.shown.sliding = true;
+        self.grab = Grab::Bar(x, self.st.cfg.bar.along);
+    }
+    fn drag_bar(&mut self, n: usize, x: f32) {
+        let Grab::Bar(x0, from) = self.grab else { return };
+        let s = &self.screens[n];
+        let left = s.bar.iter().map(|b| b.1.rect.x).fold(f32::MAX, f32::min);
+        let right = s.bar.iter().map(|b| b.1.rect.right()).fold(0.0, f32::max);
+        let to = slide(from, x - x0, right - left, s.ctx.w, crate::layout::MARGIN);
+        self.set(|c| c.bar.along = to);
+        self.dirty |= topic::VIEW;
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));

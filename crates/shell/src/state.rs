@@ -124,6 +124,8 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    /// Where the bar stands along the edge.
+    Along,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
