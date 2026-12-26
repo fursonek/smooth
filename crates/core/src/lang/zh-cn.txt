@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Workspaces = 工作区
+All quiet = 暂无通知

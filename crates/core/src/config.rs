@@ -105,6 +105,7 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    Workspaces,
 }
 
 impl Island {
@@ -122,6 +123,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::Workspaces,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {

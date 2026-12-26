@@ -410,6 +410,10 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::TaskView => {
+                self.close(false);
+                util::thread("taskview", util::task_view);
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();

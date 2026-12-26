@@ -78,7 +78,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::ShowDesktop | Island::Workspaces => Some(s.label.clone()),
             _ => None,
         };
     }
@@ -140,6 +140,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Workspaces => Some((tr("Workspaces").into(), Act::TaskView)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -316,7 +317,36 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
+            let unread = st.unread();
+            let dnd = st.cfg.alerts.do_not_disturb;
+            let note_detail = if dnd {
+                tr("Do not disturb").to_string()
+            } else if unread > 0 {
+                unread.to_string()
+            } else {
+                tr("All quiet").to_string()
+            };
+            chunk(f, tr("Notifications"), note_detail, Act::Toggle(What::Notes), &mut |f| {
+                let col = if dnd {
+                    c.faint
+                } else if unread > 0 {
+                    c.accent
+                } else {
+                    c.dim
+                };
+                f.icon(g::BELL, 14.0, col);
+                if unread > 0 && !dnd {
+                    f.gap(5.0);
+                    f.text(&unread.to_string(), 12.5, 600, c.accent);
+                }
+            });
             f.gap(6.0);
+            return;
+        }
+        Island::Workspaces => {
+            f.gap(11.0);
+            f.icon(g::WORKSPACES, 15.0, c.text);
+            f.gap(11.0);
             return;
         }
         _ => {}
