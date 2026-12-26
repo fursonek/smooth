@@ -3,6 +3,7 @@
 use smooth_platform::util::{hwnd, id};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -72,15 +73,12 @@ thread_local! {
 
 // Windows asks for the minimize destination synchronously, even during a restore.
 // Keep only the last painted destinations here, without borrowing the running App.
-thread_local! {
-    static MIN_RECTS: RefCell<Vec<(isize, [i16; 4])>> = const { RefCell::new(Vec::new()) };
-}
+static MIN_RECTS: Mutex<Vec<(isize, [i16; 4])>> = Mutex::new(Vec::new());
 
 pub fn minimize_targets(targets: impl Iterator<Item = (isize, [i16; 4])>) {
-    MIN_RECTS.with_borrow_mut(|rects| {
-        rects.clear();
-        rects.extend(targets);
-    });
+    // Do all layout work outside the lock. The listener always sees a complete bar.
+    let mut next = targets.collect();
+    std::mem::swap(&mut *MIN_RECTS.lock().unwrap(), &mut next);
 }
 
 // The shell passes a window handle followed by four signed *shorts* on Windows 11.
@@ -92,11 +90,10 @@ struct MinRect {
 }
 
 fn answer_minimize(info: &mut MinRect) -> bool {
-    MIN_RECTS.with_borrow(|rects| {
-        let Some((_, rect)) = rects.iter().find(|(h, _)| *h == info.window) else { return false };
-        info.rect = *rect;
-        true
-    })
+    let Ok(rects) = MIN_RECTS.lock() else { return false };
+    let Some((_, rect)) = rects.iter().find(|(h, _)| *h == info.window) else { return false };
+    info.rect = *rect;
+    true
 }
 
 unsafe fn minimize_request(l: LPARAM) -> LRESULT {
@@ -113,6 +110,86 @@ unsafe fn minimize_request(l: LPARAM) -> LRESULT {
             return LRESULT(0);
         }
         LRESULT(answer_minimize(&mut *ptr) as isize)
+    }
+}
+
+// A minimize request must be answered before the sender resumes. The UI can be
+// busy painting, so only this thread listens to the shell. Other events still
+// go through the regular host and its event queue.
+thread_local! {
+    static FORWARD: Cell<(u32, isize)> = const { Cell::new((0, 0)) };
+}
+const STOP_HOOK: u32 = WM_APP + 3;
+
+unsafe extern "system" fn shell_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let (message, host) = FORWARD.get();
+    unsafe {
+        if m == message && message != 0 {
+            if w.0 == HSHELL_GETMINRECT as usize {
+                return minimize_request(l);
+            }
+            let _ = PostMessageW(Some(hwnd(host)), m, w, l);
+            return LRESULT(0);
+        }
+        if m == STOP_HOOK {
+            PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        if m == WM_CLOSE {
+            return LRESULT(0);
+        }
+        DefWindowProcW(h, m, w, l)
+    }
+}
+
+pub struct ShellHook {
+    host: isize,
+    worker: Option<isize>,
+}
+
+impl ShellHook {
+    fn start(host: isize, message: u32) -> Self {
+        let (ready, wait) = std::sync::mpsc::sync_channel(0);
+        smooth_platform::util::thread("shell hook", move || unsafe {
+            let Ok(hi) = GetModuleHandleW(None) else { return };
+            let name = w!("SmoothShellHook");
+            let wc = WNDCLASSW { lpfnWndProc: Some(shell_proc), hInstance: hi.into(), lpszClassName: name, ..Default::default() };
+            if RegisterClassW(&wc) == 0 {
+                return;
+            }
+            FORWARD.set((message, host));
+            let Ok(h) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name, PCWSTR::null(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
+            if RegisterShellHookWindow(h).as_bool() {
+                // If the host has already fallen back, unregister immediately.
+                if ready.send(id(h)).is_ok() {
+                    let mut msg = MSG::default();
+                    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                        DispatchMessageW(&msg);
+                    }
+                }
+                let _ = DeregisterShellHookWindow(h);
+            }
+            let _ = DestroyWindow(h);
+        });
+        let worker = wait.recv_timeout(std::time::Duration::from_secs(2)).ok();
+        if worker.is_none() {
+            unsafe {
+                let _ = RegisterShellHookWindow(hwnd(host));
+            }
+        }
+        Self { host, worker }
+    }
+}
+
+impl Drop for ShellHook {
+    fn drop(&mut self) {
+        unsafe {
+            if let Some(h) = self.worker {
+                let _ = PostMessageW(Some(hwnd(h)), STOP_HOOK, WPARAM(0), LPARAM(0));
+            } else {
+                let _ = DeregisterShellHookWindow(hwnd(self.host));
+            }
+        }
     }
 }
 
@@ -284,17 +361,16 @@ fn home() -> HSTRING {
     smooth_platform::util::data_dir().as_os_str().into()
 }
 /// The window that hears about the system. Never shown.
-pub fn host() -> Result<isize> {
+pub fn host() -> Result<(isize, ShellHook)> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
-        let _ = RegisterShellHookWindow(h);
         let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
         smooth_platform::clipboard::watch(id(h));
-        Ok(id(h))
+        Ok((id(h), ShellHook::start(id(h), IDS.get()[0])))
     }
 }
 
@@ -412,17 +488,49 @@ mod minimize_tests {
     use super::*;
 
     #[test]
-    fn only_answer_for_current_app_icons() {
+    fn listener_uses_the_latest_complete_snapshot_while_the_ui_is_busy() {
         let mut info = MinRect { window: 20, rect: [1, 2, 3, 4] };
         let icon = [-640, 50, -610, 80];
         minimize_targets([(10, icon)].into_iter());
         assert!(!answer_minimize(&mut info));
         assert_eq!(info.rect, [1, 2, 3, 4]);
-        info.window = 10;
-        assert!(answer_minimize(&mut info));
-        assert_eq!(info.rect, icon);
+        let ask = |window| {
+            std::thread::spawn(move || {
+                let mut query = MinRect { window, rect: [0; 4] };
+                answer_minimize(&mut query).then_some(query.rect)
+            })
+            .join()
+            .unwrap()
+        };
+        assert_eq!(ask(10), Some(icon));
+        // Computing the next layout must not block the listener or expose a partial list.
+        minimize_targets(std::iter::once_with(|| {
+            assert!(MIN_RECTS.try_lock().is_ok());
+            assert_eq!(ask(10), Some(icon));
+            (30, icon)
+        }));
+        assert_eq!(ask(10), None);
+        assert_eq!(ask(30), Some(icon));
         minimize_targets(std::iter::empty());
-        assert!(!answer_minimize(&mut info));
+        assert_eq!(ask(30), None);
+    }
+
+    #[test]
+    fn listener_only_forwards_ordinary_shell_events() {
+        unsafe {
+            let host = CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), PCWSTR::null(), WS_POPUP, 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap();
+            let shell = 0xc123;
+            FORWARD.set((shell, id(host)));
+            shell_proc(HWND::default(), shell, WPARAM(HSHELL_GETMINRECT as usize), LPARAM(0));
+            shell_proc(HWND::default(), shell, WPARAM(HSHELL_WINDOWCREATED as usize), LPARAM(42));
+            FORWARD.set((0, 0));
+            let mut msg = MSG::default();
+            assert!(PeekMessageW(&mut msg, Some(host), shell, shell, PM_REMOVE).as_bool());
+            assert_eq!(msg.wParam.0, HSHELL_WINDOWCREATED as usize);
+            assert_eq!(msg.lParam.0, 42);
+            assert!(!PeekMessageW(&mut msg, Some(host), shell, shell, PM_REMOVE).as_bool());
+            DestroyWindow(host).unwrap();
+        }
     }
 
     #[test]
