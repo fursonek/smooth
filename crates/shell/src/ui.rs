@@ -406,12 +406,13 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
 /// `1,5 GB` style, short.
 pub fn bytes(n: u64) -> String {
     let n = n as f64;
+    let ru = smooth_core::i18n::russian();
     let (v, u) = match n {
-        n if n >= 1e12 => (n / 1099511627776.0, "TB"),
-        n if n >= 1e9 => (n / 1073741824.0, "GB"),
-        n if n >= 1e6 => (n / 1048576.0, "MB"),
-        _ => (n / 1024.0, "KB"),
+        n if n >= 1e12 => (n / 1099511627776.0, if ru { "ТБ" } else { "TB" }),
+        n if n >= 1e9 => (n / 1073741824.0, if ru { "ГБ" } else { "GB" }),
+        n if n >= 1e6 => (n / 1048576.0, if ru { "МБ" } else { "MB" }),
+        _ => (n / 1024.0, if ru { "КБ" } else { "KB" }),
     };
-    let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {u}", if smooth_core::i18n::polish() { s.replace('.', ",") } else { s })
+    let s = if v >= 100.0 || u == "KB" || u == "КБ" { format!("{v:.0}") } else { format!("{v:.1}") };
+    format!("{} {u}", if smooth_core::i18n::uses_comma() { s.replace('.', ",") } else { s })
 }

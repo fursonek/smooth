@@ -1,7 +1,7 @@
 //! The calculator inside search: `2*(3+4)`, `sqrt(2)`, `15% of 80`.
 
 pub fn eval(src: &str) -> Option<f64> {
-    let s = src.trim().trim_end_matches('=').replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*");
+    let s = src.trim().trim_end_matches('=').replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*").replace(" от ", "*");
     if !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {
         return None;
     }
@@ -146,6 +146,7 @@ mod tests {
         ok("2+3*4-1", "13");
         ok("-2^2", "-4");
         ok("15% of 80", "12");
+        ok("15% от 80", "12");
         ok("1,5 * 2", "3");
         ok("0.1+0.2", "0.3");
         ok("sqrt(2)*10", "14.1421356237");

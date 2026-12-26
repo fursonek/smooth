@@ -13,6 +13,7 @@ pub fn fold(c: char) -> char {
         'ú' | 'ù' | 'û' | 'ü' | 'ů' => 'u',
         'ź' | 'ż' | 'ž' => 'z',
         'ý' | 'ÿ' => 'y',
+        'ё' => 'е',
         c => c,
     }
 }
@@ -88,7 +89,7 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     let (name, base) = match key.to_lowercase().as_str() {
         "yt" => ("YouTube", "https://www.youtube.com/results?search_query="),
         "gh" => ("GitHub", "https://github.com/search?q="),
-        "wiki" | "w" => ("Wikipedia", "https://en.wikipedia.org/w/index.php?search="),
+        "wiki" | "w" => ("Wikipedia", if crate::i18n::russian() { "https://ru.wikipedia.org/w/index.php?search=" } else { "https://en.wikipedia.org/w/index.php?search=" }),
         "maps" => ("Google Maps", "https://www.google.com/maps/search/"),
         "so" => ("Stack Overflow", "https://stackoverflow.com/search?q="),
         "crates" => ("crates.io", "https://crates.io/search?q="),
@@ -112,7 +113,7 @@ pub fn as_url(q: &str) -> Option<String> {
     }
     let host = q.split('/').next()?;
     let tld = host.rsplit('.').next()?;
-    let known = ["com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
+    let known = ["com", "org", "net", "io", "dev", "pl", "ru", "рф", "su", "by", "kz", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
     (host.contains('.') && !host.starts_with('.') && known.contains(&tld)).then(|| format!("https://{q}"))
 }
 
@@ -129,6 +130,7 @@ mod tests {
         assert_eq!(best("vsc", &apps), Some("Visual Studio Code"));
         assert_eq!(best("code", &apps), Some("Visual Studio Code"));
         assert_eq!(best("zrodlo", &apps), Some("Źródło"));
+        assert!(score("елка", "Ёлка").is_some());
         assert_eq!(best("edge mic", &apps), Some("Microsoft Edge"));
         assert_eq!(best("dscrd", &apps), Some("Discord"));
         assert_eq!(best("qqq", &apps), None);
@@ -138,6 +140,7 @@ mod tests {
     #[test]
     fn urls_and_shortcuts() {
         assert_eq!(as_url("github.com/x").as_deref(), Some("https://github.com/x"));
+        assert_eq!(as_url("ya.ru").as_deref(), Some("https://ya.ru"));
         assert_eq!(as_url("notes.txt"), None);
         assert_eq!(as_url("hello world.com"), None);
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");

@@ -26,6 +26,13 @@ const HINTS: &[&str] = &[
     "codice",
     "bestätigung",
     "bestatigung",
+    "код",
+    "пароль",
+    "одноразов",
+    "подтвержд",
+    "провероч",
+    "вход",
+    "авториз",
 ];
 
 fn plausible(tok: &str) -> bool {
@@ -84,6 +91,8 @@ mod tests {
         assert_eq!(find("Verification code: 7KQ2XM").as_deref(), Some("7KQ2XM"));
         assert_eq!(find("Kod: 0042. Ważny 10 minut").as_deref(), Some("0042"));
         assert_eq!(find("G-123456 is your Google verification code").as_deref(), Some("123456"));
+        assert_eq!(find("Ваш код подтверждения: 482 913").as_deref(), Some("482913"));
+        assert_eq!(find("Одноразовый пароль для входа 739104").as_deref(), Some("739104"));
     }
     #[test]
     fn ignores() {
