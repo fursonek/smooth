@@ -219,6 +219,7 @@ Power and sleep = Alimentazione e sospensione
 Storage = Archiviazione
 Mouse = Mouse
 Keyboard = Tastiera
+Keyboard language = Lingua della tastiera
 Language and region = Lingua e area geografica
 Date and time = Data e ora
 Printers and scanners = Stampanti e scanner

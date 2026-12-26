@@ -222,6 +222,7 @@ Power and sleep = Güç ve uyku
 Storage = Depolama
 Mouse = Fare
 Keyboard = Klavye
+Keyboard language = Klavye dili
 Language and region = Dil ve bölge
 Date and time = Tarih ve saat
 Printers and scanners = Yazıcılar ve tarayıcılar

@@ -222,6 +222,7 @@ Power and sleep = 电源和睡眠
 Storage = 存储
 Mouse = 鼠标
 Keyboard = 键盘
+Keyboard language = 键盘语言
 Language and region = 语言和区域
 Date and time = 日期和时间
 Printers and scanners = 打印机和扫描仪

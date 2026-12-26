@@ -129,6 +129,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::Lang => st.layouts.iter().map(|l| Some(Item { glyph: if l.hkl == st.layout { g::CHECK } else { g::KEYBOARD }, label: l.label(), act: Act::Lang(l.hkl), bad: false })).collect(),
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![
@@ -189,5 +190,23 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keyboard_languages_mark_the_one_in_use() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let layout = |hkl, code: &str, name: &str| smooth_platform::keyboard::Layout { hkl, code: code.into(), region: "US".into(), name: name.into(), language: name.into() };
+        st.layouts = vec![layout(0x0409_0409, "ENG", "US"), layout(0x0415_0415, "POL", "Polish (Programmers)")];
+        st.layout = 0x0415_0415;
+        let v = items(&st, 0, &Menu::Lang);
+        let rows: Vec<_> = v.iter().map(|x| x.as_ref().unwrap()).collect();
+        assert_eq!(rows.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["ENG  US", "POL  Polish (Programmers)"]);
+        assert_eq!(rows.iter().map(|i| i.glyph).collect::<Vec<_>>(), [g::KEYBOARD, g::CHECK]);
+        assert!(matches!(rows[1].act, Act::Lang(0x0415_0415)));
     }
 }

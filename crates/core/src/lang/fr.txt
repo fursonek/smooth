@@ -220,6 +220,7 @@ Power and sleep = Alimentation et veille
 Storage = Stockage
 Mouse = Souris
 Keyboard = Clavier
+Keyboard language = Langue du clavier
 Language and region = Langue et région
 Date and time = Date et heure
 Printers and scanners = Imprimantes et scanners

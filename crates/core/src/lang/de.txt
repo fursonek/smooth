@@ -220,6 +220,7 @@ Power and sleep = Energie und Standby
 Storage = Speicher
 Mouse = Maus
 Keyboard = Tastatur
+Keyboard language = Tastatursprache
 Language and region = Sprache und Region
 Date and time = Datum und Uhrzeit
 Printers and scanners = Drucker und Scanner

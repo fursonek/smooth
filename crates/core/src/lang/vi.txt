@@ -223,6 +223,7 @@ Power and sleep = Nguồn điện và chế độ ngủ
 Storage = Bộ nhớ lưu trữ
 Mouse = Chuột
 Keyboard = Bàn phím
+Keyboard language = Ngôn ngữ bàn phím
 Language and region = Ngôn ngữ và khu vực
 Date and time = Ngày và giờ
 Printers and scanners = Máy in và máy quét

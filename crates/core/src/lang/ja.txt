@@ -222,6 +222,7 @@ Power and sleep = 電源とスリープ
 Storage = 記憶域
 Mouse = マウス
 Keyboard = キーボード
+Keyboard language = キーボードの言語
 Language and region = 言語と地域
 Date and time = 日付と時刻
 Printers and scanners = プリンターとスキャナー

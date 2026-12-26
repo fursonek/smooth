@@ -219,6 +219,7 @@ Power and sleep = Питание и спящий режим
 Storage = Память устройства
 Mouse = Мышь
 Keyboard = Клавиатура
+Keyboard language = Язык клавиатуры
 Language and region = Язык и регион
 Date and time = Дата и время
 Printers and scanners = Принтеры и сканеры

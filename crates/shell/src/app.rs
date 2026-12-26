@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, keyboard, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -71,6 +71,8 @@ pub enum Tick {
     Github,
     Limits,
     Agents,
+    /// Which keyboard language the window in front is using.
+    Layout,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -263,6 +265,8 @@ impl App {
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
+        st.layouts = keyboard::layouts();
+        st.layout = keyboard::current();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -509,6 +513,13 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        // The keyboard language belongs to the window in front and can change under our feet.
+        let language = bar && self.st.cfg.bar.language && self.st.layouts.len() > 1;
+        if language && !self.waiting(Tick::Layout) {
+            self.after(Tick::Layout, 0);
+        } else if !language {
+            self.cancel(Tick::Layout);
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -688,6 +699,12 @@ impl App {
                 (self.agents_at, self.st.agents) = (None, None);
                 self.dirty |= topic::APPS | topic::PILL;
             }
+            Tick::Layout => {
+                self.sync_layout();
+                if self.st.cfg.bar.language && self.st.layouts.len() > 1 {
+                    self.after(Tick::Layout, 400);
+                }
+            }
             Tick::Update => {
                 if self.st.cfg.general.updates && !self.st.update.busy() {
                     crate::update::look(&self.link);
@@ -760,6 +777,8 @@ impl App {
                 if what == 0x14 {
                     self.wallpaper();
                 }
+                self.refresh_layouts();
+                self.sync_layout();
                 let look = util::system_look();
                 if look != self.st.look {
                     self.st.look = look;
@@ -901,6 +920,8 @@ impl App {
     }
     /// Another window came to the front.
     fn activated(&mut self) {
+        // Its keyboard language is the one to show, and the one our own fields should type in.
+        self.sync_layout();
         let h = wins::root_owner(wins::foreground());
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
@@ -1353,6 +1374,29 @@ impl App {
         }
     }
 
+    /// Read the installed keyboard languages again, after one was added or removed.
+    pub fn refresh_layouts(&mut self) {
+        let list = keyboard::layouts();
+        if list != self.st.layouts {
+            self.st.layouts = list;
+            self.dirty |= topic::LANG;
+        }
+    }
+    /// Read the keyboard language of the window in front, and let our own windows follow it.
+    pub fn sync_layout(&mut self) {
+        let cur = keyboard::current();
+        if cur == 0 {
+            return;
+        }
+        if !self.st.layouts.iter().any(|l| l.hkl == cur) {
+            self.refresh_layouts();
+        }
+        if self.st.layout != cur {
+            self.st.layout = cur;
+            self.dirty |= topic::LANG;
+        }
+        keyboard::adopt(cur);
+    }
     pub fn refresh_apps(&mut self) {
         if self.apps_at.is_none_or(|t| t.elapsed().as_secs() > 600) {
             self.apps_at = Some(Instant::now());
@@ -1618,6 +1662,7 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.sync_layout();
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -1793,6 +1838,10 @@ impl App {
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
+        if matches!(what, What::Menu(Menu::Lang)) {
+            self.refresh_layouts();
+        }
+        self.sync_layout();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;

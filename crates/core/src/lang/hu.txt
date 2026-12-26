@@ -220,6 +220,7 @@ Power and sleep = Energia és alvó állapot
 Storage = Tárhely
 Mouse = Egér
 Keyboard = Billentyűzet
+Keyboard language = Billentyűzet nyelve
 Language and region = Nyelv és régió
 Date and time = Dátum és idő
 Printers and scanners = Nyomtatók és szkennerek

@@ -221,6 +221,7 @@ Power and sleep = 전원 및 절전
 Storage = 저장소
 Mouse = 마우스
 Keyboard = 키보드
+Keyboard language = 키보드 언어
 Language and region = 언어 및 지역
 Date and time = 날짜 및 시간
 Printers and scanners = 프린터 및 스캐너

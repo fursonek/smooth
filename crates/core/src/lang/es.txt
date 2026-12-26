@@ -222,6 +222,7 @@ Power and sleep = Energía y suspensión
 Storage = Almacenamiento
 Mouse = Ratón
 Keyboard = Teclado
+Keyboard language = Idioma del teclado
 Language and region = Idioma y región
 Date and time = Fecha y hora
 Printers and scanners = Impresoras y escáneres

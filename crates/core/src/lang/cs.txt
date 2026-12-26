@@ -220,6 +220,7 @@ Power and sleep = Napájení a spánek
 Storage = Úložiště
 Mouse = Myš
 Keyboard = Klávesnice
+Keyboard language = Jazyk klávesnice
 Language and region = Jazyk a oblast
 Date and time = Datum a čas
 Printers and scanners = Tiskárny a skenery
