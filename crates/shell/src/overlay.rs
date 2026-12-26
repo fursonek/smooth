@@ -117,6 +117,8 @@ pub struct Shown {
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
+    /// Monitor id and target rectangle (desktop pixels) while dragging a window to a snap edge.
+    pub snap: Option<(isize, Rect)>,
 }
 
 /// The layers of a screen, from the top.
@@ -449,7 +451,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
-        self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
+        self.haul(st, motion, shown.cargo.as_ref(), shown.snap, dirty)?;
         if self.cargo.is_none() {
             self.pictures(motion);
         }
@@ -469,8 +471,8 @@ impl Overlay {
     }
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
-    pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {
-        if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
+    pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, snap: Option<(isize, Rect)>, dirty: u32) -> Result<()> {
+        if cargo.is_none() && snap.is_none() && self.cargo.is_none() && self.target.is_none() {
             return Ok(());
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -502,7 +504,11 @@ impl Overlay {
         }
 
         let k = self.scale;
-        let to = cargo.and_then(|c| c.to).filter(|l| l.monitor == self.m.id).map(|l| l.seen.offset(-self.m.x as f32, -self.m.y as f32).inset(3.0 * k, 3.0 * k));
+        let to = cargo
+            .and_then(|c| c.to)
+            .filter(|l| l.monitor == self.m.id)
+            .map(|l| l.seen.offset(-self.m.x as f32, -self.m.y as f32).inset(3.0 * k, 3.0 * k))
+            .or_else(|| snap.filter(|(m, _)| *m == self.m.id).map(|(_, r)| r.offset(-self.m.x as f32, -self.m.y as f32).inset(6.0 * k, 6.0 * k)));
         match (to, &self.target) {
             (Some(to), t) => {
                 if t.is_none() {

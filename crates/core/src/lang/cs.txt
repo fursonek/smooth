@@ -552,3 +552,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Window snapping = Přichytávání oken
+Win+Arrows and dragging windows to screen edges = Win+šipky a přetahování oken k okrajům obrazovky
+Snap or resize window = Přichytit nebo změnit velikost okna

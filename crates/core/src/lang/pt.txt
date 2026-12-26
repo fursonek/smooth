@@ -555,3 +555,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Window snapping = Ajuste de janelas
+Win+Arrows and dragging windows to screen edges = Win+Setas e arrastar janelas para as bordas da tela
+Snap or resize window = Ajustar ou redimensionar janela

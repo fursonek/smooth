@@ -340,6 +340,86 @@ pub fn resize(h: isize, up: bool) {
         }
     }
 }
+/// Whether a window can be snapped: visible, top-level, resizable, and not a tool or shell window.
+pub fn snappable(h: isize) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        if !IsWindow(Some(w)).as_bool() || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
+            return false;
+        }
+        if GetAncestor(w, GA_ROOT) != w {
+            return false;
+        }
+        let mut p = 0u32;
+        GetWindowThreadProcessId(w, Some(&mut p));
+        if is_shell(p) {
+            return false;
+        }
+        let style = GetWindowLongW(w, GWL_STYLE) as u32;
+        let ex = GetWindowLongW(w, GWL_EXSTYLE) as u32;
+        style & WS_THICKFRAME.0 != 0 && ex & WS_EX_TOOLWINDOW.0 == 0
+    }
+}
+pub fn is_maximized(h: isize) -> bool {
+    unsafe { IsZoomed(hwnd(h)).as_bool() }
+}
+pub fn maximize(h: isize) {
+    unsafe {
+        let w = hwnd(h);
+        if GetWindowLongW(w, GWL_STYLE) as u32 & WS_MAXIMIZEBOX.0 != 0 {
+            let _ = ShowWindowAsync(w, SW_MAXIMIZE);
+        }
+    }
+}
+pub fn restore(h: isize) {
+    unsafe {
+        let _ = ShowWindowAsync(hwnd(h), SW_RESTORE);
+    }
+}
+pub fn monitor_of(h: isize) -> Option<isize> {
+    unsafe {
+        let m = MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST);
+        (!m.is_invalid()).then_some(id_of(m))
+    }
+}
+pub fn work_area(monitor: isize) -> Option<Rect> {
+    unsafe {
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(HMONITOR(monitor as _), &mut i).as_bool().then(|| from(i.rcWork))
+    }
+}
+pub fn window_rect(h: isize) -> Option<Rect> {
+    unsafe {
+        let mut r = RECT::default();
+        GetWindowRect(hwnd(h), &mut r).ok().map(|()| from(r))
+    }
+}
+/// Snap a window so its visible frame fills `seen` cleanly, compensating for invisible DWM borders.
+pub fn snap_to(h: isize, seen: Rect) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        if IsIconic(w).as_bool() || IsZoomed(w).as_bool() {
+            let _ = ShowWindow(w, SW_RESTORE);
+        }
+        let mut edges = [0.0f32; 4];
+        let mut r = RECT::default();
+        let mut q = RECT::default();
+        if GetWindowRect(w, &mut r).is_ok() && DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_ok() {
+            edges = [q.left - r.left, q.top - r.top, r.right - q.right, r.bottom - q.bottom].map(|e| e.max(0) as f32);
+        }
+        let [l, t, ri, b] = edges;
+        let x = (seen.x - l).round() as i32;
+        let y = (seen.y - t).round() as i32;
+        let width = (seen.w + l + ri).round() as i32;
+        let height = (seen.h + t + b).round() as i32;
+        for _ in 0..2 {
+            if SetWindowPos(w, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE).is_err() {
+                return false;
+            }
+        }
+        true
+    }
+}
 pub fn close(h: isize) {
     unsafe {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
@@ -531,6 +611,10 @@ pub enum Change {
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
     Moved,
+    /// A window started being dragged or resized.
+    MoveStart(isize),
+    /// A window finished being dragged or resized.
+    MoveEnd(isize),
     /// A taskbar window of Explorer was shown.
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
@@ -560,8 +644,9 @@ pub fn watch(post: Post<Change>) {
                 follow(h);
                 Change::Foreground
             }
+            EVENT_SYSTEM_MOVESIZESTART => Change::MoveStart(id(h)),
             // It may be on another screen now, which changes the list.
-            EVENT_SYSTEM_MOVESIZEEND => Change::List,
+            EVENT_SYSTEM_MOVESIZEEND => Change::MoveEnd(id(h)),
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
@@ -615,7 +700,7 @@ pub fn watch(post: Post<Change>) {
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
         ] {

@@ -59,6 +59,8 @@ pub enum Tick {
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
+    /// Check pointer position while dragging a window for edge/corner snap zones.
+    Snap,
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
@@ -233,6 +235,14 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Last snapped zone per window for Win+Arrow cycling.
+    snapped: HashMap<isize, smooth_core::snap::Zone>,
+    /// Original window rect before snapping, so Restore returns it cleanly.
+    snap_restore: HashMap<isize, Rect>,
+    /// Currently dragged external window and its starting rect (to ignore border resizes).
+    dragging_win: Option<(isize, Rect)>,
+    /// Active snap target while dragging: monitor, zone, and destination work-area rect.
+    snap_zone: Option<(isize, smooth_core::snap::Zone, Rect)>,
     quit: bool,
 }
 
@@ -330,6 +340,10 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            snapped: HashMap::new(),
+            snap_restore: HashMap::new(),
+            dragging_win: None,
+            snap_zone: None,
             quit: false,
         };
         a.tidy();
@@ -606,6 +620,7 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::Snap => self.snap_tick(),
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
@@ -989,6 +1004,11 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::MoveStart(h)) => self.snap_move_start(h),
+            Msg::Windows(wins::Change::MoveEnd(h)) => {
+                self.snap_move_end(h);
+                self.after(Tick::Windows, 40);
+            }
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
                 if self.bubble.1.window(Instant::now()) {
@@ -1319,7 +1339,9 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        let snap = g.win_key && g.snap_windows;
+        keys::SNAP.store(on && snap, Relaxed);
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || snap) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1430,6 +1452,8 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        self.snapped.retain(|h, _| owner.contains_key(h));
+        self.snap_restore.retain(|h, _| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
@@ -1513,7 +1537,7 @@ impl App {
             }
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
-            let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
+            let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at)) || self.shown.snap.is_some_and(|(m, _)| m == id);
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
@@ -2134,7 +2158,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.snap_windows, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -2234,6 +2258,144 @@ impl App {
     /// Whose keyboard it was before a panel took it, or 0.
     pub fn before(&self) -> isize {
         self.before
+    }
+
+    // Window snapping.
+
+    pub fn snap_active(&mut self, dir: smooth_core::snap::Dir) {
+        use smooth_core::snap::{next_outcome, zone_rect, Outcome, Zone};
+        let h = wins::root_owner(wins::foreground());
+        if h == 0 || self.screens.iter().any(|s| s.input == h || s.show == h) || !wins::snappable(h) {
+            return;
+        }
+        let maximized = wins::is_maximized(h);
+        let current = self.snapped.get(&h).copied();
+        match next_outcome(current, maximized, dir) {
+            Outcome::Minimize => {
+                self.snapped.remove(&h);
+                wins::minimize(h);
+            }
+            Outcome::Restore => {
+                self.snapped.remove(&h);
+                if maximized {
+                    wins::restore(h);
+                } else if let Some(prev) = self.snap_restore.remove(&h) {
+                    wins::snap_to(h, prev);
+                } else {
+                    wins::restore(h);
+                }
+            }
+            Outcome::Snap(zone) => {
+                if current.is_none() && !maximized {
+                    if let Some(r) = wins::window_rect(h) {
+                        self.snap_restore.entry(h).or_insert(r);
+                    }
+                }
+                if zone == Zone::Maximize {
+                    wins::maximize(h);
+                    self.snapped.insert(h, Zone::Maximize);
+                } else if let Some(work) = wins::monitor_of(h).and_then(wins::work_area) {
+                    let target = zone_rect(zone, work);
+                    if wins::snap_to(h, target) {
+                        self.snapped.insert(h, zone);
+                    }
+                }
+            }
+        }
+    }
+
+    fn snap_move_start(&mut self, h: isize) {
+        if !self.st.cfg.general.snap_windows || self.run.trial || self.game {
+            return;
+        }
+        if h == 0 || self.screens.iter().any(|s| s.input == h || s.show == h) || !wins::snappable(h) {
+            return;
+        }
+        if let Some(r) = wins::window_rect(h) {
+            self.dragging_win = Some((h, r));
+            self.snap_zone = None;
+            self.after(Tick::Snap, 30);
+        }
+    }
+
+    fn snap_move_end(&mut self, h: isize) {
+        self.cancel(Tick::Snap);
+        let dragged = self.dragging_win.take();
+        let target = self.snap_zone.take();
+        let had_preview = self.shown.snap.take().is_some();
+        if had_preview {
+            self.sync_snap_preview();
+        }
+        if !dragged.is_some_and(|(w, _)| w == h) {
+            return;
+        }
+        if let Some((_, zone, r)) = target {
+            if !self.snapped.contains_key(&h) && !wins::is_maximized(h) {
+                if let Some((_, orig)) = dragged {
+                    self.snap_restore.entry(h).or_insert(orig);
+                }
+            }
+            if zone == smooth_core::snap::Zone::Maximize {
+                wins::maximize(h);
+                self.snapped.insert(h, zone);
+            } else if wins::snap_to(h, r) {
+                self.snapped.insert(h, zone);
+            }
+        } else {
+            self.snapped.remove(&h);
+            self.snap_restore.remove(&h);
+        }
+    }
+
+    fn snap_tick(&mut self) {
+        let Some((h, start)) = self.dragging_win else { return };
+        if !wins::exists(h) {
+            self.dragging_win = None;
+            self.snap_zone = None;
+            if self.shown.snap.take().is_some() {
+                self.sync_snap_preview();
+            }
+            return;
+        }
+        // Ignore border resizes: only snap while moving a window.
+        if let Some(cur) = wins::window_rect(h) {
+            if (cur.w - start.w).abs() > 4.0 || (cur.h - start.h).abs() > 4.0 {
+                self.dragging_win = None;
+                self.snap_zone = None;
+                if self.shown.snap.take().is_some() {
+                    self.sync_snap_preview();
+                }
+                return;
+            }
+        }
+        let (cx, cy) = util::cursor();
+        let mon_id = util::monitor_at(cx, cy);
+        let screen_info = self
+            .screens
+            .iter()
+            .find(|s| s.m.id == mon_id)
+            .map(|s| (rect(s.m.x as f32, s.m.y as f32, s.m.w as f32, s.m.h as f32), s.m.scale))
+            .or_else(|| util::monitors().into_iter().find(|m| m.id == mon_id).map(|m| (rect(m.x as f32, m.y as f32, m.w as f32, m.h as f32), m.scale)));
+        let next = screen_info.and_then(|(scr, scale)| {
+            let zone = smooth_core::snap::hit_zone(cx as f32, cy as f32, scr, scale)?;
+            let work = wins::work_area(mon_id)?;
+            Some((mon_id, zone, smooth_core::snap::zone_rect(zone, work)))
+        });
+        if next != self.snap_zone {
+            self.snap_zone = next;
+            self.shown.snap = next.map(|(m, _, r)| (m, r));
+            self.sync_snap_preview();
+        }
+        self.after(Tick::Snap, 30);
+    }
+
+    fn sync_snap_preview(&mut self) {
+        self.aside();
+        for s in &mut self.screens {
+            if s.haul(&self.st, self.motion, self.shown.cargo.as_ref(), self.shown.snap, 0).is_err() {
+                self.dirty |= topic::VIEW;
+            }
+        }
     }
 }
 
