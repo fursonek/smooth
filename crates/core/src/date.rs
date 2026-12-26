@@ -103,25 +103,28 @@ pub fn countdown(secs: i64) -> String {
     }
 }
 
-/// `4h 13m`, `8m`, `20s`.
+/// `4h 13m`, `8m`, `20s` (or Russian `4ч 13м`, `8м`, `20с`).
 pub fn span(secs: i64) -> String {
+    let ru = crate::i18n::russian();
+    let (d_u, h_u, m_u, s_u) = if ru { ("д", "ч", "м", "с") } else { ("d", "h", "m", "s") };
     if (1..60).contains(&secs) {
-        return format!("{secs}s");
+        return format!("{secs}{s_u}");
     }
     let m = (secs.max(0) + 30) / 60;
     if m >= 1440 {
-        format!("{}d {}h", m / 1440, m / 60 % 24)
+        format!("{}{d_u} {}{h_u}", m / 1440, m / 60 % 24)
     } else if m >= 60 {
-        format!("{}h {}m", m / 60, m % 60)
+        format!("{}{h_u} {}{m_u}", m / 60, m % 60)
     } else {
-        format!("{m}m")
+        format!("{m}{m_u}")
     }
 }
 
 /// The same without rounding, for what somebody has asked for: `1m 30s`.
 pub fn exact(secs: i64) -> String {
+    let (m_u, s_u) = if crate::i18n::russian() { ("м", "с") } else { ("m", "s") };
     match secs {
-        61..3600 if secs % 60 != 0 => format!("{}m {}s", secs / 60, secs % 60),
+        61..3600 if secs % 60 != 0 => format!("{}{m_u} {}{s_u}", secs / 60, secs % 60),
         _ => span(secs),
     }
 }
@@ -142,6 +145,8 @@ mod tests {
     }
     #[test]
     fn formats() {
+        let _g = crate::i18n::test_lock();
+        crate::i18n::set_locale(crate::i18n::Locale::En);
         assert_eq!(stamp(Date::new(2026, 12, 25).at(14 * 60 + 3) + 7), "2026-12-25 140307");
         assert_eq!(clock(0, false), "12:00 AM");
         assert_eq!(clock(13 * 60 + 5, false), "1:05 PM");
@@ -149,6 +154,10 @@ mod tests {
         assert_eq!(countdown(3723), "1:02:03");
         assert_eq!(span(4 * 3600 + 13 * 60), "4h 13m");
         assert_eq!((span(0), span(4), span(59), span(61), exact(90)), ("0m".into(), "4s".into(), "59s".into(), "1m".into(), "1m 30s".into()));
+        crate::i18n::set_locale(crate::i18n::Locale::Ru);
+        assert_eq!(span(4 * 3600 + 13 * 60), "4ч 13м");
+        assert_eq!((span(0), span(4), exact(90), span(2 * DAY + 3 * 3600)), ("0м".into(), "4с".into(), "1м 30с".into(), "2д 3ч".into()));
+        crate::i18n::set_locale(crate::i18n::Locale::En);
         assert!(Date::parse("2026-02-30").is_none());
     }
 }
