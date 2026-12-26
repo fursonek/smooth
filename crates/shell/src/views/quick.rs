@@ -11,8 +11,27 @@ const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
 
+// Sort display indices only: bitmaps, double clicks and menus use the original index.
+fn alphabetic<'a>(items: impl Iterator<Item = (usize, &'a str)>) -> Vec<usize> {
+    let mut keys: Vec<_> = items
+        .map(|(i, name)| {
+            let first = name.trim().lines().next().unwrap_or("").trim();
+            let key: String = first.chars().map(smooth_core::search::fold).collect();
+            (key.is_empty(), key, i)
+        })
+        .collect();
+    keys.sort_unstable();
+    keys.into_iter().map(|(_, _, i)| i).collect()
+}
+
 fn tray(st: &State) -> Vec<usize> {
-    st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
+    alphabetic(st.tray.iter().enumerate().filter(|(_, i)| i.displayable()).map(|(index, icon)| (index, icon.tip.as_str())))
+}
+
+#[test]
+fn tray_order_keeps_original_targets() {
+    let entries = [(0, "OneDrive"), (1, "Sécurité Windows"), (3, "Logitech G HUB"), (4, "discord"), (5, " ChatGPT"), (6, "Écran"), (7, ""), (8, "Discord\n1 message")];
+    assert_eq!(alphabetic(entries.into_iter()), [5, 4, 8, 6, 3, 0, 1, 7]);
 }
 
 fn tray_label(st: &State, i: usize) -> String {
@@ -33,7 +52,13 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
-    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    ui.picture(&tray_picture(ui.st, i), q.center(16.0, 16.0));
+}
+
+fn tray_picture(st: &State, i: usize) -> IconRef {
+    let t = &st.tray[i];
+    let key = if t.image.is_some() { format!("tray:{i}") } else { smooth_platform::util::process_path(smooth_platform::tray::owner_pid(t)).unwrap_or_else(|| t.tip.clone()) };
+    IconRef::File(key)
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
@@ -48,6 +73,10 @@ fn brightness_never_controls_a_different_screen() {
     assert!(brightness(&st, ctx).is_none());
     st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
+    let initial = size(&st, ctx, Quick::Main);
+    st.quick_min_height = initial.1;
+    st.screens.clear();
+    assert_eq!(size(&st, ctx, Quick::Main), initial);
 }
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
@@ -55,13 +84,14 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 || st.cfg.general.replace_taskbar { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
+    let h = if matches!(q, Quick::Main) { h.max(st.quick_min_height) } else { h };
     (W, h.min(ctx.h - 24.0))
 }
 
@@ -128,8 +158,20 @@ fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: 
     let lit = on == Some(true);
     ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
     ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
-    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
+    let night = matches!(act, Act::NightLight);
+    let caption = label;
+    ui.center(caption, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
     let s = ui.spot(r, label, 15.0, act);
+    if night {
+        let status = match on {
+            Some(true) => tr("On"),
+            Some(false) => tr("Off"),
+            None => tr("Not available"),
+        };
+        s.tip = Some(format!("{label} · {status}"));
+        s.detail = status.into();
+        s.alt = Act::Url("ms-settings:nightlight".into());
+    }
     if let Some(v) = on {
         s.role = Role::Toggle(v);
     }
@@ -213,8 +255,10 @@ fn main(ui: &mut Ui, mut a: Rect) {
         shortcuts(ui, tiles);
     }
     let icons = tray(st);
-    if !icons.is_empty() {
+    if !icons.is_empty() || st.cfg.general.replace_taskbar {
         let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
+        let refresh = tr("Refresh background icons");
+        ui.icon_button(heading.cut_right(28.0), '\u{E72C}', refresh, Act::RefreshTray).tip = Some(refresh.into());
         let label = tr("Pin icons");
         let width = ui.p.measure(label, 13.0, 600) + 40.0;
         ui.button(heading.cut_right(width), Some(g::PIN), label, Kind::Normal, Act::Open(What::Quick(Quick::Tray)));
@@ -254,7 +298,7 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         }),
         (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),
         (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
-        (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
+        (g::NIGHT, tr("Night light"), st.night_light, Act::NightLight),
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
     ];
@@ -375,7 +419,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 ui.p.fill(r, 13.0, c.card);
                 ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
                 let mut row = r.inset(12.0, 0.0);
-                ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
+                ui.picture(&tray_picture(st, i), row.cut_left(22.0).center(16.0, 16.0));
                 row.cut_left(10.0);
                 row.cut_right(54.0);
                 ui.text(&label, row, 13.0, 500, c.text);

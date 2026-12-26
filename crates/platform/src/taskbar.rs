@@ -361,3 +361,15 @@ mod tests {
         assert_eq!(order.iter().collect::<Vec<_>>(), [1, 2]);
     }
 }
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a running Windows desktop"]
+fn inspect_desktop_owner() {
+    let bars = explorer_bars();
+    assert!(!bars.is_empty());
+    for bar in bars {
+        let pid = crate::wins::pid(bar);
+        println!("taskbar PID={pid}, desktop={}, visible={}", crate::wins::is_shell(pid), unsafe { IsWindowVisible(bar).as_bool() });
+    }
+}

@@ -110,7 +110,8 @@ fn run(trial: bool) {
         before(p);
     }));
     match std::panic::catch_unwind(|| app::start(how)) {
-        Ok(Ok(())) => {}
+        Ok(Ok(true)) => std::process::exit(guard::APEX_PAUSE as i32),
+        Ok(Ok(false)) => {}
         Ok(Err(e)) => {
             taskbar::give_back(PATIENCE);
             install::failed(&e);

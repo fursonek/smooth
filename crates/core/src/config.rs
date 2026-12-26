@@ -152,6 +152,7 @@ pub struct General {
     pub name: String,
     pub size: Size,
     pub replace_taskbar: bool,
+    pub eco: bool,
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
@@ -171,6 +172,8 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    pub edge_blur: f32,
+    pub window_blend: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -185,6 +188,9 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    pub free: bool,
+    pub equal_gaps: bool,
+    pub positions: BTreeMap<Island, u16>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -273,6 +279,7 @@ pub struct Alerts {
 #[serde(default)]
 pub struct Games {
     pub step_aside: bool,
+    pub medal_apex: bool,
     pub exes: Vec<String>,
 }
 
@@ -309,6 +316,7 @@ impl Default for General {
             name: String::new(),
             size: Size::Normal,
             replace_taskbar: true,
+            eco: false,
             win_key: true,
             alt_tab: true,
             media_keys: true,
@@ -326,6 +334,8 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            edge_blur: 0.0,
+            window_blend: 0.9,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
@@ -340,6 +350,9 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            free: false,
+            equal_gaps: false,
+            positions: BTreeMap::new(),
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
@@ -381,7 +394,7 @@ impl Default for Alerts {
 }
 impl Default for Games {
     fn default() -> Self {
-        Self { step_aside: true, exes: vec![] }
+        Self { step_aside: true, medal_apex: false, exes: vec![] }
     }
 }
 impl Default for Feeds {
@@ -455,6 +468,8 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        self.look.window_blend = if self.look.window_blend.is_finite() { self.look.window_blend.clamp(0., 1.) } else { 0.9 };
+        self.look.edge_blur = if self.look.edge_blur.is_finite() { self.look.edge_blur.clamp(0., 1.) } else { 1. };
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {

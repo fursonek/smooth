@@ -138,7 +138,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && (*i != Island::Pill || self.st.cfg.bar.free) && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -477,6 +477,7 @@ impl App {
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Island(..) => {
                 self.shown.held = None;
+                self.shown.guide = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
@@ -505,6 +506,7 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                self.shown.guide = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {
@@ -549,6 +551,19 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::Position(i) => {
+                let mut pos = (v * 1000.).round() as u16;
+                if !win::held(VK_SHIFT) {
+                    if let Some(mark) = [0u16, 250, 500, 750, 1000].into_iter().find(|m| m.abs_diff(pos) <= 14) {
+                        pos = mark;
+                    }
+                }
+                self.set(|c| {
+                    c.bar.positions.insert(*i, pos);
+                });
+            }
+            Slide::WindowBlend => self.set(|c| c.look.window_blend = v),
+            Slide::EdgeBlur => self.set(|c| c.look.edge_blur = v),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
@@ -592,6 +607,32 @@ impl App {
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
+        if self.st.cfg.bar.free {
+            let screen = &self.screens[n];
+            let width = screen.ctx.w;
+            let others: Vec<_> = screen.bar.iter().filter(|b| b.0 != i).map(|b| b.1.rect).collect();
+            let half = screen.bar.iter().find(|b| b.0 == i).map_or(0., |b| b.1.rect.w / 2.);
+            let (target, guide) = if win::held(VK_SHIFT) { (x, "") } else { crate::layout::snap(x, width, half, &others) };
+            let pos = match guide {
+                "Left edge" => 0,
+                "Right edge" => 1000,
+                _ => (target / width * 1000.).round().clamp(0., 1000.) as u16,
+            };
+            let text = match guide {
+                "Centre" => format!("{} · 50 %", tr("Centre")),
+                "" => format!("{:.1} %", pos as f32 / 10.).replace('.', if smooth_core::i18n::decimal_comma() { "," } else { "." }),
+                s => tr(s).to_string(),
+            };
+            self.shown.guide = Some((screen.m.id, text));
+            self.shown.held = Some((i, target));
+            let old: Vec<_> = if self.st.cfg.bar.equal_gaps { screen.bar.iter().map(|b| (b.0, (b.1.rect.cx() / width * 1000.).round() as u16)).collect() } else { vec![] };
+            self.set(|c| {
+                c.bar.equal_gaps = false;
+                c.bar.positions.extend(old);
+                c.bar.positions.insert(i, pos);
+            });
+            return;
+        }
         // The first island to the right of the pointer comes after it.
         let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();

@@ -125,6 +125,9 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    EdgeBlur,
+    WindowBlend,
+    Position(Island),
     IconSize,
 }
 
@@ -215,6 +218,7 @@ pub enum Act {
     MuteApp(String, bool),
     Mode(os::power::Mode),
     Plan(u128),
+    RefreshTray,
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
@@ -229,6 +233,7 @@ pub enum Act {
     /// Ask for a new version now.
     LookForUpdate,
     Update,
+    NightLight,
     ColorPicker,
     Quit,
     RestartExplorer,
@@ -396,6 +401,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub night_light: Option<bool>,
+    pub quick_min_height: f32,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -482,6 +489,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            night_light: None,
+            quick_min_height: 0.,
             tray: vec![],
             weather: None,
             towns: vec![],

@@ -48,6 +48,7 @@ pub struct Sampler {
     /// `(creation_time, kernel + user)` per PID for `top()`.
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
+    disks_at: Option<(Instant, Vec<Disk>)>,
     top_at: Option<Instant>,
 }
 
@@ -65,6 +66,9 @@ fn cpu_times() -> (u64, u64) {
 
 impl Sampler {
     pub fn sample(&mut self, disks: bool, disk_activity: bool) -> Stats {
+        self.sample_with_disk_cache(disks, disk_activity, false)
+    }
+    pub fn sample_with_disk_cache(&mut self, disks: bool, disk_activity: bool, reuse: bool) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -81,7 +85,15 @@ impl Sampler {
             (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
         }
         self.net = Some((rx, tx, now));
-        let mut list = if disks { self::disks() } else { vec![] };
+        let mut list = if !disks {
+            vec![]
+        } else if reuse && self.disks_at.as_ref().is_some_and(|(t, _)| t.elapsed().as_secs() < 30) {
+            self.disks_at.as_ref().unwrap().1.clone()
+        } else {
+            let current = self::disks();
+            self.disks_at = Some((now, current.clone()));
+            current
+        };
         if disk_activity && !list.is_empty() {
             self.activity(&mut list);
         } else {
@@ -232,6 +244,17 @@ pub fn disks() -> Vec<Disk> {
         .collect()
 }
 
+#[cfg(test)]
+#[test]
+fn disk_cache_expires_and_can_be_bypassed() {
+    let mut s = Sampler::default();
+    let test = Disk { label: "cached".into(), letter: '?', free: 1, total: 2, busy: 0.0 };
+    s.disks_at = Some((Instant::now(), vec![test.clone()]));
+    assert_eq!(s.sample_with_disk_cache(true, true, true).disks, vec![test.clone()]);
+    assert!(!s.sample(true, true).disks.contains(&test));
+    s.disks_at = Some((Instant::now() - std::time::Duration::from_secs(31), vec![test.clone()]));
+    assert!(!s.sample_with_disk_cache(true, true, true).disks.contains(&test));
+}
 #[cfg(test)]
 mod tests {
     use super::*;

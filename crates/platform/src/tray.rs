@@ -30,8 +30,11 @@ pub struct Icon {
 }
 
 impl Icon {
+    pub fn displayable(&self) -> bool {
+        !self.hidden && !self.of_windows() && (self.image.is_some() || self.callback != 0)
+    }
     pub fn available(&self) -> bool {
-        !self.hidden && !self.of_windows() && self.image.is_some()
+        self.displayable()
     }
 
     /// Volume, network, battery and notifications, which Windows itself puts there.
@@ -162,7 +165,10 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             false
         }),
         ADD | MODIFY => {
-            if r.what == MODIFY && at.is_none() {
+            // An app that started before the host may send a complete update first.
+            // A partial update still needs an ADD, especially if we lack the callback.
+            let complete = r.hwnd != 0 && r.callback != 0 && r.hicon != 0 && r.flags & (NIF_MESSAGE.0 | NIF_ICON.0) == (NIF_MESSAGE.0 | NIF_ICON.0);
+            if r.what == MODIFY && at.is_none() && !complete {
                 return None;
             }
             let i = at.unwrap_or_else(|| {
@@ -401,6 +407,28 @@ unsafe fn lend_tasks(h: HWND) -> isize {
 }
 
 const RAISE: usize = 1;
+const RETRY: usize = 2;
+const MANUAL: usize = 3;
+const REQUEST: u32 = WM_APP + 0x321;
+
+pub fn refresh() {
+    let h = WINDOW.load(Relaxed);
+    if h != 0 {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd(h)), REQUEST, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+fn request_icons(h: HWND) {
+    unsafe {
+        let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let msg = RegisterWindowMessageW(w!("TaskbarCreated"));
+        if msg != 0 {
+            let _ = SendNotifyMessageW(HWND_BROADCAST, msg, WPARAM(0), LPARAM(0));
+        }
+    }
+}
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -440,6 +468,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     p(e);
                 }
                 ok
+            }
+            REQUEST => {
+                // Debounce repeated clicks without clearing icons which are already live.
+                SetTimer(Some(h), MANUAL, 250, None);
+                LRESULT(0)
+            }
+            WM_TIMER if w.0 == RETRY || w.0 == MANUAL => {
+                let _ = KillTimer(Some(h), w.0);
+                if w.0 == MANUAL {
+                    let _ = KillTimer(Some(h), RETRY);
+                }
+                request_icons(h);
+                LRESULT(0)
             }
             WM_TIMER => {
                 let bar = lend_tasks(h);
@@ -505,7 +546,9 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        request_icons(h);
+        // Explorer and auto-start apps can still be initialising at sign-in.
+        SetTimer(Some(h), RETRY, 6000, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
@@ -551,7 +594,12 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
         let modern = i.version >= 4;
         let send = |msg: u32| {
             let (w, l) = if modern { (((y as u16 as usize) << 16) | x as u16 as usize, ((i.uid << 16) | msg) as isize) } else { (i.uid as usize, msg as isize) };
-            let _ = SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l));
+            // Queue the callback so legacy apps get the pointer coordinates via GetMessagePos.
+            if c == Click::Right {
+                let _ = PostMessageW(Some(hwnd(i.hwnd)), i.callback, WPARAM(w), LPARAM(l));
+            } else {
+                let _ = SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l));
+            }
         };
         send(WM_MOUSEMOVE);
         match c {
@@ -639,6 +687,20 @@ mod tests {
         go(&mut l, named(DELETE, 67296, 0));
         go(&mut l, named(ADD, 72951, 0));
         assert_eq!(l[0].pin_key, key);
+    }
+    #[test]
+    fn recover_complete_update_without_duplicate() {
+        let mut icons = vec![];
+        let mut req = parse(&wire(MODIFY, 42, NIF_MESSAGE.0 | NIF_ICON.0, "")).unwrap();
+        req.hicon = 42;
+        assert_eq!(apply(&mut icons, &req, |_| None, drop), Some(true));
+        assert!(icons[0].displayable());
+        assert!(icons[0].available());
+        req.what = ADD;
+        apply(&mut icons, &req, |_| None, drop);
+        assert_eq!(icons.len(), 1);
+        icons[0].hidden = true;
+        assert!(!icons[0].displayable());
     }
     #[test]
     fn ask_once_for_an_icon_that_went_to_explorer() {
