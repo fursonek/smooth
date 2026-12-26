@@ -132,14 +132,15 @@ impl Machine {
         match v {
             VK_LWIN | VK_RWIN => {
                 if down {
-                    if !was {
-                        (self.win, self.used, self.kept) = (true, false, false);
+                    if !was && !self.win {
+                        let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize] || self.down[VK_CONTROL.0 as usize];
+                        (self.win, self.used, self.kept) = (true, self.alt || self.shift || ctrl, false);
                     }
                 } else {
-                    self.win = false;
-                    if !self.used && (on.win || self.kept) {
+                    let was_win = std::mem::take(&mut self.win);
+                    if was_win && (self.kept || (!self.used && on.win)) {
                         out.mask = true;
-                        if !self.kept {
+                        if !self.kept && !self.used {
                             out.key = Some(Key::Win);
                         }
                     }
@@ -161,6 +162,7 @@ impl Machine {
             }
             VK_LSHIFT | VK_RSHIFT | VK_SHIFT => {
                 self.shift = down;
+                self.used |= self.win && down;
                 return out;
             }
             VK_LCONTROL | VK_RCONTROL | VK_CONTROL => {
@@ -405,6 +407,35 @@ mod tests {
         run(&mut m, &ALL, &[(LWIN, true), (0x4C, true)]);
         m.agree(0x41, Held { win: false, alt: false, shift: false, ctrl: false });
         assert_eq!(m.step(0x41, true, &ALL), Verdict::default(), "just the letter a");
+    }
+    #[test]
+    fn win_release_after_modifiers_or_without_press() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        const SHIFT: u16 = VK_LSHIFT.0;
+        // Modifiers held before Win, or Shift pressed with Win, must not open Start on Win release.
+        for keys in [
+            &[(CTRL, true), (LWIN, true), (LWIN, false), (CTRL, false)][..],
+            &[(ALT, true), (LWIN, true), (LWIN, false), (ALT, false)][..],
+            &[(SHIFT, true), (LWIN, true), (LWIN, false), (SHIFT, false)][..],
+            &[(LWIN, true), (SHIFT, true), (SHIFT, false), (LWIN, false)][..],
+        ] {
+            assert!(run(&mut Machine::default(), &ALL, keys).iter().all(|v| v.key.is_none()));
+        }
+        // Win+Shift+1 still launches a new window and masks Windows Start on release, in either modifier order.
+        for keys in [
+            &[(LWIN, true), (SHIFT, true), (0x31, true), (0x31, false), (SHIFT, false), (LWIN, false)][..],
+            &[(SHIFT, true), (LWIN, true), (0x31, true), (0x31, false), (LWIN, false), (SHIFT, false)][..],
+        ] {
+            let v = run(&mut Machine::default(), &ALL, keys);
+            assert_eq!(v[2], Verdict { swallow: true, mask: false, key: Some(Key::App(0, true)) });
+            let release = v.iter().zip(keys).find(|(_, k)| *k == &(LWIN, false)).unwrap().0;
+            assert_eq!(*release, Verdict { swallow: false, mask: true, key: None });
+        }
+        // A stray Win release (e.g. Win pressed in an elevated window) must not open Start.
+        let mut m = Machine::default();
+        assert_eq!(m.step(LWIN, false, &ALL), Verdict::default());
+        run(&mut m, &ALL, &[(LWIN, true), (LWIN, false)]);
+        assert_eq!(m.step(LWIN, false, &ALL), Verdict::default());
     }
     #[test]
     fn everything_off_changes_nothing() {
