@@ -11,6 +11,7 @@ pub mod files;
 pub mod headset;
 pub mod image;
 pub mod keys;
+pub mod logon;
 pub mod media;
 pub mod net;
 pub mod notify;

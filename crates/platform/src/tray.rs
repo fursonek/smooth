@@ -5,6 +5,7 @@ use crate::util::{hwnd, id, text};
 use crate::Post;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -160,6 +161,30 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
     }
 }
 
+/// Programs ask where their icon is, to open something next to it. Explorer would name a place on the
+/// taskbar nobody sees, so whoever was clicked last hears where that was.
+const WHERE: usize = 3;
+type Place = (isize, u32, [i32; 4]);
+static PLACE: Mutex<Option<Place>> = Mutex::new(None);
+
+/// The answer to one half of that question: the corner of the icon, or its size.
+fn place(b: &[u8], (owner, uid, [x, y, w, h]): Place) -> Option<isize> {
+    let u = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
+    if u(0)? != 0x3475_3423 {
+        return None;
+    }
+    let by_guid = b.get(24..40)?.iter().any(|b| *b != 0);
+    if !by_guid && (u(16)? as i32 as isize != owner || u(20)? != uid) {
+        return None;
+    }
+    let pair = |x: i32, y: i32| (((y as u16 as u32) << 16) | x as u16 as u32) as i32 as isize;
+    match u(4)? {
+        1 => Some(pair(x, y)),
+        2 => Some(pair(w, h)),
+        _ => None,
+    }
+}
+
 struct Host {
     icons: Vec<Icon>,
     post: Post<Event>,
@@ -199,6 +224,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         match m {
             WM_COPYDATA => {
                 let c = &*(l.0 as *const COPYDATASTRUCT);
+                if c.dwData == WHERE && !c.lpData.is_null() {
+                    let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
+                    if let Some(answer) = PLACE.lock().ok().and_then(|p| place(bytes, (*p)?)) {
+                        return LRESULT(answer);
+                    }
+                }
                 let through = forward(m, w, l);
                 if c.dwData != 1 || c.lpData.is_null() {
                     return through;
@@ -260,6 +291,21 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+/// Do something that has to reach Explorer's own taskbar. Some versions of Windows lose what we ask of it on
+/// the way through our window, so that one steps back for a moment. Waits for Explorer: only for the thread that may.
+pub fn direct<R>(ask: impl FnOnce() -> R) -> R {
+    let h = WINDOW.load(Relaxed);
+    let to = |z| unsafe {
+        if h != 0 {
+            let _ = SetWindowPos(hwnd(h), Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    };
+    to(HWND_BOTTOM);
+    let r = ask();
+    to(HWND_TOPMOST);
+    r
+}
+
 /// Start collecting icons. Programs are asked to send theirs again.
 pub fn start(post: Post<Event>) {
     if WINDOW.load(Relaxed) != 0 {
@@ -314,13 +360,17 @@ pub enum Click {
 
 /// Tell the icon's owner it was clicked at a point on screen.
 pub fn click(i: &Icon, c: Click, x: i32, y: i32) {
+    if let Ok(mut p) = PLACE.lock() {
+        *p = Some((i.hwnd, i.uid, [x - 12, y - 12, 24, 24]));
+    }
     unsafe {
         if i.callback == 0 || !IsWindow(Some(hwnd(i.hwnd))).as_bool() {
             return;
         }
-        let mut pid = 0;
-        GetWindowThreadProcessId(hwnd(i.hwnd), Some(&mut pid));
-        let _ = AllowSetForegroundWindow(pid);
+        // Whoever shows the menu has to come to the front, or it does not notice a click elsewhere and stays open. That
+        // may be another process than the one with the icon.
+        crate::util::earn_foreground();
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
         let modern = i.version >= 4;
         let send = |msg: u32| {
             let (w, l) = if modern { (((y as u16 as usize) << 16) | x as u16 as usize, ((i.uid << 16) | msg) as isize) } else { (i.uid as usize, msg as isize) };
@@ -365,6 +415,21 @@ pub fn double_click_time() -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_program_hears_where_its_icon_was_clicked() {
+        // As it was seen to arrive.
+        let ask = |what: u8, uid: u8| {
+            let mut b = vec![0u8; 40];
+            b[..5].copy_from_slice(&[0x23, 0x34, 0x75, 0x34, what]);
+            b[8] = 32;
+            b[16..20].copy_from_slice(&[0x44, 0x33, 0x22, 0x11]);
+            b[20] = uid;
+            b
+        };
+        let at = (0x1122_3344, 7, [200, 300, 32, 24]);
+        assert_eq!((place(&ask(1, 7), at), place(&ask(2, 7), at)), (Some((300 << 16) | 200), Some((24 << 16) | 32)));
+        assert_eq!((place(&ask(1, 8), at), place(&ask(3, 7), at), place(&[1, 2, 3], at)), (None, None, None));
+    }
     fn wire(what: u32, uid: u32, flags: u32, tip: &str) -> Vec<u8> {
         let mut b = vec![0u8; 8 + 956];
         let mut put = |at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());

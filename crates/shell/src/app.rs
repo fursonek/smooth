@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Has the Start menu of Windows made way for ours?
+    Claim,
 }
 
 struct TrayMenu {
@@ -184,6 +186,9 @@ pub struct App {
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
+    /// While ours takes the place of the Start menu of Windows: how often the keyboard was asked for, and for how many
+    /// looks in a row it has been here.
+    pub claiming: Option<(u32, u32)>,
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
@@ -285,6 +290,7 @@ impl App {
             soft: false,
             before: 0,
             passing: None,
+            claiming: None,
             active: false,
             tray_menu: None,
             covered: vec![],
@@ -328,6 +334,9 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
+        if !run.trial {
+            util::thread("autostart", crate::install::mend_autostart);
+        }
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
@@ -669,6 +678,7 @@ impl App {
             }
             Tick::TrayClick => self.tray_click = None,
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::Claim => self.claim(),
         }
     }
 
@@ -684,6 +694,10 @@ impl App {
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
                     return;
+                }
+                if !on && self.claiming.is_some() {
+                    // That was the menu of Windows giving the keyboard back to the program before it.
+                    return self.after(Tick::Claim, 0);
                 }
                 // Clicking anywhere else closes what is open.
                 if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
@@ -776,6 +790,26 @@ impl App {
             }
         }
         self.after(Tick::Windows, 40);
+    }
+    /// The Start menu of Windows lies above everything and keeps the keyboard until it is closed. While it does that,
+    /// the keyboard can be had; once a program that runs as administrator has it back, no longer.
+    fn claim(&mut self) {
+        let Some((asked, here)) = self.claiming.take() else { return };
+        let Some(h) = self.shown.panel.as_ref().filter(|p| p.what == What::Start).and_then(|p| self.screen(p.monitor)).map(|s| s.input) else { return };
+        if self.run.hands_off || asked >= 60 || here >= 14 {
+            return;
+        }
+        if wins::foreground() == h {
+            self.claiming = Some((asked, here + 1));
+        } else {
+            // It may not have been listening yet when it had just come.
+            if asked.is_multiple_of(6) && wins::start_in_front() {
+                keys::escape();
+            }
+            win::focus(h);
+            self.claiming = Some((asked + 1, 0));
+        }
+        self.after(Tick::Claim, 15);
     }
     /// Something is about to be started: its window is to have the keyboard.
     pub fn expect(&mut self) {
@@ -909,6 +943,16 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => self.tray_foreground(false),
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Start(before)) => {
+                // The Windows key was pressed where we could not see it: in front of a program that runs as
+                // administrator.
+                if keys::WIN.load(Relaxed) && !self.game && self.panel() != Some(&What::Start) {
+                    self.open(What::Start, Some(self.here()), None);
+                    self.before = before;
+                    self.claiming = Some((0, 0));
+                    self.claim();
+                }
+            }
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
                     taskbar::cover();

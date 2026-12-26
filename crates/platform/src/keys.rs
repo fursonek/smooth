@@ -2,7 +2,8 @@
 //! rest of the program does, typing stays immediate.
 use crate::Post;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering::Relaxed};
+use windows::core::w;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
@@ -41,6 +42,51 @@ static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
 
+/// A window nobody sees. In front of a program that runs as administrator the hook is shown nothing, so while the
+/// Windows key is down there, this one has the keyboard.
+static DECOY: AtomicIsize = AtomicIsize::new(0);
+/// Who had it before.
+static BEHIND: AtomicIsize = AtomicIsize::new(0);
+
+/// Whom the keyboard really belongs to, if `front` has it.
+pub fn behind(front: isize) -> isize {
+    if front != 0 && front == DECOY.load(Relaxed) {
+        BEHIND.load(Relaxed)
+    } else {
+        front
+    }
+}
+fn stepped_in() -> bool {
+    let d = DECOY.load(Relaxed);
+    d != 0 && unsafe { GetForegroundWindow() }.0 as isize == d
+}
+/// The Windows key went down: this is known everywhere, but not from the hook.
+fn step_in(vk: u16) {
+    if !WIN.load(Relaxed) || STATE.with_borrow(|s| s.0.win) {
+        return;
+    }
+    let held = |v: VIRTUAL_KEY| unsafe { GetAsyncKeyState(v.0 as i32) } < 0;
+    unsafe {
+        BEHIND.store(GetForegroundWindow().0 as isize, Relaxed);
+        let _ = SetForegroundWindow(HWND(DECOY.load(Relaxed) as _));
+    }
+    if !stepped_in() {
+        return;
+    }
+    if held(VIRTUAL_KEY(vk)) {
+        STATE.with_borrow_mut(|s| s.0.step(vk, true, &On { win: true, ..Default::default() }));
+    } else {
+        step_back();
+    }
+}
+fn step_back() {
+    if stepped_in() {
+        unsafe {
+            let _ = SetForegroundWindow(HWND(BEHIND.load(Relaxed) as _));
+        }
+    }
+}
+
 /// Seconds since keys for a screenshot were pressed: Print Screen or Win+Shift+S.
 pub fn since_snip() -> Option<u64> {
     let t = SNIP.load(Relaxed);
@@ -74,6 +120,7 @@ struct Verdict {
     mask: bool,
     key: Option<Key>,
 }
+#[derive(Default)]
 struct On {
     win: bool,
     alt_tab: bool,
@@ -235,6 +282,12 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
+/// Press Escape, which our own hook leaves alone.
+pub fn escape() {
+    unsafe {
+        SendInput(&[press(VK_ESCAPE, false), press(VK_ESCAPE, true)], size_of::<INPUT>() as i32);
+    }
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
@@ -262,6 +315,12 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         }
                     }
                     let v = m.step(k.vkCode as u16, down, &on);
+                    // First of all: what the key does may bring a program forward that runs as administrator, and with
+                    // that in front Windows takes no keys from us.
+                    // The same for what we keep: the release of the Windows key may go unseen then.
+                    if v.mask || v.swallow && down && m.win {
+                        mask_key();
+                    }
                     if let (Some(key), Some(p)) = (v.key, post.as_ref()) {
                         // Before the shell gets to it, so the next key already goes to the switcher.
                         if matches!(key, Key::Switch(_)) {
@@ -271,8 +330,12 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     v
                 });
-                if v.mask {
-                    mask_key();
+                const HELD: [VIRTUAL_KEY; 9] = [VK_SHIFT, VK_LSHIFT, VK_RSHIFT, VK_CONTROL, VK_LCONTROL, VK_RCONTROL, VK_MENU, VK_LMENU, VK_RMENU];
+                let vk = VIRTUAL_KEY(k.vkCode as u16);
+                let win = vk == VK_LWIN || vk == VK_RWIN;
+                // Win+E and the like are for whoever was in front.
+                if if win { !down && v.key.is_none() } else { down && !v.swallow && !HELD.contains(&vk) } {
+                    step_back();
                 }
                 if v.swallow {
                     return LRESULT(1);
@@ -295,8 +358,28 @@ pub fn start(post: Post<Key>) {
         let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
+        let decoy = CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP, -32000, -32000, 1, 1, None, None, None, None);
+        if let Ok(d) = decoy {
+            let _ = ShowWindow(d, SW_SHOWNOACTIVATE);
+            DECOY.store(d.0 as isize, Relaxed);
+            for (id, v) in [VK_LWIN, VK_RWIN].into_iter().enumerate() {
+                let _ = RegisterHotKey(None, id as i32 + 1, MOD_WIN | MOD_NOREPEAT, v.0 as u32);
+            }
+        }
         let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            if m.message == WM_HOTKEY {
+                step_in((m.lParam.0 >> 16) as u16);
+            }
+        }
+        step_back();
+        DECOY.store(0, Relaxed);
+        if let Ok(d) = decoy {
+            for id in [1, 2] {
+                let _ = UnregisterHotKey(None, id);
+            }
+            let _ = DestroyWindow(d);
+        }
         if let Ok(h) = h {
             let _ = UnhookWindowsHookEx(h);
         }
