@@ -1,4 +1,7 @@
-//! Finding files through the index Windows already keeps. Nothing is indexed here.
+//! Existing file indexes. Everything covers all its drives in one query, Windows in two stages.
+mod everything;
+pub use everything::search as everything;
+
 use windows::core::*;
 use windows::Storage::Search::*;
 use windows::Storage::*;
@@ -35,10 +38,13 @@ const OF_NO_USE: [&str; 2] = [r"\AppData\", r"\Start Menu\"];
 fn home() -> Option<String> {
     std::env::var("USERPROFILE").ok().filter(|h| !h.is_empty())
 }
+fn words(query: &str) -> impl Iterator<Item = String> + '_ {
+    query.split_whitespace().map(|w| w.replace(['"', '*', '(', ')', ':', '\0'], "")).filter(|w| !w.is_empty())
+}
 /// The question to the index: every word somewhere in the name.
 fn names(query: &str) -> Option<String> {
-    let words: Vec<String> = query.split_whitespace().map(|w| w.replace(['"', '*', '(', ')', ':'], "")).filter(|w| !w.is_empty()).collect();
-    (!words.is_empty()).then(|| words.iter().map(|w| format!("System.FileName:~=\"{w}\"")).collect::<Vec<_>>().join(" AND "))
+    let names = words(query).map(|w| format!("System.FileName:~=\"{w}\"")).collect::<Vec<_>>().join(" AND ");
+    (!names.is_empty()).then_some(names)
 }
 fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
     let o = QueryOptions::new()?;
