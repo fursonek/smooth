@@ -88,6 +88,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "layoutdock" | "settings-layoutdock" => {
+            st.cfg.bar.show_layoutdock(true);
+            st.cfg.bar.layout_hotkey = Some(os::keys::ALT_SHIFT);
+            st.dock.screens = vec![(1, "DISPLAY1".into()), (2, "DISPLAY2".into())];
+            st.dock.layouts = smooth_core::layoutdock::catalog(vec![
+                (1, "EN".into(), "US".into(), "English (United States) — US".into()),
+                (2, "RU".into(), "RU".into(), "Русский (Россия) — Russian".into()),
+                (3, "IS".into(), "IS".into(), "Íslenska (Ísland) — Icelandic".into()),
+            ]);
+            st.dock.history.available(&st.dock.layouts);
+            st.dock.history.observe(1);
+            st.dock.history.observe(2);
+            if name == "layoutdock" {
+                st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Ai | Island::ShowDesktop));
+                return Some(vec![]);
+            }
+            What::Settings(Page::LayoutDock)
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;

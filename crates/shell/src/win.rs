@@ -41,7 +41,8 @@ pub enum Ev {
     /// The mouse was taken away in the middle of a drag.
     Lost,
     Wheel(isize, i32, i32, i32),
-    Key(u16),
+    Key(u16, u32),
+    LayoutHotkey(i32),
     Char(char),
     Ime(Ime),
     Active(isize, bool),
@@ -186,10 +187,22 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 return LRESULT(1);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            WM_HOTKEY => push(Ev::LayoutHotkey(w.0 as i32)),
+            WM_INPUTLANGCHANGE => {
+                push(Ev::Shell(HSHELL_LANGUAGE, 0));
+                return DefWindowProcW(h, m, w, l);
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
                 if w.0 as u16 != VK_PROCESSKEY.0 {
-                    push(Ev::Key(w.0 as u16));
+                    // A modifier can already be up when the event queue is processed.
+                    let mut mods = 0;
+                    for (vk, flag) in [(VK_CONTROL, MOD_CONTROL), (VK_MENU, MOD_ALT), (VK_SHIFT, MOD_SHIFT), (VK_LWIN, MOD_WIN), (VK_RWIN, MOD_WIN)] {
+                        if held(vk) {
+                            mods |= flag.0;
+                        }
+                    }
+                    push(Ev::Key(w.0 as u16, mods));
                 }
                 // Alt+F4 must reach nobody, F10 must not open a menu.
                 if m == WM_KEYDOWN {
@@ -422,6 +435,22 @@ pub fn focus(h: isize) {
 }
 pub fn held(k: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(k.0 as i32) < 0 }
+}
+/// Register the new chord before releasing the old one, so a conflict never costs a working shortcut.
+pub fn layout_hotkey(host: isize, current: &mut Option<(u32, i32)>, binding: u32) -> bool {
+    if current.map_or(0, |r| r.0) == binding {
+        return true;
+    }
+    let window = Some(hwnd(host));
+    let id = if current.is_some_and(|r| r.1 == 1) { 2 } else { 1 };
+    if binding != 0 && unsafe { RegisterHotKey(window, id, HOT_KEY_MODIFIERS(binding >> 16) | MOD_NOREPEAT, binding & 0xffff) }.is_err() {
+        return false;
+    }
+    if let Some((_, old)) = current.take() {
+        let _ = unsafe { UnregisterHotKey(window, old) };
+    }
+    *current = (binding != 0).then_some((binding, id));
+    true
 }
 unsafe fn ime_string(c: HIMC, kind: IME_COMPOSITION_STRING) -> Option<String> {
     unsafe {

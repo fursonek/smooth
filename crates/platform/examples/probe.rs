@@ -15,6 +15,10 @@ fn main() {
         let t = Instant::now();
         println!("== {a}");
         match a.as_str() {
+            "layoutdock" => {
+                println!("{:?}", layoutdock::layouts(&layoutdock::installed()));
+                println!("active: {:?}, standalone: {}", layoutdock::focused().map(|(_, id)| id), layoutdock::standalone());
+            }
             "sys" => {
                 println!("{:?}", util::system_look());
                 for m in util::monitors() {

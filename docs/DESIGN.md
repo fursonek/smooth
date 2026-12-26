@@ -127,6 +127,25 @@ Not everything that changes the volume is a key. A gesture on the touchpad goes 
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
 somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
 
+## LayoutDock
+
+The island is part of the bar, not a child of Explorer. [The Windows adapter](../crates/platform/src/layoutdock.rs) reads the loaded keyboard handles and
+uses the user's CTF order as a hint. The full handle distinguishes variants of one language. The existing foreground
+and shell events update the indicator. Since Windows notifies the editor and not necessarily the shell, a visible
+island with several keyboards checks the focused thread every 150 ms. Only the normal two-second look checks the catalog.
+Only the current input thread can confirm a switch. The click is non-activating, and a request is posted to the
+focused control, including an inline editor on the desktop. If nothing changes, the foreground window on that same
+thread gets one more chance. A new focus, a different layout or a timeout ends the check. There is no global broadcast.
+
+The existing keyboard hook handles CapsLock and bare Alt+Shift. The second modifier is held back until a release
+or a longer chord; Alt+Shift+Tab still reaches the switcher. Other shortcuts use `RegisterHotKey`. A separate
+LayoutDock controller, trial mode, a game or disabling the island suspends these bindings. The optional import is
+read-only and skipped with `SMOOTH_HOME`. In the bar settings `layout_hotkey` is the virtual key plus the modifier
+flags shifted left 16 bits (0: off, 20: CapsLock, 327680: Alt+Shift); `layout_monitor` is empty for all bars.
+
+Use `smooth --render layoutdock out.png` and `smooth --render settings-layoutdock settings.png ru` for the views,
+or `cargo run -p smooth-platform --example probe -- layoutdock` for the actual keyboards.
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,

@@ -82,13 +82,14 @@ pub enum Page {
     Search,
     Alerts,
     Keys,
+    LayoutDock,
     Ai,
     Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::LayoutDock, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -172,6 +173,9 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    Layout(isize),
+    LayoutPage,
+    RecordLayoutKey,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -347,6 +351,7 @@ pub enum Pill {
 
 pub struct State {
     pub cfg: Config,
+    pub dock: crate::layoutdock::Dock,
     pub look: os::util::SystemLook,
     pub pal: Palette,
     /// Taken from the wallpaper.
@@ -441,6 +446,7 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
+            dock: Default::default(),
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,

@@ -100,6 +100,18 @@ To keep a notification-area icon on the bar, open quick settings and choose *Pin
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
 Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
 
+**LayoutDock** is a keyboard layout switcher built into the bar. Turn it on in *Settings → LayoutDock* and choose a
+screen or show it on every bar. Click a layout to select it without leaving the field you are typing in. The active layout
+is highlighted, the previous one underlined. Middle-click to switch between the two; right-click to open its settings.
+You can also assign CapsLock (Shift+CapsLock keeps its usual function), Alt+Shift, or a custom shortcut. Turning the island
+off returns the shortcut to Windows. In `--try` only the mouse controls are active.
+
+If you used [LayoutDock](https://github.com/PandaWarrior2/layoutdock) before, Smooth reads the monitor and shortcut
+from `%LOCALAPPDATA%\LayoutDock\settings.ini` when there is no saved Smooth preference. This enables the island. It
+doesn't change the original files or startup entry. While the standalone app is running, it keeps the shortcut. Quit it
+and disable its separate startup entry if you want only Smooth at sign-in. The island moves with the Smooth bar; it
+doesn't need the old floating window or Explorer DLL.
+
 ## Your taskbar always comes back
 
 Replacing a part of the system is only acceptable if it can never leave you without one.
