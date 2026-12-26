@@ -1093,7 +1093,7 @@ impl App {
                 MotionSpeed::Normal => Speed::Normal,
                 MotionSpeed::Snappy => Speed::Snappy,
             },
-            reduced: !sys.animations,
+            reduced: !sys.animations || !cfg.look.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
     }

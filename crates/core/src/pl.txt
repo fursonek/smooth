@@ -245,6 +245,7 @@ How strongly the glass is coloured = Jak mocno szkło jest zabarwione
 Typeface = Krój pisma
 Name of an installed font; empty for the system one = Nazwa zainstalowanej czcionki; puste pole oznacza systemową
 Motion = Ruch
+Animations = Animacje
 Character = Charakter
 Springy = Sprężysty
 Calm = Spokojny

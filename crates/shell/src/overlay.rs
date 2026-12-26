@@ -667,12 +667,12 @@ impl Overlay {
                 c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out())
             } else {
                 // The furthest go first, the last one is where the pointer was.
-                let after = motion.wave((last - f) * 0.4);
+                let after = motion.wave((last - f) * 0.8);
                 longest = longest.max(after);
-                c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.popover())
+                c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.sink_fade())
             };
         }
-        longest + motion.popover()
+        longest + motion.sink_fade()
     }
 
     /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
