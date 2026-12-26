@@ -541,6 +541,8 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Margin => self.set(|c| c.bar.margin = (v * 48.0).round() as u32),
+            Slide::Shadow => self.set(|c| c.look.shadow = v.clamp(0.0, 1.0)),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
