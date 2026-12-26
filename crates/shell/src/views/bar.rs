@@ -13,7 +13,6 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -21,6 +20,19 @@ const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
+
+/// A 720p display with large text can have only 240 units left above the Windows taskbar.
+fn tight_column(edge: Edge, ctx: Ctx) -> bool {
+    edge.vertical() && ctx.work.h < 288.0
+}
+
+pub fn app_slot(edge: Edge, ctx: Ctx) -> f32 {
+    if tight_column(edge, ctx) {
+        32.0
+    } else {
+        42.0
+    }
+}
 
 /// Measure and paint with the same cursor along the edge. Hand upright boxes to each control.
 struct Flow<'u, 'a, 'p> {
@@ -300,16 +312,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             // Preserve a slot for Start and one for overflow even with weather and a running timer.
             let short = vertical && ctx.work.h < 456.0;
             let tiny = vertical && ctx.work.h < 360.0;
-            f.gap(6.0);
+            let (ends, pad) = if tight_column(f.edge, ctx) {
+                (2.0, 0.0)
+            } else if short {
+                (6.0, 3.0)
+            } else if vertical {
+                (6.0, 5.0)
+            } else {
+                (6.0, 9.0)
+            };
+            f.gap(ends);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
-                let pad = if short {
-                    3.0
-                } else if vertical {
-                    5.0
-                } else {
-                    9.0
-                };
                 f.gap(pad);
                 draw(f);
                 f.gap(pad);
@@ -406,7 +420,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
-            f.gap(6.0);
+            f.gap(ends);
             return;
         }
         _ => {}
@@ -626,13 +640,14 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let edge = f.edge;
-    let button = |r: Rect, w, h| {
-        let (w, h) = edge.axes(w, h);
+    let slot = app_slot(edge, ctx);
+    let button = |r: Rect, w: f32, h| {
+        let (w, h) = edge.axes(w.min(slot), h);
         r.center(w, h)
     };
     let icon = st.cfg.bar.icon_size;
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
+    f.add(slot, |ui, r| {
         let a = button(r, 36.0, 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
@@ -642,7 +657,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
@@ -680,7 +695,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(button(r, 36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));

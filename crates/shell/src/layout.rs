@@ -26,10 +26,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
+    let slot = bar::app_slot(edge, *ctx);
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, line.w - MARGIN * 2.0 - others);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
+        let (least, room) = (10.0 + slot, line.w - MARGIN * 2.0 - others);
+        ctx.apps = fit_apps(n, slot, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -138,7 +139,8 @@ mod tests {
         st.timer = Some(crate::state::Timer { total: 900, paused: Some(Duration::from_secs(60)), ends: Instant::now(), focus: false });
         for edge in [Edge::Left, Edge::Right] {
             st.cfg.bar.edge = edge;
-            for h in [300.0, 320.0, 360.0, 420.0, 456.0, 540.0, 720.0, 1080.0, 1440.0, 1920.0] {
+            for h in [240.0, 256.0, 287.0, 288.0, 300.0, 320.0, 360.0, 420.0, 456.0, 540.0, 720.0, 1080.0, 1440.0, 1920.0] {
+                st.code = (h == 240.0).then(|| crate::state::Code { digits: "12345678".into(), from: "Test".into(), copied: false, until: Instant::now() + Duration::from_secs(60) });
                 let mut ctx = Ctx::new(0, 1280.0, h + 64.0, 0);
                 ctx.work = rect(0.0, 16.0, ctx.w, h);
                 let v = islands(&st, &sh, &mut ctx, None);
@@ -156,7 +158,8 @@ mod tests {
                     assert_eq!((r.w, r.h), bar::size(&st, &sh, ctx, i));
                     assert_eq!(edge.depth(ctx.screen(), r.cx(), r.cy()), MARGIN + bar::PILL_H / 2.0);
                     if i == Island::Apps {
-                        assert_eq!(r.h, 10.0 + (ctx.apps + 2) as f32 * bar::SLOT);
+                        let slot = if h < 288.0 { 32.0 } else { 42.0 };
+                        assert_eq!(r.h, 10.0 + (ctx.apps + 2) as f32 * slot);
                     }
                 }
             }
