@@ -1091,7 +1091,11 @@ impl App {
                     self.dirty |= topic::SEARCH;
                 }
             }
-            Msg::Weather(w) => match w {
+            Msg::Weather(turn, _) if !jobs::WEATHER.counts(turn) => {}
+            Msg::Towns(turn, _) if !jobs::TOWNS.counts(turn) => {}
+            Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
+            Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
+            Msg::Weather(_, w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
                     self.dirty |= topic::WEATHER;
@@ -1099,15 +1103,15 @@ impl App {
                 // Perhaps there is no network yet.
                 None => self.later(Tick::Weather, 60_000),
             },
-            Msg::Towns(v) => {
+            Msg::Towns(_, v) => {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
             }
-            Msg::Events(v) => {
+            Msg::Events(_, v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
             }
-            Msg::Github(v) => {
+            Msg::Github(_, v) => {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
@@ -2146,10 +2150,14 @@ impl App {
         if was.weather.town != now.weather.town {
             self.st.weather = None;
             self.st.towns.clear();
+            // What is still on its way is about the town before.
+            jobs::WEATHER.next();
+            jobs::TOWNS.next();
             self.later(Tick::Weather, 0);
         }
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
+            jobs::CALENDARS.next();
             self.later(Tick::Calendars, 0);
         }
         if now.reads_notifications() != self.to.notes.is_some() {
@@ -2168,6 +2176,7 @@ impl App {
         }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
+            jobs::GITHUB.next();
             self.later(Tick::Github, 0);
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
