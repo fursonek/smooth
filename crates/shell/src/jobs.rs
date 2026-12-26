@@ -65,6 +65,9 @@ pub enum Msg {
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
+    /// A local video picked or loaded for live wallpaper preview, with its first frame and dominant accent.
+    VideoFrame(String, Option<Pixels>, Option<Color>),
+    LiveWallpaper(os::live_wallpaper::Event),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
@@ -485,5 +488,27 @@ pub fn choose_icon(link: &Link, id: String) {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
         }
+    });
+}
+
+/// Let the user choose a local video for the live wallpaper and extract a preview frame.
+pub fn choose_video(link: &Link) {
+    let link = link.clone();
+    thread("video-pick", move || {
+        if let Some(p) = crate::pick::video() {
+            let frame = os::live_wallpaper::extract_frame(&p, 480);
+            let accent = frame.as_ref().and_then(|f| smooth_core::color::accent(&f.rgba()));
+            link.send(Msg::VideoFrame(p, frame, accent));
+        }
+    });
+}
+
+/// Extract a preview frame and accent color from an existing video wallpaper path.
+pub fn video_frame(link: &Link, path: String) {
+    let link = link.clone();
+    thread("video-frame", move || {
+        let frame = os::live_wallpaper::extract_frame(&path, 480);
+        let accent = frame.as_ref().and_then(|f| smooth_core::color::accent(&f.rgba()));
+        link.send(Msg::VideoFrame(path, frame, accent));
     });
 }

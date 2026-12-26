@@ -219,6 +219,14 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
+            l.section(tr("Live wallpaper"));
+            l.toggle(tr("Auto-pause in full-screen"), "", cfg.wallpaper.auto_pause, |c| c.wallpaper.auto_pause ^= true);
+            l.toggle(tr("Mute"), "", cfg.wallpaper.muted, |c| c.wallpaper.muted ^= true);
+            if !cfg.wallpaper.video.is_empty() {
+                l.button(&smooth_platform::util::file_stem(&cfg.wallpaper.video), tr("Live wallpaper"), tr("Restore"), Act::RestoreWallpaper);
+            } else {
+                l.button(tr("Live wallpaper"), "", tr("Choose video…"), Act::ChooseVideo);
+            }
             if !st.look.animations {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }

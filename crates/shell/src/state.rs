@@ -210,6 +210,13 @@ pub enum Act {
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
+    ChooseVideo,
+    ApplyVideo(String),
+    ClearVideoPreview,
+    RestoreWallpaper,
+    LivePauseToggle,
+    LiveMuteToggle,
+    LiveAutoPauseToggle,
     ScreenDay(i64),
     Url(String),
     Reveal(String),
@@ -338,6 +345,16 @@ pub enum Pill {
     Idle,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LiveStatus {
+    #[default]
+    Idle,
+    Playing,
+    Paused,
+    AutoPaused,
+    Error(String),
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -409,6 +426,9 @@ pub struct State {
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
+    /// Selected video preview before applying (path, frame thumbnail, dominant accent).
+    pub video_preview: Option<(String, Option<Rc<Bitmap>>, Option<Color>)>,
+    pub live_status: LiveStatus,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
 
@@ -499,6 +519,8 @@ impl State {
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
+            video_preview: None,
+            live_status: LiveStatus::Idle,
             recent: vec![],
             timer: None,
             tab: Tab::Stash,

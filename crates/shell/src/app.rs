@@ -221,6 +221,8 @@ pub struct App {
     pins_were: Vec<String>,
     /// Non-invasive ETW FPS monitor, active only while the Performance Island is shown.
     fps_monitor: Option<os::fps::Monitor>,
+    /// Native Media Foundation live wallpaper playback controller, active only when a video is applied.
+    live_wallpaper: Option<os::live_wallpaper::Controller>,
     quit: bool,
 }
 
@@ -312,6 +314,7 @@ impl App {
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             fps_monitor: None,
+            live_wallpaper: None,
             quit: false,
         };
         a.tidy();
@@ -325,6 +328,7 @@ impl App {
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
         a.wallpaper();
+        a.init_live_wallpaper();
         a.power();
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
@@ -734,7 +738,12 @@ impl App {
                 }
                 self.after(Tick::Display, 400);
             }
-            Ev::Display => self.after(Tick::Display, 400),
+            Ev::Display => {
+                self.after(Tick::Display, 400);
+                if let Some(lw) = &self.live_wallpaper {
+                    lw.send(os::live_wallpaper::Cmd::Resize);
+                }
+            }
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
@@ -746,6 +755,7 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                self.sync_live_wallpaper();
                 self.dirty |= topic::CLOCK;
             }
             Ev::Power => self.power(),
@@ -1098,6 +1108,40 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
+            Msg::VideoFrame(path, pixels, accent) => {
+                let bmp = pixels.map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                let is_active = path == st.cfg.wallpaper.video;
+                st.video_preview = Some((path, bmp.clone(), accent));
+                if is_active {
+                    if let Some(b) = bmp {
+                        st.wallpaper = Some(b);
+                    }
+                    if let Some(a) = accent {
+                        st.accent = a;
+                        self.look();
+                        self.restyle();
+                    }
+                }
+                self.dirty |= topic::WALL;
+            }
+            Msg::LiveWallpaper(ev) => {
+                match ev {
+                    os::live_wallpaper::Event::Playing => {
+                        let paused = smooth_core::wallpaper::should_pause(st.cfg.wallpaper.paused, self.visible, !self.covered.is_empty() || self.game, st.cfg.wallpaper.auto_pause);
+                        st.live_status = if paused && !st.cfg.wallpaper.paused { LiveStatus::AutoPaused } else { LiveStatus::Playing };
+                    }
+                    os::live_wallpaper::Event::Paused => {
+                        st.live_status = if st.cfg.wallpaper.paused { LiveStatus::Paused } else { LiveStatus::AutoPaused };
+                    }
+                    os::live_wallpaper::Event::Error(e) => {
+                        st.live_status = LiveStatus::Error(e.clone());
+                        self.say(tr("Live wallpaper"), tr("Could not play this video file"));
+                    }
+                    os::live_wallpaper::Event::Stopped => st.live_status = LiveStatus::Idle,
+                    os::live_wallpaper::Event::Ready => {}
+                }
+                self.dirty |= topic::WALL;
+            }
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
@@ -1156,6 +1200,129 @@ impl App {
         let v = if self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
         let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
         jobs::wallpaper(&self.link, main, v);
+    }
+
+    fn init_live_wallpaper(&mut self) {
+        let path = self.st.cfg.wallpaper.video.clone();
+        if path.is_empty() {
+            // Recover from a previous crash that left a live wallpaper restore marker behind.
+            self.restore_desktop_if_saved(true);
+            return;
+        }
+        if !smooth_core::wallpaper::is_video_path(&path) || !std::path::Path::new(&path).is_file() {
+            self.st.live_status = LiveStatus::Error("Live wallpaper file is missing".into());
+            self.restore_desktop_if_saved(false);
+            return;
+        }
+        jobs::video_frame(&self.link, path.clone());
+        self.start_live_wallpaper(&path);
+    }
+
+    fn save_desktop_for_restore(&self) {
+        let restore_path = file("wallpaper_restore.txt");
+        if restore_path.exists() {
+            return;
+        }
+        let saved = match os::wallpaper::current(0, 0) {
+            os::wallpaper::Picture::File(p) => smooth_core::wallpaper::SavedDesktop::File(p),
+            os::wallpaper::Picture::Colour(r, g, b) => smooth_core::wallpaper::SavedDesktop::Colour(r, g, b),
+        };
+        let _ = store::write_atomic(&restore_path, saved.encode().as_bytes());
+    }
+
+    fn restore_desktop_if_saved(&self, remove_file: bool) {
+        let restore_path = file("wallpaper_restore.txt");
+        let Some(raw) = store::read(&restore_path) else { return };
+        if let Some(saved) = smooth_core::wallpaper::SavedDesktop::decode(&raw) {
+            util::thread("restore wallpaper", move || match saved {
+                smooth_core::wallpaper::SavedDesktop::File(p) => {
+                    os::wallpaper::set(&p);
+                }
+                smooth_core::wallpaper::SavedDesktop::Colour(r, g, b) => {
+                    os::wallpaper::set_color(r, g, b);
+                }
+            });
+        }
+        if remove_file {
+            let _ = std::fs::remove_file(restore_path);
+        }
+    }
+
+    fn start_live_wallpaper(&mut self, path: &str) {
+        self.save_desktop_for_restore();
+        let paused = smooth_core::wallpaper::should_pause(self.st.cfg.wallpaper.paused, self.visible, !self.covered.is_empty() || self.game, self.st.cfg.wallpaper.auto_pause);
+        let ctrl = self.live_wallpaper.get_or_insert_with(|| os::live_wallpaper::Controller::start(self.link.post(Msg::LiveWallpaper)));
+        ctrl.send(os::live_wallpaper::Cmd::Load { path: path.to_string(), muted: self.st.cfg.wallpaper.muted, paused });
+        self.st.live_status = if paused {
+            if self.st.cfg.wallpaper.paused {
+                LiveStatus::Paused
+            } else {
+                LiveStatus::AutoPaused
+            }
+        } else {
+            LiveStatus::Playing
+        };
+        self.dirty |= topic::WALL;
+    }
+
+    pub fn apply_live_wallpaper(&mut self, path: String) {
+        if !smooth_core::wallpaper::is_video_path(&path) || !std::path::Path::new(&path).is_file() {
+            self.st.live_status = LiveStatus::Error("Live wallpaper file is missing".into());
+            self.say(tr("Live wallpaper"), tr("Live wallpaper file is missing"));
+            self.dirty |= topic::WALL;
+            return;
+        }
+        let accent = self.st.video_preview.as_ref().filter(|(p, ..)| p == &path).and_then(|(_, _, a)| *a);
+        let thumb = self.st.video_preview.as_ref().filter(|(p, ..)| p == &path).and_then(|(_, b, _)| b.clone());
+        self.set(|c| {
+            c.wallpaper.video = path.clone();
+            c.wallpaper.paused = false;
+        });
+        if let Some(a) = accent {
+            self.st.accent = a;
+            self.look();
+            self.restyle();
+        }
+        if let Some(b) = thumb {
+            self.st.wallpaper = Some(b);
+        } else {
+            jobs::video_frame(&self.link, path.clone());
+        }
+        self.start_live_wallpaper(&path);
+    }
+
+    pub fn stop_live_wallpaper(&mut self, restore_desktop: bool) {
+        self.live_wallpaper = None;
+        self.st.live_status = LiveStatus::Idle;
+        self.st.video_preview = None;
+        if !self.st.cfg.wallpaper.video.is_empty() {
+            self.set(|c| c.wallpaper.video.clear());
+        }
+        if restore_desktop {
+            self.restore_desktop_if_saved(true);
+            self.wallpaper();
+        } else {
+            let _ = std::fs::remove_file(file("wallpaper_restore.txt"));
+        }
+        self.dirty |= topic::WALL;
+    }
+
+    pub fn sync_live_wallpaper(&mut self) {
+        if let Some(lw) = &self.live_wallpaper {
+            let paused = smooth_core::wallpaper::should_pause(self.st.cfg.wallpaper.paused, self.visible, !self.covered.is_empty() || self.game, self.st.cfg.wallpaper.auto_pause);
+            lw.send(os::live_wallpaper::Cmd::SetMuted(self.st.cfg.wallpaper.muted));
+            lw.send(os::live_wallpaper::Cmd::SetPaused(paused));
+            self.st.live_status = if paused {
+                if self.st.cfg.wallpaper.paused {
+                    LiveStatus::Paused
+                } else {
+                    LiveStatus::AutoPaused
+                }
+            } else {
+                LiveStatus::Playing
+            };
+            self.dirty |= topic::WALL;
+        }
     }
 
     fn monitors(&self) -> Vec<util::Monitor> {
@@ -1395,6 +1562,7 @@ impl App {
             self.dirty |= topic::STATS | topic::VIEW;
         }
         self.aside();
+        self.sync_live_wallpaper();
         self.demand();
     }
     /// Show as much of the bar on each screen as is wanted there.
@@ -2075,6 +2243,10 @@ impl App {
         self.screen_time();
         self.save();
         self.fps_monitor = None;
+        if self.live_wallpaper.take().is_some() {
+            // Keep cfg.wallpaper.video so it resumes next launch, while ensuring a clean desktop while exited.
+            self.restore_desktop_if_saved(false);
+        }
         audio::stop_listening();
         keys::stop();
         tray::stop();

@@ -325,9 +325,37 @@ impl App {
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
-            Act::Wallpaper(p) => util::thread("set wallpaper", move || {
-                wallpaper::set(&p);
-            }),
+            Act::Wallpaper(p) => {
+                self.stop_live_wallpaper(false);
+                util::thread("set wallpaper", move || {
+                    wallpaper::set(&p);
+                });
+            }
+            Act::ChooseVideo => {
+                jobs::choose_video(&self.link);
+            }
+            Act::ApplyVideo(p) => {
+                self.apply_live_wallpaper(p);
+            }
+            Act::ClearVideoPreview => {
+                self.st.video_preview = None;
+                self.dirty |= topic::WALL;
+            }
+            Act::RestoreWallpaper => {
+                self.stop_live_wallpaper(true);
+            }
+            Act::LivePauseToggle => {
+                self.set(|c| c.wallpaper.paused ^= true);
+                self.sync_live_wallpaper();
+            }
+            Act::LiveMuteToggle => {
+                self.set(|c| c.wallpaper.muted ^= true);
+                self.sync_live_wallpaper();
+            }
+            Act::LiveAutoPauseToggle => {
+                self.set(|c| c.wallpaper.auto_pause ^= true);
+                self.sync_live_wallpaper();
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;

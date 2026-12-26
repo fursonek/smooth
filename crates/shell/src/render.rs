@@ -205,6 +205,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome2" => What::Welcome(2),
         "perf" => What::Perf,
         "perf-detail" => What::PerfDetail,
+        "widget-wallpaper-live" => {
+            let path = r"C:\Walls\night-drive.mp4".to_string();
+            st.cfg.wallpaper.video = path.clone();
+            st.live_status = LiveStatus::Playing;
+            st.video_preview = Some((path, st.wallpaper.clone(), Some(st.accent)));
+            What::Widget(Island::Wallpaper)
+        }
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),

@@ -514,3 +514,14 @@ Works over desktop and borderless full-screen apps; legacy exclusive full-screen
 GPU = GPU
 RAM = RAM
 FPS = FPS
+Live wallpaper = Żywa tapeta
+Video = Wideo
+Choose video… = Wybierz wideo…
+Apply = Zastosuj
+Restore = Przywróć
+Unmute audio = Włącz dźwięk
+Playing = Odtwarzanie
+Paused (full-screen) = Wstrzymano (pełny ekran)
+Auto-pause in full-screen = Wstrzymuj na pełnym ekranie
+Could not play this video file = Nie udało się odtworzyć tego pliku wideo
+Live wallpaper file is missing = Brakuje pliku żywej tapety

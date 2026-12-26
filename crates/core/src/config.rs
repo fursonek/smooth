@@ -134,6 +134,7 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub perf: Perf,
+    pub wallpaper: WallpaperCfg,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -297,6 +298,25 @@ pub struct Perf {
     pub mode: PerfMode,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WallpaperCfg {
+    /// Local video file path when a live wallpaper is active.
+    pub video: String,
+    /// User-paused state persisted across restarts.
+    pub paused: bool,
+    /// Mute wallpaper audio track.
+    pub muted: bool,
+    /// Automatically pause video playback when a full-screen app or game is active.
+    pub auto_pause: bool,
+}
+
+impl Default for WallpaperCfg {
+    fn default() -> Self {
+        Self { video: String::new(), paused: false, muted: true, auto_pause: true }
+    }
+}
+
 impl Default for General {
     fn default() -> Self {
         Self {
@@ -431,6 +451,7 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             perf: section(&t, "perf"),
+            wallpaper: section(&t, "wallpaper"),
         };
         c.repair();
         c
@@ -544,5 +565,16 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).perf.mode, PerfMode::Fullscreen);
         c.perf.mode = PerfMode::Everywhere;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).perf.mode, PerfMode::Everywhere);
+    }
+    #[test]
+    fn wallpaper_cfg_defaults_muted_and_persists() {
+        let def = Config::default().wallpaper;
+        assert!(def.video.is_empty() && !def.paused && def.muted && def.auto_pause);
+        let mut c = Config::default();
+        c.wallpaper.video = r"C:\Walls\rain.mp4".into();
+        c.wallpaper.paused = true;
+        c.wallpaper.muted = false;
+        c.wallpaper.auto_pause = false;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).wallpaper, c.wallpaper);
     }
 }
