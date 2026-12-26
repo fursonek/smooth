@@ -103,6 +103,7 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    Batteries,
     Tray,
     ShowDesktop,
 }
@@ -120,6 +121,7 @@ impl Island {
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
+        Island::Batteries,
         Island::Tray,
         Island::ShowDesktop,
     ];

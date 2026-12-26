@@ -30,6 +30,7 @@ pub enum Msg {
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
+    Cells(Vec<smooth_core::cells::Cell>),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
     Tray(os::tray::Event),

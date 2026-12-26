@@ -203,6 +203,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
+        "batteries" => What::Widget(Island::Batteries),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
@@ -608,6 +609,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     };
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
+    st.cells = vec![
+        smooth_core::cells::Cell { id: "1".into(), name: "MX Master".into(), kind: smooth_core::cells::Kind::Mouse, percent: 64, charging: false, coarse: false },
+        smooth_core::cells::Cell { id: "2".into(), name: "AirPods".into(), kind: smooth_core::cells::Kind::Headset, percent: 18, charging: false, coarse: false },
+        smooth_core::cells::Cell { id: "3".into(), name: "Xbox 1".into(), kind: smooth_core::cells::Kind::Gamepad, percent: 60, charging: false, coarse: true },
+    ];
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
