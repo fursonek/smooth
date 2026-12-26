@@ -389,6 +389,19 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::SetLang(hkl) => {
+                let target = if self.st.active != 0 { self.st.active } else { wins::foreground() };
+                if target != 0 && wins::exists(target) {
+                    wins::activate(target);
+                }
+                smooth_platform::lang::switch(target, hkl);
+                self.st.active_lang = (hkl as usize & 0xFFFF) as u32;
+                self.dirty |= topic::CLOCK;
+                for s in &self.screens {
+                    s.land(smooth_core::config::Island::Status, self.motion);
+                }
+                self.after(Tick::Lang, 120);
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();
