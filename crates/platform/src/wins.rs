@@ -188,6 +188,28 @@ pub fn pid(h: HWND) -> u32 {
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
+/// Whether this program has a menu open. Some draw their own; those are taken for one while no real window of it is in front.
+pub fn menu_open(pid: u32) -> bool {
+    struct Look {
+        pid: u32,
+        own: bool,
+        found: bool,
+    }
+    unsafe extern "system" fn look(h: HWND, l: LPARAM) -> BOOL {
+        let s = &mut *(l.0 as *mut Look);
+        if self::pid(h) == s.pid && IsWindowVisible(h).as_bool() {
+            let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+            s.found = class(h) == "#32768" || s.own && ex.contains(WS_EX_TOPMOST) && !click_through(ex) && !cloaked(h) && !on_taskbar(h);
+        }
+        BOOL(!s.found as i32)
+    }
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut s = Look { pid, own: self::pid(front) != pid || !on_taskbar(front), found: false };
+        let _ = EnumWindows(Some(look), LPARAM(&mut s as *mut _ as isize));
+        s.found
+    }
+}
 pub fn activate(h: isize) {
     unsafe {
         let w = hwnd(h);
@@ -644,6 +666,22 @@ mod tests {
             assert!(icon(id(w)).is_some_and(|p| p.w > 0 && p.bgra.iter().any(|b| *b != 0)));
             DestroyWindow(w).unwrap();
             assert!(icon(id(w)).is_none(), "gone");
+        }
+    }
+    #[test]
+    fn a_menu_is_open_only_while_it_can_be_seen() {
+        unsafe {
+            let me = std::process::id();
+            let popup = |ex| CreateWindowExW(ex, w!("STATIC"), None, WS_POPUP, -9000, -9000, 10, 10, None, None, None, None).unwrap();
+            let (menu, window) = (popup(WS_EX_TOPMOST | WS_EX_TOOLWINDOW), popup(WS_EX_APPWINDOW));
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            assert!(!menu_open(me), "a window is not a menu");
+            let _ = ShowWindow(menu, SW_SHOWNOACTIVATE);
+            assert!(menu_open(me));
+            let _ = ShowWindow(menu, SW_HIDE);
+            assert!(!menu_open(me), "closed, but not gone");
+            DestroyWindow(menu).unwrap();
+            DestroyWindow(window).unwrap();
         }
     }
     #[test]

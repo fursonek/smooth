@@ -1441,7 +1441,9 @@ impl App {
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+            // `tray_menu` alone says too much: it lasts for as long as the program is in front.
+            let menu = self.shown.menu.is_some() || self.tray_menu.as_ref().is_some_and(|t| wins::menu_open(t.pid));
+            let busy = self.shown.panel.is_some() || menu || !matches!(self.grab, crate::input::Grab::None);
             if !near && !busy {
                 self.revealed = None;
             } else {
