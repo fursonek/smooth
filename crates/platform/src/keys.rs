@@ -29,6 +29,8 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// Shift, Ctrl, Alt or Win was released, which may have changed the language of the keyboard.
+    Released,
 }
 
 pub static WIN: AtomicBool = AtomicBool::new(false);
@@ -268,6 +270,11 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             SWITCHING.store(true, Relaxed);
                         }
                         p(key);
+                    }
+                    if !down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LSHIFT | VK_RSHIFT | VK_LCONTROL | VK_RCONTROL | VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN) {
+                        if let Some(p) = post.as_ref() {
+                            p(Key::Released);
+                        }
                     }
                     v
                 });
