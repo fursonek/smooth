@@ -3,6 +3,20 @@
 /// The app that is also the desktop.
 pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
 
+/// Starting WeChat again can open a second login instead of restoring its tray window.
+pub fn is_wechat(target: &str) -> bool {
+    let name = target.rsplit('\\').next().unwrap_or_default();
+    name.eq_ignore_ascii_case("Weixin.exe") || name.eq_ignore_ascii_case("WeChat.exe")
+}
+
+/// A Start id can name a known folder instead of a drive. Keep separate installations apart.
+pub fn matches_program(target: &str, exe: &str) -> bool {
+    if let Some((_, rest)) = target.strip_prefix('{').and_then(|s| s.split_once('}')) {
+        return rest.starts_with('\\') && exe.to_ascii_lowercase().ends_with(&rest.to_ascii_lowercase());
+    }
+    target.eq_ignore_ascii_case(exe) || exe.rsplit('\\').next().is_some_and(|name| target.eq_ignore_ascii_case(name))
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Task {
     pub id: String,
@@ -155,6 +169,18 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn wechat_shortcuts_match_the_tray_owner_but_not_helpers() {
+        let exe = r"C:\Program Files\Tencent\Weixin\Weixin.exe";
+        assert!(is_wechat(exe));
+        assert!(is_wechat(r"{folder}\Tencent\WeChat\WECHAT.EXE"));
+        assert!(!is_wechat("WeChatAppEx.exe"));
+        assert!(!is_wechat("NotWeixin.exe"));
+        assert!(matches_program(exe, exe));
+        assert!(matches_program(r"{folder}\Tencent\Weixin\WEIXIN.exe", exe));
+        assert!(!matches_program(r"D:\Tencent\Weixin\Weixin.exe", exe));
+        assert!(!matches_program("Weixin.exe", r"C:\Tencent\WeChatAppEx.exe"));
     }
     #[test]
     fn a_message_shows_the_window_in_use() {
