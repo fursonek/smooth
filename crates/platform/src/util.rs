@@ -166,6 +166,24 @@ pub fn system_look() -> SystemLook {
     }
 }
 
+/// The language Windows is set to, for when Smooth follows it.
+pub fn system_lang() -> smooth_core::config::Lang {
+    use smooth_core::config::Lang;
+    unsafe {
+        let mut lang = [0u16; 85];
+        windows::Win32::Globalization::GetUserDefaultLocaleName(&mut lang);
+        let name = text(&lang);
+        let ui = windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff;
+        if name.starts_with("pl") || ui == 0x15 {
+            Lang::Pl
+        } else if name.starts_with("zh") || ui == 0x04 {
+            Lang::Zh
+        } else {
+            Lang::En
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
     pub id: isize,
