@@ -327,6 +327,10 @@ impl App {
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
         }
+        // An open panel says more than the bubble, and would lie under it.
+        if slot == Slot::Bar(Island::Status) && !self.soft && self.shown.panel.is_some() {
+            return;
+        }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {
                 self.close(false);
