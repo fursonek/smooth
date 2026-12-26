@@ -155,7 +155,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
-        What::QuickShare => ("quickshare".into(), format!("{:?}", st.quick_share.phase)),
+        What::QuickShare => (format!("quickshare:{:?}", st.quick_share.phase), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }

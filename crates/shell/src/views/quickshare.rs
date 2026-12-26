@@ -8,19 +8,20 @@ use smooth_core::i18n::tr;
 use smooth_core::quickshare::{format_bytes, format_duration_mmss, format_speed, DeviceStatus, QuickSharePhase};
 use smooth_core::{rect, Rect};
 
-const W: f32 = 432.0;
-const PAD: f32 = 22.0;
-const HEAD: f32 = 46.0;
-const QR_BOX: f32 = 176.0;
+const W: f32 = 384.0;
+const PAD: f32 = 16.0;
+const HEAD: f32 = 36.0;
+const QR_BOX: f32 = 152.0;
+const TOP_H: f32 = 162.0;
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let qs = &st.quick_share;
     let body = match qs.phase {
-        QuickSharePhase::Idle => 184.0,
+        QuickSharePhase::Idle => 190.0,
         QuickSharePhase::Ready => {
             let file_rows = qs.files.len().clamp(1, 3) as f32 * 30.0 + if qs.files.len() > 3 { 20.0 } else { 0.0 };
             let warn = if qs.local_only { 36.0 } else { 0.0 };
-            QR_BOX + 14.0 + 54.0 + 10.0 + file_rows + 14.0 + warn + 38.0 + 28.0
+            TOP_H + 14.0 + 54.0 + 10.0 + file_rows + 14.0 + warn + 38.0 + 26.0
         }
         QuickSharePhase::Connected => {
             let approve_h = if qs.device.as_ref().is_some_and(|d| d.status == DeviceStatus::Pending) { 114.0 } else { 0.0 };
@@ -32,7 +33,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
             let rows = qs.completed_files.len().clamp(1, 4) as f32 * 34.0;
             94.0 + rows + 18.0 + 38.0
         }
-        QuickSharePhase::Expired | QuickSharePhase::Error => 182.0,
+        QuickSharePhase::Expired | QuickSharePhase::Error => 188.0,
     };
     let h = (PAD + HEAD + 12.0 + body + PAD).min((ctx.h - 32.0).max(240.0));
     (W.min((ctx.w - 24.0).max(260.0)), h)
@@ -43,23 +44,18 @@ pub fn draw(ui: &mut Ui) {
     let qs = &st.quick_share;
     let mut a = ui.p.area().inset(PAD, PAD);
 
-    // Header
+    // Header matching Quick Settings subpages inside the Status island.
     let mut head = a.cut_top(HEAD);
-    ui.icon_button(rect(head.right() - 28.0, head.y + 4.0, 30.0, 30.0), g::CLOSE, tr("Close"), Act::Close);
-    head.cut_right(36.0);
-    let badge = head.cut_left(40.0).center(38.0, 38.0);
-    ui.p.fill(badge, 12.0, c.accent.alpha(0.18));
-    ui.p.icon(g::PHONE, badge, 19.0, c.accent);
-    head.cut_left(12.0);
-    ui.text(tr("Send to Phone"), rect(head.x, head.y + 2.0, head.w, 24.0), 18.0, 600, c.text);
+    ui.icon_button(head.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(Quick::Main)));
+    head.cut_left(8.0);
+    ui.text(tr("Send to Phone"), rect(head.x, head.y + 1.0, head.w, 20.0), 15.0, 600, c.text);
     let sub = match qs.phase {
-        QuickSharePhase::Idle => tr("Local Wi-Fi transfer"),
+        QuickSharePhase::Idle | QuickSharePhase::Completed => tr("Local Wi-Fi transfer"),
         QuickSharePhase::Ready | QuickSharePhase::Connected => tr("Direct local Wi-Fi transfer"),
-        QuickSharePhase::Completed => tr("Local Wi-Fi transfer"),
         QuickSharePhase::Expired => tr("Session expired"),
         QuickSharePhase::Error => tr("Transfer stopped"),
     };
-    ui.text(sub, rect(head.x, head.y + 26.0, head.w, 17.0), 12.0, 400, c.dim);
+    ui.text(sub, rect(head.x, head.y + 20.0, head.w, 16.0), 11.5, 400, c.dim);
     a.cut_top(12.0);
 
     match qs.phase {
@@ -74,17 +70,17 @@ pub fn draw(ui: &mut Ui) {
 
 fn draw_idle(ui: &mut Ui, mut a: Rect) {
     let c = ui.c;
-    let card = a.cut_top(128.0);
+    let card = a.cut_top(136.0);
     ui.card(card);
-    let inner = card.inset(20.0, 18.0);
+    let inner = card.inset(18.0, 18.0);
     ui.p.icon(g::SHARE, rect(inner.x, inner.y, inner.w, 28.0), 22.0, c.accent);
     ui.center(tr("Share files with any phone on your Wi-Fi"), rect(inner.x, inner.y + 34.0, inner.w, 20.0), 13.5, 600, c.text);
     ui.p.text(
         tr("No app, account or cloud required. Scan a QR code with your phone camera and download straight from your PC."),
-        rect(inner.x + 8.0, inner.y + 58.0, inner.w - 16.0, 44.0),
+        rect(inner.x + 4.0, inner.y + 58.0, inner.w - 8.0, 50.0),
         smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Center, color: c.dim, wrap: true },
     );
-    a.cut_top(16.0);
+    a.cut_top(14.0);
     ui.button(a.cut_top(38.0), Some(g::FOLDER), tr("Select files…"), Kind::Primary, Act::QuickShareSelect);
 }
 
@@ -92,10 +88,10 @@ fn draw_ready(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let qs = &st.quick_share;
 
-    let mut top = a.cut_top(QR_BOX);
-    let qr_rect = top.cut_left(QR_BOX);
+    let mut top = a.cut_top(TOP_H);
+    let qr_rect = top.cut_left(QR_BOX).center(QR_BOX, QR_BOX);
     draw_qr(ui, qr_rect, qs.qr_side, &qs.qr_modules);
-    top.cut_left(16.0);
+    top.cut_left(14.0);
 
     // Connection details beside QR
     let base_net = if qs.wireless { "Wi-Fi" } else { "LAN" };
@@ -106,22 +102,22 @@ fn draw_ready(ui: &mut Ui, mut a: Rect) {
     } else {
         base_net.to_string()
     };
-    ui.text(&net_label, top.cut_top(16.0), 11.5, 600, if qs.local_only { c.warn } else { c.dim });
-    ui.text(&qs.host_label, top.cut_top(20.0), 13.5, 600, c.text);
-    top.cut_top(8.0);
-    ui.text(tr("Pairing code"), top.cut_top(15.0), 11.0, 400, c.faint);
+    ui.text(&net_label, top.cut_top(15.0), 11.0, 600, if qs.local_only { c.warn } else { c.dim });
+    ui.text(&qs.host_label, top.cut_top(19.0), 13.0, 600, c.text);
+    top.cut_top(5.0);
+    ui.text(tr("Pairing code"), top.cut_top(14.0), 11.0, 400, c.faint);
     let code_fmt = if qs.pair_code.len() == 6 { format!("{} {}", &qs.pair_code[..3], &qs.pair_code[3..]) } else { qs.pair_code.clone() };
-    ui.text(&code_fmt, top.cut_top(26.0), 20.0, 600, c.accent);
-    top.cut_top(8.0);
-    ui.text(tr("Waiting for phone"), top.cut_top(17.0), 12.0, 400, c.dim);
+    ui.text(&code_fmt, top.cut_top(24.0), 19.0, 600, c.accent);
+    top.cut_top(5.0);
+    ui.text(tr("Waiting for phone"), top.cut_top(16.0), 11.5, 400, c.dim);
     let left_s = qs.secs_left();
-    let timer_r = top.cut_top(26.0);
-    ui.p.fill(rect(timer_r.x, timer_r.y + 2.0, 96.0, 22.0), 11.0, c.well);
-    ui.center(&format!("{} {}", tr("Expires"), format_duration_mmss(left_s)), rect(timer_r.x, timer_r.y + 2.0, 96.0, 22.0), 11.0, 600, if left_s < 60 { c.warn } else { c.dim });
-    top.cut_top(10.0);
+    let timer_r = top.cut_top(24.0);
+    ui.p.fill(rect(timer_r.x, timer_r.y + 1.0, 96.0, 22.0), 11.0, c.well);
+    ui.center(&format!("{} {}", tr("Expires"), format_duration_mmss(left_s)), rect(timer_r.x, timer_r.y + 1.0, 96.0, 22.0), 11.0, 600, if left_s < 60 { c.warn } else { c.dim });
+    top.cut_top(6.0);
     ui.p.text(
         tr("Approval required on this PC before downloading."),
-        rect(top.x, top.y, top.w, 34.0),
+        rect(top.x, top.y, top.w, 32.0),
         smooth_compose::TextStyle { size: 11.0, weight: 400, align: Align::Left, color: c.faint, wrap: true },
     );
 
