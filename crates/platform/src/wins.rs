@@ -431,12 +431,19 @@ pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> 
         if IsZoomed(w).as_bool() && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST).0 as isize != monitor {
             return false;
         }
+    }
+    visible_frame(h).is_some_and(|q| q.left < r && q.right > l && q.top < b && q.bottom > t)
+}
+
+/// Physical desktop coordinates without the invisible edges that are there to be grabbed.
+pub fn visible_frame(h: isize) -> Option<RECT> {
+    unsafe {
+        let w = hwnd(h);
         let mut q = RECT::default();
-        // Without the invisible edges that are there to be grabbed.
-        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_err() && GetWindowRect(w, &mut q).is_err() {
-            return false;
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            GetWindowRect(w, &mut q).ok()?;
         }
-        q.left < r && q.right > l && q.top < b && q.bottom > t
+        Some(q)
     }
 }
 fn is_shell_overlay(class: &str, exe: &str) -> bool {
