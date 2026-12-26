@@ -243,11 +243,48 @@ pub fn reveal(path: &str) {
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Folder {
+    Explorer,
+    Downloads,
+    Documents,
+    Pictures,
+}
+
+/// Path to open for a standard Explorer shortcut, respecting redirected known folders.
+pub fn folder_target(f: Folder) -> String {
+    let id = match f {
+        Folder::Explorer => return "explorer.exe".into(),
+        Folder::Downloads => &FOLDERID_Downloads,
+        Folder::Documents => &FOLDERID_Documents,
+        Folder::Pictures => &FOLDERID_Pictures,
+    };
+    unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()) }.unwrap_or_else(|| "explorer.exe".into())
+}
+
 /// Ask Windows for the right to bring a window forward. It is granted to whoever sent the last input.
 pub fn earn_foreground() {
     unsafe {
         SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
     }
+}
+
+/// Send a Win+<key> shortcut to Windows.
+pub fn win_chord(key: VIRTUAL_KEY) {
+    let down = |k: VIRTUAL_KEY| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, ..Default::default() } } };
+    let up = |k: VIRTUAL_KEY| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } } };
+    let seq = [down(VK_LWIN), down(key), up(key), up(VK_LWIN)];
+    unsafe {
+        SendInput(&seq, size_of::<INPUT>() as i32);
+    }
+}
+/// Toggle Show desktop (`Win+D`).
+pub fn show_desktop() {
+    win_chord(VK_D);
+}
+/// Open Windows Task View / virtual desktops (`Win+Tab`).
+pub fn task_view() {
+    win_chord(VK_TAB);
 }
 
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {

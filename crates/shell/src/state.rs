@@ -37,6 +37,7 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    Notes,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -114,6 +115,10 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Executable path or URI for a custom Phone Link app.
+    PhoneApp,
+    /// JSON file or local http(s) URL for live phone status.
+    PhoneStatus,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -137,6 +142,18 @@ pub enum Session {
 
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NectarAct {
+    Ring,
+    Session(&'static str),
+    Camera(&'static str),
+    Toggle(&'static str),
+    CycleRinger,
+    SendFile,
+    SendClipboard,
+    OpenApp,
+}
 
 /// What happens when something is clicked.
 #[derive(Clone)]
@@ -220,6 +237,9 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    ShowDesktop,
+    TaskView,
+    Nectar(NectarAct),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -394,6 +414,8 @@ pub struct State {
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
+    pub phone: Option<smooth_core::config::PhoneStatus>,
+    pub nectar: Option<os::nectarlink::Snapshot>,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
@@ -479,6 +501,8 @@ impl State {
             screen: Default::default(),
             accounts: vec![],
             found: Default::default(),
+            phone: None,
+            nectar: None,
             github: vec![],
             update: Update::default(),
             wallpaper: None,

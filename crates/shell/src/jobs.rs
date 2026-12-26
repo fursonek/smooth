@@ -55,6 +55,8 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
+    Phone(Option<smooth_core::config::PhoneStatus>),
+    Nectar(Option<os::nectarlink::Snapshot>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -477,6 +479,40 @@ pub fn choose_icon(link: &Link, id: String) {
     thread("icon", move || {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
+        }
+    });
+}
+
+/// Read live phone status from NectarLink (auto-discovered) and/or a custom JSON file/URL.
+pub fn phone(link: &Link, source: String) {
+    let link = link.clone();
+    thread("phone", move || {
+        link.send(Msg::Nectar(os::nectarlink::poll()));
+        if !source.is_empty() {
+            let text = if source.starts_with("http://") || source.starts_with("https://") { os::web::get(&source).ok() } else { std::fs::read_to_string(&source).ok() };
+            let status = text.and_then(|t| serde_json::from_str::<smooth_core::config::PhoneStatus>(&t).ok());
+            link.send(Msg::Phone(status));
+        }
+    });
+}
+
+/// Send an action to NectarLink's Local API and refresh its state right away.
+pub fn nectar_act(link: &Link, action: os::nectarlink::Action) {
+    let link = link.clone();
+    thread("nectar", move || {
+        let _ = os::nectarlink::act(action);
+        std::thread::sleep(Duration::from_millis(250));
+        link.send(Msg::Nectar(os::nectarlink::poll()));
+    });
+}
+
+/// Pick a file and send it to the paired phone via NectarLink.
+pub fn nectar_send_file(link: &Link, device_id: String) {
+    let link = link.clone();
+    thread("nectar-file", move || {
+        if let Some(p) = crate::pick::file() {
+            let _ = os::nectarlink::act(os::nectarlink::Action::SendFiles(device_id, vec![p]));
+            link.send(Msg::Nectar(os::nectarlink::poll()));
         }
     });
 }

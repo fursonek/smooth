@@ -70,6 +70,7 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    Phone,
     Agents,
     /// Is there a new version?
     Update,
@@ -324,7 +325,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Phone, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -628,6 +629,14 @@ impl App {
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+            }
+            Tick::Phone => {
+                if self.st.cfg.bar.order.contains(&Island::Phone) || !self.st.cfg.phone.status.is_empty() || self.panel() == Some(&What::Widget(Island::Phone)) {
+                    jobs::phone(&self.link, self.st.cfg.phone.status.clone());
+                    self.after(Tick::Phone, if self.st.cfg.bar.order.contains(&Island::Phone) { 10_000 } else { 120_000 });
+                } else if self.st.phone.take().is_some() || self.st.nectar.take().is_some() {
+                    self.dirty |= topic::VIEW;
+                }
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -1017,6 +1026,18 @@ impl App {
                     self.dirty |= topic::LIMITS;
                 }
                 self.limits();
+            }
+            Msg::Phone(status) => {
+                if st.phone != status {
+                    st.phone = status;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::Nectar(snap) => {
+                if st.nectar != snap {
+                    st.nectar = snap;
+                    self.dirty |= topic::VIEW;
+                }
             }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
@@ -1474,7 +1495,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Notes | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -1562,6 +1583,7 @@ impl App {
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Phone) => self.after(Tick::Phone, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -1572,7 +1594,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::PhoneApp, &c.phone.app), (Field::PhoneStatus, &c.phone.status)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -1979,6 +2001,9 @@ impl App {
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
             self.later(Tick::Github, 0);
+        }
+        if was.phone.status != now.phone.status {
+            self.later(Tick::Phone, 0);
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();

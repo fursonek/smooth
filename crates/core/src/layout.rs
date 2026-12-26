@@ -27,6 +27,43 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// A row of islands placed at preferred normalised positions (0.0 = left margin, 1.0 = right margin),
+/// preserving order and enforcing at least `gap` between neighbours inside `[margin, width - margin]`.
+pub fn row_spaced<K: Copy>(items: &[Item<K>], pos: &[Option<f32>], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    if items.is_empty() {
+        return vec![];
+    }
+    let inner = (width - 2.0 * margin).max(0.0);
+    let mut xs = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        let avail = (inner - item.w).max(0.0);
+        let x = match pos.get(idx).copied().flatten() {
+            Some(t) => (margin + t.clamp(0.0, 1.0) * avail).round(),
+            None if idx > 0 => xs[idx - 1] + items[idx - 1].w + gap,
+            None => margin,
+        };
+        xs.push(x.clamp(margin, (width - margin - item.w).max(margin)));
+    }
+    for i in 1..items.len() {
+        let min_x = xs[i - 1] + items[i - 1].w + gap;
+        if xs[i] < min_x {
+            xs[i] = min_x;
+        }
+    }
+    let last = items.len() - 1;
+    let max_last = (width - margin - items[last].w).max(margin);
+    if xs[last] > max_last {
+        xs[last] = max_last;
+        for i in (0..last).rev() {
+            let max_x = xs[i + 1] - gap - items[i].w;
+            if xs[i] > max_x {
+                xs[i] = max_x;
+            }
+        }
+    }
+    items.iter().zip(xs).map(|(i, x)| Placed { kind: i.kind, x: x.round(), w: i.w }).collect()
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -36,19 +73,21 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     let mut out = vec![new];
     let mut x = new.x;
     for p in row[..at].iter().rev() {
-        x -= gap + p.w;
-        if x < margin {
+        let nx = p.x.min(x - gap - p.w);
+        if nx < margin {
             break;
         }
-        out.insert(0, Placed { x, ..*p });
+        out.insert(0, Placed { x: nx, ..*p });
+        x = nx;
     }
     let mut x = new.x + new.w + gap;
     for p in &row[at + 1..] {
-        if x + p.w > width - margin {
+        let nx = p.x.max(x);
+        if nx + p.w > width - margin {
             break;
         }
-        out.push(Placed { x, ..*p });
-        x += p.w + gap;
+        out.push(Placed { x: nx, ..*p });
+        x = nx + p.w + gap;
     }
     out
 }
@@ -61,6 +100,32 @@ pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     } else {
         slots.saturating_sub(1)
     }
+}
+
+/// Snap a dragged island's left edge to the screen margins, dead centre, or `gap` beside a neighbour
+/// whenever it comes within `threshold` pixels.
+pub fn snap_x(raw_x: f32, w: f32, width: f32, margin: f32, gap: f32, neighbors: &[(f32, f32)], threshold: f32) -> f32 {
+    let max_x = (width - margin - w).max(margin);
+    let raw = raw_x.clamp(margin, max_x);
+    let mut best = raw;
+    let mut dist = threshold + 0.001;
+    let mut consider = |c: f32| {
+        if c >= margin - 0.5 && c <= max_x + 0.5 {
+            let d = (c - raw).abs();
+            if d < dist {
+                dist = d;
+                best = c.clamp(margin, max_x);
+            }
+        }
+    };
+    consider(margin);
+    consider(((width - w) / 2.0).round());
+    consider(max_x);
+    for &(nx, nw) in neighbors {
+        consider(nx + nw + gap);
+        consider(nx - gap - w);
+    }
+    best
 }
 
 /// Where a dragged thing belongs, given the centres of all things in order (its own included).
@@ -107,6 +172,28 @@ mod tests {
     }
     fn even(p: &[Placed<char>]) -> bool {
         p.windows(2).all(|w| (w[1].x - w[0].x - w[0].w - 8.0).abs() < 1e-3)
+    }
+    #[test]
+    fn snap_x_snaps_to_edges_centre_and_neighbours() {
+        let n = [(200.0, 100.0)];
+        assert_eq!(snap_x(14.0, 60.0, 1920.0, 8.0, 8.0, &n, 14.0), 8.0);
+        assert_eq!(snap_x(925.0, 60.0, 1920.0, 8.0, 8.0, &n, 14.0), 930.0);
+        assert_eq!(snap_x(1845.0, 60.0, 1920.0, 8.0, 8.0, &n, 14.0), 1852.0);
+        assert_eq!(snap_x(312.0, 60.0, 1920.0, 8.0, 8.0, &n, 14.0), 308.0);
+        assert_eq!(snap_x(128.0, 60.0, 1920.0, 8.0, 8.0, &n, 14.0), 132.0);
+        assert_eq!(snap_x(500.0, 60.0, 1920.0, 8.0, 8.0, &n, 14.0), 500.0);
+    }
+    #[test]
+    fn spaced_islands_keep_their_places_without_overlapping() {
+        let items = [it('s', 50.0), it('p', 200.0), it('r', 150.0)];
+        let p = row_spaced(&items, &[Some(0.0), Some(0.5), Some(1.0)], 1920.0, 8.0, 8.0);
+        assert_eq!(p[0].x, 8.0);
+        assert_eq!(p[1].x, 860.0);
+        assert_eq!(p[2].x + p[2].w, 1912.0);
+        // Overlapping targets still keep at least `gap` between neighbours.
+        let p = row_spaced(&items, &[Some(0.5), Some(0.5), Some(0.5)], 1000.0, 8.0, 8.0);
+        assert!(p[1].x >= p[0].x + p[0].w + 8.0 && p[2].x >= p[1].x + p[1].w + 8.0);
+        assert!(p[2].x + p[2].w <= 992.0);
     }
     #[test]
     fn the_row_is_centred_whatever_is_in_it() {

@@ -76,7 +76,11 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
-        s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
+        s.tip = match i {
+            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Workspaces | Island::Desktop => Some(whole.0.clone()),
+            _ => None,
+        };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
@@ -135,6 +139,9 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Phone => w("Phone"),
+        Island::Workspaces => Some((tr("Workspaces").into(), Act::TaskView)),
+        Island::Desktop => Some((tr("Show desktop").into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -310,7 +317,101 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
+            let unread = st.unread();
+            let dnd = st.cfg.alerts.do_not_disturb;
+            let note_detail = if dnd {
+                tr("Do not disturb").to_string()
+            } else if unread > 0 {
+                unread.to_string()
+            } else {
+                tr("All quiet").to_string()
+            };
+            chunk(f, tr("Notifications"), note_detail, Act::Toggle(What::Notes), &mut |f| {
+                let col = if dnd {
+                    c.faint
+                } else if unread > 0 {
+                    c.accent
+                } else {
+                    c.dim
+                };
+                f.icon(g::BELL, 14.0, col);
+                if unread > 0 && !dnd {
+                    f.gap(5.0);
+                    f.text(&unread.to_string(), 12.5, 600, c.accent);
+                }
+            });
             f.gap(6.0);
+            return;
+        }
+        Island::Workspaces => {
+            f.gap(11.0);
+            f.icon(g::WORKSPACES, 15.0, c.text);
+            f.gap(11.0);
+            return;
+        }
+        Island::Desktop => {
+            f.gap(11.0);
+            f.icon(g::SCREEN, 15.0, c.text);
+            f.gap(11.0);
+            return;
+        }
+        Island::Phone => {
+            let n = phone_notes(st).len();
+            f.gap(11.0);
+            if let Some(nl) = &st.nectar {
+                let unread: u32 = nl.feed.iter().map(|i| i.unread).sum();
+                let col = if nl.ringing {
+                    c.warn
+                } else if unread > 0 || n > 0 {
+                    c.accent
+                } else if nl.online {
+                    c.text
+                } else {
+                    c.dim
+                };
+                f.icon(g::PHONE, 15.0, col);
+                if let Some(pct) = nl.battery {
+                    f.gap(6.0);
+                    f.sized(&format!("{pct}%"), "100%", 12.5, 600, if pct <= 15 && !nl.charging { c.bad } else { c.text });
+                } else if unread > 0 || n > 0 {
+                    f.gap(6.0);
+                    f.text(&(unread as usize + n).to_string(), 12.5, 600, c.accent);
+                }
+                f.gap(11.0);
+                return;
+            }
+            if let Some(p) = &st.phone {
+                if !p.call.is_empty() {
+                    f.icon(g::PHONE, 15.0, c.warn);
+                    f.gap(6.0);
+                    f.text(tr("Call"), 12.5, 600, c.warn);
+                    f.gap(11.0);
+                    return;
+                }
+                let col = if n > 0 {
+                    c.accent
+                } else if p.connected {
+                    c.text
+                } else {
+                    c.dim
+                };
+                f.icon(g::PHONE, 15.0, col);
+                if let Some(pct) = p.battery {
+                    f.gap(6.0);
+                    f.sized(&format!("{pct}%"), "100%", 12.5, 600, if pct <= 15 && !p.charging { c.bad } else { c.text });
+                } else if n > 0 {
+                    f.gap(6.0);
+                    f.text(&n.to_string(), 12.5, 600, c.accent);
+                }
+                f.gap(11.0);
+                return;
+            }
+            f.icon(g::PHONE, 15.0, if n > 0 { c.accent } else { c.text });
+            if n > 0 {
+                f.gap(6.0);
+                f.text(&n.to_string(), 12.5, 600, c.accent);
+            }
+            f.gap(11.0);
             return;
         }
         _ => {}
@@ -437,6 +538,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         _ => {}
     }
     f.gap(14.0);
+}
+
+/// Notifications belonging to Windows Phone Link or a configured custom Phone Link app.
+pub fn phone_notes(st: &State) -> Vec<&smooth_platform::notify::Note> {
+    let custom = smooth_platform::util::file_stem(&st.cfg.phone.app).to_ascii_lowercase();
+    st.notes
+        .iter()
+        .filter(|n| {
+            let a = n.aumid.to_ascii_lowercase();
+            let app = n.app.to_ascii_lowercase();
+            a.contains("yourphone") || a.contains("phonelink") || app.contains("phone link") || app.contains("phonelink") || (!custom.is_empty() && (a.contains(&custom) || app.contains(&custom)))
+        })
+        .collect()
 }
 
 /// Seconds since 1970 in UTC; the state keeps local time.

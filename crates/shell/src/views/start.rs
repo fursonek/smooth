@@ -64,14 +64,6 @@ pub fn draw(ui: &mut Ui) {
         + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
     ui.out.body = Some((a, list));
 
-    let me = foot.cut_left(260.0);
-    let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
-    ui.p.fill(pic, 15.0, c.accent);
-    let name = if st.user.is_empty() { &st.cfg.general.name } else { &st.user };
-    let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
-    ui.center(&initial, pic, 13.5, 600, c.on_accent);
-    ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
-    ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
     for (gl, l, act) in [
         // Behind a menu, so that no single click turns the computer off.
         (g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),
@@ -81,6 +73,32 @@ pub fn draw(ui: &mut Ui) {
         let b = foot.cut_right(40.0);
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
     }
+    let shortcuts: Vec<_> = [
+        (st.cfg.search.shortcut_pictures, g::PICTURE, tr("Pictures"), smooth_platform::util::Folder::Pictures),
+        (st.cfg.search.shortcut_documents, g::FILE, tr("Documents"), smooth_platform::util::Folder::Documents),
+        (st.cfg.search.shortcut_downloads, g::DOWNLOAD, tr("Downloads"), smooth_platform::util::Folder::Downloads),
+        (st.cfg.search.shortcut_explorer, g::FOLDER, tr("File Explorer"), smooth_platform::util::Folder::Explorer),
+    ]
+    .into_iter()
+    .filter(|s| s.0)
+    .collect();
+    if !shortcuts.is_empty() {
+        let sep = foot.cut_right(14.0);
+        ui.p.fill(rect(sep.cx() - 0.5, sep.y + 10.0, 1.0, sep.h - 20.0), 0.0, c.line);
+        for (_, gl, l, folder) in shortcuts {
+            let b = foot.cut_right(40.0);
+            let target = smooth_platform::util::folder_target(folder);
+            ui.icon_button(b.center(36.0, 36.0), gl, l, Act::Url(target)).tip = Some(l.into());
+        }
+    }
+    let me = foot.cut_left(foot.w.min(260.0));
+    let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
+    ui.p.fill(pic, 15.0, c.accent);
+    let name = if st.user.is_empty() { &st.cfg.general.name } else { &st.user };
+    let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
+    ui.center(&initial, pic, 13.5, 600, c.on_accent);
+    ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
+    ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
 }
 fn recent(st: &State) -> usize {
     if st.cfg.search.recent {
@@ -90,10 +108,14 @@ fn recent(st: &State) -> usize {
     }
 }
 
-fn tile(ui: &mut Ui, r: Rect, id: &str) {
+fn tile(ui: &mut Ui, r: Rect, id: &str, pinned: bool) {
     let name = ui.st.app_name(id);
     let q = r.inset(4.0, 3.0);
-    ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+    let s = ui.spot(q, &name, 16.0, Act::Launch(id.into()));
+    s.alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+    if pinned {
+        s.drag = Some(format!("start:{id}"));
+    }
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
     ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
     ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
@@ -109,7 +131,7 @@ pub fn body(ui: &mut Ui) {
     }
     for row in pins.chunks(COLS) {
         for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, id);
+            tile(ui, r, id, true);
         }
     }
     if recent(st) > 0 {
@@ -131,7 +153,7 @@ pub fn body(ui: &mut Ui) {
     }
     for row in listed(st).chunks(COLS) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, &app.id);
+            tile(ui, r, &app.id, false);
         }
     }
 }

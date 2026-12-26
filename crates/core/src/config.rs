@@ -95,7 +95,10 @@ impl Engine {
 pub enum Island {
     Status,
     Pill,
+    Workspaces,
     Apps,
+    Phone,
+    Desktop,
     Memory,
     Cpu,
     Disk,
@@ -108,9 +111,24 @@ pub enum Island {
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
-    /// The pill and the apps are the bar itself; the rest can be switched off.
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Workspaces,
+        Island::Apps,
+        Island::Phone,
+        Island::Desktop,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Tray,
+    ];
+    /// The pill, apps and status are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
     }
@@ -129,6 +147,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub phone: PhoneCfg,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -171,6 +190,8 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// Optional normalised horizontal positions (0.0 = left, 1.0 = right). Empty groups islands in the centre.
+    pub positions: BTreeMap<Island, f32>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -240,6 +261,11 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Explorer shortcuts in the footer of Start.
+    pub shortcut_explorer: bool,
+    pub shortcut_downloads: bool,
+    pub shortcut_documents: bool,
+    pub shortcut_pictures: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -286,6 +312,35 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoneCfg {
+    /// Executable path, command, or URI for a custom Phone Link app (e.g. a Rust Phone Link app).
+    /// When empty, Windows Phone Link (`ms-phone:`) is used.
+    pub app: String,
+    /// Optional JSON file path or local http(s) URL exposing live phone status.
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoneStatus {
+    pub device: String,
+    pub connected: bool,
+    pub battery: Option<u8>,
+    pub charging: bool,
+    pub call: String,
+    pub messages: Vec<PhoneMessage>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoneMessage {
+    pub from: String,
+    pub text: String,
+    pub time: String,
+}
+
 impl Default for General {
     fn default() -> Self {
         Self {
@@ -324,7 +379,8 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Workspaces, Apps, Phone, Ai, Desktop],
+            positions: BTreeMap::new(),
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -355,7 +411,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, shortcut_explorer: true, shortcut_downloads: true, shortcut_documents: true, shortcut_pictures: true }
     }
 }
 impl Default for Alerts {
@@ -419,6 +475,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            phone: section(&t, "phone"),
         };
         c.repair();
         c
@@ -430,6 +487,10 @@ impl Config {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
+        }
+        self.bar.positions.retain(|_, v| v.is_finite());
+        for v in self.bar.positions.values_mut() {
+            *v = v.clamp(0.0, 1.0);
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };

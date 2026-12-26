@@ -172,7 +172,10 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Status => tr("Clock and status"),
         Island::Tray => tr("Tray icons"),
         Island::Pill => tr("Pill"),
+        Island::Workspaces => tr("Workspaces"),
         Island::Apps => tr("Apps"),
+        Island::Phone => tr("Phone"),
+        Island::Desktop => tr("Show desktop"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
         Island::Disk => tr("Disks"),
@@ -245,8 +248,71 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            l.section(tr("Order on the bar"));
+            l.note(tr("Drag any island along the bar to move or space it out, or arrange them here."));
+            if cfg.bar.positions.is_empty() {
+                l.button(
+                    tr("Spacing"),
+                    tr("Islands are grouped in the centre"),
+                    tr("Spread across bar"),
+                    Act::Set(Rc::new(|c| {
+                        let n = c.bar.order.len();
+                        c.bar.positions.clear();
+                        for (idx, &i) in c.bar.order.iter().enumerate() {
+                            let t = if n <= 1 { 0.5 } else { idx as f32 / (n - 1) as f32 };
+                            c.bar.positions.insert(i, t);
+                        }
+                    })),
+                );
+            } else {
+                l.button(tr("Spacing"), tr("Islands keep their own positions on the bar"), tr("Group in centre"), Act::Set(Rc::new(|c| c.bar.positions.clear())));
+            }
+            let count = cfg.bar.order.len();
+            for (idx, &i) in cfg.bar.order.iter().enumerate() {
+                if let Some(q) = l.row(island_name(i), "", 72.0) {
+                    let right_btn = rect(q.right() - 32.0, q.cy() - 16.0, 32.0, 32.0);
+                    let left_btn = rect(right_btn.x - 36.0, q.cy() - 16.0, 32.0, 32.0);
+                    if idx > 0 {
+                        l.ui.icon_button(
+                            left_btn,
+                            g::LEFT,
+                            tr("Move left"),
+                            Act::Set(Rc::new(move |c| {
+                                if let Some(pos) = c.bar.order.iter().position(|x| *x == i).filter(|&p| p > 0) {
+                                    let other = c.bar.order[pos - 1];
+                                    c.bar.order.swap(pos, pos - 1);
+                                    let (a, b) = (c.bar.positions.get(&i).copied(), c.bar.positions.get(&other).copied());
+                                    if let (Some(a), Some(b)) = (a, b) {
+                                        c.bar.positions.insert(i, b);
+                                        c.bar.positions.insert(other, a);
+                                    }
+                                }
+                            })),
+                        )
+                        .detail = island_name(i).into();
+                    }
+                    if idx + 1 < count {
+                        l.ui.icon_button(
+                            right_btn,
+                            g::RIGHT,
+                            tr("Move right"),
+                            Act::Set(Rc::new(move |c| {
+                                if let Some(pos) = c.bar.order.iter().position(|x| *x == i).filter(|&p| p + 1 < c.bar.order.len()) {
+                                    let other = c.bar.order[pos + 1];
+                                    c.bar.order.swap(pos, pos + 1);
+                                    let (a, b) = (c.bar.positions.get(&i).copied(), c.bar.positions.get(&other).copied());
+                                    if let (Some(a), Some(b)) = (a, b) {
+                                        c.bar.positions.insert(i, b);
+                                        c.bar.positions.insert(other, a);
+                                    }
+                                }
+                            })),
+                        )
+                        .detail = island_name(i).into();
+                    }
+                }
+            }
             l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
@@ -294,6 +360,11 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.section(tr("Shortcuts in Start"));
+            l.toggle(tr("File Explorer"), "", cfg.search.shortcut_explorer, |c| c.search.shortcut_explorer ^= true);
+            l.toggle(tr("Downloads"), "", cfg.search.shortcut_downloads, |c| c.search.shortcut_downloads ^= true);
+            l.toggle(tr("Documents"), "", cfg.search.shortcut_documents, |c| c.search.shortcut_documents ^= true);
+            l.toggle(tr("Pictures"), "", cfg.search.shortcut_pictures, |c| c.search.shortcut_pictures ^= true);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
@@ -436,6 +507,10 @@ fn rows(l: &mut List, p: Page) {
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+            l.section(tr("Phone"));
+            l.field(tr("Phone Link app"), tr("Path to your custom phone app; empty uses Windows Phone Link"), Field::PhoneApp, "C:\\…\\phonelink.exe");
+            l.field(tr("Live phone status"), tr("A JSON file or local http:// address"), Field::PhoneStatus, "http://127.0.0.1:8787/status.json");
+            l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(PHONE_EXAMPLE.into()));
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
@@ -467,6 +542,7 @@ fn rows(l: &mut List, p: Page) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+const PHONE_EXAMPLE: &str = r#"{"device": "My Phone", "connected": true, "battery": 84, "charging": false, "call": "", "messages": [{"from": "Alex", "text": "On my way!", "time": "2 min"}]}"#;
 
 fn accent(l: &mut List) {
     let st = l.ui.st;

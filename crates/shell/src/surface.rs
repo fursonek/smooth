@@ -83,11 +83,12 @@ impl Body {
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
         let last = ((self.total / TILE).ceil() as i32 - 1).max(0);
-        let from = (((self.scroll - TILE * 0.5) / TILE).floor() as i32).clamp(0, last);
-        let to = (((self.scroll + self.area.h + TILE * 0.5) / TILE).floor() as i32).clamp(0, last);
+        let from = (((self.scroll - TILE * 1.5) / TILE).floor() as i32).clamp(0, last);
+        let to = (((self.scroll + self.area.h + TILE * 1.5) / TILE).floor() as i32).clamp(0, last);
         let kids = self.scroller.Children()?;
+        let pad = if again { 0 } else { 3 };
         self.strips.retain(|i, l| {
-            let keep = (from - !again as i32..=to + !again as i32).contains(i);
+            let keep = (from - pad..=to + pad).contains(i);
             if !keep {
                 let _ = kids.Remove(&l.visual);
             }
@@ -172,10 +173,10 @@ impl Body {
     }
     /// Put the mark on the right edge where the scrolling has got to.
     fn mark(&self, k: f32, spring: Option<Spring>) -> Result<()> {
-        let h = (self.area.h * self.area.h / self.total.max(1.0)).max(24.0);
+        let h = (self.area.h * self.area.h / self.total.max(1.0)).max(28.0);
         let y = (self.area.h - h) * self.scroll / self.limit().max(1.0);
-        self.thumb.SetSize(Vector2 { X: (3.0 * k).round(), Y: h * k })?;
-        glide(&self.thumb, ((self.area.w - 4.0) * k).round(), y * k, spring)
+        self.thumb.SetSize(Vector2 { X: (4.0 * k).round(), Y: h * k })?;
+        glide(&self.thumb, ((self.area.w - 5.0) * k).round(), y * k, spring)
     }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
         let to = to.clamp(0.0, self.limit());
@@ -738,12 +739,28 @@ impl Page {
         }
     }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
-    pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
-        let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
+    pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32, smooth: bool) -> Result<bool> {
+        let spring = if smooth { cx.motion.follow().map(|s| Spring::new(s.omega * 0.55, 1.0)) } else { None };
         match self.body.as_mut().filter(|b| b.limit() > 0.0) {
             Some(b) => b.go(cx, w, b.scroll + by, spring).map(|_| true),
             None => Ok(false),
         }
+    }
+    /// Whether `(local_x, local_y)` is on the interactive scrollbar strip of a scrollable body.
+    pub fn on_scrollbar(&self, local_x: f32, local_y: f32) -> bool {
+        self.body.as_ref().is_some_and(|b| b.limit() > 0.0 && local_y >= b.area.y && local_y <= b.area.bottom() && local_x >= b.area.right() - 7.0 && local_x <= b.area.right() + 8.0)
+    }
+    /// Jump/scrub the scroll position to match `local_y` along the scrollbar track.
+    pub fn scroll_to_point(&mut self, cx: &Cx, w: &What, local_y: f32) -> Result<bool> {
+        let Some(b) = self.body.as_mut().filter(|b| b.limit() > 0.0) else { return Ok(false) };
+        let h = (b.area.h * b.area.h / b.total.max(1.0)).max(28.0);
+        let frac = ((local_y - b.area.y - h / 2.0) / (b.area.h - h).max(1.0)).clamp(0.0, 1.0);
+        b.go(cx, w, frac * b.limit(), None).map(|_| true)
+    }
+    /// All body spots with a `drag` tag, in page-local coordinates.
+    pub fn body_drags(&self) -> Vec<(String, Rect)> {
+        let Some(b) = &self.body else { return vec![] };
+        b.out.spots.iter().filter_map(|s| Some((s.drag.clone()?, s.r.offset(b.area.x, b.area.y - b.scroll)))).collect()
     }
 
     fn leave(&self, time: Duration) -> Result<()> {

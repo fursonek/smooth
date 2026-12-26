@@ -10,6 +10,36 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 > **State: 0.5, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
+## Taskbar spacing, Start shortcuts & Phone panel
+
+### Free taskbar reordering, spacing & new islands
+
+![Spaced and reorderable taskbar with Workspaces, Phone, Notifications badge, and Show Desktop islands](docs/images/spaced-bar.jpg)
+
+- **Drag & space any island freely**: Drag any island (including the Pill, Apps dock, Clock & Status, Phone, Workspaces, Show Desktop, and stat widgets) anywhere along the bar. Islands keep their custom horizontal positions across restarts and monitors, with magnetic snapping to screen edges, dead centre, and `8 px` beside neighbours.
+- **Settings → Bar → Order on the bar**: Reorder every island with **Move left / Move right** buttons, or switch between **Spread across bar** and **Group in centre** in one click.
+- **Show Desktop & Workspaces islands**: Dedicated movable islands for **Show desktop** (`Win+D`) and **Workspaces / Task View** (`Win+Tab`), toggleable under *Settings → Bar → Islands*.
+- **Notifications on the Clock & Status island**: A live bell icon and unread counter sit beside the clock and open a dedicated **Notifications** popover with a Do Not Disturb toggle and **Clear everything**.
+
+### Start menu Explorer shortcuts, drag-reordering & smoother scrolling
+
+![Start menu with Explorer shortcuts in the footer, drag-reorderable pins, and smooth interactive scrollbar](docs/images/start-shortcuts.jpg)
+
+- **Explorer shortcuts in the Start footer**: Quick-launch icons for **File Explorer**, **Downloads**, **Documents**, and **Pictures** (resolved via Windows Known Folders, so redirected/OneDrive folders work automatically), each toggleable in *Settings → Start and search → Shortcuts in Start*.
+- **Drag-to-reorder pinned apps**: Drag any pinned tile inside the Start menu to rearrange your grid live.
+- **Smoother scrolling & interactive scrollbar**: Pre-renders and caches `1.5×` strips ahead/behind the viewport, uses a gentler critically-damped spring for mouse wheels (1:1 direct tracking for precision trackpads), and lets you click or drag the right-edge scrollbar track to jump through long lists.
+
+### NectarLink & Phone Link island
+
+![NectarLink Phone panel with live status, hardware toggles, 2×4 shortcuts, and Notifications popover](docs/images/phone-nectarlink.jpg)
+
+- **Native [NectarLink](https://github.com/thtbee/nectarlink) integration**: Automatically discovers NectarLink's Local API (`%LOCALAPPDATA%\Nectarlink\api-token.json`) and installed executable.
+  - **Live bar badge & status card**: Shows connection state, link type (`LAN`/`USB`), battery percentage & charging icon, and ringing alerts.
+  - **Hardware toggles**: Toggle **DND**, **Flashlight**, and cycle **Ringer** (`Ring` / `Vibrate` / `Silent`) directly from the panel.
+  - **2×4 Shortcuts grid**: One-click **Mirror** screen, **Find phone** (ring), **Send file**, **Clipboard** sync, **Take photo**, **Scan** document, **Webcam**, and **PC audio**.
+  - **Live feed**: Displays NectarLink phone notifications and recent SMS/chat threads (with unread counts) alongside Windows Phone Link alerts.
+- **Custom phone app & JSON status**: Configure any custom phone executable/URI or local JSON/HTTP status endpoint under *Settings → Weather and accounts → Phone*.
+
 ## What it does
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub

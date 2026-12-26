@@ -3,6 +3,26 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- **Free taskbar reordering & horizontal spacing**: Every island (including the Pill and Apps dock) can be dragged freely along the bar and spaced out anywhere instead of only grouped in the centre, with magnetic snapping to screen edges, dead centre, and neighbours. Added **Order on the bar** (Move left / Move right) and **Spread across bar** / **Group in centre** controls under *Settings → Bar*.
+- **Show Desktop & Workspaces islands**: Added toggleable, movable **Show desktop** (`Win+D`) and **Workspaces** (`Win+Tab`) islands.
+- **Notifications on the Clock & Status island**: Added a live notification bell + unread count badge beside the clock that opens a dedicated **Notifications** popover with a Do Not Disturb toggle and **Clear everything**.
+- **NectarLink & Phone Link island**: Added a dedicated **Phone** island with automatic discovery of [NectarLink](https://github.com/thtbee/nectarlink)'s Local API (`%LOCALAPPDATA%\Nectarlink\api-token.json`):
+  - Live device name, connection state, link type, and battery percentage on the bar and in the panel.
+  - Hardware toggles for **DND**, **Flashlight**, and **Ringer** (`Ring` / `Vibrate` / `Silent`).
+  - 2×4 quick-action shortcuts: **Mirror**, **Find phone**, **Send file**, **Clipboard**, **Take photo**, **Scan**, **Webcam**, and **PC audio**.
+  - Live phone notifications and SMS/chat threads feed, plus support for custom phone apps and JSON/HTTP status endpoints under *Settings → Weather and accounts → Phone*.
+- **Start menu Explorer shortcuts**: Added **File Explorer**, **Downloads**, **Documents**, and **Pictures** shortcuts (using Windows Known Folders) to the bottom footer of the Start menu, each toggleable in *Settings → Start and search*.
+- **Drag-to-reorder Start pins**: Pinned app tiles inside the Start menu can now be dragged to reorder them live.
+- **Interactive scrollbar**: Click or drag along the right-edge scrollbar track in Start, Settings, Home, and popovers to jump smoothly through long lists.
+
+### Better
+
+- **Smoother Start menu & panel scrolling**: Expanded strip pre-rendering (`1.5×` viewport) and caching (`±3` strips) to eliminate mid-scroll strip allocation hitches, tuned wheel scrolling to a softer critically-damped spring, and enabled 1:1 direct scrolling for precision trackpads.
+
 ## 0.5.0
 
 ### New
