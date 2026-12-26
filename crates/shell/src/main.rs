@@ -34,7 +34,18 @@ const HELP: &str = "smooth [option]
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
+  --languages   list the languages built into this copy
   --version";
+
+const HELP_ZH: &str = "smooth [选项]
+  不带参数      启动 Smooth，或打开已运行实例的设置
+  --try         与 Windows 任务栏并行试用，不隐藏任务栏，也不接管快捷键
+  --quit        退出正在运行的 Smooth
+  --restore     恢复 Windows 任务栏
+  --install     安装到当前用户的程序目录并创建快捷方式
+  --uninstall   卸载已安装的副本
+  --languages   列出此版本内置的语言
+  --version     显示版本号";
 
 /// How long to wait for Explorer where there is nothing else to do.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -43,7 +54,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
-    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
+    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version" | "--languages") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
     }
@@ -54,7 +65,9 @@ fn main() {
         }
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    smooth_core::i18n::set_polish(util::system_look().polish);
+    smooth_core::i18n::set_language(util::system_look().language);
+    let zh = smooth_core::i18n::chinese();
+    let help = if zh { HELP_ZH } else { HELP };
     match first {
         "" | "--try" => run(first == "--try"),
         "--render" => {
@@ -76,10 +89,12 @@ fn main() {
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
+        "--languages" => println!("{}", smooth_core::config::Lang::ALL.iter().filter_map(|l| l.tag()).collect::<Vec<_>>().join(" ")),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
-        "--help" | "-h" | "/?" => println!("{HELP}"),
+        "--help" | "-h" | "/?" => println!("{help}"),
         other => {
-            eprintln!("unknown option: {other}\n{HELP}");
+            let message = if zh { "未知选项" } else { "unknown option" };
+            eprintln!("{message}: {other}\n{help}");
             std::process::exit(2);
         }
     }

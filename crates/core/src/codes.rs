@@ -3,6 +3,11 @@
 const HINTS: &[&str] = &[
     "code",
     "otp",
+    "验证码",
+    "动态码",
+    "动态密码",
+    "校验码",
+    "登录码",
     "one-time",
     "one time",
     "passcode",
@@ -43,7 +48,7 @@ pub fn find(text: &str) -> Option<String> {
     if !HINTS.iter().any(|h| low.contains(h)) {
         return None;
     }
-    let hint_at = HINTS.iter().filter_map(|h| low.find(h)).min().unwrap_or(0);
+    let hint_at = HINTS.iter().filter_map(|h| low.find(h)).min().map_or(0, |i| low[..i].chars().count());
     let bytes: Vec<char> = text.chars().collect();
     let mut toks: Vec<(usize, String, bool)> = Vec::new();
     let mut i = 0;
@@ -79,6 +84,8 @@ mod tests {
     use super::*;
     #[test]
     fn finds() {
+        assert_eq!(find("【示例】您的验证码为482913，5分钟内有效。").as_deref(), Some("482913"));
+        assert_eq!(find("本次登录的动态密码：0042").as_deref(), Some("0042"));
         assert_eq!(find("Your login code is 482913").as_deref(), Some("482913"));
         assert_eq!(find("482 913 to Twój kod weryfikacyjny").as_deref(), Some("482913"));
         assert_eq!(find("Verification code: 7KQ2XM").as_deref(), Some("7KQ2XM"));
