@@ -38,6 +38,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// Scrubbing a panel's scrollbar thumb.
+    Scroll(Slot),
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -50,7 +52,7 @@ const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
-const NOTCH: f32 = 92.0;
+const NOTCH: f32 = 76.0;
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
@@ -172,6 +174,10 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::Scroll(slot) => {
+                let slot = *slot;
+                self.scrub_scroll(n, slot, y);
+            }
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -354,6 +360,12 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if button == Button::Left && self.screens[n].surface(slot).is_some_and(|s| s.page.on_scrollbar(x - s.rect.x, y - s.rect.y)) {
+            win::capture(Some(h));
+            self.grab = Grab::Scroll(slot);
+            self.scrub_scroll(n, slot, y);
+            return;
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -475,6 +487,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::Scroll(_) => {}
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -511,7 +524,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            Grab::Text(..) | Grab::Scroll(_) => {}
         }
     }
 
@@ -589,6 +602,12 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
+    fn scrub_scroll(&mut self, n: usize, slot: Slot, y: f32) {
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+            let what = s.what.clone();
+            s.page.scroll_to_point(cx, &what, y - s.rect.y)
+        });
+    }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
@@ -620,7 +639,7 @@ impl App {
         }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
-            s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
+            s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH, delta.abs() >= 60)
         });
         self.hover = None;
         self.point(n, Some((x, y)));
