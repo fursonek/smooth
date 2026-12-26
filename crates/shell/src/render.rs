@@ -89,6 +89,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "home-timer" => {
+            st.timer_setup = true;
+            st.cfg.home.focus_break = 5;
+            What::Home
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
@@ -226,7 +231,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
-                    "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
+                    "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true, is_break: false, break_after: 300 }),
                     _ => {}
                 }
                 st.cfg.alerts.agents = Agents::All;
@@ -301,7 +306,10 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
         let number = value.parse::<f32>().ok();
         match (name, number) {
             ("pill-volume", Some(v)) => st.sound.volume = v,
-            ("pill-timer", Some(v)) => st.timer = Some(Timer { total: 600, ends: Instant::now(), paused: None, focus: false }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t }),
+            ("pill-timer", Some(v)) => {
+                st.timer =
+                    Some(Timer { total: 600, ends: Instant::now(), paused: None, focus: false, is_break: false, break_after: 0 }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t })
+            }
             ("switcher", Some(v)) => {
                 st.selected = v as usize;
                 st.switch.truncate(6);

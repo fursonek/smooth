@@ -237,6 +237,45 @@ pub struct Home {
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
+    /// Break length in minutes started automatically after Focus ends (`0` = off).
+    pub focus_break: i64,
+    /// Two quick timer button durations in minutes shown on the Home panel.
+    pub quick_timers: [i64; 2],
+}
+
+impl Home {
+    /// Step a duration up or down cleanly (`1` min under 10, `5` min under 60, `15` min above).
+    pub fn step_minutes(cur: i64, up: bool, min: i64, max: i64) -> i64 {
+        let next = if up {
+            if cur == 0 && min == 0 {
+                5
+            } else if cur < 10 {
+                cur + 1
+            } else if cur < 60 {
+                ((cur / 5) + 1) * 5
+            } else {
+                ((cur / 15) + 1) * 15
+            }
+        } else if cur <= 10 {
+            cur - 1
+        } else if cur <= 60 {
+            ((cur - 1) / 5) * 5
+        } else {
+            ((cur - 1) / 15) * 15
+        };
+        next.clamp(min, max)
+    }
+    /// Compact duration label (`5m`, `15m`, `1h`, `1h 30`).
+    pub fn short_minutes(m: i64) -> String {
+        let m = m.max(0);
+        if m < 60 {
+            format!("{m}m")
+        } else if m % 60 == 0 {
+            format!("{}h", m / 60)
+        } else {
+            format!("{}h {:02}", m / 60, m % 60)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -361,7 +400,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25, focus_break: 0, quick_timers: [5, 15] }
     }
 }
 impl Default for WeatherCfg {
@@ -462,6 +501,10 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.home.focus_break = self.home.focus_break.clamp(0, 60);
+        for m in &mut self.home.quick_timers {
+            *m = (*m).clamp(1, 180);
+        }
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -557,5 +600,19 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn home_timer_presets_clamp_step_and_round_trip() {
+        let mut c = Config::parse("[home]\nfocus_minutes = 52\nfocus_break = 999\nquick_timers = [0, 500]\n");
+        assert_eq!((c.home.focus_minutes, c.home.focus_break, c.home.quick_timers), (52, 60, [1, 180]));
+        c.home.focus_break = 17;
+        c.home.quick_timers = [10, 45];
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).home, c.home);
+        assert_eq!(Home::step_minutes(0, true, 0, 60), 5);
+        assert_eq!(Home::step_minutes(52, true, 1, 240), 55);
+        assert_eq!(Home::step_minutes(52, false, 1, 240), 50);
+        assert_eq!(Home::step_minutes(60, true, 1, 240), 75);
+        assert_eq!(Home::step_minutes(60, false, 1, 240), 55);
+        assert_eq!((Home::short_minutes(5), Home::short_minutes(60), Home::short_minutes(90)), ("5m".into(), "1h".into(), "1h 30".into()));
     }
 }

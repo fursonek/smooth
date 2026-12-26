@@ -1764,6 +1764,7 @@ impl App {
         self.focus = None;
         self.soft = false;
         self.switch_cursor = None;
+        self.st.timer_setup = false;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
@@ -2018,7 +2019,7 @@ impl App {
             let _ = std::fs::remove_file(kept);
             if let Some(ms) = t.now(util::now()) {
                 let left = Duration::from_millis(ms as u64);
-                self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus });
+                self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus, is_break: t.is_break, break_after: t.break_after });
             }
         }
         let was = self.memory.clone();
@@ -2086,7 +2087,7 @@ impl App {
     /// A timer goes on in the next copy.
     fn keep_timer(&self) {
         if let Some(t) = &self.st.timer {
-            let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
+            let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus, is_break: t.is_break, break_after: t.break_after };
             let _ = store::save(&file("timer.json"), &t);
         }
     }
@@ -2096,8 +2097,21 @@ impl App {
         unsafe {
             let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
         }
-        let len = smooth_core::i18n::exact(t.total);
-        self.say(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &len);
+        if t.focus && t.break_after > 0 {
+            let secs = t.break_after;
+            self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus: false, is_break: true, break_after: 0 });
+            self.say(tr("Focus is over"), tr("Break started"));
+        } else {
+            let len = smooth_core::i18n::exact(t.total);
+            let title = if t.focus {
+                tr("Focus is over")
+            } else if t.is_break {
+                tr("Break is over")
+            } else {
+                tr("Time is up")
+            };
+            self.say(title, &len);
+        }
         self.dirty |= topic::TIMER;
     }
 

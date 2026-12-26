@@ -3,10 +3,12 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::config::Home;
 use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
+use std::rc::Rc;
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
@@ -38,6 +40,14 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
+fn timer_height(st: &State) -> f32 {
+    if st.timer_setup && st.timer.is_none() {
+        172.0
+    } else {
+        52.0
+    }
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
@@ -45,7 +55,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         y += 116.0 + 10.0;
     }
     if h.timer {
-        y += 52.0 + 10.0;
+        y += timer_height(st) + 10.0;
     }
     if tab(st).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
@@ -83,7 +93,7 @@ pub fn draw(ui: &mut Ui) {
         a.cut_top(10.0);
     }
     if h.timer {
-        timer(ui, a.cut_top(52.0));
+        timer(ui, a.cut_top(timer_height(st)));
         a.cut_top(10.0);
     }
     if let Some(on) = tab(st) {
@@ -226,7 +236,8 @@ pub(super) fn transport_keys(
 fn timer(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(r);
-    let mut a = r.inset(10.0, 9.0);
+    let mut card = r.inset(10.0, 9.0);
+    let mut a = card.cut_top(34.0);
     if let Some(t) = &st.timer {
         let left = t.left().as_secs_f32();
         let ring = a.cut_left(34.0);
@@ -237,21 +248,106 @@ fn timer(ui: &mut Ui, r: Rect) {
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
+        let status = if t.focus {
+            tr("Focus: alerts are quiet")
+        } else if t.is_break {
+            tr("Break")
+        } else {
+            tr("Timer")
+        };
+        ui.text(status, a, 12.5, 400, c.dim);
         return;
     }
-    let focus = a.cut_right(118.0);
-    let m = st.cfg.home.focus_minutes;
-    ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
-    a.cut_right(8.0);
-    for n in [15, 5] {
-        ui.button(a.cut_right(if n > 9 { 62.0 } else { 55.0 }), None, &format!("{n} {}", tr("min")), Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} {}", tr("Timer"), tr("min"));
+    let h = &st.cfg.home;
+    let open = st.timer_setup;
+    let toggle = a.cut_right(30.0);
+    ui.icon_button(toggle, if open { g::UP } else { g::DOWN }, tr("Timer and focus"), Act::TimerSetup).role = Role::Toggle(open);
+    a.cut_right(6.0);
+    let focus = a.cut_right(114.0);
+    let focus_label = if h.focus_break > 0 { format!("{} / {}", h.focus_minutes, h.focus_break) } else { format!("{} {}", tr("Focus"), h.focus_minutes) };
+    ui.button(focus, Some(g::FOCUS), &focus_label, Kind::Primary, Act::Focus).label = format!("{} {} {}", tr("Focus"), h.focus_minutes, tr("min"));
+    a.cut_right(6.0);
+    for n in [h.quick_timers[1], h.quick_timers[0]] {
+        let short = Home::short_minutes(n);
+        let w = (ui.p.measure(&short, 13.0, 600) + 18.0).clamp(44.0, 62.0);
+        ui.button(a.cut_right(w), None, &short, Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} {}", tr("Timer"), tr("min"));
         a.cut_right(6.0);
     }
     ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
     ui.p.icon(g::TIMER, a.cut_left(20.0), 15.0, c.dim);
     a.cut_left(6.0);
     ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
+
+    if open {
+        card.cut_top(8.0);
+        ui.p.fill(card.cut_top(1.0), 0.0, c.line);
+        card.cut_top(9.0);
+        let presets: Vec<(String, bool, Act)> = [
+            ("25 / 5".to_string(), h.focus_minutes == 25 && h.focus_break == 5, Act::Set(Rc::new(|c| (c.home.focus_minutes, c.home.focus_break) = (25, 5)))),
+            ("52 / 17".to_string(), h.focus_minutes == 52 && h.focus_break == 17, Act::Set(Rc::new(|c| (c.home.focus_minutes, c.home.focus_break) = (52, 17)))),
+            ("90 / 20".to_string(), h.focus_minutes == 90 && h.focus_break == 20, Act::Set(Rc::new(|c| (c.home.focus_minutes, c.home.focus_break) = (90, 20)))),
+            (tr("No break").to_string(), h.focus_break == 0, Act::Set(Rc::new(|c| c.home.focus_break = 0))),
+        ]
+        .into();
+        ui.segments(card.cut_top(30.0), &presets);
+        card.cut_top(8.0);
+        let row2 = card.cut_top(30.0).columns(2, 12.0);
+        stepper_row(
+            ui,
+            row2[0],
+            tr("Focus"),
+            &Home::short_minutes(h.focus_minutes),
+            Act::Set(Rc::new(|c| c.home.focus_minutes = Home::step_minutes(c.home.focus_minutes, false, 1, 240))),
+            Act::Set(Rc::new(|c| c.home.focus_minutes = Home::step_minutes(c.home.focus_minutes, true, 1, 240))),
+        );
+        let break_val = if h.focus_break == 0 { "—".to_string() } else { Home::short_minutes(h.focus_break) };
+        stepper_row(
+            ui,
+            row2[1],
+            tr("Break"),
+            &break_val,
+            Act::Set(Rc::new(|c| c.home.focus_break = Home::step_minutes(c.home.focus_break, false, 0, 60))),
+            Act::Set(Rc::new(|c| c.home.focus_break = Home::step_minutes(c.home.focus_break, true, 0, 60))),
+        );
+        card.cut_top(8.0);
+        let mut row3 = card.cut_top(30.0);
+        ui.text(tr("Quick timers"), row3.cut_left(136.0), 12.5, 400, c.dim);
+        let q = row3.columns(2, 10.0);
+        stepper(
+            ui,
+            q[0],
+            &Home::short_minutes(h.quick_timers[0]),
+            tr("Quick timers"),
+            Act::Set(Rc::new(|c| c.home.quick_timers[0] = Home::step_minutes(c.home.quick_timers[0], false, 1, 180))),
+            Act::Set(Rc::new(|c| c.home.quick_timers[0] = Home::step_minutes(c.home.quick_timers[0], true, 1, 180))),
+        );
+        stepper(
+            ui,
+            q[1],
+            &Home::short_minutes(h.quick_timers[1]),
+            tr("Quick timers"),
+            Act::Set(Rc::new(|c| c.home.quick_timers[1] = Home::step_minutes(c.home.quick_timers[1], false, 1, 180))),
+            Act::Set(Rc::new(|c| c.home.quick_timers[1] = Home::step_minutes(c.home.quick_timers[1], true, 1, 180))),
+        );
+    }
+}
+
+fn stepper_row(ui: &mut Ui, mut r: Rect, label: &str, value: &str, down: Act, up: Act) {
+    let c = ui.c;
+    let ctrl = r.cut_right(116.0);
+    ui.text(label, r, 12.5, 400, c.dim);
+    stepper(ui, ctrl, value, label, down, up);
+}
+
+fn stepper(ui: &mut Ui, r: Rect, value: &str, name: &str, down: Act, up: Act) {
+    let c = ui.c;
+    ui.p.fill(r, 10.0, c.well);
+    let mut a = r.inset(3.0, 3.0);
+    let minus = a.cut_left(24.0);
+    let plus = a.cut_right(24.0);
+    ui.button(minus, None, "−", Kind::Normal, down).detail = name.into();
+    ui.button(plus, None, "+", Kind::Normal, up).detail = name.into();
+    ui.center(value, a, 12.5, 600, c.text);
 }
 
 fn rows(st: &State, t: Tab) -> usize {

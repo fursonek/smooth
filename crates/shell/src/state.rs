@@ -178,6 +178,7 @@ pub enum Act {
     Focus,
     TimerPause,
     TimerStop,
+    TimerSetup,
     Tab(Tab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
@@ -259,6 +260,10 @@ pub struct Timer {
     pub ends: Instant,
     pub paused: Option<Duration>,
     pub focus: bool,
+    /// Break countdown that follows a focus block; alerts stay unmuted during a break.
+    pub is_break: bool,
+    /// Break duration in seconds started automatically when this focus block finishes (`0` = none).
+    pub break_after: i64,
 }
 impl Timer {
     pub fn left(&self) -> Duration {
@@ -418,6 +423,7 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    pub timer_setup: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -501,6 +507,7 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            timer_setup: false,
             drafts: Default::default(),
             field: None,
             results: vec![],

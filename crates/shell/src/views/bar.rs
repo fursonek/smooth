@@ -634,6 +634,8 @@ fn pill(f: &mut Flow, st: &State) {
                     tr("Paused")
                 } else if t.focus {
                     tr("Focus")
+                } else if t.is_break {
+                    tr("Break")
                 } else {
                     tr("Timer")
                 },
