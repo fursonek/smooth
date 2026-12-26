@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Skip API keys and secrets = API anahtarlarını ve gizli bilgileri atla
+Leaves tokens, private keys and secret values out of what you copy = Belirteçleri, özel anahtarları ve gizli değerleri pano geçmişine kaydetmez

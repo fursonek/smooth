@@ -551,3 +551,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Skip API keys and secrets = Salta chiavi API e segreti
+Leaves tokens, private keys and secret values out of what you copy = Esclude token, chiavi private e valori segreti dalla cronologia

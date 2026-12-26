@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Skip API keys and secrets = 略過 API 金鑰與機密
+Leaves tokens, private keys and secret values out of what you copy = 不將權杖、私鑰與機密值存入剪貼簿記錄

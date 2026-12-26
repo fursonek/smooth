@@ -15,7 +15,7 @@ use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
-use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
+use smooth_core::stash::{is_shot, looks_secret, Picture, Sort, StashKind};
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, wins};
 use std::rc::Rc;
@@ -71,6 +71,13 @@ impl App {
         }
         if !self.st.cfg.feeds.clipboard {
             return;
+        }
+        if self.st.cfg.feeds.skip_secrets {
+            if let StashKind::Text(t) = &c.kind {
+                if looks_secret(t) {
+                    return;
+                }
+            }
         }
         let shot = c.picture.is_some_and(|p| p.shot);
         // Its editor copies after every stroke. Only the last version is worth keeping.

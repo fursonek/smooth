@@ -552,3 +552,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Skip API keys and secrets = API-kulcsok és titkok kihagyása
+Leaves tokens, private keys and secret values out of what you copy = Kihagyja a tokeneket, privát kulcsokat és titkos értékeket a vágólapról
