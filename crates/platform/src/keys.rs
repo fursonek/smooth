@@ -31,7 +31,7 @@ pub enum Key {
     Mute,
 }
 
-/// While a game is full screen, only a standalone Win press belongs to Smooth.
+/// Handle standalone Win while leaving Win combinations to Windows.
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
@@ -356,7 +356,7 @@ mod tests {
         }
     }
     #[test]
-    fn game_mode_handles_only_standalone_win() {
+    fn game_mode_keeps_win_combinations_native() {
         let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, switching: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
@@ -368,6 +368,20 @@ mod tests {
         }
         let keys = [(ALT, true), (TAB, true), (TAB, false), (ALT, false), (VK_VOLUME_UP.0, true), (VK_VOLUME_UP.0, false)];
         assert!(run(&mut Machine::default(), &on, &keys).iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn game_switcher_works_with_or_without_start() {
+        for win_only in [false, true] {
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, switching: false };
+            let mut m = Machine::default();
+            let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
+            assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
+            let switching = On { switching: true, ..on };
+            let next = run(&mut m, &switching, &[(TAB, false), (VK_LSHIFT.0, true), (TAB, true), (TAB, false), (VK_LSHIFT.0, false), (ALT, false)]);
+            assert!(next[0].swallow);
+            assert_eq!(next[2].key, Some(Key::Switch(true)));
+            assert_eq!(next[5].key, Some(Key::SwitchDone));
+        }
     }
     #[test]
     fn numbered_apps() {
