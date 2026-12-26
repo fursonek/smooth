@@ -337,7 +337,7 @@ mod tests {
     use super::*;
     fn list(body: &str, from: Date, days: i64) -> Vec<(String, String)> {
         let t = format!("BEGIN:VCALENDAR\r\n{}\r\nEND:VCALENDAR", body.replace('\n', "\r\n"));
-        events(&t, from, from.add(days), &|u| u + 3600).into_iter().map(|e| (e.title, format!("{} {}", Date::of(e.start).key(), crate::date::clock(crate::date::minutes(e.start), true)))).collect()
+        events(&t, from, from.add(days), &|u| u + 3600).into_iter().map(|e| (e.title, format!("{} {}", Date::of(e.start).key(), crate::date::clock(e.start, true, false)))).collect()
     }
     #[test]
     fn single_folded_and_utc() {
@@ -373,7 +373,7 @@ mod tests {
     fn clocks_that_change() {
         let zones = zones(&format!("\n{NEW_YORK}\n"), Date::new(2030, 1, 1).at(0));
         let ny = &zones[1];
-        let utc = |m, d, minutes| crate::date::clock(crate::date::minutes(ny.utc(Date::new(2007, m, d).at(minutes))), true);
+        let utc = |m, d, minutes| crate::date::clock(ny.utc(Date::new(2007, m, d).at(minutes)), true, false);
         // Both examples are from RFC 5545, 3.3.5.
         assert_eq!(utc(11, 4, 90), "5:30", "twice that night, and the first time is meant");
         assert_eq!(utc(3, 11, 150), "7:30", "never that night, so it is an hour later");
