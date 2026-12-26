@@ -1481,12 +1481,19 @@ impl App {
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
+            let owner = self.st.cfg.bar.groups.iter().find(|g| g.len() >= 2 && g.contains(&island)).map(|g| g[0]).unwrap_or(island);
             if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
-                return s.island(island).or_else(|| s.island(Island::Pill));
+                if let Some(bar) = s.surface(Slot::Bar(owner)) {
+                    if let Some(btn) = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == &what)) {
+                        return Some(btn.r.offset(bar.rect.x, bar.rect.y));
+                    }
+                    return Some(bar.rect);
+                }
+                return s.island(owner).or_else(|| s.island(island)).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
             let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
-            let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
+            let bar = s.surface(Slot::Bar(owner)).or_else(|| s.surface(Slot::Bar(island))).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });

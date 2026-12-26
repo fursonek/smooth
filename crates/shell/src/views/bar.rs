@@ -54,10 +54,24 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
 }
 
+pub fn group_for(st: &State, i: Island) -> Option<&[Island]> {
+    st.cfg.bar.groups.iter().find(|g| g.len() >= 2 && g[0] == i).map(|g| g.as_slice())
+}
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st) } else { H };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
-    island(&mut f, st, ctx, i);
+    if let Some(members) = group_for(st, i) {
+        for (idx, &m) in members.iter().enumerate() {
+            if idx > 0 {
+                f.gap(4.0);
+                f.add(1.0, |_, _| {});
+                f.gap(4.0);
+            }
+            island(&mut f, st, ctx, m);
+        }
+    } else {
+        island(&mut f, st, ctx, i);
+    }
     (f.x.ceil(), h)
 }
 pub fn pill_height(st: &State) -> f32 {
@@ -69,10 +83,30 @@ pub fn pill_height(st: &State) -> f32 {
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
+    if let Some(members) = group_for(st, i) {
+        let mut f = Flow { ui: Some(ui), sh, c, x: 0.0, h };
+        for (idx, &m) in members.iter().enumerate() {
+            if idx > 0 {
+                f.gap(4.0);
+                f.add(1.0, |ui, r| ui.p.fill(rect(r.x, r.cy() - 8.0, 1.0, 16.0), 0.0, c.line));
+                f.gap(4.0);
+            }
+            let x0 = f.x;
+            island(&mut f, st, ctx, m);
+            let seg = rect(x0, 0.0, f.x - x0, h);
+            if let (Some(ui_ref), Some(w)) = (&mut f.ui, whole(st, m)) {
+                let s = ui_ref.spot(seg, &w.0, h / 2.0, w.1);
+                s.alt = Act::Open(What::Menu(Menu::Island(m)));
+                s.detail = detail(st, m);
+                s.tip = Some(s.detail.clone()).filter(|t| !t.is_empty());
+            }
+        }
+        return;
+    }
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
-        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.alt = Act::Open(What::Menu(Menu::Island(i)));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
@@ -273,7 +307,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.alt = Act::Open(What::Menu(Menu::Island(Island::Status)));
                     s.detail = detail;
                 }
             };
