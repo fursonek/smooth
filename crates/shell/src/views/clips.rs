@@ -14,7 +14,7 @@ const TOP: f32 = 44.0;
 const LIST: f32 = 440.0;
 const ROW: f32 = 56.0;
 const HEAD: f32 = 28.0;
-/// Pictures stand next to each other when there is nothing else in the list.
+/// Pictures and colours stand next to each other when there is nothing else in the list.
 pub const COLS: usize = 4;
 const CELL: f32 = 138.0;
 /// How many rows Page Up and Page Down go.
@@ -22,9 +22,6 @@ pub const PAGE: usize = 6;
 
 pub fn size(ctx: Ctx) -> (f32, f32) {
     (800.0f32.min(ctx.w - 24.0), (PAD + TOP + 12.0 + LIST + 12.0 + 20.0 + PAD).min(ctx.h - 24.0))
-}
-fn grid(st: &State) -> bool {
-    st.sort == Sort::Pictures
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -35,6 +32,10 @@ pub fn draw(ui: &mut Ui) {
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
     ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
     top.cut_right(10.0);
+    if st.sort == Sort::Colours {
+        ui.icon_button(top.cut_right(40.0).center(36.0, 36.0), g::PICKER, tr("Colour picker"), Act::ColorPicker).tip = Some(tr("Colour picker").into());
+        top.cut_right(8.0);
+    }
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
 
@@ -61,9 +62,12 @@ pub fn draw(ui: &mut Ui) {
             ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Privacy)));
             return;
         }
+        if st.sort == Sort::Colours {
+            return ui.empty(a, g::PICKER, tr("Nothing here yet"), tr("Colours you pick or copy wait here for you"));
+        }
         return ui.empty(a, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you"));
     }
-    if grid(st) {
+    if st.sort.grid() {
         ui.out.body = Some((a, st.clips.len().div_ceil(COLS) as f32 * CELL));
         return;
     }
@@ -82,6 +86,7 @@ fn sort_name(s: Sort) -> &'static str {
         Sort::Pictures => tr("Pictures"),
         Sort::Texts => tr("Texts"),
         Sort::Files => tr("Files"),
+        Sort::Colours => tr("Colours"),
     }
 }
 /// How many of those in the list are kept for good; they come first.
@@ -92,7 +97,7 @@ fn pins(st: &State) -> usize {
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
-    if grid(st) {
+    if st.sort.grid() {
         for (n, row) in st.clips.chunks(COLS).enumerate() {
             for (k, (id, r)) in row.iter().zip(a.cut_top(CELL).columns(COLS, 10.0)).enumerate() {
                 if let Some(i) = st.stash.get(*id) {

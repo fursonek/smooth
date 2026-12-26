@@ -65,9 +65,22 @@ pub enum Sort {
     Pictures,
     Texts,
     Files,
+    Colours,
 }
 impl Sort {
-    pub const ALL: [Sort; 4] = [Sort::All, Sort::Pictures, Sort::Texts, Sort::Files];
+    pub const ALL: [Sort; 5] = [Sort::All, Sort::Pictures, Sort::Texts, Sort::Files, Sort::Colours];
+    /// What is chosen by its looks stands side by side instead of in a list.
+    pub fn grid(self) -> bool {
+        matches!(self, Sort::Pictures | Sort::Colours)
+    }
+}
+
+/// Things that compete for the same room.
+#[derive(Clone, Copy, PartialEq)]
+enum Shelf {
+    Pictures,
+    Colours,
+    Others,
 }
 
 impl StashItem {
@@ -109,8 +122,9 @@ impl StashItem {
         match s {
             Sort::All => true,
             Sort::Pictures => self.face().is_some(),
-            Sort::Texts => matches!(self.kind, StashKind::Text(_) | StashKind::Code { .. }),
+            Sort::Texts => matches!(self.kind, StashKind::Text(_) | StashKind::Code { .. }) && self.color().is_none(),
             Sort::Files => matches!(self.kind, StashKind::Files(_)),
+            Sort::Colours => self.color().is_some(),
         }
     }
     /// What a search looks through.
@@ -131,6 +145,9 @@ impl StashItem {
         if self.link().is_some() {
             t += "\nlink";
         }
+        if self.color().is_some() {
+            t += &format!("\ncolour\ncolor\n{}", tr("Colour"));
+        }
         t.chars().map(fold).collect()
     }
     fn weight(&self) -> u64 {
@@ -140,8 +157,12 @@ impl StashItem {
             _ => 0,
         }
     }
-    fn is_image(&self) -> bool {
-        matches!(self.kind, StashKind::Image(_))
+    fn shelf(&self) -> Shelf {
+        match self.kind {
+            StashKind::Image(_) => Shelf::Pictures,
+            _ if self.color().is_some() => Shelf::Colours,
+            _ => Shelf::Others,
+        }
     }
 }
 
@@ -185,8 +206,9 @@ pub struct Stash {
 }
 
 impl Stash {
-    /// How many are kept, not counting pinned ones: pictures, and everything else.
+    /// How many are kept, not counting pinned ones: pictures, colours, and everything else.
     pub const PICTURES: usize = 60;
+    pub const COLOURS: usize = 100;
     pub const OTHERS: usize = 150;
     /// How much all of them may take.
     const PICTURE_BYTES: u64 = 400_000_000;
@@ -205,16 +227,20 @@ impl Stash {
         if let Some(p) = picture {
             new.picture = Some(Picture { shot: p.shot || new.shot(), ..p });
         }
-        let image = new.is_image();
+        let shelf = new.shelf();
         self.items.insert(0, new);
-        self.trim(image)
+        self.trim(shelf)
     }
     /// Let go of the oldest ones of a kind while there are too many. The newest always stays.
-    fn trim(&mut self, image: bool) -> Vec<String> {
-        let (most, bytes) = if image { (Self::PICTURES, Self::PICTURE_BYTES) } else { (Self::OTHERS, Self::TEXT_BYTES) };
+    fn trim(&mut self, shelf: Shelf) -> Vec<String> {
+        let (most, bytes) = match shelf {
+            Shelf::Pictures => (Self::PICTURES, Self::PICTURE_BYTES),
+            Shelf::Colours => (Self::COLOURS, Self::TEXT_BYTES),
+            Shelf::Others => (Self::OTHERS, Self::TEXT_BYTES),
+        };
         let mut gone = vec![];
         loop {
-            let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].is_image() == image).collect();
+            let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].shelf() == shelf).collect();
             let sum: u64 = of.iter().map(|&i| self.items[i].weight()).sum();
             match of.last() {
                 Some(&last) if of.len() > 1 && (of.len() > most || sum > bytes) => gone.push(self.items.remove(last)),
@@ -312,6 +338,22 @@ mod tests {
         }
         let gone: Vec<_> = (0..Stash::PICTURES).flat_map(|i| s.push(image(i), 3, Some(SHOT))).collect();
         assert_eq!(gone, ["a.png"]);
+    }
+    #[test]
+    fn colours_have_room_of_their_own() {
+        let mut s = Stash::default();
+        s.push(text("#2f7cf6"), 1, None);
+        for i in 0..Stash::OTHERS + 5 {
+            s.push(text(&format!("{i}")), 2, None);
+        }
+        assert_eq!(s.find("", Sort::Colours), [1], "texts do not push colours out");
+        for i in 0..Stash::COLOURS as u32 {
+            s.push(text(&format!("#{i:06x}")), 3, None);
+        }
+        let all = s.find("", Sort::Colours);
+        assert_eq!((all.len(), all.contains(&1)), (Stash::COLOURS, false));
+        assert_eq!(s.find("", Sort::Texts).len(), Stash::OTHERS, "nor the other way round");
+        assert_eq!(s.find("colour 00000a", Sort::All).len(), 1);
     }
     #[test]
     fn big_pictures_make_room() {

@@ -110,10 +110,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Update
         }
-        "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
+        "clips" | "clips-pictures" | "clips-colours" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
             copy(st);
             if name.ends_with("pictures") {
                 st.sort = Sort::Pictures;
+            }
+            if name.ends_with("colours") {
+                st.sort = Sort::Colours;
+                for (i, c) in ["#f4a261", "#e76f51", "#2a9d8f", "#264653", "#e9c46a", "#8ecae6", "#ffb4a2", "#6d597a"].into_iter().enumerate() {
+                    st.stash.push(StashKind::Text(c.into()), os::util::now() - 300 + 30 * i as i64, None);
+                }
             }
             if name.ends_with("search") {
                 st.drafts.insert(Field::Clips, TextBox::new("the"));

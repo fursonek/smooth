@@ -66,6 +66,17 @@ impl Color {
         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         format!("#{:02x}{:02x}{:02x}", q(self.r), q(self.g), q(self.b))
     }
+    /// As style sheets write it: `rgb(47, 124, 246)`.
+    pub fn css_rgb(self) -> String {
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        format!("rgb({}, {}, {})", q(self.r), q(self.g), q(self.b))
+    }
+    /// As style sheets write it: `hsl(217, 92%, 57%)`.
+    pub fn css_hsl(self) -> String {
+        let (h, s, l) = self.hsl();
+        // A hue of 359.6 is a red again.
+        format!("hsl({}, {}%, {}%)", h.round() as u32 % 360, (s * 100.0).round() as u32, (l * 100.0).round() as u32)
+    }
     pub fn parse(s: &str) -> Option<Color> {
         let h = s.trim().trim_start_matches('#');
         (h.len() == 6).then(|| u32::from_str_radix(h, 16).ok()).flatten().map(rgb)
@@ -213,6 +224,17 @@ mod tests {
         for c in [0x336699, 0xffcc00, 0x10ff80, 0x7f7f7f, 0xd76689] {
             let (h, s, l) = rgb(c).hsl();
             assert_eq!(Color::from_hsl(h, s, l).hex(), rgb(c).hex());
+        }
+    }
+    #[test]
+    fn written_for_style_sheets() {
+        for (c, rgb_text, hsl_text) in [
+            (0x2f7cf6, "rgb(47, 124, 246)", "hsl(217, 92%, 57%)"),
+            (0xffffff, "rgb(255, 255, 255)", "hsl(0, 0%, 100%)"),
+            (0x000000, "rgb(0, 0, 0)", "hsl(0, 0%, 0%)"),
+            (0xff0001, "rgb(255, 0, 1)", "hsl(0, 100%, 50%)"),
+        ] {
+            assert_eq!((rgb(c).css_rgb().as_str(), rgb(c).css_hsl().as_str()), (rgb_text, hsl_text));
         }
     }
     #[test]

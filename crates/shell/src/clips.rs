@@ -181,7 +181,7 @@ impl App {
             return false;
         }
         let (n, at) = (self.st.clips.len(), self.st.selected);
-        let grid = self.st.sort == Sort::Pictures;
+        let grid = self.st.sort.grid();
         let row = if grid { clips::COLS } else { 1 };
         let last = n.saturating_sub(1);
         let on = self.st.clips.get(at).copied();
