@@ -213,6 +213,7 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    Install,
     ClaudeSetup,
     /// Ask for a new version now.
     LookForUpdate,
@@ -421,6 +422,7 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub installed: bool,
 }
 
 impl State {
@@ -501,6 +503,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            installed: false,
         }
     }
     pub fn today(&self) -> Date {

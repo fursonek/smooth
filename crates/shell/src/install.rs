@@ -67,6 +67,14 @@ fn stop(file: &Path) -> Done {
     Err(wrong(tr("Smooth is still running")))
 }
 
+/// Whether this is the installed copy, and not one that runs from where it was downloaded to.
+pub fn installed() -> bool {
+    exe() == home().join("smooth.exe")
+}
+/// Install from inside the running program. A second process does it, as this one has to leave for the installed copy.
+pub fn begin() -> Done {
+    Command::new(exe()).arg("--install").spawn().map(drop).map_err(wrong)
+}
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
