@@ -490,6 +490,7 @@ impl Overlay {
                 s.glass.pop_out(motion.popover())?;
                 self.leaving.push((s, None));
                 self.thumbs.clear();
+                self.thumbs_for.clear();
             }
             (None, None) => {}
         }
@@ -980,7 +981,7 @@ mod tests {
     }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, chinese: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;

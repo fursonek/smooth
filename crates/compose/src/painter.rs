@@ -41,6 +41,7 @@ pub struct Shared {
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
+    /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
     locale: RefCell<HSTRING>,
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
@@ -76,11 +77,13 @@ impl Shared {
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
     }
-    /// The language of the texts, like `zh-TW`. It decides which font fills in what the typeface lacks.
+    /// A tag such as `ja-JP`.
     pub fn set_locale(&self, tag: &str) {
-        *self.locale.borrow_mut() = tag.into();
-        self.formats.borrow_mut().clear();
-        self.widths.borrow_mut().clear();
+        if *self.locale.borrow() != tag {
+            *self.locale.borrow_mut() = tag.into();
+            self.formats.borrow_mut().clear();
+            self.widths.borrow_mut().clear();
+        }
     }
     pub fn has_family(&self, name: &str) -> bool {
         unsafe {
