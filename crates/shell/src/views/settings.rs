@@ -183,6 +183,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Tray => tr("Tray icons"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
+        Island::Phone => tr("Phone"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
         Island::Disk => tr("Disks"),
@@ -456,6 +457,10 @@ fn rows(l: &mut List, p: Page) {
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+            l.section(tr("Phone"));
+            l.field(tr("Phone Link app"), tr("Path to your custom phone app; empty uses Windows Phone Link"), Field::PhoneApp, "C:\\…\\phonelink.exe");
+            l.field(tr("Live phone status"), tr("A JSON file or local http:// address"), Field::PhoneStatus, "http://127.0.0.1:8787/status.json");
+            l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(PHONE_EXAMPLE.into()));
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
@@ -488,6 +493,7 @@ fn rows(l: &mut List, p: Page) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+const PHONE_EXAMPLE: &str = r#"{"device": "My Phone", "connected": true, "battery": 84, "charging": false, "call": "", "messages": [{"from": "Alex", "text": "On my way!", "time": "2 min"}]}"#;
 
 fn accent(l: &mut List) {
     let st = l.ui.st;

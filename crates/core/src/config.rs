@@ -95,6 +95,7 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    Phone,
     Memory,
     Cpu,
     Disk,
@@ -112,6 +113,7 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::Phone,
         Island::Memory,
         Island::Cpu,
         Island::Disk,
@@ -142,6 +144,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub phone: PhoneCfg,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -302,6 +305,35 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoneCfg {
+    /// Executable path, command, or URI for a custom Phone Link app (e.g. NectarLink).
+    /// When empty, NectarLink is auto-discovered, falling back to Windows Phone Link (`ms-phone:`).
+    pub app: String,
+    /// Optional JSON file path or local http(s) URL exposing live phone status.
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoneStatus {
+    pub device: String,
+    pub connected: bool,
+    pub battery: Option<u8>,
+    pub charging: bool,
+    pub call: String,
+    pub messages: Vec<PhoneMessage>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoneMessage {
+    pub from: String,
+    pub text: String,
+    pub time: String,
+}
+
 impl Default for General {
     fn default() -> Self {
         Self {
@@ -340,7 +372,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Phone, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -435,6 +467,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            phone: section(&t, "phone"),
         };
         c.repair();
         c
