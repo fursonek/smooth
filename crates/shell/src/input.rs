@@ -292,7 +292,10 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+        } else if windows.is_some() && self.shown.panel.is_none() {
+            // Pictures of windows are what was asked for by pointing there; a name can wait.
+            self.after(Tick::Tip, if calling { rest } else { 160 });
+        } else if windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }

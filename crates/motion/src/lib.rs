@@ -168,7 +168,11 @@ impl Motion {
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0)
     }
-    /// Selection rings, dragged things finding their place, icon magnification.
+    /// The frame around what is chosen: there at once, without a swing, so fast keys are never ahead of it.
+    pub fn ring(&self) -> Option<Spring> {
+        self.spring(46.0, 1.0)
+    }
+    /// Dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
