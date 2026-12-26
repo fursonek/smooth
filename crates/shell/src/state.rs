@@ -8,6 +8,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
+use smooth_core::share::{Load, Why};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -31,6 +32,8 @@ pub enum What {
     Clips,
     /// The screenshot that was just taken.
     Shot,
+    /// Something on its way to a phone.
+    Share,
     /// A new version, and what is new in it.
     Update,
     Switcher,
@@ -185,6 +188,13 @@ pub enum Act {
     NoteDismiss(u32),
     NotesClear,
     CopyCode,
+    Share(Load),
+    /// To the phone with this id.
+    ShareTo(String),
+    ShareAgain,
+    ShareStop,
+    /// Where to let go of something that should go to a phone.
+    DropToPhone,
     Day(Date),
     Month,
     EventDelete(usize),
@@ -318,6 +328,34 @@ pub struct Shot {
     pub away: bool,
 }
 
+/// Something for a phone.
+pub struct Share {
+    pub load: Load,
+    pub phones: Vec<os::share::Phone>,
+    /// The chosen one.
+    pub to: Option<os::share::Phone>,
+    /// What a phone can scan instead of being chosen.
+    pub code: Option<Box<smooth_core::qr::Code>>,
+    pub step: Step,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    Looking,
+    Calling,
+    /// Both sides show this number.
+    Asking(String),
+    /// So many bytes of so many.
+    Sending(u64, u64),
+    Done,
+    Failed(Why),
+}
+impl Share {
+    /// It goes on by itself, whether somebody looks or not.
+    pub fn busy(&self) -> bool {
+        matches!(self.step, Step::Calling | Step::Asking(_) | Step::Sending(..))
+    }
+}
+
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
@@ -327,6 +365,7 @@ pub enum Pill {
     Toast,
     Shot,
     Code,
+    Share,
     Timer,
     Media,
     /// When it starts, and its title.
@@ -384,6 +423,9 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
+    pub share: Option<Share>,
+    /// Something is being dragged over the panel of the pill; `true` where it would go to a phone.
+    pub drag: Option<bool>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
@@ -470,6 +512,8 @@ impl State {
             toast: None,
             code: None,
             shot: None,
+            share: None,
+            drag: None,
             volume_until: None,
             tray: vec![],
             weather: None,
@@ -593,6 +637,8 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if self.share.as_ref().is_some_and(Share::busy) {
+            Pill::Share
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {

@@ -1183,7 +1183,10 @@ impl App {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
+                let hit = self.screens[n].hit(&self.st, x, y);
+                let on_pill = matches!(hit, Some((Slot::Bar(Island::Pill), _)));
+                let phone = matches!(hit, Some((slot, Some(p))) if self.screens[n].spot(slot, p).is_some_and(|s| matches!(s.0.act, Act::DropToPhone)));
+                self.drag_over(Some(phone));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
@@ -1192,11 +1195,28 @@ impl App {
                 }
                 self.cancel(Tick::Unhover);
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                self.drag_over(None);
+                self.after(Tick::Unhover, 350)
+            }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    fn drag_over(&mut self, d: Option<bool>) {
+        if self.st.drag != d {
+            self.st.drag = d;
+            self.dirty |= topic::VIEW;
+        }
+    }
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
+        use smooth_core::share::Load;
         use smooth_core::stash::StashKind;
+        let phone = self.st.drag == Some(true);
+        self.drag_over(None);
+        if phone {
+            let load = if files.is_empty() { text.filter(|t| !t.trim().is_empty()).map(Load::Text) } else { Some(Load::Files(files)) };
+            let monitor = self.index(h).map(|n| self.screens[n].m.id);
+            return load.into_iter().for_each(|l| self.share(l, monitor));
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {

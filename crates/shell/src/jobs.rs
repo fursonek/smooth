@@ -61,6 +61,8 @@ pub enum Msg {
     Fetched(f32),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
+    /// Which errand it is about, and what happened.
+    Share(u64, os::share::Event),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.

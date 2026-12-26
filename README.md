@@ -42,6 +42,10 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
 
+**To the phone.** Drag files, a picture or a text to the pill and let go over *Send to a phone*, or choose it for anything in the clipboard
+list, for a screenshot, or in the menu of a file. An Android phone gets it through its own Quick Share, with nothing to install: pick it from the list, or
+scan the code with its camera. Both have to be on the same network. The pill shows how far it is.
+
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it.
@@ -149,6 +153,7 @@ else talks to the network only once you switch it on:
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
+| Sending to a phone | what you send, encrypted and straight to that phone in your network, which also learns the name of this computer; while you choose one, a call for phones over Bluetooth |
 
 Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
 a folder on your computer and nothing else. It can be switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the

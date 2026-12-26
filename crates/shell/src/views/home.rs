@@ -101,6 +101,14 @@ pub fn draw(ui: &mut Ui) {
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
         let mut list = a.cut_top(LIST);
+        if let Some(phone) = st.drag {
+            landing(ui, list, phone);
+            a.cut_top(10.0);
+            if h.calendar {
+                calendar(ui, a);
+            }
+            return;
+        }
         a.cut_top(10.0);
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
@@ -125,6 +133,20 @@ pub fn draw(ui: &mut Ui) {
     }
     if h.calendar {
         calendar(ui, a);
+    }
+}
+
+/// Something hangs on the pointer: where it can go.
+fn landing(ui: &mut Ui, r: Rect, phone: bool) {
+    let c = ui.c;
+    let [keep, send] = r.columns(2, 10.0)[..] else { return };
+    for (r, on, glyph, title, act) in [(keep, !phone, g::STASH, tr("Keep here"), Act::None), (send, phone, g::PHONE, tr("Send to a phone"), Act::DropToPhone)] {
+        ui.p.fill(r, 18.0, if on { c.accent.alpha(0.18) } else { c.card });
+        ui.p.stroke(r, 18.0, 1.5, if on { c.accent } else { c.line });
+        let a = r.center(r.w - 20.0, 66.0);
+        ui.p.icon(glyph, rect(a.x, a.y, a.w, 34.0), 28.0, if on { c.accent } else { c.dim });
+        ui.center(title, rect(a.x, a.y + 44.0, a.w, 20.0), 13.5, 600, if on { c.text } else { c.dim });
+        ui.spot(r, title, 18.0, act).glow = None;
     }
 }
 

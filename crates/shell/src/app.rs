@@ -50,6 +50,8 @@ pub enum Tick {
     Unhover,
     /// Nothing has come of what was started.
     Passing,
+    /// What was sent to a phone has been there long enough to see it.
+    Share,
     /// Put what was chosen where the user was writing.
     Paste,
     /// The picture of a screenshot reaches the pill.
@@ -206,6 +208,7 @@ pub struct App {
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
+    pub errand: crate::share::Errand,
     pub shots: smooth_core::stash::ShotOffers,
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
@@ -305,6 +308,7 @@ impl App {
             switch_all: vec![],
             pasting: None,
             flight: None,
+            errand: Default::default(),
             shots: Default::default(),
             bubble: Default::default(),
             sketch: None,
@@ -461,6 +465,7 @@ impl App {
             }
         }
         self.check_focus();
+        self.share_unseen();
         self.demand();
         crate::uia::publish(self);
     }
@@ -591,6 +596,11 @@ impl App {
             }
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
+            Tick::Share => {
+                if self.panel() == Some(&What::Share) {
+                    self.close(true);
+                }
+            }
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -1108,6 +1118,7 @@ impl App {
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
             }
+            Msg::Share(run, e) => self.share_event(run, e),
             Msg::Agents(now) => {
                 if now != st.agents {
                     self.agents(now);

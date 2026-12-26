@@ -14,6 +14,7 @@ use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
+use smooth_core::share::{Load, Why};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::Task;
@@ -101,6 +102,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "code" => What::Code,
+        "home-drop" => {
+            st.drag = Some(true);
+            What::Home
+        }
+        "share" | "share-found" | "share-calling" | "share-asking" | "share-sending" | "share-done" | "share-failed" | "pill-share" => {
+            let phone = |id: &str, name: &str, kind| os::share::Phone { id: id.into(), name: name.into(), kind, at: ([192, 0, 2, 1], 1).into(), invited: false };
+            let (found, step) = match name {
+                "share" => (false, Step::Looking),
+                "share-found" => (true, Step::Looking),
+                "share-calling" => (true, Step::Calling),
+                "share-asking" => (true, Step::Asking("4821".into())),
+                "share-done" => (true, Step::Done),
+                "share-failed" => (true, Step::Failed(Why::Unreachable)),
+                _ => (true, Step::Sending(31_400_000, 48_200_000)),
+            };
+            let phones = if found { vec![phone("a", "Ada's tablet", 2), phone("b", "Pixel 9", 1)] } else { vec![] };
+            let code = smooth_core::qr::code(&smooth_core::share::link(&[7; 35])).map(Box::new);
+            st.share = Some(Share { load: Load::Files(vec![r"C:\Windows\Web\Screen\img104.jpg".into()]), to: phones.last().cloned(), phones, code, step });
+            if name == "pill-share" {
+                (st.track, st.code) = (None, None);
+                return Some(vec![What::Island(Island::Pill)]);
+            }
+            What::Share
+        }
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
             match name {
