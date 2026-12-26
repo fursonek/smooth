@@ -278,6 +278,18 @@ impl App {
                 }
                 self.dirty |= topic::NET;
             }
+            Act::Night => {
+                // A schedule may have switched it since the panel was opened.
+                let real = if self.waiting(Tick::Night) { None } else { smooth_platform::night::get() };
+                if let Some(n) = &mut self.st.night {
+                    n.on = real.map_or(n.on, |r| r.on);
+                    n.on ^= true;
+                    // Windows may miss one of two changes made at the same time.
+                    let ms = if self.waiting(Tick::NightKeep) { 900 } else { 150 };
+                    self.later(Tick::Night, ms);
+                }
+                self.dirty |= topic::POWER;
+            }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);

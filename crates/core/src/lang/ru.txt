@@ -147,6 +147,7 @@ Light = Светлая
 Screenshot = Снимок экрана
 Colour picker = Пипетка
 Night light = Ночной свет
+Strength = Интенсивность
 Cast = Трансляция
 Accessibility = Доступность
 In the background = В фоне

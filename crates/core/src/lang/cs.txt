@@ -148,6 +148,7 @@ Light = Světlý
 Screenshot = Snímek
 Colour picker = Kapátko
 Night light = Noční osvětlení
+Strength = Intenzita
 Cast = Vysílat
 Accessibility = Usnadnění
 In the background = Na pozadí

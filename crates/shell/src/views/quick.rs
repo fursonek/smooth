@@ -61,6 +61,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Night => PAD * 2.0 + 48.0 + if st.night.is_some_and(|n| n.strength.is_some()) { 28.0 + 38.0 + 12.0 } else { 0.0 } + 36.0,
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -88,6 +89,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
+        Quick::Night => night(ui, a),
     }
 }
 
@@ -123,7 +125,7 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
     ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
 }
 
-fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) {
+fn small<'a>(ui: &'a mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) -> &'a mut Spot {
     let c = ui.c;
     let lit = on == Some(true);
     ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
@@ -133,6 +135,7 @@ fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: 
     if let Some(v) = on {
         s.role = Role::Toggle(v);
     }
+    s
 }
 
 pub fn mode_name(m: Mode) -> &'static str {
@@ -254,7 +257,7 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         }),
         (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),
         (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
-        (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
+        (g::NIGHT, tr("Night light"), st.night.map(|n| n.on), if st.night.is_some() { Act::Night } else { Act::Url("ms-settings:nightlight".into()) }),
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
     ];
@@ -262,7 +265,14 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
     for _ in 0..2 {
         for r in a.cut_top(66.0).columns(4, 8.0) {
             if let Some((gl, l, on, act)) = it.next() {
-                small(ui, r, gl, l, on, act);
+                let more = matches!(act, Act::Night).then(|| Act::Open(What::Quick(Quick::Night)));
+                let s = small(ui, r, gl, l, on, act);
+                if let Some(m) = more {
+                    s.alt = m.clone();
+                    let q = rect(r.right() - 28.0, r.y, 28.0, 28.0);
+                    ui.p.icon(g::RIGHT, q, 10.0, if on == Some(true) { c.on_accent } else { c.dim });
+                    ui.spot(q, &format!("{l}: {}", tr("more")), 12.0, m);
+                }
             }
         }
         a.cut_top(8.0);
@@ -349,6 +359,20 @@ fn power(ui: &mut Ui, mut a: Rect) {
     }
     a.cut_top(8.0);
     ui.button(a.cut_top(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
+}
+
+fn night(ui: &mut Ui, mut a: Rect) {
+    let c = ui.c;
+    let n = ui.st.night;
+    head(ui, &mut a, tr("Night light"), n.map(|n| (n.on, Act::Night)));
+    if let Some(v) = n.and_then(|n| n.strength) {
+        let mut row = a.cut_top(28.0).inset(4.0, 0.0);
+        ui.right(&smooth_core::i18n::percent((v * 100.0).round() as u8), row.cut_right(60.0), 12.5, 600, c.dim);
+        ui.text(tr("Strength"), row, 12.5, 600, c.dim);
+        ui.slider(a.cut_top(38.0), v, Some(g::NIGHT), tr("Strength"), Slide::Night);
+        a.cut_top(12.0);
+    }
+    ui.button(a.cut_top(36.0), None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:nightlight".into()));
 }
 
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {

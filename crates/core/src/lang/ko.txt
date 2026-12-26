@@ -149,6 +149,7 @@ Light = 밝게
 Screenshot = 스크린샷
 Colour picker = 색상 선택기
 Night light = 야간 모드
+Strength = 강도
 Cast = 캐스트
 Accessibility = 접근성
 In the background = 백그라운드에서 실행 중

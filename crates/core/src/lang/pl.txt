@@ -147,6 +147,7 @@ Light = Jasny
 Screenshot = Zrzut ekranu
 Colour picker = Próbnik koloru
 Night light = Światło nocne
+Strength = Intensywność
 Cast = Rzutuj
 Accessibility = Dostępność
 In the background = W tle

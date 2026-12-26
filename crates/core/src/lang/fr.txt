@@ -148,6 +148,7 @@ Light = Clair
 Screenshot = Capture d'écran
 Colour picker = Pipette
 Night light = Mode nuit
+Strength = Intensité
 Cast = Diffuser
 Accessibility = Accessibilité
 In the background = En arrière-plan

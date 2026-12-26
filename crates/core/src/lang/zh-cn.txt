@@ -150,6 +150,7 @@ Light = 浅色
 Screenshot = 截图
 Colour picker = 取色器
 Night light = 夜间模式
+Strength = 强度
 Cast = 投屏
 Accessibility = 辅助功能
 In the background = 后台运行

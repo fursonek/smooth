@@ -55,6 +55,7 @@ pub enum Quick {
     Bluetooth,
     Sound,
     Power,
+    Night,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,6 +123,7 @@ pub enum Field {
 pub enum Slide {
     Volume,
     Brightness(isize),
+    Night,
     App(String),
     Seek,
     Tint,
@@ -207,6 +209,7 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    Night,
     Connect(String, bool),
     Disconnect,
     Output(String),
@@ -380,6 +383,7 @@ pub struct State {
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
+    pub night: Option<os::night::Night>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
 
@@ -470,6 +474,7 @@ impl State {
             battery: None,
             screens: vec![],
             mode: None,
+            night: None,
             plans: vec![],
             in_use: Default::default(),
             stats: Default::default(),

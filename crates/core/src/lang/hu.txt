@@ -148,6 +148,7 @@ Light = Világos
 Screenshot = Képernyőkép
 Colour picker = Színpipetta
 Night light = Éjszakai fény
+Strength = Erősség
 Cast = Kivetítés
 Accessibility = Kisegítők
 In the background = A háttérben

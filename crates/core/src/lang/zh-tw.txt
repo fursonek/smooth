@@ -150,6 +150,7 @@ Light = 淺色
 Screenshot = 螢幕截圖
 Colour picker = 色彩選擇器
 Night light = 夜間光線
+Strength = 強度
 Cast = 投放
 Accessibility = 協助工具
 In the background = 背景執行中

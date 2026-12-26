@@ -66,6 +66,12 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    /// Switch night light, once the clicks have stopped.
+    Night,
+    /// Show the strength that is being chosen.
+    NightShow,
+    /// It has been chosen.
+    NightKeep,
     Weather,
     Calendars,
     Github,
@@ -642,6 +648,17 @@ impl App {
                 let q = self.st.draft(Field::Town).trim().to_string();
                 if q.chars().count() >= 2 {
                     jobs::towns(&self.link, &q);
+                }
+            }
+            Tick::Night => {
+                if let Some(n) = self.st.night {
+                    os::night::switch(n.on);
+                }
+            }
+            Tick::NightShow | Tick::NightKeep => {
+                if let Some(os::night::Night { on, strength: Some(v) }) = self.st.night {
+                    // While it is off, the colour would only flash up.
+                    os::night::set_strength(v, on && t == Tick::NightShow);
                 }
             }
             Tick::Rescan => {
@@ -1712,6 +1729,10 @@ impl App {
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
+                // Until they are written down, our own changes are the newer ones.
+                if ![Tick::Night, Tick::NightShow, Tick::NightKeep].iter().any(|t| self.waiting(*t)) {
+                    self.st.night = os::night::get();
+                }
                 match q {
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();

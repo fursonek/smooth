@@ -543,6 +543,13 @@ impl App {
                 let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
+            Slide::Night => {
+                if let Some(n) = &mut self.st.night {
+                    n.strength = Some(v);
+                    self.after(Tick::NightShow, 100);
+                    self.dirty |= topic::POWER;
+                }
+            }
             Slide::Seek => {
                 if let Some(t) = &mut self.st.track {
                     (t.position, t.at) = (t.duration * v as f64, Instant::now());
@@ -557,6 +564,10 @@ impl App {
         // A song is moved once, when the finger lifts.
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
             let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+        }
+        // Windows needs a moment to take over what it was shown.
+        if *s == Slide::Night {
+            self.later(Tick::NightKeep, 400);
         }
     }
 
