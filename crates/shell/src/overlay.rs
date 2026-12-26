@@ -172,6 +172,7 @@ pub struct Overlay {
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
     hide_at: Option<Instant>,
+    is_awake: bool,
 }
 
 impl Overlay {
@@ -230,6 +231,7 @@ impl Overlay {
             unseen: false,
             kept_off: false,
             hide_at: None,
+            is_awake: true,
         };
         win::visible(show, true);
         win::visible(input, true);
@@ -327,6 +329,7 @@ impl Overlay {
         let unseen = std::mem::take(&mut self.unseen);
 
         let mut old = std::mem::take(&mut self.bar);
+        let mut corner_glow: Option<(f32, f32)> = None;
         for (i, r) in &places {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
             match old.iter().position(|b| b.0 == *i) {
@@ -355,14 +358,34 @@ impl Overlay {
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    let item_edge = match st.cfg.bar.corners.get(i).copied() {
+                        Some(smooth_core::config::Corner::TopLeft) => (0.0, 0.0),
+                        Some(smooth_core::config::Corner::TopRight) => (1.0, 0.0),
+                        Some(smooth_core::config::Corner::BottomLeft) => (0.0, 1.0),
+                        Some(smooth_core::config::Corner::BottomRight) => (1.0, 1.0),
+                        None => edge,
+                    };
+                    let s = Surface::new(&cx, &self.style, size, &what, *r, item_edge)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
-                    if first || !self.side.shows(*i) {
+                    let is_corner = st.cfg.bar.corners.contains_key(i);
+                    if !is_corner && (first || !self.side.shows(*i)) {
                         c.stow()?;
                         s.glass.show()?;
                     } else {
-                        s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
+                        let origin = match st.cfg.bar.corners.get(i).copied() {
+                            Some(smooth_core::config::Corner::TopLeft) => px(rect(r.x, r.y, 1.0, 1.0), self.scale).center_point(),
+                            Some(smooth_core::config::Corner::TopRight) => px(rect(r.right(), r.y, 1.0, 1.0), self.scale).center_point(),
+                            _ => px(*r, self.scale).center_point(),
+                        };
+                        s.glass.pop_in(origin, motion.popover())?;
+                        if is_corner && st.cfg.bar.auto_hide_corners && !first && !unseen && corner_glow.is_none() {
+                            let gy = match st.cfg.bar.corners.get(i).copied() {
+                                Some(smooth_core::config::Corner::TopLeft | smooth_core::config::Corner::TopRight) => 0.0,
+                                _ => self.m.h as f32,
+                            };
+                            corner_glow = Some((r.cx() * self.scale, gy));
+                        }
                     }
                     self.carriers.push((*i, c));
                     self.bar.push((*i, s));
@@ -375,8 +398,22 @@ impl Overlay {
             self.leaving.push((s, c));
         }
 
+        let has_visible_corner = places.iter().any(|(i, _)| st.cfg.bar.corners.contains_key(i));
+        if has_visible_corner {
+            if !self.is_awake || self.hide_at.is_some() {
+                self.wake();
+            }
+        } else if self.side == Side::Gone && self.is_awake && self.hide_at.is_none() && !self.kept_off {
+            self.hide_at = Some(Instant::now() + motion.popover() + Duration::from_millis(60));
+        }
+        if let Some((gx, gy)) = corner_glow {
+            let time = motion.bloom();
+            if !time.is_zero() {
+                let _ = self.touch.at(gx, gy, time);
+            }
+        }
         if first {
-            self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
+            self.carry(st, motion, None, |i| (self.side.shows(i) || st.cfg.bar.corners.contains_key(&i)).then_some(true));
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
@@ -533,12 +570,12 @@ impl Overlay {
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
+        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && !st.cfg.bar.corners.contains_key(&b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
         for r in resting {
             let r = px(self.to_the_edge(st, r), k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0) || st.cfg.bar.corners.contains_key(&b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
@@ -600,11 +637,12 @@ impl Overlay {
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
         // An open panel covers its neighbours.
-        let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
+        let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0) || st.cfg.bar.corners.contains_key(&b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
-            let below = || matches!(f.what, What::Island(_)).then(|| self.to_the_edge(st, f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
+            let is_corner = matches!(s, Slot::Bar(i) if st.cfg.bar.corners.contains_key(&i));
+            let below = || (!is_corner && matches!(f.what, What::Island(_))).then(|| self.to_the_edge(st, f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
             let (lx, ly) = f.local(x, y).or_else(below)?;
             Some((s, f.page.hit(lx, ly)))
         })
@@ -650,7 +688,10 @@ impl Overlay {
         let dy = if st.cfg.bar.edge == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
         // The pill alone comes out from below itself.
         let far = |r: Rect| if self.alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
-        let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
+        let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| {
+            let show = if st.cfg.bar.corners.contains_key(i) { Some(true) } else { which(*i) };
+            Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, show?))
+        }).collect();
         let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
         for (i, s, c, on) in list {
@@ -688,8 +729,10 @@ impl Overlay {
         }
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side == Side::Gone {
-            // Gone from the screen altogether, so the system can hand it to the video or the game.
-            self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
+            let has_corner = self.bar.iter().any(|b| st.cfg.bar.corners.contains_key(&b.0));
+            if !has_corner {
+                self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
+            }
             if !self.kept_off {
                 win::raise(self.input);
             }
@@ -700,9 +743,12 @@ impl Overlay {
     }
     fn wake(&mut self) {
         self.hide_at = None;
-        win::visible(self.show, true);
-        win::raise(self.show);
-        win::raise(self.input);
+        if !self.is_awake {
+            self.is_awake = true;
+            win::visible(self.show, true);
+            win::raise(self.show);
+            win::raise(self.input);
+        }
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     pub fn keep_off(&mut self, st: &State, on: bool) {
@@ -716,7 +762,8 @@ impl Overlay {
         if time.is_zero() || self.side == Side::Here {
             return;
         }
-        if self.side == Side::Gone {
+        let has_corner = self.bar.iter().any(|b| st.cfg.bar.corners.contains_key(&b.0));
+        if self.side == Side::Gone && !has_corner {
             self.wake();
             self.hide_at = Some(Instant::now() + time);
         }
@@ -839,6 +886,7 @@ impl Overlay {
         soon(self.fading_drags.iter().map(|f| f.1).min());
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
+            self.is_awake = false;
             win::visible(self.show, false);
         }
         soon(self.hide_at);

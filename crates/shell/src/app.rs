@@ -564,7 +564,12 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
-                self.after(Tick::Look, 2000);
+                let wait = if self.st.cfg.bar.auto_hide_corners && self.st.cfg.bar.corners.values().any(|c| matches!(c, smooth_core::config::Corner::TopLeft | smooth_core::config::Corner::TopRight)) {
+                    180
+                } else {
+                    2000
+                };
+                self.after(Tick::Look, wait);
             }
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
@@ -1352,6 +1357,64 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        if self.st.cfg.bar.auto_hide_corners && !self.st.cfg.bar.corners.is_empty() {
+            let (px, py) = self.pointer();
+            let panel_corner = self.shown.panel.as_ref().and_then(|p| match &p.what {
+                What::Widget(i) => self.st.cfg.bar.corners.get(i).copied(),
+                _ => None,
+            }).or_else(|| self.shown.menu.as_ref().and_then(|p| match &p.what {
+                What::Menu(Menu::Island(i)) => self.st.cfg.bar.corners.get(i).copied(),
+                _ => None,
+            }));
+            let hovered = panel_corner.or_else(|| {
+                if self.shown.held.is_some() {
+                    return None;
+                }
+                self.screens.iter().find_map(|sc| {
+                    let (lx, ly) = (px - sc.m.x, py - sc.m.y);
+                    let (mw, mh) = (sc.m.w, sc.m.h);
+                    if lx < 0 || lx >= mw || ly < 0 || ly >= mh {
+                        return None;
+                    }
+                    let corner_zone_w = |corner: smooth_core::config::Corner| -> i32 {
+                        let total: f32 = self.st.cfg.bar.order.iter().copied()
+                            .filter(|i| self.st.cfg.bar.corners.get(i).copied() == Some(corner))
+                            .map(|i| crate::views::bar::size(&self.st, &self.gfx.shared, sc.ctx, i).0 + crate::layout::GAP)
+                            .sum();
+                        if total <= 0.0 {
+                            return 0;
+                        }
+                        let extra = if self.st.corner_hover == Some(corner) { 88.0 } else { 56.0 };
+                        ((crate::layout::MARGIN + total + extra).max(280.0) * sc.scale) as i32
+                    };
+                    let base_h = crate::layout::MARGIN + crate::views::bar::H;
+                    let enter_h = ((base_h + 24.0).max(76.0) * sc.scale) as i32;
+                    let keep_h = ((base_h + 64.0).max(116.0) * sc.scale) as i32;
+                    let wl = corner_zone_w(smooth_core::config::Corner::TopLeft);
+                    let wr = corner_zone_w(smooth_core::config::Corner::TopRight);
+                    let tl_h = if self.st.corner_hover == Some(smooth_core::config::Corner::TopLeft) { keep_h } else { enter_h };
+                    let tr_h = if self.st.corner_hover == Some(smooth_core::config::Corner::TopRight) { keep_h } else { enter_h };
+                    if wl > 0 && ly <= tl_h && lx <= wl {
+                        return Some(smooth_core::config::Corner::TopLeft);
+                    }
+                    if wr > 0 && ly <= tr_h && lx >= mw - wr {
+                        return Some(smooth_core::config::Corner::TopRight);
+                    }
+                    None
+                })
+            });
+            if self.st.corner_hover != hovered {
+                self.st.corner_hover = hovered;
+                self.dirty |= topic::VIEW | topic::CLOCK | topic::STATS;
+            }
+            let has_top = self.st.cfg.bar.corners.values().any(|c| matches!(c, smooth_core::config::Corner::TopLeft | smooth_core::config::Corner::TopRight));
+            if has_top {
+                self.after(Tick::Look, 180);
+            }
+        } else if self.st.corner_hover.is_some() {
+            self.st.corner_hover = None;
+            self.dirty |= topic::VIEW;
+        }
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id);
@@ -1374,7 +1437,12 @@ impl App {
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
+                used: (panel == Some(false)
+                    && !shot
+                    && !self.shown.panel.as_ref().is_some_and(|p| matches!(&p.what, What::Widget(i) if self.st.cfg.bar.corners.contains_key(i))))
+                    || (panel.is_none()
+                        && menu
+                        && !self.shown.menu.as_ref().is_some_and(|p| matches!(&p.what, What::Menu(Menu::Island(i)) if self.st.cfg.bar.corners.contains_key(i)))),
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });

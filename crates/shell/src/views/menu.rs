@@ -94,8 +94,40 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                     &format!("{} ({name})", tr("Hide from the bar")),
                     Act::Set(std::rc::Rc::new(move |c| {
                         c.bar.order.retain(|x| *x != target);
+                        c.bar.corners.remove(&target);
                     })),
                 ));
+                if target != smooth_core::config::Island::Tray {
+                    use smooth_core::config::Corner;
+                    let cur_corner = st.cfg.bar.corners.get(&target).copied();
+                    if cur_corner.is_some() {
+                        v.push(i(
+                            g::DOWN,
+                            tr("Move back to bar"),
+                            Act::Set(std::rc::Rc::new(move |c| {
+                                c.bar.corners.remove(&target);
+                            })),
+                        ));
+                    }
+                    if cur_corner != Some(Corner::TopRight) {
+                        v.push(i(
+                            g::UP_RIGHT,
+                            tr("Float in Top-Right"),
+                            Act::Set(std::rc::Rc::new(move |c| {
+                                c.bar.corners.insert(target, Corner::TopRight);
+                            })),
+                        ));
+                    }
+                    if cur_corner != Some(Corner::TopLeft) {
+                        v.push(i(
+                            g::UP_LEFT,
+                            tr("Float in Top-Left"),
+                            Act::Set(std::rc::Rc::new(move |c| {
+                                c.bar.corners.insert(target, Corner::TopLeft);
+                            })),
+                        ));
+                    }
+                }
                 if target == smooth_core::config::Island::Ai {
                     v.push(i(g::BOLT, tr("AI limits"), Act::Open(What::Settings(Page::Ai))));
                 }

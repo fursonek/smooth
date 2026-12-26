@@ -17,6 +17,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Monitor corner for detached floating widget islands.
+    Corner { TopLeft, TopRight, BottomLeft, BottomRight }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -192,6 +196,10 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Islands detached from the bar and floated in a screen corner.
+    pub corners: BTreeMap<Island, Corner>,
+    /// Auto-hide detached top corner widgets until hovered.
+    pub auto_hide_corners: bool,
 }
 
 impl Bar {
@@ -340,6 +348,8 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            corners: BTreeMap::new(),
+            auto_hide_corners: true,
         }
     }
 }

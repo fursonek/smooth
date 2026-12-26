@@ -3,7 +3,7 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Corner, Edge, Island};
 use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -16,8 +16,15 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let order = &st.cfg.bar.order;
-    let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
+    let corners = &st.cfg.bar.corners;
+    let order: Vec<Island> = st.cfg.bar.order.iter().copied().filter(|i| *i == Island::Apps || !corners.contains_key(i)).collect();
+    let detached: Vec<(Island, Corner)> = st.cfg.bar.order.iter().copied().filter_map(|i| {
+        if i == Island::Apps {
+            return None;
+        }
+        corners.get(&i).copied().map(|c| (i, c))
+    }).collect();
+    let mid = order.iter().position(|i| *i == Island::Pill).or_else(|| order.iter().position(|i| *i == Island::Apps)).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
@@ -61,7 +68,42 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
-    placed.into_iter().map(place).collect()
+    let mut out: Vec<(Island, Rect)> = placed.into_iter().map(place).collect();
+    let mut corner_x = [MARGIN, ctx.w - MARGIN, MARGIN, ctx.w - MARGIN];
+    for (isl, corner) in detached {
+        let hidden_corner = st.cfg.bar.auto_hide_corners && matches!(corner, Corner::TopLeft | Corner::TopRight) && st.corner_hover != Some(corner);
+        if hidden_corner {
+            continue;
+        }
+        let (w, h) = match grown {
+            Some((g, s)) if g == isl => s,
+            _ => bar::size(st, sh, *ctx, isl),
+        };
+        let (x, y) = match corner {
+            Corner::TopLeft => {
+                let x = corner_x[0];
+                corner_x[0] += w + GAP;
+                (x, MARGIN)
+            }
+            Corner::TopRight => {
+                let x = (corner_x[1] - w).max(MARGIN);
+                corner_x[1] = x - GAP;
+                (x, MARGIN)
+            }
+            Corner::BottomLeft => {
+                let x = corner_x[2];
+                corner_x[2] += w + GAP;
+                (x, ctx.h - MARGIN - h)
+            }
+            Corner::BottomRight => {
+                let x = (corner_x[3] - w).max(MARGIN);
+                corner_x[3] = x - GAP;
+                (x, ctx.h - MARGIN - h)
+            }
+        };
+        out.push((isl, rect(x, y, w, h)));
+    }
+    out
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -69,6 +111,12 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
     let inset = MARGIN + bar::pill_height(st) + gap;
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
+    if st.cfg.bar.edge == Edge::Bottom && from.h > 0.0 && from.cy() < ctx.h * 0.25 {
+        let top = (from.bottom() + 10.0).max(MARGIN);
+        let h = size.1.min((ctx.h - top - MARGIN).max(1.0));
+        let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
+        return rect(x, top, w, h);
+    }
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
     let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - inset - h } else { inset };
@@ -78,6 +126,10 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
+    if st.cfg.bar.edge == Edge::Bottom && from.h > 0.0 && from.cy() < ctx.h * 0.25 {
+        let y = (from.bottom() + gap).clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN));
+        return rect(x, y, s.0, s.1);
+    }
     let bottom = ctx.h - MARGIN - bar::PILL_H;
     let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
