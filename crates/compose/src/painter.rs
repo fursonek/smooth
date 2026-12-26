@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_numerics::{Matrix3x2, Vector2};
 
 const ICONS: &str = "Segoe Fluent Icons";
+const ICONS_FALLBACK: &str = "Segoe MDL2 Assets";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Align {
@@ -40,6 +41,8 @@ pub struct Shared {
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
+    /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
+    locale: RefCell<HSTRING>,
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
@@ -62,6 +65,7 @@ impl Shared {
                 widths: Default::default(),
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
+                locale: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
         }
@@ -72,6 +76,14 @@ impl Shared {
         *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
+    }
+    /// A tag such as `ja-JP`.
+    pub fn set_locale(&self, tag: &str) {
+        if *self.locale.borrow() != tag {
+            *self.locale.borrow_mut() = tag.into();
+            self.formats.borrow_mut().clear();
+            self.widths.borrow_mut().clear();
+        }
     }
     pub fn has_family(&self, name: &str) -> bool {
         unsafe {
@@ -88,13 +100,13 @@ impl Shared {
         unsafe {
             let fam = self.family.borrow();
             let name = if icon {
-                HSTRING::from(ICONS)
+                HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
             } else if size >= 18.0 {
                 fam.1.clone()
             } else {
                 fam.0.clone()
             };
-            let f = self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
+            let f = self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &*self.locale.borrow())?;
             f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,

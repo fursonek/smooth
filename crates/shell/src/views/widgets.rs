@@ -3,14 +3,16 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
-use smooth_core::date::{span, Date, DAY};
-use smooth_core::i18n::{capital, plural, tr, weekday, weekday_short};
+use smooth_core::date::{Date, DAY};
+use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
+use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
+const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -19,9 +21,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
-            let n = windows(st, id).len().max(1);
+            let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0).min(max))
+            let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
+            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -32,7 +35,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
-                let n = st.tasks.len().saturating_sub(ctx.apps).max(1);
+                let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
             }
             _ => (300.0, 200.0),
@@ -41,9 +44,6 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
-fn windows<'s>(st: &'s State, id: &str) -> Vec<&'s Win> {
-    st.wins.iter().filter(|w| st.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect()
-}
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
     a.cut_top(6.0);
@@ -60,7 +60,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
-                preview(ui, w, ui.p.area(), false);
+                preview(ui, w, ui.p.area(), false, None);
             }
             return;
         }
@@ -119,7 +119,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 let mut q = r.inset(14.0, 11.0);
                 let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
                 let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} {}", bytes(d.free), tr("free")), t.cut_right(110.0), 12.0, 400, c.dim);
+                ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
                 ui.text(&name, t, 13.0, 600, c.text);
                 let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
                 let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
@@ -142,7 +142,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
         Island::Apps => {
-            let rest = &st.tasks[ui.ctx.apps.min(st.tasks.len())..];
+            let tasks = st.tasks_on(ui.ctx.monitor);
+            let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
             for (n, t) in rest.iter().enumerate() {
                 let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
                 let name = st.app_name(&t.id);
@@ -176,7 +177,8 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 /// Small loads with a digit after the point, or everything would be 0%.
 fn share(v: f32) -> String {
     let p = v * 100.0;
-    smooth_core::i18n::decimal(if p < 9.95 { format!("{p:.1}%") } else { format!("{p:.0}%") })
+    let s = if p < 9.95 { format!("{p:.1}") } else { format!("{p:.0}") };
+    smooth_core::i18n::percent(if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
 }
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
@@ -203,7 +205,9 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
     a.cut_top(8.0);
     let row = a.cut_top(24.0).columns(3, 4.0);
-    for (r, (l, v)) in row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} km/h", w.wind)), (tr("Humidity"), format!("{:.0}%", w.humidity))]) {
+    for (r, (l, v)) in
+        row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} {}", w.wind, tr("km/h"))), (tr("Humidity"), smooth_core::i18n::percent(w.humidity.round()))])
+    {
         let lw = ui.p.measure(l, 12.0, 400) + 5.0;
         ui.text(l, r, 12.0, 400, c.faint);
         ui.text(&v, rect(r.x + lw, r.y, r.w - lw, r.h), 12.0, 600, c.dim);
@@ -215,7 +219,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         ui.center(&st.clock(*h as i64 * 60), rect(r.x, r.y, r.w, 16.0), 10.8, 400, c.faint);
         ui.p.text(sky_glyph(*s, (6..21).contains(h)), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, smooth_compose::Align::Center));
         ui.center(&degrees(st, *t), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
-        ui.center(&if *rain >= 10.0 { format!("{rain:.0}%") } else { String::new() }, rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
+        ui.center(&if *rain >= 10.0 { smooth_core::i18n::percent(rain.round()) } else { String::new() }, rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
     }
     a.cut_top(10.0);
     let (lo, hi) = w.days.iter().take(5).fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.1), m.1.max(d.2)));
@@ -266,7 +270,7 @@ const LINE: f32 = 20.0;
 /// The worst that is about to happen to an account.
 fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
-    soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {} {}", window_name(w), tr("at this pace runs out in"), span(s)))
+    soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {}", window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
 fn plan_height(p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
@@ -308,7 +312,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     h.cut_left(9.0);
     if now - p.seen > 1800 {
-        let old = format!("{} {}", tr("Last seen"), span(now - p.seen));
+        let old = tr("Last seen {} ago").replace("{}", &span(now - p.seen));
         let w = ui.p.measure(&old, 11.5, 400) + 4.0;
         ui.right(&old, h.cut_right(w), 11.5, 400, c.faint);
     }
@@ -327,7 +331,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
-            1.. => format!("{} {}", tr("resets in"), span(left)),
+            1.. => tr("resets in {}").replace("{}", &span(left)),
             _ => tr("just reset").into(),
         };
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
@@ -348,18 +352,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);
     }
     if p.spare > 0 {
-        ui.text(
-            &plural(
-                p.spare as u64,
-                ["reset left to use", "resets left to use"],
-                ["reset do wykorzystania", "resety do wykorzystania", "resetów do wykorzystania"],
-                ["renovación disponible", "renovaciones disponibles"],
-            ),
-            q.cut_top(LINE),
-            12.0,
-            400,
-            c.dim,
-        );
+        ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
     }
 }
 
@@ -458,22 +451,43 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+/// A preview represents the whole app. Never guess between two sessions or use the current player as a fallback.
+fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
+    if !st.cfg.home.media || st.players.is_empty() {
+        return None;
+    }
+    let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+    let mut matches = st.players.iter().filter(|p| smooth_core::tasks::media_owner(&p.app, windows.clone()) == Some(id));
+    let p = matches.next()?;
+    (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next)).then_some(p)
+}
+
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
-    let list = windows(st, id);
+    let list = st.windows_on(id, ui.ctx.monitor);
+    let mut area = ui.p.area();
+    let player = preview_player(st, id);
+    if let Some(p) = player {
+        let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
+        let cmd = |b| Cmd::Preview(p.key, b);
+        let toggle = if p.playing { Button::Pause } else { Button::Play };
+        super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
+    }
+    let rows = list.len().div_ceil(4).max(1);
+    let step = ((area.h - 20.0) / rows as f32).min(176.0);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * 176.0, PREVIEW.0, PREVIEW.1);
+        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
         }
         ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
-        preview(ui, w, r, true);
+        preview(ui, w, r, true, player);
     }
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.
-fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool) {
+fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>) {
     let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
     let x = h.cut_right(26.0);
     if closes {
@@ -481,10 +495,22 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool) {
     }
     ui.text(&w.title, h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
+    if shot.h <= 0.0 {
+        return;
+    }
     ui.p.fill(shot, 9.0, ui.c.card);
     if !w.minimized {
         ui.out.thumbs.push((w.hwnd, shot));
     } else if let Some(id) = ui.st.owner.get(&w.hwnd) {
+        if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
+            if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
+                let side = (shot.h - 16.0).min(104.0);
+                let tint = music_color(ui.st);
+                ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
+                ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
+                return;
+            }
+        }
         ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
     }
 }
@@ -513,5 +539,73 @@ pub fn body(ui: &mut Ui, w: &What) {
             let name = smooth_platform::util::file_stem(p);
             ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example() -> State {
+        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.owner.insert(1, "Player".into());
+        st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
+        for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
+            st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
+        }
+        st
+    }
+
+    #[test]
+    fn shared_executable_does_not_target_another_profile() {
+        let mut st = example();
+        st.owner.insert(2, "Work".into());
+        st.wins.push(Win { hwnd: 2, aumid: "Work.Id".into(), ..st.wins[0].clone() });
+        assert!(preview_player(&st, "Player").is_none());
+        assert!(preview_player(&st, "Work").is_none());
+        st.players[1].app = "Work.Id".into();
+        assert!(preview_player(&st, "Player").is_none());
+        assert_eq!(preview_player(&st, "Work").unwrap().key, 2);
+    }
+
+    #[test]
+    fn preview_targets_the_owner_even_when_paused() {
+        let mut st = example();
+        assert_eq!(preview_player(&st, "Player").unwrap().key, 2);
+        assert!(preview_player(&st, "Unrelated").is_none());
+        for name in ["PLAYER.ID", "player", r"C:\Apps\Player.exe"] {
+            st.players[1].app = name.into();
+            assert_eq!(preview_player(&st, "Player").unwrap().key, 2);
+        }
+        st.players.pop();
+        assert!(preview_player(&st, "Player").is_none());
+    }
+
+    #[test]
+    fn preview_has_no_controls_for_ambiguous_disabled_or_read_only_sessions() {
+        let mut st = example();
+        st.players[0].app = "Player.exe".into();
+        assert!(preview_player(&st, "Player").is_none());
+        st.players.pop();
+        st.cfg.home.media = false;
+        assert!(preview_player(&st, "Player").is_none());
+        st.cfg.home.media = true;
+        st.players[0].can_play_pause = false;
+        assert!(preview_player(&st, "Player").is_none());
+        st.players[0].can_next = true;
+        assert!(preview_player(&st, "Player").is_some());
+    }
+
+    #[test]
+    fn preview_reserves_one_row_per_app_and_respects_screen_height() {
+        let mut st = example();
+        let mut ctx = Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
+        let what = What::Windows("Player".into());
+        let height = size(&st, ctx, &what).1;
+        st.cfg.home.media = false;
+        assert_eq!(height, size(&st, ctx, &what).1 + TRANSPORT);
+        st.cfg.home.media = true;
+        ctx.h = 300.0;
+        assert_eq!(size(&st, ctx, &what).1, 210.0);
     }
 }
