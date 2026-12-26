@@ -17,6 +17,7 @@ pub enum Key {
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
     Quick,
+    WinX,
     /// Win+N: the notifications in the home panel.
     Notifications,
     Tray,
@@ -277,6 +278,7 @@ impl Machine {
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
+                    0x58 if !self.shift => Some(Key::WinX),
                     0x42 if !self.shift => Some(Key::Tray),
                     0x4E if on.notes && !self.shift => Some(Key::Notifications),
                     // Win+Shift+S is a screenshot and stays with Windows.

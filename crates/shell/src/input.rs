@@ -1046,6 +1046,12 @@ impl App {
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
+            Key::WinX => {
+                let mon = self.here();
+                let (x, y) = self.pointer();
+                let (sx, sy) = self.screens.iter().find(|s| s.m.id == mon).map_or((x as f32, y as f32), |s| s.point(x, y));
+                self.open_menu(What::Menu(Menu::WinX), mon, sx, sy);
+            }
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
                     self.set_field(None);

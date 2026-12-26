@@ -65,6 +65,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    WinX,
     Power,
     /// The languages to choose from.
     Language,
