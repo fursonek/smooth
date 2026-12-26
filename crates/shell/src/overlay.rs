@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Config, Edge, Hide, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -119,6 +119,29 @@ pub struct Shown {
     pub cargo: Option<Cargo>,
 }
 
+/// How much of the work area the bar keeps for itself, in physical pixels: the whole strip while it
+/// stays, and a hair of the edge while it hides itself. A maximised window that fills the whole
+/// screen takes mouse gestures that begin at the edge (Quicker and the like) with it.
+fn reserved(c: &Config, scale: f32) -> i32 {
+    if c.bar.hide == Hide::Never {
+        (layout::STRIP * scale).round() as i32
+    } else {
+        2
+    }
+}
+
+/// One physical pixel short of the monitor width, so `SHQueryUserNotificationState` does not take
+/// the topmost popup overlay for a full-screen application (`QUNS_BUSY`).
+fn overlay_width(w: i32) -> i32 {
+    (w - 1).max(1)
+}
+
+/// Whether the bar keeps anything of the work area for itself. A bar that hides by itself still
+/// keeps two pixels of the edge, so that a maximised window does not cover the whole screen.
+pub fn keeps(c: &Config, trial: bool) -> bool {
+    c.general.replace_taskbar && !trial && (c.bar.hide != Hide::Never || c.bar.reserve_space)
+}
+
 /// The layers of a screen, from the top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
@@ -179,7 +202,7 @@ pub struct Overlay {
 
 impl Overlay {
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
-        let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
+        let (show, input) = win::pair(m.x, m.y, overlay_width(m.w), m.h)?;
         Self::inside(gfx, st, m, show, input).inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
@@ -287,7 +310,7 @@ impl Overlay {
             self.strip_at = None;
             return;
         }
-        let height = (layout::STRIP * self.scale).round() as i32;
+        let height = reserved(&st.cfg, self.scale);
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
         self.strip_at = Some(Instant::now());
     }
@@ -982,6 +1005,27 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }
+    }
+    #[test]
+    fn a_bar_that_hides_still_keeps_a_hair_of_the_edge() {
+        let mut c = Config::default();
+        assert!(keeps(&c, false));
+        assert_eq!(reserved(&c, 1.5), (layout::STRIP * 1.5).round() as i32);
+        for hide in [Hide::Covered, Hide::Always] {
+            c.bar.hide = hide;
+            assert!(keeps(&c, false), "{hide:?}");
+            assert_eq!(reserved(&c, 1.5), 2, "{hide:?}");
+        }
+        c.bar.hide = Hide::Never;
+        c.bar.reserve_space = false;
+        assert!(!keeps(&c, false));
+        c.bar.reserve_space = true;
+        assert!(keeps(&c, false));
+        assert!(!keeps(&c, true), "--try changes nothing");
+        c.general.replace_taskbar = false;
+        assert!(!keeps(&c, false));
+        assert_eq!(overlay_width(2880), 2879);
+        assert_eq!(overlay_width(1), 1);
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {
