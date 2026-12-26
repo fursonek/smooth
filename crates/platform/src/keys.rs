@@ -51,6 +51,10 @@ pub fn since_snip() -> Option<u64> {
 #[derive(Debug)]
 struct Machine {
     win: bool,
+    /// Windows itself has seen a Win key held during this press.
+    win_async: bool,
+    /// Hardware timestamp when `win` became true.
+    win_at: u32,
     /// Something else was pressed while Win was down, and Windows saw it.
     used: bool,
     /// Something was pressed and we kept it, so Windows thinks Win was pressed alone.
@@ -64,7 +68,7 @@ struct Machine {
 }
 impl Default for Machine {
     fn default() -> Self {
-        Self { win: false, used: false, kept: false, alt: false, shift: false, alt_kept: false, down: [false; 256], eaten: [false; 256] }
+        Self { win: false, win_async: false, win_at: 0, used: false, kept: false, alt: false, shift: false, alt_kept: false, down: [false; 256], eaten: [false; 256] }
     }
 }
 #[derive(Debug, PartialEq, Default)]
@@ -83,6 +87,7 @@ struct On {
 }
 
 /// The modifiers as Windows sees them.
+#[derive(Clone, Copy)]
 struct Held {
     win: bool,
     alt: bool,
@@ -94,29 +99,38 @@ impl Machine {
     /// Some releases never arrive: after Win+L they go to the lock screen, and a program
     /// running as administrator keeps its keys to itself. Without this the letters typed next
     /// would be taken for shortcuts.
-    fn agree(&mut self, vk: u16, h: Held) {
+    fn agree(&mut self, vk: u16, h: Held, now: u32) {
         if matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN | VK_LMENU | VK_RMENU | VK_MENU | VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_LCONTROL | VK_RCONTROL) {
             // These change with this very event.
             return;
         }
-        self.win &= h.win;
+        if self.win {
+            if h.win {
+                self.win_async = true;
+            } else if self.win_async || self.used || now.wrapping_sub(self.win_at) >= 2000 {
+                self.used = true;
+                self.win = false;
+                self.win_async = false;
+                self.down[VK_LWIN.0 as usize] = false;
+                self.down[VK_RWIN.0 as usize] = false;
+            }
+        }
         self.alt &= h.alt;
         self.shift &= h.shift;
         if !h.ctrl {
             self.down[VK_LCONTROL.0 as usize] = false;
             self.down[VK_RCONTROL.0 as usize] = false;
         }
-        if !h.win {
-            self.down[VK_LWIN.0 as usize] = false;
-            self.down[VK_RWIN.0 as usize] = false;
-        }
     }
     /// A release has to go where the press went. If Windows saw one and not the other, the key
     /// would stay down for every program.
-    fn step(&mut self, vk: u16, down: bool, on: &On) -> Verdict {
+    fn step(&mut self, vk: u16, down: bool, on: &On, now: u32, injected: bool) -> Verdict {
+        if injected && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) {
+            return Verdict::default();
+        }
         let i = vk as usize & 255;
         let was = std::mem::replace(&mut self.down[i], down);
-        let mut out = self.decide(vk, down, was, on);
+        let mut out = self.decide(vk, down, was, on, now);
         if !down {
             out.swallow = std::mem::take(&mut self.eaten[i]);
         } else if !out.swallow {
@@ -126,18 +140,19 @@ impl Machine {
         }
         out
     }
-    fn decide(&mut self, vk: u16, down: bool, was: bool, on: &On) -> Verdict {
+    fn decide(&mut self, vk: u16, down: bool, was: bool, on: &On, now: u32) -> Verdict {
         let v = VIRTUAL_KEY(vk);
         let mut out = Verdict::default();
         match v {
             VK_LWIN | VK_RWIN => {
                 if down {
-                    if !was {
-                        (self.win, self.used, self.kept) = (true, false, false);
+                    if !was && !self.win {
+                        (self.win, self.win_async, self.used, self.kept, self.win_at) = (true, false, false, false, now);
                     }
-                } else {
-                    self.win = false;
-                    if !self.used && (on.win || self.kept) {
+                } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
+                    self.win_async = false;
+                    let active = std::mem::replace(&mut self.win, false);
+                    if active && !self.used && (on.win || self.kept) {
                         out.mask = true;
                         if !self.kept {
                             out.key = Some(Key::Win);
@@ -246,6 +261,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                let injected = k.flags.contains(LLKHF_INJECTED);
                 let on = On { win: WIN.load(Relaxed), alt_tab: ALT_TAB.load(Relaxed), volume: VOLUME.load(Relaxed), clips: CLIPS.load(Relaxed), switching: SWITCHING.load(Relaxed) };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
@@ -253,7 +269,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
-                    m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
+                    m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) }, k.time);
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
                         SWITCHING.store(false, Relaxed);
@@ -261,7 +277,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             p(Key::SwitchDone);
                         }
                     }
-                    let v = m.step(k.vkCode as u16, down, &on);
+                    let v = m.step(k.vkCode as u16, down, &on, k.time, injected);
                     if let (Some(key), Some(p)) = (v.key, post.as_ref()) {
                         // Before the shell gets to it, so the next key already goes to the switcher.
                         if matches!(key, Key::Switch(_)) {
@@ -326,7 +342,7 @@ mod tests {
     use super::*;
     const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, switching: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
-        keys.iter().map(|k| m.step(k.0, k.1, on)).collect()
+        keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
     const LWIN: u16 = VK_LWIN.0;
     const ALT: u16 = VK_LMENU.0;
@@ -403,8 +419,70 @@ mod tests {
         let mut m = Machine::default();
         // Win+L; Win is let go on the lock screen.
         run(&mut m, &ALL, &[(LWIN, true), (0x4C, true)]);
-        m.agree(0x41, Held { win: false, alt: false, shift: false, ctrl: false });
-        assert_eq!(m.step(0x41, true, &ALL), Verdict::default(), "just the letter a");
+        m.agree(0x41, Held { win: false, alt: false, shift: false, ctrl: false }, 100);
+        assert_eq!(m.step(0x41, true, &ALL, 100, false), Verdict::default(), "just the letter a");
+    }
+    #[test]
+    fn deferred_win_and_injected_replay_for_win_space() {
+        let no_win = Held { win: false, alt: false, shift: false, ctrl: false };
+        let mut m = Machine::default();
+        assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
+        m.agree(VK_SPACE.0, no_win, 110);
+        assert_eq!(m.step(VK_SPACE.0, true, &ALL, 110, false), Verdict::default());
+        // A downstream hook (e.g. PowerToys) re-injects Win down.
+        assert_eq!(m.step(LWIN, true, &ALL, 110, true), Verdict::default());
+        assert_eq!(m.step(LWIN, false, &ALL, 220, false), Verdict::default());
+        m.agree(VK_SPACE.0, no_win, 236);
+        assert_eq!(m.step(VK_SPACE.0, false, &ALL, 236, false), Verdict::default());
+    }
+    #[test]
+    fn deferred_win_and_injected_replay_for_win_v_passthrough_and_kept() {
+        const V: u16 = 0x56;
+        let no_win = Held { win: false, alt: false, shift: false, ctrl: false };
+
+        // Passthrough (clips: false): system Win+V opens and releasing Win neither masks nor opens Start.
+        let mut m = Machine::default();
+        let off = On { clips: false, ..ALL };
+        assert_eq!(m.step(LWIN, true, &off, 0, false), Verdict::default());
+        m.agree(V, no_win, 200);
+        assert_eq!(m.step(V, true, &off, 200, false), Verdict::default());
+        assert_eq!(m.step(LWIN, true, &off, 200, true), Verdict::default());
+        assert_eq!(m.step(V, false, &off, 300, false), Verdict::default());
+        assert_eq!(m.step(LWIN, false, &off, 360, false), Verdict::default());
+
+        // Kept (clips: true): Win+V is swallowed and emits Key::Clips; releasing Win only masks.
+        let mut m = Machine::default();
+        assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
+        m.agree(V, no_win, 200);
+        assert_eq!(m.step(V, true, &ALL, 200, false), Verdict { swallow: true, mask: false, key: Some(Key::Clips) });
+        assert_eq!(m.step(LWIN, true, &ALL, 200, true), Verdict::default());
+        assert_eq!(m.step(V, false, &ALL, 300, false), Verdict { swallow: true, mask: false, key: None });
+        assert_eq!(m.step(LWIN, false, &ALL, 360, false), Verdict { swallow: false, mask: true, key: None });
+    }
+    #[test]
+    fn stray_win_release_does_not_open_start() {
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, false)]);
+        assert_eq!(v[0], Verdict::default());
+    }
+    #[test]
+    fn agree_clearing_win_suppresses_start_on_release() {
+        let mut m = Machine::default();
+        assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
+        // After 2s without Windows reporting Win held, agree() clears win and marks used.
+        m.agree(VK_SPACE.0, Held { win: false, alt: false, shift: false, ctrl: false }, 2500);
+        assert_eq!(m.step(VK_SPACE.0, true, &ALL, 2500, false), Verdict::default());
+        assert_eq!(m.step(VK_SPACE.0, false, &ALL, 2510, false), Verdict::default());
+        assert_eq!(m.step(LWIN, false, &ALL, 2520, false), Verdict::default());
+    }
+    #[test]
+    fn both_win_keys_held() {
+        let mut m = Machine::default();
+        let v = run(&mut m, &ALL, &[(LWIN, true), (VK_RWIN.0, true), (0x33, true), (VK_RWIN.0, false), (LWIN, false)]);
+        assert_eq!(v[0], Verdict::default());
+        assert_eq!(v[1], Verdict::default());
+        assert_eq!(v[2], Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
+        assert_eq!(v[3], Verdict::default());
+        assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None });
     }
     #[test]
     fn everything_off_changes_nothing() {
