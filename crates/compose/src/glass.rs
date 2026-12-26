@@ -34,6 +34,8 @@ pub enum Backdrop {
     Live,
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
+    /// Live, and that same picture in its place while the glass is `calm`.
+    Mixed(CompositionBrush),
     Solid,
 }
 
@@ -106,6 +108,11 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// The wallpaper over the live backdrop, and what to blur live once it is gone.
+    cover: RefCell<Option<(SpriteVisual, CompositionBrush)>>,
+    calm: Cell<bool>,
+    /// When one of the two has covered the other, which can rest from then on.
+    turned_at: Cell<Option<Instant>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -181,6 +188,9 @@ impl Glass {
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            cover: RefCell::new(None),
+            calm: Cell::new(false),
+            turned_at: Cell::new(None),
         })
     }
 
@@ -204,23 +214,12 @@ impl Glass {
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
         match &s.backdrop {
-            Backdrop::Live => {
-                if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &behind)?;
-                    self.backdrop.SetBrush(&brush)?;
-                } else {
-                    self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
-                }
-            }
+            Backdrop::Live | Backdrop::Mixed(_) => self.backdrop.SetBrush(&self.live(p)?)?,
             Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
-            let live = matches!(s.backdrop, Backdrop::Live);
+            let live = matches!(s.backdrop, Backdrop::Live | Backdrop::Mixed(_));
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
                 let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
@@ -240,6 +239,7 @@ impl Glass {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
+        self.cover(if let Backdrop::Mixed(b) = &s.backdrop { Some(lively(c, b, p)?) } else { None })?;
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
@@ -258,6 +258,70 @@ impl Glass {
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    /// What is behind the window, blurred.
+    fn live(&self, p: &Palette) -> Result<CompositionBrush> {
+        let c = &self.gfx.compositor;
+        match c.CreateHostBackdropBrush() {
+            Ok(behind) => lively(c, &behind.cast()?, p),
+            Err(_) => c.CreateColorBrushWithColor(ui_color(p.solid))?.cast(),
+        }
+    }
+    /// Have a picture ready to take the place of the live backdrop.
+    fn cover(&self, picture: Option<CompositionBrush>) -> Result<()> {
+        self.turned_at.set(None);
+        self.backdrop.SetIsVisible(true)?;
+        let was = self.cover.take();
+        let Some(picture) = picture else {
+            self.calm.set(false);
+            if let Some((v, _)) = was {
+                v.Parent()?.Children()?.Remove(&v)?;
+            }
+            return Ok(());
+        };
+        let v = match was {
+            Some((v, _)) => v,
+            None => {
+                let v = self.gfx.compositor.CreateSpriteVisual()?;
+                self.backdrop.Parent()?.Children()?.InsertAbove(&v, &self.backdrop)?;
+                v
+            }
+        };
+        v.SetBrush(&picture)?;
+        v.SetSize(self.rim.Size()?)?;
+        let calm = self.calm.get();
+        fade(&v, None, if calm { 1.0 } else { 0.0 }, Duration::ZERO, Duration::ZERO)?;
+        self.cover.replace(Some((v, self.backdrop.Brush()?)));
+        self.rest_one()
+    }
+    /// Nothing is behind it but the wallpaper, so a picture of that will do: the live backdrop costs the compositor
+    /// work with every frame of the screen, whatever is behind. Only for `Backdrop::Mixed`.
+    pub fn calm(&self, on: bool, time: Duration) -> Result<()> {
+        let cover = self.cover.borrow();
+        let Some((v, live)) = cover.as_ref().filter(|_| self.calm.get() != on) else { return Ok(()) };
+        self.calm.set(on);
+        self.backdrop.SetBrush(live)?;
+        self.backdrop.SetIsVisible(true)?;
+        v.SetIsVisible(true)?;
+        let to = if on { 1.0 } else { 0.0 };
+        // From wherever it is if it was still turning.
+        let from = self.turned_at.get().is_none().then_some(1.0 - to);
+        fade(v, from, to, time, Duration::ZERO)?;
+        self.turned_at.set(Some(Instant::now() + time));
+        Ok(())
+    }
+    /// Let the one that is not to be seen rest.
+    fn rest_one(&self) -> Result<()> {
+        let cover = self.cover.borrow();
+        let Some((v, _)) = cover.as_ref() else { return Ok(()) };
+        let calm = self.calm.get();
+        v.SetIsVisible(calm)?;
+        self.backdrop.SetIsVisible(!calm)?;
+        if calm {
+            self.backdrop.SetBrush(None)?;
+        }
+        Ok(())
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -389,13 +453,26 @@ impl Glass {
     pub fn leaving(&self) -> bool {
         self.fade_until.get().is_some()
     }
-    /// Finish a `pop_out`. Returns when to call again.
+    /// Finish a `pop_out` and a `calm`. Returns when to call again.
     pub fn tick(&self, now: Instant) -> Result<Option<Instant>> {
-        match self.fade_until.get() {
-            Some(t) if now >= t => self.hide().map(|_| None),
-            other => Ok(other),
+        if self.turned_at.get().is_some_and(|t| now >= t) {
+            self.turned_at.set(None);
+            self.rest_one()?;
         }
+        if self.fade_until.get().is_some_and(|t| now >= t) {
+            self.hide()?;
+        }
+        Ok(self.fade_until.get().into_iter().chain(self.turned_at.get()).min())
     }
+}
+
+/// Raw blur washes colours out; put some life back.
+fn lively(c: &Compositor, blurred: &CompositionBrush, p: &Palette) -> Result<CompositionBrush> {
+    let src = CompositionEffectSourceParameter::Create(h!("blurred"))?;
+    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+    brush.SetSourceParameter(h!("blurred"), blurred)?;
+    brush.cast()
 }
 
 /// Run one number on a spring in the compositor, starting from where it is and how fast it moves.

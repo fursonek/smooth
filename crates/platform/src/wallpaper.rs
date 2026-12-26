@@ -51,16 +51,27 @@ pub fn current(x: i32, y: i32) -> Picture {
     read().unwrap_or(Picture::Colour(20, 22, 30))
 }
 
+/// Does Windows show it the way `pixels` crops it?
+fn fills() -> bool {
+    unsafe { desktop().and_then(|d| d.GetPosition()).is_ok_and(|p| p == DWPOS_FILL) }
+}
+
 /// The desktop at `w`×`h`, cropped the way Windows fills the screen.
 pub fn pixels(p: &Picture, w: u32, h: u32) -> Pixels {
-    let plain = |r: u8, g: u8, b: u8| Pixels { w, h, bgra: [b, g, r, 255].repeat((w * h) as usize) };
+    read(p, w, h).unwrap_or_else(|| plain((20, 22, 30), w, h))
+}
+/// The same, but none if it would differ from what is on screen.
+pub fn exact(p: &Picture, w: u32, h: u32) -> Option<Pixels> {
+    (matches!(p, Picture::Colour(..)) || fills()).then(|| read(p, w, h)).flatten()
+}
+fn read(p: &Picture, w: u32, h: u32) -> Option<Pixels> {
     match p {
-        Picture::Colour(r, g, b) => plain(*r, *g, *b),
-        Picture::File(f) => match image::load(f, w.max(h) * 2) {
-            Ok(i) => crop(&i, w, h),
-            Err(_) => plain(20, 22, 30),
-        },
+        Picture::Colour(r, g, b) => Some(plain((*r, *g, *b), w, h)),
+        Picture::File(f) => image::load(f, w.max(h) * 2).ok().map(|i| crop(&i, w, h)),
     }
+}
+fn plain((r, g, b): (u8, u8, u8), w: u32, h: u32) -> Pixels {
+    Pixels { w, h, bgra: [b, g, r, 255].repeat((w * h) as usize) }
 }
 fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
     let k = (w as f32 / i.w as f32).max(h as f32 / i.h as f32);
@@ -114,4 +125,17 @@ pub fn choices(max: usize) -> Vec<String> {
     }
     out.truncate(max);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_that_cannot_be_read_is_never_exact() {
+        let gone = Picture::File(r"C:\no\such\picture.jpg".into());
+        assert_eq!(exact(&gone, 4, 2), None);
+        assert_eq!(pixels(&gone, 4, 2).bgra.len(), 32, "but there is something to show");
+        assert_eq!(exact(&Picture::Colour(1, 2, 3), 1, 1).unwrap().bgra, [3, 2, 1, 255]);
+    }
 }
