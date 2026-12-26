@@ -2,6 +2,7 @@
 #![allow(non_snake_case)] // for `IPolicyConfig`, whose names are not ours
 use crate::util::{process_path, take};
 use crate::Post;
+use smooth_core::mic::{muted, Mics};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
@@ -30,6 +31,8 @@ pub struct Session {
 pub struct Sound {
     pub volume: f32,
     pub muted: bool,
+    /// Whether all microphones are muted; `None` when there is none.
+    pub mic: Option<bool>,
     /// Id of the output in use; empty when there is none.
     pub device: String,
     pub devices: Vec<Device>,
@@ -42,6 +45,8 @@ pub enum Cmd {
     /// Change by hundredths.
     Step(i32),
     ToggleMute,
+    /// Mute every microphone, or let them hear again.
+    Mic(bool),
     Device(String),
     Session(String, f32),
     SessionMute(String, bool),
@@ -143,6 +148,14 @@ fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
     }
 }
 
+/// What each active microphone is switched with. This does not listen to any of them.
+fn microphones(e: &IMMDeviceEnumerator) -> Result<Vec<(String, IMMDevice)>> {
+    unsafe {
+        let c = e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        (0..c.GetCount()?).map(|i| c.Item(i).and_then(|d| Ok((take(d.GetId()?), d)))).collect()
+    }
+}
+
 type Control = (IAudioSessionControl2, ISimpleAudioVolume, String);
 fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
     unsafe {
@@ -235,6 +248,8 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let _ = e.RegisterEndpointNotificationCallback(&on_device);
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
+        let mut inputs: Vec<(String, IAudioEndpointVolume)> = vec![];
+        let mut mics = Mics::default();
         let mut watch = false;
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
@@ -251,6 +266,25 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let _ = v.RegisterControlChangeNotify(&on_volume);
                         open = Some((d, v, id.clone()));
                     }
+                }
+            }
+            let there = microphones(&e).unwrap_or_default();
+            if !there.iter().map(|m| &m.0).eq(inputs.iter().map(|m| &m.0)) {
+                for (_, v) in inputs.drain(..) {
+                    let _ = v.UnregisterControlChangeNotify(&on_volume);
+                }
+                for (id, d) in there {
+                    if let Ok(v) = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                        let _ = v.RegisterControlChangeNotify(&on_volume);
+                        inputs.push((id, v));
+                    }
+                }
+            }
+            let heard = |inputs: &[(String, IAudioEndpointVolume)]| -> Vec<(String, bool)> { inputs.iter().map(|(id, v)| (id.clone(), v.GetMute().is_ok_and(|m| m.as_bool()))).collect() };
+            if let Cmd::Mic(mute) = &next {
+                let list = mics.set(&heard(&inputs), *mute);
+                for (_, v) in inputs.iter().filter(|m| list.contains(&m.0)) {
+                    let _ = v.SetMute(*mute, std::ptr::null());
                 }
             }
             if let Some((d, v, _)) = &open {
@@ -295,7 +329,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 Cmd::Watch(w) => watch = *w,
                 _ => {}
             }
-            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
+            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), mic: muted(&heard(&inputs)), ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());

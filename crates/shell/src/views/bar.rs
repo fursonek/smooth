@@ -290,12 +290,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            // Whoever is in a call reaches for it in a hurry, so it is a button of its own.
+            let quiet = st.sound.mic == Some(true);
+            if quiet || !st.in_use.microphone.is_empty() {
+                let act = if st.sound.mic.is_some() { Act::Mic(!quiet) } else { Act::Toggle(What::Quick(Quick::Main)) };
+                let app = st.in_use.microphone.first().map_or(String::new(), |m| tr("{} is listening").replace("{}", &st.app_name(m)));
+                chunk(f, if quiet { tr("Unmute microphone") } else { tr("Mute microphone") }, app, act, &mut |f| {
+                    f.icon(if quiet { g::MIC_OFF } else { g::MIC }, 14.0, if quiet { c.bad } else { c.warn })
+                });
+            }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                if !st.in_use.microphone.is_empty() {
-                    f.icon(g::MIC, 13.0, c.warn);
-                    f.gap(7.0);
-                }
                 if !st.in_use.camera.is_empty() {
                     f.icon(g::CAMERA, 13.0, c.good);
                     f.gap(7.0);
