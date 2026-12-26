@@ -204,7 +204,10 @@ pub fn claude_report(jsonl: &str, seen: i64) -> Report {
     if windows.is_empty() {
         let spend = lines.iter().rev().find_map(|v| v.pointer("/usage_report/rate_limits/extra_usage"));
         let used = spend.filter(|s| s.get("is_enabled").and_then(Value::as_bool) == Some(true)).and_then(|s| num(s, &["utilization"]));
-        windows.extend(used.map(|u| Window { label: "Enterprise".into(), used: u.clamp(0.0, 100.0) as f32, resets_at: 0, length: 30 * DAY }));
+        // The amounts are in cents.
+        let money =
+            spend.filter(|s| s.get("currency").and_then(Value::as_str) == Some("USD")).and_then(|s| Some(((num(s, &["used_credits"])? / 100.0) as f32, (num(s, &["monthly_limit"])? / 100.0) as f32)));
+        windows.extend(used.map(|u| Window { label: "Enterprise".into(), used: u.clamp(0.0, 100.0) as f32, resets_at: 0, length: 30 * DAY, money }));
     }
     match windows.is_empty() {
         true => Report::Nothing,
