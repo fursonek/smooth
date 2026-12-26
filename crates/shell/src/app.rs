@@ -1520,7 +1520,9 @@ impl App {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
-        if what != What::Switcher && !self.run.hands_off {
+        // A game can keep recentering the pointer until it loses foreground focus.
+        let switcher = what == What::Switcher;
+        if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {
@@ -1528,6 +1530,10 @@ impl App {
                         self.before = front;
                     }
                     win::focus(h);
+                }
+                if switcher && wins::foreground() == h {
+                    win::release_cursor();
+                    self.switch_cursor = Some(self.pointer());
                 }
             }
         }
@@ -1602,6 +1608,9 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        if p.what == What::Switcher {
+            self.clear_switch();
+        }
         self.commit_field();
         self.set_field(None);
         self.forget_password();
