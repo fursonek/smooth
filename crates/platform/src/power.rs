@@ -57,16 +57,16 @@ pub fn mode() -> Option<Mode> {
         })
     }
 }
-pub fn set_mode(m: Mode) -> bool {
+fn set_mode(m: Mode) {
     unsafe {
-        let Some(f) = powrprof(s!("PowerSetActiveOverlayScheme")) else { return false };
+        let Some(f) = powrprof(s!("PowerSetActiveOverlayScheme")) else { return };
         // The id is passed by value; on 64-bit Windows that means a pointer to a copy.
         let f: unsafe extern "system" fn(GUID) -> u32 = std::mem::transmute(f);
         f(match m {
             Mode::Efficiency => EFFICIENCY,
             Mode::Balanced => GUID::zeroed(),
             Mode::Performance => BEST,
-        }) == 0
+        });
     }
 }
 
@@ -100,8 +100,39 @@ pub fn plans() -> Vec<Plan> {
         out
     }
 }
-pub fn set_plan(id: u128) -> bool {
-    unsafe { PowerSetActiveScheme(None, Some(&GUID::from_u128(id))).is_ok() }
+fn set_plan(id: u128) {
+    let _ = unsafe { PowerSetActiveScheme(None, Some(&GUID::from_u128(id))) };
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Pick {
+    Refresh,
+    Mode(Mode),
+    Plan(u128),
+}
+/// Sets and tells the mode and the plans away from the interface: Windows takes a third of a second to say which mode is on.
+pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>)>) -> Sender<Pick> {
+    let (tx, rx) = channel::<Pick>();
+    crate::util::thread("schemes", move || {
+        let mut next = rx.recv().ok();
+        while let Some(first) = next {
+            for p in std::iter::once(first).chain(rx.try_iter()) {
+                match p {
+                    Pick::Refresh => {}
+                    Pick::Mode(m) => set_mode(m),
+                    Pick::Plan(id) => set_plan(id),
+                }
+            }
+            let now = (mode(), plans());
+            // What was picked meanwhile makes this answer an old one.
+            next = rx.try_recv().ok();
+            if next.is_none() {
+                post(now);
+                next = rx.recv().ok();
+            }
+        }
+    });
+    tx
 }
 
 /// One screen whose brightness can be changed, 0–1.
