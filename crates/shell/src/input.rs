@@ -75,6 +75,8 @@ impl App {
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
+            Ev::Compose(text, at) => self.compose(text, at),
+            Ev::Commit(text) => self.commit_text(&text),
             _ => {}
         }
     }
@@ -647,6 +649,8 @@ impl App {
         }
         self.commit_field();
         self.st.field = f;
+        self.st.ime.clear();
+        self.st.ime_caret = 0;
         if let Some(f) = f {
             self.st.drafts.entry(f).or_default();
         }
@@ -709,6 +713,31 @@ impl App {
         self.dirty |= topic::EDIT;
         self.edited(f);
     }
+    /// The input method changed what it is composing, so the field paints it in its own typeface.
+    fn compose(&mut self, text: String, at: usize) {
+        let at = at.min(text.chars().count());
+        if self.st.ime != text || self.st.ime_caret != at {
+            self.st.ime = text;
+            self.st.ime_caret = at;
+            self.dirty |= topic::EDIT;
+        }
+    }
+    /// Text from the input method or a paste: it replaces the selection and goes where the caret was.
+    fn commit_text(&mut self, text: &str) {
+        if text.is_empty() || self.shown.menu.is_some() {
+            return;
+        }
+        if self.st.field.is_none() {
+            self.set_field(self.home_field());
+        }
+        let Some(f) = self.st.field else { return };
+        self.show_focus(None);
+        self.st.drafts.entry(f).or_default().insert(text);
+        self.st.ime.clear();
+        self.st.ime_caret = 0;
+        self.dirty |= topic::EDIT;
+        self.edited(f);
+    }
     /// The text of a field is different now.
     pub fn edited(&mut self, f: Field) {
         match f {
@@ -727,6 +756,10 @@ impl App {
     // The keyboard.
 
     fn key_down(&mut self, k: u16) {
+        // The input method owns the keys while it composes: Backspace, Enter and Esc belong to it.
+        if !self.st.ime.is_empty() {
+            return;
+        }
         let k = VIRTUAL_KEY(k);
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {

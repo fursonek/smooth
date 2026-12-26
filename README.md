@@ -61,7 +61,7 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
-Colours follow the wallpaper. There is a dark and a light theme, English and Polish, keyboard control everywhere, names
+Colours follow the wallpaper. There is a dark and a light theme, English, Polish and Chinese, keyboard control everywhere, names
 and values for screen readers, and no movement when Windows is told to show no animations.
 
 | Keys | |
@@ -145,7 +145,7 @@ else talks to the network only once you switch it on:
 | | |
 |---|---|
 | New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
-| Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
+| Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com); a Chinese name Open-Meteo does not know is looked up in [OpenStreetMap](https://www.openstreetmap.org) through [Photon](https://photon.komoot.io) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |

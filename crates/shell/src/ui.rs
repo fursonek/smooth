@@ -323,21 +323,43 @@ impl<'a, 'p> Ui<'a, 'p> {
         let secret = f == Field::WifiPassword;
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(t.text.clone());
-        if shown.is_empty() {
+        let ime = if on { self.st.ime.as_str() } else { "" };
+        let composing = !ime.is_empty();
+        if shown.is_empty() && !composing {
             self.text(placeholder, a, size, 400, self.c.faint);
         }
-        let x = |at: usize| self.p.measure(&mask(t.before(at)), size, 400);
-        let caret = x(t.caret);
+        let before = mask(t.before(t.caret));
+        let after = mask(t.text.chars().skip(t.caret).collect());
+        let x = |s: &str| self.p.measure(s, size, 400);
+        let before_w = x(&before);
+        let ime_w = x(ime);
+        let caret = if composing {
+            let at = self.st.ime_caret.min(ime.chars().count());
+            let head: String = ime.chars().take(at).collect();
+            before_w + x(&head)
+        } else {
+            before_w
+        };
         let marked = t.selection();
-        let marked = (marked.0 != marked.1).then(|| (x(marked.0), x(marked.1)));
-        // Keep the caret in view.
-        let shift = (caret - a.w + 4.0).max(0.0);
+        let marked = (!composing && marked.0 != marked.1).then(|| (x(&mask(t.before(marked.0))), x(&mask(t.before(marked.1)))));
+        // Keep the caret — or the whole composition — in view.
+        let shift = ((if composing { before_w + ime_w } else { caret }) - a.w + 4.0).max(0.0);
         self.out.edits.push((f, rect(a.x - shift, a.y, a.w + shift, a.h), size));
         self.p.clip(a.inset(-1.0, 0.0));
         if let Some((l, r)) = marked.filter(|_| on) {
             self.p.fill(rect(a.x + l - shift, a.cy() - size * 0.75, r - l, size * 1.5), 4.0, self.c.accent.alpha(0.35));
         }
-        if !shown.is_empty() {
+        if composing {
+            if !before.is_empty() {
+                self.text(&before, rect(a.x - shift, a.y, a.w + shift + 1000.0, a.h), size, 400, self.c.text);
+            }
+            let cx = a.x - shift + before_w;
+            self.text(ime, rect(cx, a.y, a.w + shift + 1000.0, a.h), size, 400, self.c.text);
+            self.p.fill(rect(cx, a.cy() + size * 0.62, ime_w.max(2.0), 1.3), 0.65, self.c.accent);
+            if !after.is_empty() {
+                self.text(&after, rect(cx + ime_w, a.y, a.w + shift + 1000.0, a.h), size, 400, self.c.text);
+            }
+        } else if !shown.is_empty() {
             self.text(&shown, rect(a.x - shift, a.y, a.w + shift + 1000.0, a.h), size, 400, self.c.text);
         }
         self.p.unclip();

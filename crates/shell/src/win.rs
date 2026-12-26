@@ -32,6 +32,10 @@ pub enum Ev {
     Wheel(isize, i32, i32, i32),
     Key(u16),
     Char(char),
+    /// The input method's composition text and where its caret is in it.
+    Compose(String, usize),
+    /// Text the input method has committed.
+    Commit(String),
     Active(isize, bool),
     /// The shell hook: code and window.
     Shell(u32, isize),
@@ -169,6 +173,31 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         push(Ev::Char(c));
                     }
                 }
+            }
+            WM_IME_SETCONTEXT => {
+                use windows::Win32::UI::Input::Ime::ISC_SHOWUICOMPOSITIONWINDOW;
+                // The composition is painted by Smooth itself, in the field's own typeface.
+                let flags = l.0 as u32 & !ISC_SHOWUICOMPOSITIONWINDOW;
+                return DefWindowProcW(h, m, w, LPARAM(flags as isize));
+            }
+            WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION => {
+                push(Ev::Compose(String::new(), 0));
+                return LRESULT(0);
+            }
+            WM_IME_COMPOSITION => {
+                use windows::Win32::UI::Input::Ime::*;
+                let c = ImmGetContext(h);
+                if !c.is_invalid() {
+                    let result = if l.0 as u32 & GCS_RESULTSTR.0 != 0 { ime_string(c, GCS_RESULTSTR) } else { String::new() };
+                    let comp = ime_string(c, GCS_COMPSTR);
+                    let at = if comp.is_empty() { 0 } else { ImmGetCompositionStringW(c, GCS_CURSORPOS, None, 0).max(0) as usize };
+                    let _ = ImmReleaseContext(h, c);
+                    if !result.is_empty() {
+                        push(Ev::Commit(result));
+                    }
+                    push(Ev::Compose(comp, at));
+                }
+                return LRESULT(0);
             }
             WM_ACTIVATE => {
                 push(Ev::Active(me, w.0 & 0xffff != WA_INACTIVE as usize));
@@ -342,6 +371,23 @@ pub fn caret(h: isize, x: i32, y: i32, height: i32) {
             let _ = ImmSetCandidateWindow(c, &CANDIDATEFORM { dwIndex: 0, dwStyle: CFS_EXCLUDE, ptCurrentPos: p, rcArea: RECT { left: x, top: y, right: x + 1, bottom: y + height } });
             let _ = ImmReleaseContext(hwnd(h), c);
         }
+    }
+}
+/// Reads a string from the input method's composition.
+fn ime_string(c: windows::Win32::UI::Input::Ime::HIMC, what: windows::Win32::UI::Input::Ime::IME_COMPOSITION_STRING) -> String {
+    use windows::Win32::UI::Input::Ime::*;
+    unsafe {
+        let n = ImmGetCompositionStringW(c, what, None, 0);
+        if n <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; n as usize / 2];
+        let got = ImmGetCompositionStringW(c, what, Some(buf.as_mut_ptr() as _), n as u32);
+        if got <= 0 {
+            return String::new();
+        }
+        buf.truncate(got as usize / 2);
+        String::from_utf16_lossy(&buf)
     }
 }
 
