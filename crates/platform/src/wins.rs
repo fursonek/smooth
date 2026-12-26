@@ -74,7 +74,7 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
 }
 
 /// Would the taskbar show it?
-fn on_taskbar(h: HWND) -> bool {
+pub fn on_taskbar(h: HWND) -> bool {
     unsafe {
         if !IsWindowVisible(h).as_bool() {
             return false;
@@ -171,6 +171,19 @@ pub fn pid(h: HWND) -> u32 {
 }
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
+}
+/// During startup and in trial mode we may not have received the app's tray icon yet.
+pub fn wechat_in_tray(target: &str) -> bool {
+    for title in [w!("微信"), w!("WeChat"), w!("Weixin")] {
+        let mut after = None;
+        while let Ok(h) = unsafe { FindWindowExW(None, after, None, title) } {
+            if process_path(pid(h)).is_some_and(|exe| smooth_core::tasks::matches_program(target, &exe)) {
+                return true;
+            }
+            after = Some(h);
+        }
+    }
+    false
 }
 pub fn activate(h: isize) {
     unsafe {

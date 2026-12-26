@@ -120,6 +120,7 @@ Night light = Światło nocne
 Cast = Rzutuj
 Accessibility = Dostępność
 In the background = W tle
+Open it from the notification area = Otwórz aplikację z obszaru powiadomień
 App in the background = Aplikacja w tle
 is listening = używa mikrofonu
 Network settings = Ustawienia sieci

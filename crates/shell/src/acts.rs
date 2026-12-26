@@ -10,7 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::{quickadd, Rect};
+use smooth_core::{quickadd, tasks, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 
@@ -57,7 +57,7 @@ impl App {
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
-            Act::Launch(id) => self.launch(id, false),
+            Act::Launch(id) => self.open_app(id),
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
@@ -413,7 +413,7 @@ impl App {
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         let Some(first) = w.first().copied() else {
-            return self.launch(id.to_string(), false);
+            return self.open_app(id.to_string());
         };
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
@@ -438,12 +438,36 @@ impl App {
     fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
-        let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
-            return self.launch(id.to_string(), false);
+        let Some(w) = tasks::to_show(&all, self.st.active) else {
+            return self.open_app(id.to_string());
         };
         self.close(false);
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
+    }
+    /// Ordinary opens reuse WeChat. Explicit New window and Run as administrator bypass this.
+    fn open_app(&mut self, id: String) {
+        let target = self.st.app(&id).map(|a| &a.target).filter(|t| !t.is_empty()).unwrap_or(&id);
+        if tasks::is_wechat(target) {
+            let matches = |exe: &str| tasks::matches_program(target, exe);
+            if let Some(w) = self.st.wins.iter().find(|w| matches(&w.exe) && wins::on_taskbar(util::hwnd(w.hwnd))) {
+                let h = w.hwnd;
+                self.close(false);
+                return wins::activate(h);
+            }
+            // Let WeChat restore its own UI. Showing the hidden window directly can leave it frozen.
+            if let Some(icon) = self.st.tray.iter().find(|i| i.available() && util::process_path(tray::owner_pid(i)).as_deref().is_some_and(matches)).cloned() {
+                self.close(false);
+                let (x, y) = self.pointer();
+                tray::click(&icon, tray::Click::Left, x, y);
+                return tray::click(&icon, tray::Click::Double, x, y);
+            }
+            if wins::wechat_in_tray(target) {
+                self.close(false);
+                return self.say(&self.st.app_name(&id), tr("Open it from the notification area"));
+            }
+        }
+        self.launch(id, false);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
