@@ -56,7 +56,14 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_polish(util::system_look().polish);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" | "--try" => run(first == "--try", false),
+        install::STARTUP => {
+            // Task Manager can switch off the entry, but knows nothing of the task.
+            if install::autostart() {
+                taskbar::await_explorer(Duration::from_secs(15));
+                run(false, true);
+            }
+        }
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -86,9 +93,13 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+/// `quiet`: if there is a running copy, leave it alone.
+fn run(trial: bool, quiet: bool) {
     let since = Instant::now();
     while !guard::alone() {
+        if quiet {
+            return;
+        }
         // The other copy may be about to end. Then this one takes its place.
         match win::call(win::Call::Show) {
             Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,

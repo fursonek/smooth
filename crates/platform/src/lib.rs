@@ -9,6 +9,7 @@ pub mod clipboard;
 pub mod files;
 pub mod image;
 pub mod keys;
+pub mod logon;
 pub mod media;
 pub mod net;
 pub mod notify;
