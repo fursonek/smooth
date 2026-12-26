@@ -266,6 +266,7 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
+        st.hibernates = util::session::can_hibernate();
         st.autostart = crate::install::autostart();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound), link.post(Msg::Turned)),
@@ -1829,6 +1830,10 @@ impl App {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
+        if what == What::Menu(Menu::Power) {
+            // It can be switched on and off at any time.
+            self.st.hibernates = util::session::can_hibernate();
+        }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {

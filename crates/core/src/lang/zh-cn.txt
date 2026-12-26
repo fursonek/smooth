@@ -123,6 +123,7 @@ Restart Explorer = 重启资源管理器
 Quit = 退出
 Lock = 锁定
 Sleep = 睡眠
+Hibernate = 休眠
 Sign out = 注销
 Restart = 重启
 Shut down = 关机

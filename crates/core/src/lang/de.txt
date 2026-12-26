@@ -121,6 +121,7 @@ Restart Explorer = Explorer neu starten
 Quit = Beenden
 Lock = Sperren
 Sleep = Energiesparen
+Hibernate = Ruhezustand
 Sign out = Abmelden
 Restart = Neu starten
 Shut down = Herunterfahren

@@ -121,6 +121,7 @@ Restart Explorer = Restartovat Průzkumníka
 Quit = Ukončit
 Lock = Zamknout
 Sleep = Uspat
+Hibernate = Hibernovat
 Sign out = Odhlásit se
 Restart = Restartovat
 Shut down = Vypnout

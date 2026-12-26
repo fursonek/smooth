@@ -121,6 +121,7 @@ Restart Explorer = Redémarrer l'Explorateur
 Quit = Quitter
 Lock = Verrouiller
 Sleep = Veille
+Hibernate = Veille prolongée
 Sign out = Se déconnecter
 Restart = Redémarrer
 Shut down = Arrêter

@@ -123,6 +123,7 @@ Restart Explorer = Dosya Gezgini’ni yeniden başlat
 Quit = Çık
 Lock = Kilitle
 Sleep = Uyku
+Hibernate = Hazırda beklet
 Sign out = Oturumu kapat
 Restart = Yeniden başlat
 Shut down = Bilgisayarı kapat

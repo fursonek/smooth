@@ -120,6 +120,7 @@ Restart Explorer = Перезапустить Проводник
 Quit = Выйти
 Lock = Заблокировать
 Sleep = Спящий режим
+Hibernate = Гибернация
 Sign out = Выйти из системы
 Restart = Перезагрузить
 Shut down = Завершить работу

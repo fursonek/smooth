@@ -123,6 +123,7 @@ Restart Explorer = Reiniciar el Explorador de archivos
 Quit = Salir
 Lock = Bloquear
 Sleep = Suspender
+Hibernate = Hibernar
 Sign out = Cerrar sesión
 Restart = Reiniciar
 Shut down = Apagar

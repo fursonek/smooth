@@ -208,6 +208,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "menu-power" => What::Menu(Menu::Power),
         "tip" => What::Tip("Visual Studio Code".into()),
         "loudness" | "loudness-none" => {
             st.turned = Some(os::audio::Turned { id: "MSEdge".into(), volume: (name == "loudness").then_some(0.45) });
@@ -595,6 +596,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
+    st.hibernates = true;
     st.typing = Typing { now: 0x422, all: vec![0x409, 0x422], names: vec!["English".into(), "українська".into()] };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };

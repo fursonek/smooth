@@ -124,6 +124,7 @@ Restart Explorer = Reiniciar o Explorer
 Quit = Sair
 Lock = Bloquear
 Sleep = Suspender
+Hibernate = Hibernar
 Sign out = Sair da conta
 Restart = Reiniciar
 Shut down = Desligar

@@ -124,6 +124,7 @@ Restart Explorer = Khởi động lại Explorer
 Quit = Thoát
 Lock = Khóa
 Sleep = Ngủ
+Hibernate = Ngủ đông
 Sign out = Đăng xuất
 Restart = Khởi động lại
 Shut down = Tắt máy

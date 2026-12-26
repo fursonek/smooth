@@ -121,6 +121,7 @@ Restart Explorer = Az Explorer újraindítása
 Quit = Kilépés
 Lock = Zárolás
 Sleep = Alvó állapot
+Hibernate = Hibernálás
 Sign out = Kijelentkezés
 Restart = Újraindítás
 Shut down = Leállítás

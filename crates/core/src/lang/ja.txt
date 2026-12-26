@@ -123,6 +123,7 @@ Restart Explorer = エクスプローラーを再起動
 Quit = 終了
 Lock = ロック
 Sleep = スリープ
+Hibernate = 休止状態
 Sign out = サインアウト
 Restart = 再起動
 Shut down = シャットダウン

@@ -134,6 +134,7 @@ pub enum Slide {
 pub enum Session {
     Lock,
     Sleep,
+    Hibernate,
     SignOut,
     Restart,
     ShutDown,
@@ -457,6 +458,8 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub claude_ready: bool,
+    /// Windows offers to hibernate.
+    pub hibernates: bool,
     pub autostart: bool,
 }
 
@@ -539,6 +542,7 @@ impl State {
             monitor: 0,
             main: 0,
             claude_ready: false,
+            hibernates: false,
             autostart: false,
         }
     }

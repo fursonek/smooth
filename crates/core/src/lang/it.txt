@@ -120,6 +120,7 @@ Restart Explorer = Riavvia Esplora risorse
 Quit = Esci
 Lock = Blocca
 Sleep = Sospendi
+Hibernate = Iberna
 Sign out = Disconnetti
 Restart = Riavvia
 Shut down = Arresta il sistema
