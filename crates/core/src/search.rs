@@ -92,6 +92,7 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
         "maps" => ("Google Maps", "https://www.google.com/maps/search/"),
         "so" => ("Stack Overflow", "https://stackoverflow.com/search?q="),
         "crates" => ("crates.io", "https://crates.io/search?q="),
+        "op" => return op_gg(rest),
         _ => return None,
     };
     Some((name, format!("{base}{}", encode(rest))))
@@ -114,6 +115,20 @@ pub fn as_url(q: &str) -> Option<String> {
     let tld = host.rsplit('.').next()?;
     let known = ["com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
     (host.contains('.') && !host.starts_with('.') && known.contains(&tld)).then(|| format!("https://{q}"))
+}
+
+fn op_gg(args: &str) -> Option<(&'static str, String)> {
+    const SERVERS: [&str; 15] = ["euw", "eune", "me", "na", "kr", "br", "jp", "lan", "las", "oce", "tr", "ru", "vn", "tw", "sea"];
+
+    let (server, player) = args.split_once(char::is_whitespace)?;
+    let server = server.to_lowercase();
+    if !SERVERS.contains(&server.as_str()) {
+        return None;
+    }
+    //  op.gg's URL uses Name-TAG not Name#TAG.
+    let player = player.trim().replace('#', "-");
+    let url = format!("https://op.gg/lol/summoners/{server}/{}", encode(&player));
+    Some(("OP.GG", url))
 }
 
 #[cfg(test)]
@@ -141,6 +156,9 @@ mod tests {
         assert_eq!(as_url("notes.txt"), None);
         assert_eq!(as_url("hello world.com"), None);
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
+        assert_eq!(shortcut("op euw BERLIN#9752").unwrap().1, "https://op.gg/lol/summoners/euw/BERLIN-9752");
+        assert_eq!(shortcut("op euw"), None);
+        assert_eq!(shortcut("op foo bar"), None);
         assert_eq!(encode("zażółć"), "za%C5%BC%C3%B3%C5%82%C4%87");
     }
 }
