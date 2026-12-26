@@ -10,7 +10,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Edge, Island};
-use smooth_core::{rect, Rect};
+use smooth_core::{color::Color, rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
 use smooth_platform::util::Monitor;
@@ -148,6 +148,7 @@ pub struct Overlay {
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
+    strip_fill: Frame,
     strip_at: Option<Instant>,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
@@ -195,6 +196,9 @@ impl Overlay {
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
+        // On the click-through visual only. The gaps between islands remain usable.
+        let strip_fill = Frame::new(gfx, (m.w as f32, m.h as f32), 0.0, Self::strip_color(st))?;
+        root.Children()?.InsertAtTop(&strip_fill.visual)?;
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
@@ -217,6 +221,7 @@ impl Overlay {
             thumbs_at: None,
             thumbs_for: vec![],
             strip: None,
+            strip_fill,
             strip_at: None,
             bar: vec![],
             carriers: vec![],
@@ -271,6 +276,7 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
+        self.strip_fill.color(&self.gfx, Self::strip_color(st))?;
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
@@ -283,8 +289,7 @@ impl Overlay {
     /// Keep maximised windows off the bar.
     pub fn reserve(&mut self, st: &State, on: bool) {
         if !on {
-            self.strip = None;
-            self.strip_at = None;
+            self.forget_strip();
             return;
         }
         let height = (layout::STRIP * self.scale).round() as i32;
@@ -310,7 +315,37 @@ impl Overlay {
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
         }
     }
+    pub(crate) fn strip_color(st: &State) -> Color {
+        st.pal.solid.mix(if st.pal.dark { Color::BLACK } else { Color::WHITE }, 0.65)
+    }
+
+    /// Leave the wallpaper alone on a bare desktop, and in all auto-hide modes.
+    pub fn strip_background(&self, st: &State, full: bool, motion: Motion) {
+        if self.strip.is_none() || full {
+            let _ = self.strip_fill.hide(Duration::ZERO);
+            return;
+        }
+        let top = st.cfg.bar.edge == Edge::Top;
+        let h = (layout::STRIP * self.scale).round() as i32;
+        let m = &self.m;
+        let strip = smooth_platform::taskbar::strip_rect(m, top, h);
+        let gaps = st.wins.iter().filter(|w| !w.minimized && w.monitor == m.id).filter_map(|w| smooth_platform::wins::visible_frame(w.hwnd)).map(|r| {
+            if top {
+                r.top - strip.bottom
+            } else {
+                strip.top - r.bottom
+            }
+        });
+        if smooth_core::layout::strip_backdrop(gaps) {
+            let area = rect(0.0, (strip.top - m.y) as f32, m.w as f32, h as f32);
+            let _ = self.strip_fill.go(area, 0.0, None, motion.popover());
+        } else {
+            let _ = self.strip_fill.hide(motion.content_out());
+        }
+    }
+
     pub fn forget_strip(&mut self) {
+        let _ = self.strip_fill.hide(Duration::ZERO);
         self.strip = None;
         self.strip_at = None;
     }

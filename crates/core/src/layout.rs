@@ -112,9 +112,34 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
     }
 }
 
+/// Positive distances are gaps between the window and the reserved edge, negative
+/// ones mean overlap. Allow a couple of physical pixels for DWM rounding. Never
+/// put a backdrop over a window being dragged through the strip.
+pub fn strip_backdrop(distances: impl IntoIterator<Item = i32>) -> bool {
+    let mut touches = false;
+    for gap in distances {
+        if gap < -2 {
+            return false;
+        }
+        touches |= gap <= 2;
+    }
+    touches
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reserved_space_is_only_filled_next_to_windows() {
+        assert!(!strip_backdrop([]));
+        assert!(!strip_backdrop([400, 12]));
+        assert!(strip_backdrop([0]));
+        assert!(strip_backdrop([75, 1, -2]));
+        assert!(!strip_backdrop([0, -36]));
+        assert!(!strip_backdrop([-36, 0]));
+    }
+
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);
