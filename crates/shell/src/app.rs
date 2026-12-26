@@ -233,6 +233,10 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Last known Recycle Bin item count and animation state.
+    recycle_count: i64,
+    pub recycle_hovered: bool,
+    pub recycle_gulped_at: Option<Instant>,
     quit: bool,
 }
 
@@ -274,6 +278,10 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
+        let recycle_count = util::recycle_bin_count();
+        if !run.hands_off {
+            util::watch_recycle_bin(link.post(Msg::RecycleBin));
+        }
         let mut a = App {
             gfx,
             st,
@@ -330,6 +338,9 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            recycle_count,
+            recycle_hovered: false,
+            recycle_gulped_at: None,
             quit: false,
         };
         a.tidy();
@@ -1167,6 +1178,25 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::RecycleBin(count) => {
+                let prev = std::mem::replace(&mut self.recycle_count, count);
+                if (prev == 0) != (count == 0) {
+                    self.st.icons.borrow_mut().remove("::{645FF040-5081-101B-9F08-00AA002F954E}");
+                    self.dirty |= topic::ICONS | topic::APPS;
+                }
+                if self.st.cfg.bar.recycle_bin {
+                    let recently_gulped = self.recycle_gulped_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1200));
+                    if count > prev && !recently_gulped {
+                        self.recycle_gulped_at = Some(Instant::now());
+                        self.poke("sys:recycle", Poke::Gulp);
+                        for s in &self.screens {
+                            s.land(Island::Apps, self.motion);
+                        }
+                    } else if count == 0 && prev > 0 {
+                        self.poke("sys:recycle", Poke::Dip);
+                    }
+                }
+            }
         }
     }
 

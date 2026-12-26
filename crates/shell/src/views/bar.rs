@@ -54,6 +54,16 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
 }
 
+const RECYCLE_BIN_ID: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+
+pub fn recycle_bin_width(st: &State) -> f32 {
+    if st.cfg.bar.recycle_bin {
+        10.0 + SLOT
+    } else {
+        0.0
+    }
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st) } else { H };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
@@ -511,6 +521,24 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+        });
+    }
+    if st.cfg.bar.recycle_bin {
+        f.add(10.0, |ui, r| {
+            ui.p.fill(rect(r.cx() - 0.5, r.y + 11.0, 1.0, r.h - 22.0), 0.5, c.line);
+        });
+        f.add(SLOT, |ui, r| {
+            let a = r.center(38.0, 34.0);
+            let ir = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
+            if let Some(b) = ui.st.icon(RECYCLE_BIN_ID) {
+                ui.out.sprites.push(Sprite { key: "sys:recycle".into(), r: ir, draw: Drawn::Icon(b, 1.0), magnify: true });
+            } else {
+                ui.p.icon(g::DELETE, a, 17.0, c.text);
+            }
+            let s = ui.spot(a, tr("Recycle Bin"), 11.0, Act::Url("shell:RecycleBinFolder".into()));
+            s.alt = Act::Open(What::Menu(Menu::RecycleBin));
+            s.tip = Some(tr("Recycle Bin").into());
+            s.pic = Some("sys:recycle".into());
         });
     }
     f.gap(5.0);
