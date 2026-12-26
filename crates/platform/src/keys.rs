@@ -26,6 +26,8 @@ pub enum Key {
     SwitchDone,
     /// A key pressed while the switcher is open.
     SwitchKey(u16),
+    CapsLock,
+    NumLock,
     VolumeUp,
     VolumeDown,
     Mute,
@@ -161,6 +163,14 @@ impl Machine {
             }
             VK_LSHIFT | VK_RSHIFT | VK_SHIFT => {
                 self.shift = down;
+                return out;
+            }
+            VK_CAPITAL | VK_NUMLOCK => {
+                self.used |= self.win && down;
+                // Observe the first press, never consume a lock key or its release.
+                if down && !was && !on.switching {
+                    out.key = Some(if v == VK_CAPITAL { Key::CapsLock } else { Key::NumLock });
+                }
                 return out;
             }
             VK_LCONTROL | VK_RCONTROL | VK_CONTROL => {
@@ -324,6 +334,17 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lock_keys_pass_through_once_per_press() {
+        let mut m = Machine::default();
+        for (vk, key) in [(VK_CAPITAL, Key::CapsLock), (VK_NUMLOCK, Key::NumLock)] {
+            for _ in 0..2 {
+                assert_eq!(m.step(vk.0, true, &ALL), Verdict { key: Some(key), ..Default::default() });
+                assert_eq!(m.step(vk.0, true, &ALL), Verdict::default());
+                assert_eq!(m.step(vk.0, false, &ALL), Verdict::default());
+            }
+        }
+    }
     const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, switching: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on)).collect()

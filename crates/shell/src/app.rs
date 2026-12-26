@@ -36,6 +36,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    LockKey(bool),
+    RefreshBrightness,
+    SampleBrightness,
     Workspace,
     Devices,
     ChargeFrame,
@@ -334,6 +337,7 @@ impl App {
         for t in [Tick::Devices, Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
+        a.after(Tick::SampleBrightness, 2200);
         a.arrived();
         if (run.welcome || !a.st.cfg.general.welcomed) && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -497,7 +501,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.indicator.map(|(_, end)| end), self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -555,6 +559,25 @@ impl App {
                     _ => None,
                 };
                 let _ = self.to.stats.send(top);
+            }
+            Tick::RefreshBrightness => {
+                let _ = self.to.light.send(power::Cmd::Refresh);
+            }
+            Tick::SampleBrightness => {
+                // A fallback for drivers that omit the initial power notification.
+                // Only query the laptop panel, never poll external DDC/CI displays.
+                if !self.st.brightness_native && self.visible && !self.game && self.st.cfg.look.brightness_popup {
+                    let _ = self.to.light.send(power::Cmd::SamplePanel(self.link.post(Msg::PanelBrightness)));
+                }
+            }
+            Tick::LockKey(caps) => {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL, VK_NUMLOCK};
+                if self.visible && !self.game && self.st.cfg.look.lock_popup {
+                    let key = if caps { VK_CAPITAL } else { VK_NUMLOCK };
+                    let on = unsafe { GetKeyState(key.0 as i32) } & 1 != 0;
+                    self.show_indicator(if caps { Indicator::CapsLock(on) } else { Indicator::NumLock(on) });
+                    crate::uia::announce(self, &format!("{} {}", if caps { "Caps Lock" } else { "Num Lock" }, if on { "on" } else { "off" }));
+                }
             }
             Tick::Pill => {
                 let now = Instant::now();
@@ -740,7 +763,21 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                if on {
+                    self.after(Tick::SampleBrightness, 500);
+                }
                 self.dirty |= topic::CLOCK;
+            }
+            Ev::Brightness(percent) => {
+                self.st.brightness_native = true;
+                let previous = self.st.brightness_baseline.replace(percent);
+                let initial = previous.is_none() && self.st.started.elapsed() < Duration::from_secs(2);
+                if !initial && previous != Some(percent) && self.visible && !self.game && self.st.cfg.look.brightness_popup {
+                    self.show_indicator(Indicator::Brightness(percent));
+                    if matches!(self.panel(), Some(What::Quick(_))) && !matches!(self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                        self.later(Tick::RefreshBrightness, 120);
+                    }
+                }
             }
             Ev::Power => self.power(),
             Ev::Explorer => {
@@ -919,6 +956,20 @@ impl App {
                         if let Some(t) = &mut self.st.toast {
                             t.to = To::Bluetooth;
                         }
+                    }
+                }
+            }
+            Msg::PanelBrightness(level) => {
+                if !st.brightness_native {
+                    if let Some(p) = level {
+                        let changed = st.brightness_baseline.replace(p).is_some_and(|prev| prev != p);
+                        if changed && self.visible && !self.game && st.cfg.look.brightness_popup {
+                            self.show_indicator(Indicator::Brightness(p));
+                            if matches!(self.panel(), Some(What::Quick(_))) {
+                                self.later(Tick::RefreshBrightness, 120);
+                            }
+                        }
+                        self.after(Tick::SampleBrightness, 350);
                     }
                 }
             }
@@ -1248,7 +1299,7 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
-        if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips) {
+        if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips || self.st.cfg.look.lock_popup) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1381,6 +1432,9 @@ impl App {
         };
         if game != self.game {
             self.game = game;
+            if !game {
+                self.after(Tick::SampleBrightness, 500);
+            }
             if game {
                 self.close(false);
                 keys::stop();
@@ -1450,7 +1504,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.indicator.is_some_and(|(_, end)| end > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2016,6 +2070,9 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if !was.look.brightness_popup && now.look.brightness_popup {
+            self.after(Tick::SampleBrightness, 0);
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
@@ -2036,7 +2093,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.look.lock_popup, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

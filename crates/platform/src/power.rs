@@ -110,8 +110,9 @@ pub struct Screen {
     pub monitor: isize,
     pub level: f32,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub enum Cmd {
+    SamplePanel(Post<Option<u8>>),
     Refresh,
     Set(isize, f32),
 }
@@ -310,6 +311,7 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
             let (mut look, mut set) = (false, vec![]);
             for c in std::iter::once(first).chain(rx.try_iter()) {
                 match c {
+                    Cmd::SamplePanel(reply) => reply(panel(None).filter(|x| (0.0..=1.0).contains(x)).map(|v| (v * 100.).round() as u8)),
                     Cmd::Refresh => look = true,
                     Cmd::Set(m, v) => {
                         set.retain(|s: &(isize, f32)| s.0 != m);

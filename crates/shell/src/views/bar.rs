@@ -125,6 +125,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
+            Pill::Indicator(Indicator::Brightness(p)) => (format!("Brightness {p}%"), Act::Toggle(What::Quick(Quick::Main))),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
@@ -744,10 +745,24 @@ fn pill(f: &mut Flow, st: &State) {
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
         }
-        Pill::Volume => {
-            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+        Pill::Indicator(kind @ (Indicator::CapsLock(on) | Indicator::NumLock(on))) => {
+            let caps = matches!(kind, Indicator::CapsLock(_));
+            f.gap(16.);
+            f.icon(if caps { g::KEYBOARD } else { g::CALC }, 16., if on { c.accent } else { c.dim });
+            f.gap(10.);
+            f.text(if caps { "Caps Lock" } else { "Num Lock" }, 13.5, 600, c.text);
+            f.gap(12.);
+            f.add(42., |ui, r| {
+                let badge = r.center(42., 24.);
+                ui.p.fill(badge, 12., if on { c.accent } else { c.track });
+                ui.center(if on { "On" } else { "Off" }, badge, 12., 600, if on { c.on_accent } else { c.dim });
+            });
+            f.gap(11.);
+        }
+        Pill::Indicator(kind) => {
+            let (icon, v) = if let Indicator::Brightness(p) = kind { (g::SUN, p as f32 / 100.) } else { (volume_glyph(st), if st.sound.muted { 0. } else { st.sound.volume }) };
             f.gap(16.0);
-            f.icon(volume_glyph(st), 16.0, c.text);
+            f.icon(icon, 16.0, c.text);
             f.gap(12.0);
             f.add(130.0, |ui, r| {
                 let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);

@@ -291,6 +291,8 @@ fn rows(l: &mut List, p: Page) {
                 "Live audio bands",
                 picks!(cfg.look.visualizer,look.visualizer;"Off"=>Visualizer::Off,"Wave"=>Visualizer::Wave,"Bars"=>Visualizer::Spectrum,"Mirror"=>Visualizer::Mirror),
             );
+            l.toggle("Brightness indicator", "Show the level in the pill", cfg.look.brightness_popup, |c| c.look.brightness_popup ^= true);
+            l.toggle("Lock key notifications", "Caps Lock and Num Lock on or off", cfg.look.lock_popup, |c| c.look.lock_popup ^= true);
             l.toggle("Charging animation", "When power connects", cfg.look.charge_popup, |c| c.look.charge_popup ^= true);
             l.toggle("Bluetooth popups", "Battery shown when available", cfg.look.bluetooth_popup, |c| c.look.bluetooth_popup ^= true);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");

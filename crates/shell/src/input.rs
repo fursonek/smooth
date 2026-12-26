@@ -532,6 +532,9 @@ impl App {
                     x.level = v;
                 }
                 let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
+                if self.st.cfg.look.brightness_popup {
+                    self.show_indicator(Indicator::Brightness((v.clamp(0., 1.) * 100.).round() as u8));
+                }
                 self.dirty |= topic::SOUND;
             }
             Slide::Seek => {
@@ -627,7 +630,10 @@ impl App {
         self.volume_shown();
     }
     fn volume_shown(&mut self) {
-        self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
+        self.show_indicator(Indicator::Volume);
+    }
+    pub fn show_indicator(&mut self, kind: Indicator) {
+        self.st.indicator = Some((kind, Instant::now() + Duration::from_millis(1500)));
         self.dirty |= topic::SOUND | topic::PILL;
     }
 
@@ -997,6 +1003,12 @@ impl App {
                 let at = At { monitor: self.st.main, ..self.keyboard() };
                 if let Some(id) = self.st.tasks_on(at.monitor).get(n).map(|t| t.id.clone()) {
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
+                }
+            }
+            Key::CapsLock | Key::NumLock => {
+                // The hook runs before Windows updates the toggle bit.
+                if self.st.cfg.look.lock_popup {
+                    self.later(Tick::LockKey(k == Key::CapsLock), 35);
                 }
             }
             Key::VolumeUp => self.volume(2),
