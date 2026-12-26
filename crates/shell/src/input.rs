@@ -1267,11 +1267,12 @@ impl App {
                     (Some((_, Slot::Pop, _)), Some(Act::Window(hwnd))) if matches!(self.panel(), Some(What::Windows(_))) => (Some(DragTarget::Window(hwnd)), 1),
                     _ => (None, 0),
                 };
-                let empty = next.is_none();
                 if let Some(delay) = self.drag_hover.hover(next, count) {
                     self.cancel(Tick::DragActivate);
                     self.after(Tick::DragActivate, delay);
-                } else if empty {
+                } else if !self.drag_hover.pending() {
+                    // Left the icon for something that cannot take the drop:
+                    // a dwell armed earlier must not fire late over it.
                     self.cancel(Tick::DragActivate);
                 }
                 self.cancel(Tick::Unhover);

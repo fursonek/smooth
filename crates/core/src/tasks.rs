@@ -175,6 +175,8 @@ pub enum DragTarget {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DragHover {
     target: Option<DragTarget>,
+    /// Whether the armed app had several windows when it was armed.
+    many: bool,
     fired: bool,
 }
 
@@ -186,10 +188,15 @@ impl DragHover {
     /// Update the target under the dragged pointer.
     /// Returns `Some(delay_ms)` only when a new valid target begins dwelling.
     pub fn hover(&mut self, next: Option<DragTarget>, windows: usize) -> Option<u64> {
-        if next == self.target {
+        // Same icon, same shape: pointer jitter must not restart the dwell.
+        // But an app that gains or loses windows mid-hover changes what firing
+        // should do (activate directly vs open previews), so it re-arms, and
+        // an app whose last window closed disarms instead of firing stale.
+        if next == self.target && (windows > 1) == self.many && windows > 0 {
             return None;
         }
         self.fired = false;
+        self.many = windows > 1;
         let delay = match &next {
             Some(DragTarget::App(_)) if windows > 1 => Some(Self::APP_MULTI_MS),
             Some(DragTarget::App(_)) if windows == 1 => Some(Self::APP_SINGLE_MS),
@@ -198,6 +205,13 @@ impl DragHover {
         };
         self.target = if delay.is_some() { next } else { None };
         delay
+    }
+
+    /// Whether a dwell timer should be running for the current target.
+    /// Moving onto anything that is not a valid target disarms it, so the
+    /// caller can cancel a timer that would otherwise fire late.
+    pub fn pending(&self) -> bool {
+        self.target.is_some() && !self.fired
     }
 
     /// Consume the dwelling target once its timer expires. Never fires twice for the same hover.
@@ -212,6 +226,7 @@ impl DragHover {
     /// Clear state on drag leave or drop.
     pub fn leave(&mut self) {
         self.target = None;
+        self.many = false;
         self.fired = false;
     }
 }
@@ -241,6 +256,27 @@ mod tests {
         assert_eq!(h.hover(Some(DragTarget::App("note".into())), 1), Some(DragHover::APP_SINGLE_MS));
         assert_eq!(h.hover(None, 0), None);
         assert_eq!(h.fire(), None);
+    }
+    #[test]
+    fn drag_hover_rearms_when_windows_change_mid_hover() {
+        let mut h = DragHover::default();
+        // One window arms direct activation and stays pending through jitter.
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 1), Some(DragHover::APP_SINGLE_MS));
+        assert!(h.pending());
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 1), None);
+        assert!(h.pending());
+        // A second window opens mid-hover: re-arm so previews open instead.
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 2), Some(DragHover::APP_MULTI_MS));
+        // Back to one window re-arms direct activation again.
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 1), Some(DragHover::APP_SINGLE_MS));
+        // The last window closes mid-hover: disarm, never fire stale.
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 0), None);
+        assert!(!h.pending());
+        assert_eq!(h.fire(), None);
+        // Moving onto a non-target disarms a pending dwell.
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 1), Some(DragHover::APP_SINGLE_MS));
+        assert_eq!(h.hover(None, 0), None);
+        assert!(!h.pending());
     }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
