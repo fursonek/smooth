@@ -61,6 +61,9 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
+**A new desktop picture every day**, if you like: *Settings → Appearance → Desktop picture*. Choose what it should show; your own picture is
+kept and can be chosen again from the wallpaper island. Off until you switch it on.
+
 Colours follow the wallpaper. There is a dark and a light theme, English and Polish, keyboard control everywhere, names
 and values for screen readers, and no movement when Windows is told to show no animations.
 
@@ -148,6 +151,7 @@ else talks to the network only once you switch it on:
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
+| Desktop picture | the subject and the size of your screen, to [Wallhaven](https://wallhaven.cc), [Picsum](https://picsum.photos) or [Bing](https://www.bing.com) |
 | AI plan limits | the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is

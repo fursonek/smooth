@@ -71,6 +71,8 @@ pub enum Tick {
     Github,
     Limits,
     Agents,
+    /// Is it time for a new desktop picture?
+    Daily,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -324,7 +326,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Daily, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -619,6 +621,13 @@ impl App {
                     self.after(Tick::Calendars, 30 * 60_000);
                 }
             }
+            Tick::Daily => {
+                if self.st.cfg.wallpaper.daily && !self.run.hands_off {
+                    let size = self.screens.iter().map(|s| (s.m.w.max(1) as u32, s.m.h.max(1) as u32)).max_by_key(|(w, h)| *w as u64 * *h as u64);
+                    jobs::daily(self.st.cfg.wallpaper.subject, size.unwrap_or((1920, 1080)));
+                    self.after(Tick::Daily, 15 * 60_000);
+                }
+            }
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
@@ -708,7 +717,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
+                for t in [Tick::Weather, Tick::Calendars, Tick::Daily, Tick::Github] {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
@@ -1966,6 +1975,10 @@ impl App {
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
+        }
+        if was.wallpaper != now.wallpaper {
+            // Not at once: somebody may be trying out several subjects.
+            self.later(Tick::Daily, 1500);
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
