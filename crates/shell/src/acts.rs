@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::{Edge, Island};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -13,6 +14,7 @@ use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::RECT;
 
 /// Where an action was started.
 #[derive(Clone, Copy)]
@@ -24,7 +26,47 @@ pub struct At {
     pub y: f32,
 }
 
+impl At {
+    /// The owner places its menu at the click, but also needs the actual bounds of the icon.
+    fn tray_position(self, edge: Edge, screen: Rect, origin: (i32, i32), scale: f32) -> ((i32, i32), RECT) {
+        let point = |x: f32, y: f32| (origin.0 + (x * scale).round() as i32, origin.1 + (y * scale).round() as i32);
+        let r = self.from;
+        let (x, y) = if edge.vertical() && matches!(self.slot, Slot::Bar(Island::Tray)) { edge.dock(screen, r.cy(), 0.0, crate::layout::STRIP + 4.0, 0.0).center_point() } else { (self.x, self.y) };
+        let ((left, top), (right, bottom)) = (point(r.x, r.y), point(r.right(), r.bottom()));
+        (point(x, y), RECT { left, top, right, bottom })
+    }
+}
+
+#[test]
+fn tray_clicks_keep_the_icon_bounds_on_the_owning_monitor() {
+    let screen = smooth_core::rect(0.0, 0.0, 1280.0, 720.0);
+    for &edge in Edge::ALL {
+        let from = edge.dock(screen, 120.0, 32.0, 12.0, 32.0);
+        // Mouse click and keyboard activation use different points on the same icon.
+        for (x, y) in [(from.x + 2.0, from.y + 3.0), from.center_point()] {
+            let at = At { monitor: 1, slot: Slot::Bar(Island::Tray), from, x, y };
+            let position = |at: At| at.tray_position(edge, screen, (-1920, -240), 1.5);
+            let (click, r) = position(at);
+            assert_eq!((r.left, r.top), (-1920 + (from.x * 1.5) as i32, -240 + (from.y * 1.5) as i32));
+            assert_eq!((r.right - r.left, r.bottom - r.top), (48, 48));
+            let original = (-1920 + (x * 1.5).round() as i32, -240 + (y * 1.5).round() as i32);
+            assert_eq!(position(At { slot: Slot::Pop, ..at }).0, original);
+            match edge {
+                Edge::Left => assert_eq!(click, (-1920 + 93, -240 + 204)),
+                Edge::Right => assert_eq!(click, (-93, -240 + 204)),
+                _ => assert_eq!(click, original),
+            }
+        }
+    }
+}
+
 impl App {
+    pub fn show_desktop(&mut self) {
+        self.close(false);
+        if !taskbar::toggle_desktop() {
+            self.say(tr("Show desktop"), tr("That did not work"));
+        }
+    }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
@@ -121,8 +163,14 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
                 wins::close(h);
+                self.st.wins.retain(|x| x.hwnd != h);
+                self.st.switch.retain(|x| *x != h);
+                self.switch_all.retain(|x| *x != h);
+                self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+                self.dirty |= topic::ALL;
                 self.after(Tick::Windows, 200);
             }
 
@@ -209,7 +257,7 @@ impl App {
             }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesClear => {
-                let _ = self.to.notes.send(notify::Cmd::Clear);
+                self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
@@ -260,8 +308,12 @@ impl App {
             Act::Wifi(on) => {
                 self.st.net.wifi = Some(on);
                 let _ = self.to.net.send(net::Cmd::WifiPower(on));
+                if on {
+                    self.after(Tick::Rescan, 0);
+                }
                 self.dirty |= topic::NET;
             }
+            Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
@@ -304,14 +356,13 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Act::Mode(m) => {
-                power::set_mode(m);
-                self.st.mode = power::mode();
+                self.st.mode = Some(m);
+                let _ = self.to.power.send(power::Pick::Mode(m));
                 self.dirty |= topic::POWER;
             }
             Act::Plan(id) => {
-                power::set_plan(id);
-                self.st.plans = power::plans();
-                self.st.mode = power::mode();
+                self.st.plans.iter_mut().for_each(|p| p.active = p.id == id);
+                let _ = self.to.power.send(power::Pick::Plan(id));
                 self.dirty |= topic::POWER;
             }
 
@@ -368,11 +419,17 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
-            Act::ClaudeSetup => {
-                match crate::install::claude_setup() {
-                    Ok(()) => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
-                    Err(e) => self.say(tr("That did not work"), &e),
+            Act::Claude(to) => {
+                let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
+                match &done {
+                    Ok(()) if to == Claude::Code => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
+                    Ok(()) => {}
+                    Err(e) => self.say(tr("That did not work"), e),
                 }
+                if done.is_ok() || to == Claude::Off {
+                    self.set(|c| c.ai.claude = to != Claude::Off);
+                }
+                self.after(Tick::Limits, 0);
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
@@ -463,7 +520,7 @@ impl App {
     }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
-            let _ = self.to.notes.send(notify::Cmd::Remove(id));
+            self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
@@ -474,20 +531,12 @@ impl App {
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
-            // Give the owner a point just inside the column. It places its own native menu.
-            let edge = self.st.cfg.bar.edge;
-            let (x, y) = if edge.vertical() && matches!(at.slot, Slot::Bar(smooth_core::config::Island::Tray)) {
-                edge.dock(screen.ctx.screen(), at.from.cy(), 0.0, crate::layout::STRIP + 4.0, 0.0).center_point()
-            } else {
-                (at.x, at.y)
-            };
-            let x = screen.m.x + (x * screen.scale).round() as i32;
-            let y = screen.m.y + (y * screen.scale).round() as i32;
+            let ((x, y), bounds) = at.tray_position(self.st.cfg.bar.edge, screen.ctx.screen(), (screen.m.x, screen.m.y), screen.scale);
             // Some programs open their menu with the left button too.
             if c == tray::Click::Right || self.shown.panel.is_none() {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
-            tray::click(&t, c, x, y);
+            tray::click(&t, c, x, y, bounds);
         }
     }
     pub fn copy(&self, t: &str) -> bool {
@@ -519,9 +568,10 @@ impl App {
             Field::Search | Field::Filter | Field::Clips => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
-                let Some(e) = quickadd::parse(&text, today) else { return };
                 // On another day's page a day has to be named only to mean a different one.
-                let day = if f == Field::Agenda && e.day == today { self.st.day } else { e.day };
+                let page = if f == Field::Agenda { self.st.day } else { today };
+                let Some(e) = quickadd::parse(&text, today, page) else { return };
+                let day = e.day;
                 match (f, e.minutes) {
                     (Field::Todo, None) => {
                         self.st.todos.push(Todo { text: e.title, done: false, day });

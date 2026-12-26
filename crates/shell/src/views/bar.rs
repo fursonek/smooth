@@ -6,9 +6,9 @@ use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
-use smooth_core::date::{countdown, minutes, span, Date};
+use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{plural, tr, weekday_short};
+use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -102,11 +102,12 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
-        if edge.vertical() {
-            s.tip = Some(if s.detail.is_empty() { s.label.clone() } else { format!("{} · {}", s.label, s.detail) });
-        } else if i == Island::Ai && st.cfg.ai.detail == Detail::Rings {
-            s.tip = Some(s.detail.clone());
-        }
+        s.tip = match i {
+            _ if edge.vertical() => Some(if s.detail.is_empty() { s.label.clone() } else { format!("{} · {}", s.label, s.detail) }),
+            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::ShowDesktop => Some(s.label.clone()),
+            _ => None,
+        };
     }
     island(&mut Flow { ui: Some(ui), sh, c, edge, x: 0.0, h }, st, ctx, i);
 }
@@ -118,7 +119,7 @@ fn detail(st: &State, i: Island) -> String {
         Island::Pill if st.cfg.bar.edge.vertical() => match st.pill() {
             Pill::Idle => greeting(st),
             Pill::Timer => st.timer.as_ref().map_or_else(String::new, |t| format!("{} {}", timer_label(t), countdown(t.left().as_secs_f32().ceil() as i64))),
-            Pill::Next(k) => st.events[k].title.clone(),
+            Pill::Next(_, title) => title,
             Pill::Volume => percent(if st.sound.muted { 0.0 } else { st.sound.volume }),
             Pill::Shot => tr("Drag it anywhere").into(),
             _ => String::new(),
@@ -126,8 +127,8 @@ fn detail(st: &State, i: Island) -> String {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
-            DiskShows::Free => format!("{}: {} {}", d.letter, bytes(d.free), tr("free")),
-            DiskShows::Activity => format!("{}: {} {}", d.letter, percent(d.busy), tr("active")),
+            DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
+            DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
@@ -180,6 +181,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -191,7 +193,7 @@ fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth
 }
 
 pub fn percent(v: f32) -> String {
-    format!("{}%", (v.clamp(0.0, 1.0) * 100.0).round() as u32)
+    smooth_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
 }
 pub fn load_color(c: &Palette, v: f32) -> Color {
     if v > 0.92 {
@@ -219,7 +221,7 @@ pub fn limit(ai: &Ai, used: f32) -> String {
     }
 }
 pub fn speed(v: f64) -> String {
-    format!("{}/s", bytes(v as u64))
+    format!("{}{}", bytes(v as u64), tr("/s"))
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
@@ -307,6 +309,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st, ctx),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             let vertical = f.edge.vertical();
             // Preserve a slot for Start and one for overflow even with weather and a running timer.
@@ -352,7 +355,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let volume = if st.sound.muted { tr("Muted").into() } else { percent(st.sound.volume) };
             let mut now = format!("{}, {volume}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
             if let Some(b) = &st.battery {
-                now.push_str(&format!(", {} {}%", tr("Battery"), b.percent));
+                now.push_str(&format!(", {} {}", tr("Battery"), smooth_core::i18n::percent(b.percent)));
             }
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if vertical {
@@ -379,7 +382,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     if let Some(b) = st.battery.as_ref().filter(|_| !tiny) {
                         f.icon(battery_glyph(b), 16.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
                         if !short {
-                            f.line(&format!("{}%", b.percent), 11.0, 400, c.dim);
+                            f.line(&smooth_core::i18n::percent(b.percent), 11.0, 400, c.dim);
                         }
                     }
                     return;
@@ -399,7 +402,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(8.0);
                     f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
                     f.gap(3.0);
-                    f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
+                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
@@ -661,7 +664,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
-            let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows", ["okno", "okna", "okien"])) };
+            let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
             let s = ui.spot(button(r, 38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
@@ -755,9 +758,9 @@ fn timer_label(t: &Timer) -> &'static str {
 
 fn agent_summary(n: u64, waits: bool) -> String {
     if waits {
-        plural(n, "agent waits for you", "agents wait for you", ["agent czeka na Ciebie", "agenci czekają na Ciebie", "agentów czeka na Ciebie"])
+        plural(n, "agent waits for you", "agents wait for you")
     } else {
-        plural(n, "agent at work", "agents at work", ["agent pracuje", "agenci pracują", "agentów pracuje"])
+        plural(n, "agent at work", "agents at work")
     }
 }
 
@@ -971,23 +974,22 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }
-        Pill::Next(i) => {
-            let e = &st.events[i];
-            let min = (e.start - st.now + 59) / 60;
+        Pill::Next(start, title) => {
+            let min = (start - st.now + 59) / 60;
             if vertical {
                 f.gap(11.0);
                 f.icon(g::CALENDAR, 16.0, c.accent);
                 f.gap(4.0);
-                f.line(&if min > 0 { format!("{min} min") } else { tr("now").into() }, 11.0, 600, c.text);
+                f.line(&if min > 0 { format!("{min} {}", tr("min")) } else { tr("now").into() }, 11.0, 600, c.text);
                 return f.gap(11.0);
             }
             f.gap(16.0);
             f.icon(g::CALENDAR, 15.0, c.accent);
             f.gap(10.0);
-            let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
-            f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
+            let w = f.sh.measure(&title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
+            f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
             f.gap(8.0);
-            f.text(&if min > 0 { format!("{} {min} min", tr("in")) } else { tr("now").to_string() }, 12.5, 400, c.dim);
+            f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 12.5, 400, c.dim);
             f.gap(18.0);
         }
     }
@@ -1011,7 +1013,7 @@ pub fn code(ui: &mut Ui) {
     ui.icon_button(head.cut_right(24.0), g::CLOSE, tr("Close"), Act::Close);
     ui.p.icon(g::KEY, head.cut_left(18.0), 14.0, c.dim);
     head.cut_left(8.0);
-    ui.text(&format!("{} {}", tr("Code from"), k.from), head, 13.0, 400, c.dim);
+    ui.text(&tr("Code from {}").replace("{}", &k.from), head, 13.0, 400, c.dim);
     a.cut_top(16.0);
     let row = a.cut_top(60.0);
     let n = k.digits.chars().count();
@@ -1032,6 +1034,27 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn show_desktop_is_a_button_without_a_panel() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let st = State::new(Default::default(), look);
+        assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn side_pill_keeps_own_event_titles_in_its_tooltip() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.now = Date::new(2026, 12, 24).at(10 * 60);
+        st.own.push(smooth_core::store::OwnEvent { title: "Встреча".into(), start: st.now + 1800 });
+        for edge in [Edge::Left, Edge::Right] {
+            st.cfg.bar.edge = edge;
+            assert_eq!(detail(&st, Island::Pill), "Встреча");
+        }
+    }
+
     #[test]
     fn codes_are_split_in_half() {
         assert_eq!(super::spaced("482913"), "482 913");

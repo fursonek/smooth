@@ -42,7 +42,17 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = length(bar::size(st, sh, *ctx, Island::Apps));
     }
+    // At the end of the bar, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
+    let corner = items.pop_if(|i| i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (line.w - MARGIN - i.w).floor(), w: i.w });
     let mut placed = row(&items, line.w, GAP);
+    let corner = corner.filter(|c| {
+        let room = placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x);
+        if !room {
+            items.push(Item { kind: c.kind, w: c.w });
+            placed = row(&items, line.w, GAP);
+        }
+        room
+    });
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
@@ -54,6 +64,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let span = length(s).min((line.w - 2.0 * MARGIN).max(1.0));
         placed = grow(&placed, i, span, hold, line.w, GAP, MARGIN);
     }
+    // Like everything next to a panel, it leaves when there is no room for both.
+    placed.extend(corner.filter(|c| placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x)));
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let inset = MARGIN + (bar::PILL_H - rest) / 2.0;
@@ -66,6 +78,17 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         (p.kind, edge.dock(ctx.screen(), line.x + p.x, p.w, inset, thickness))
     };
     placed.into_iter().map(place).collect()
+}
+
+/// The space from an island's centre to the screen edge belongs to it too.
+/// A trailing Show Desktop button also owns the corner, up to the end of the work area.
+pub fn to_the_edge(edge: Edge, ctx: Ctx, i: Island, r: Rect) -> Rect {
+    let mut span = edge.project(r);
+    let end = edge.project(ctx.work).right();
+    if i == Island::ShowDesktop && span.right() > end - MARGIN - 1.0 && span.right() <= end {
+        span.w = end - span.x;
+    }
+    edge.to_edge(ctx.screen(), edge.project(span), true)
 }
 
 /// Distance to the far side of the work area, measured from the physical screen edge.
@@ -116,7 +139,7 @@ mod tests {
     use super::*;
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         (Ctx::new(0, w, h, 0), State::new(Default::default(), look))
     }
     fn shared() -> Shared {
@@ -129,7 +152,8 @@ mod tests {
         use std::time::{Duration, Instant};
         let sh = shared();
         let (_, mut st) = screen(1920.0, 1080.0);
-        st.cfg.bar.order = Island::ALL.to_vec();
+        // The separate corner button has its own test.
+        st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::ShowDesktop).collect();
         st.cfg.general.clock = smooth_core::config::Clock::H12;
         st.tasks = (0..120).map(|k| smooth_core::tasks::Task { id: k.to_string(), ..Default::default() }).collect();
         st.weather = Some(Weather { temp: 12.0, feels: 10.0, wind: 0.0, humidity: 0.5, sky: Sky::Clear, day: true, hours: vec![], days: vec![] });
@@ -320,10 +344,66 @@ mod tests {
         }
     }
     #[test]
+    fn the_button_for_the_desktop_goes_to_the_corner() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1536.4, 864.0);
+        let before = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.order.push(Island::ShowDesktop);
+        let mut after = islands(&st, &sh, &mut ctx, None);
+        let (i, r) = after.pop().unwrap();
+        assert_eq!((i, r.w, r.h), (Island::ShowDesktop, bar::H, bar::H));
+        assert!((ctx.w - MARGIN - 1.0..=ctx.w - MARGIN).contains(&r.right()));
+        assert_eq!(after, before, "the others do not make room for it");
+        // It gives way to a panel that needs its place.
+        for (w, stays) in [(300.0, true), (1500.0, false)] {
+            let v = islands(&st, &sh, &mut ctx, Some((Island::Pill, (w, 500.0))));
+            assert_eq!(v.iter().any(|(i, _)| *i == Island::ShowDesktop), stays);
+        }
+        // Anywhere else, and without room to stand apart, it is one of the row.
+        st.cfg.bar.order.rotate_right(1);
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert_eq!((v[0].0, v[0].1.right() + GAP), (Island::ShowDesktop, v[1].1.x));
+        st.cfg.bar.order.rotate_left(1);
+        let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
+        let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
+        assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
+    }
+    #[test]
+    fn the_desktop_corner_follows_the_column_work_area() {
+        let sh = shared();
+        for edge in [Edge::Left, Edge::Right] {
+            let (mut ctx, mut st) = screen(960.0, 1600.0);
+            st.cfg.bar.edge = edge;
+            ctx.work = rect(if edge == Edge::Left { STRIP } else { 0.0 }, 24.0, ctx.w - STRIP, 1536.4);
+            let before = islands(&st, &sh, &mut ctx, None);
+            st.cfg.bar.order.push(Island::ShowDesktop);
+            let mut placed = islands(&st, &sh, &mut ctx, None);
+            let (i, r) = placed.pop().unwrap();
+            assert_eq!(i, Island::ShowDesktop);
+            assert_eq!(placed, before);
+            let end = ctx.work.bottom();
+            assert!((end - MARGIN - 1.0..=end - MARGIN).contains(&r.bottom()));
+            let hit = to_the_edge(edge, ctx, i, r);
+            let x = if edge == Edge::Left { 0.0 } else { ctx.w - 1.0 };
+            assert!(hit.contains(x, end - 1.0));
+            assert!(!hit.contains(x, end));
+            for (height, stays) in [(300.0, true), (1500.0, false)] {
+                let v = islands(&st, &sh, &mut ctx, Some((Island::Pill, (500.0, height))));
+                assert_eq!(v.iter().any(|(i, _)| *i == Island::ShowDesktop), stays);
+                assert!(v.windows(2).all(|p| p[0].1.bottom() + GAP <= p[1].1.y));
+            }
+            st.cfg.bar.order.rotate_right(1);
+            let v = islands(&st, &sh, &mut ctx, None);
+            assert_eq!((v[0].0, v[0].1.bottom() + GAP), (Island::ShowDesktop, v[1].1.y));
+            assert_eq!(to_the_edge(edge, ctx, v[0].0, v[0].1).bottom(), v[0].1.bottom());
+        }
+    }
+    #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
-        st.cfg.bar.order = Island::ALL.to_vec();
+        // One that may stand apart from the row has a test of its own.
+        st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::ShowDesktop).collect();
         for w in [1920.0, 1366.0, 1080.0, 800.0] {
             let mut ctx = screen(w, 900.0).0;
             let v = islands(&st, &sh, &mut ctx, None);
