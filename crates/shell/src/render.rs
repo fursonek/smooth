@@ -137,6 +137,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Settings(Page::About)
         }
+        "reset" | "reset-all" => {
+            let all = name == "reset-all";
+            let p = if all { Page::About } else { Page::Home };
+            st.resetting = Some(if all { Reset::All } else { Reset::Page(p) });
+            What::Settings(p)
+        }
         "newer" => {
             st.update = new_version(true);
             What::Home
