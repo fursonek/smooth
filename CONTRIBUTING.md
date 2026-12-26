@@ -44,6 +44,7 @@ everything the others have. At the top of a file:
 - `@long_date`, `@month_year`, `@months` (as in a date), `@months_nominative` (on their own), `@days`, `@days_short`, `@units`.
 - `@add_…`: words that are understood when somebody adds an appointment or starts a timer, with commas between them. `@add_short` are those names of days
   that are also ordinary words, `@add_joiners` the words in front of a day or a time ("on", "at"), `@add_at` those of them that only stand before a time.
+  `@add_noon` and `@add_night` are parts of the day that have hours of both halves: 11 and 1 at noon, or at night.
 
 Look at the result with `smooth --render settings-general out.png de`, and at narrow places such as `quick`, `home`, `settings-bar` and `settings-ai`.
 The command names the texts that were cut.

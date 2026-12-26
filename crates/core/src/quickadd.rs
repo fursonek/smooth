@@ -97,12 +97,32 @@ fn minutes(say: Say, m: &str) -> Option<i64> {
     ((1..=2).contains(&n) && (n == 2 && m.len() == 2 || has(say, |w| &w.minutes, &m[n..]))).then(|| m[..n].parse().ok())?
 }
 
+/// The part of the day that is named with an hour.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Am,
+    Pm,
+    Noon,
+    Night,
+}
+impl Part {
+    fn is_pm(self, h: i64) -> bool {
+        match self {
+            Part::Am => false,
+            Part::Pm => true,
+            Part::Noon => !(9..12).contains(&h),
+            Part::Night => h > 5 && h != 12,
+        }
+    }
+}
+
 /// A time that begins at this word: minutes after midnight, how many words it takes, and whether it could be a price.
+/// After the coming midnight there are more than a day of them.
 fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
     // The part of the day and how many words it takes: "pm", "de la tarde".
     let half = |i: usize| {
-        let pm = phrase(say, |w| &w.pm, low, i).map(|n| (true, n));
-        pm.or_else(|| Some((false, phrase(say, |w| &w.am, low, i)?)))
+        let parts: [(Part, Of); 4] = [(Part::Am, |w| &w.am), (Part::Pm, |w| &w.pm), (Part::Noon, |w| &w.noon), (Part::Night, |w| &w.night)];
+        parts.into_iter().filter_map(|(part, of)| Some((part, phrase(say, of, low, i)?))).max_by_key(|p| p.1)
     };
     let mut i = at;
     let before = half(at);
@@ -120,12 +140,18 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
             i += 1;
         }
     }
+    if t.m.is_none() && before.is_some() && low.get(i).is_some_and(|w| has(say, |s| &s.half, w)) {
+        t.m = Some(30);
+        i += 1;
+    }
     let after = half(i).filter(|_| before.is_none() && t.pm.is_none());
     i += after.map_or(0, |h| h.1);
-    t.pm = t.pm.or(before.or(after).map(|h| h.0));
+    let part = before.or(after).map(|h| h.0);
+    t.pm = t.pm.or(part.map(|p| p.is_pm(t.h)));
     t.dotted &= t.pm.is_none();
     (t.sure || t.pm.is_some()).then_some(())?;
-    Some((t.minutes()?, i - at, t.dotted))
+    let next_day = part == Some(Part::Night) && t.pm == Some(false);
+    Some((t.minutes()? + if next_day { DAY } else { 0 }, i - at, t.dotted))
 }
 
 /// A short form is a day after a joiner ("on sat", "w pt"), or when it is not the first word and nothing but a time follows
@@ -242,7 +268,8 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
         i += 1;
     }
     let title = words.iter().map(|i| toks[*i]).collect::<Vec<_>>().join(" ").trim_matches([',', ' ']).to_string();
-    (!title.is_empty()).then_some(Entry { title, day: day.unwrap_or(page), minutes })
+    let day = day.unwrap_or(page).add(minutes.map_or(0, |m| m / DAY));
+    (!title.is_empty()).then_some(Entry { title, day, minutes: minutes.map(|m| m % DAY) })
 }
 
 /// The wide letters and signs of a Chinese or Japanese keyboard as ordinary ones.
@@ -323,6 +350,8 @@ fn length(say: Say, text: &str) -> Option<i64> {
     (total > 0 && total <= DAY_MAX).then_some(total)
 }
 const DAY_MAX: i64 = 86_400;
+/// Minutes.
+const DAY: i64 = 24 * 60;
 
 #[cfg(test)]
 mod tests {
@@ -425,6 +454,21 @@ mod tests {
             ("tr", "Dişçi yarın 15:30'da", "Dişçi", 1, Some(930)),
             ("tr", "Yemek cumartesi saat 13:00", "Yemek", 2, Some(780)),
             ("tr", "Yemek akşam 8", "Yemek", 0, Some(1200)),
+            ("tr", "Bu akşam 9'da dizi", "dizi", 0, Some(1260)),
+            ("tr", "Akşam 9 buçukta dizi", "dizi", 0, Some(1290)),
+            ("tr", "Yarın sabah 9'da toplantı", "toplantı", 1, Some(540)),
+            ("tr", "Öğlen 11'de yemek", "yemek", 0, Some(660)),
+            ("tr", "Öğlen 12'de yemek", "yemek", 0, Some(720)),
+            ("tr", "Öğlen 1'de yemek", "yemek", 0, Some(780)),
+            ("tr", "Öğle yemeği 13:00", "Öğle yemeği", 0, Some(780)),
+            ("tr", "Gece 11'de film", "film", 0, Some(1380)),
+            ("tr", "Gece 23:30 film", "film", 0, Some(1410)),
+            ("tr", "Gece 12'de film", "film", 1, Some(0)),
+            ("tr", "Bu gece 1'de maç", "maç", 1, Some(60)),
+            ("tr", "Yarın gece 12.30'da film", "film", 2, Some(30)),
+            ("tr", "Gece kremi al", "Gece kremi al", 0, None),
+            ("tr", "Cumartesi günü sinema", "sinema", 2, None),
+            ("tr", "2 buçuk saat çalış", "2 buçuk saat çalış", 0, None),
             ("tr", "Annemi ara öbür gün", "Annemi ara", 2, None),
             ("vi", "Nha sĩ ngày mai lúc 15h30", "Nha sĩ", 1, Some(930)),
             ("vi", "Ăn trưa thứ bảy 12 giờ", "Ăn trưa", 2, Some(720)),

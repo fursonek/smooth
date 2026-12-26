@@ -75,6 +75,12 @@ pub struct Words {
     pub at: Phrases,
     pub am: Phrases,
     pub pm: Phrases,
+    /// Around 12:00, so 11 is before it and 1 after it.
+    pub noon: Phrases,
+    /// Both sides of midnight, so 11 is late in the evening and 1 belongs to the next day.
+    pub night: Phrases,
+    /// Half an hour more, after the hour.
+    pub half: Phrases,
     /// Between the hour and the minutes, or after the hour, such as `h` in `15h30`.
     pub clock: Phrases,
     /// Written together with a day or a time in front of them, such as the `に` of `明日に`.
@@ -99,6 +105,9 @@ impl Words {
             "at" => &mut self.at,
             "am" => &mut self.am,
             "pm" => &mut self.pm,
+            "noon" => &mut self.noon,
+            "night" => &mut self.night,
+            "half" => &mut self.half,
             "clock" => &mut self.clock,
             "particles" => &mut self.particles,
             "spaces" => return self.no_spaces = value == "no",
