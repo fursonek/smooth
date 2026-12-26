@@ -249,6 +249,7 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
+            l.toggle(tr("Desktop corner"), tr("Double-click the far corner of the bar to show the desktop"), cfg.bar.desktop_corner, |c| c.bar.desktop_corner ^= true);
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the screen edge to bring it back"),
@@ -262,7 +263,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
+            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray && *i != Island::ShowDesktop) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
@@ -308,6 +309,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.toggle(tr("Phone Link"), tr("Show phone companion beside Start"), cfg.search.phone_link, |c| c.search.phone_link ^= true);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }

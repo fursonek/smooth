@@ -201,6 +201,9 @@ pub fn pid(h: HWND) -> u32 {
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
+pub fn minimized(h: isize) -> bool {
+    unsafe { IsIconic(hwnd(h)).as_bool() }
+}
 pub fn activate(h: isize) {
     unsafe {
         let w = hwnd(h);

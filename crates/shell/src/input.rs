@@ -223,6 +223,27 @@ impl App {
 
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
+        let hit = self.highlight(n, at);
+        let Some(hit_val) = hit else {
+            win::text_cursor(false);
+            return self.previews(None, None);
+        };
+        let spot = hit_val.2.and_then(|p| self.screens[n].spot(hit_val.1, p)).map(|(s, _)| s.clone());
+        win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
+        // Pointing chooses in the switcher only after the cursor has moved.
+        if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
+            if self.switch_cursor.is_none() {
+                if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
+                    self.st.selected = i;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+        }
+        self.previews(hit, spot.map(|s| (s.act, s.tip)));
+    }
+    /// Drive hover highlight, island lift, and icon magnification for both mouse moves and OLE drags.
+    /// Returns the new hit when it changed, or the current hit when unchanged.
+    fn highlight(&mut self, n: usize, at: Option<(f32, f32)>) -> Option<(isize, Slot, Option<Place>)> {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
@@ -231,7 +252,7 @@ impl App {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
             }
-            return;
+            return hit;
         }
         let was = std::mem::replace(&mut self.hover, hit);
         // Another surface than before: that one loses its highlight.
@@ -255,18 +276,7 @@ impl App {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
             }
         }
-        let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
-        win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
-        // Pointing chooses in the switcher only after the cursor has moved.
-        if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
-            if self.switch_cursor.is_none() {
-                if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
-                    self.st.selected = i;
-                    self.dirty |= topic::VIEW;
-                }
-            }
-        }
-        self.previews(hit, spot.map(|s| (s.act, s.tip)));
+        hit
     }
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
@@ -1229,27 +1239,92 @@ impl App {
 
     // Dragging from other programs.
 
-    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
+    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>, storable: bool) {
+        use smooth_core::tasks::DragTarget;
         let Some(n) = self.index(h) else { return };
         match at {
             Some((sx, sy)) => {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
+                let hit = self.highlight(n, Some((x, y)));
+                let on_pill = matches!(hit, Some((_, Slot::Bar(Island::Pill), _)));
+                let on_stash = matches!(hit, Some((_, Slot::Pop, _))) && self.panel() == Some(&What::Home) && self.st.tab == Tab::Stash;
+                let accept = storable && (on_pill || on_stash);
+                crate::drop::set_accept(accept);
+                if accept && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
                     }
                 }
+                let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.act.clone());
+                let (next, count) = match (hit, spot) {
+                    (Some((_, Slot::Bar(Island::Apps), _)), Some(Act::App(id))) => {
+                        let count = self.windows_of(&id, self.screens[n].m.id).len();
+                        (Some(DragTarget::App(id)), count)
+                    }
+                    (Some((_, Slot::Pop, _)), Some(Act::Window(hwnd))) if matches!(self.panel(), Some(What::Windows(_))) => (Some(DragTarget::Window(hwnd)), 1),
+                    _ => (None, 0),
+                };
+                if let Some(delay) = self.drag_hover.hover(next, count) {
+                    self.cancel(Tick::DragActivate);
+                    self.after(Tick::DragActivate, delay);
+                } else if !self.drag_hover.pending() {
+                    // Left the icon for something that cannot take the drop:
+                    // a dwell armed earlier must not fire late over it.
+                    self.cancel(Tick::DragActivate);
+                }
                 self.cancel(Tick::Unhover);
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                crate::drop::set_accept(false);
+                self.cancel(Tick::DragActivate);
+                self.drag_hover.leave();
+                self.highlight(n, None);
+                self.after(Tick::Unhover, 350);
+            }
+        }
+    }
+    /// Bring the dragged-over app (or its window previews) forward so the user can drop into it.
+    pub fn drag_activate(&mut self) {
+        use smooth_core::tasks::DragTarget;
+        let Some(target) = self.drag_hover.fire() else { return };
+        match target {
+            DragTarget::App(id) => {
+                let Some((win, slot, Some(place))) = self.hover else { return };
+                let Some(n) = self.index(win) else { return };
+                let mon = self.screens[n].m.id;
+                let wins = self.windows_of(&id, mon);
+                if wins.is_empty() {
+                    return;
+                }
+                if wins.len() == 1 {
+                    let hwnd = wins[0];
+                    if self.soft {
+                        self.close(false);
+                    }
+                    if wins::foreground() != wins::root_owner(hwnd) || wins::minimized(hwnd) {
+                        self.poke(&id, Poke::Hop(crate::surface::STEP));
+                        wins::activate(hwnd);
+                    }
+                } else if let Some((_, r)) = self.screens[n].spot(slot, place) {
+                    self.open_soft(What::Windows(id), mon, r);
+                }
+            }
+            DragTarget::Window(hwnd) => {
+                self.close(false);
+                if wins::exists(hwnd) && (wins::foreground() != wins::root_owner(hwnd) || wins::minimized(hwnd)) {
+                    wins::activate(hwnd);
+                }
+            }
         }
     }
     pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        crate::drop::set_accept(false);
+        self.cancel(Tick::DragActivate);
+        self.drag_hover.leave();
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {

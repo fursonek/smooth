@@ -46,6 +46,8 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    /// Activate an app or window after hovering over it during a drag.
+    DragActivate,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -179,6 +181,8 @@ pub struct App {
     pub last: (i32, i32),
     /// Cursor position when the switcher opened; hover selection waits until it moves.
     pub switch_cursor: Option<(i32, i32)>,
+    /// The first click of a possible double click on the desktop corner.
+    pub desktop_click: Option<Instant>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
@@ -224,6 +228,8 @@ pub struct App {
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
     pub taking: Option<crate::clips::Taking>,
+    /// Dwell state for activating an app or window preview during an external drag.
+    pub drag_hover: smooth_core::tasks::DragHover,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
     apps_at: Option<Instant>,
@@ -296,6 +302,7 @@ impl App {
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
+            desktop_click: None,
             key_used: false,
             turned: 0,
             grab: crate::input::Grab::None,
@@ -325,6 +332,7 @@ impl App {
             bubble: Default::default(),
             sketch: None,
             taking: None,
+            drag_hover: smooth_core::tasks::DragHover::default(),
             reveal: false,
             apps_at: None,
             apps_again: vec![],
@@ -612,6 +620,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::DragActivate => self.drag_activate(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -813,7 +822,7 @@ impl App {
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
-            Ev::Drag(h, at) => self.dragged(h, at),
+            Ev::Drag(h, at, storable) => self.dragged(h, at, storable),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
         }
@@ -1048,6 +1057,7 @@ impl App {
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }
+            Msg::LaunchFailed(name) => self.say(&format!("{}: {name}", tr("That did not work")), ""),
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
@@ -1082,6 +1092,10 @@ impl App {
             Msg::Recent(v) => {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
+            }
+            Msg::Phone(phone) => {
+                st.phone = PhoneState::from_phone(phone);
+                self.dirty |= topic::VIEW;
             }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
@@ -1702,6 +1716,9 @@ impl App {
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
+                }
+                if self.st.cfg.search.phone_link {
+                    jobs::phone(&self.link);
                 }
             }
             What::Clips => self.open_clips(),

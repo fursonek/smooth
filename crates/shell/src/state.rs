@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    Desktop,
     Home,
     Start,
     Code,
@@ -152,6 +153,7 @@ pub enum Claude {
 #[derive(Clone)]
 pub enum Act {
     None,
+    Desktop,
     Open(What),
     Toggle(What),
     Close,
@@ -434,6 +436,70 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub phone: PhoneState,
+}
+
+/// One recent call, message or photo from the linked phone.
+#[derive(Clone)]
+pub struct PhoneRecent {
+    pub kind: smooth_core::phone::RecentKind,
+    pub title: String,
+    pub sub: String,
+    pub tip: String,
+    pub url: String,
+    pub round: bool,
+    pub thumb: Option<Rc<Bitmap>>,
+}
+
+/// The Phone Link companion beside Start, as last read when Start opened.
+#[derive(Clone)]
+pub struct PhoneState {
+    pub device_name: String,
+    pub connected: bool,
+    pub battery: Option<u8>,
+    pub bluetooth: bool,
+    pub screen_url: Option<String>,
+    pub screen_thumb: Option<Rc<Bitmap>>,
+    pub calls_url: String,
+    pub messages_url: String,
+    pub photos_url: String,
+    pub files_url: String,
+    pub open_url: String,
+    pub settings_url: String,
+    pub recent: Vec<PhoneRecent>,
+}
+
+impl Default for PhoneState {
+    fn default() -> Self {
+        Self::from_phone(os::phone::Phone::default())
+    }
+}
+
+impl PhoneState {
+    pub fn from_phone(phone: os::phone::Phone) -> Self {
+        let bitmap = |pixels: Option<Pixels>| pixels.map(|p| Bitmap::new(p.w, p.h, p.bgra));
+        let mut thumbs = phone.recent_thumbs.into_iter();
+        Self {
+            device_name: phone.link.device_name,
+            connected: phone.link.connected,
+            battery: phone.link.battery,
+            bluetooth: phone.link.bluetooth,
+            screen_url: phone.link.screen_url,
+            screen_thumb: bitmap(phone.screen_thumb),
+            calls_url: phone.link.calls_url,
+            messages_url: phone.link.messages_url,
+            photos_url: phone.link.photos_url,
+            files_url: phone.link.files_url,
+            open_url: phone.link.open_url,
+            settings_url: phone.link.settings_url,
+            recent: phone
+                .link
+                .recent
+                .into_iter()
+                .map(|item| PhoneRecent { kind: item.kind, title: item.title, sub: item.sub, tip: item.tip, url: item.url, round: item.round, thumb: bitmap(thumbs.next().flatten()) })
+                .collect(),
+        }
+    }
 }
 
 impl State {
@@ -514,6 +580,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            phone: PhoneState::default(),
         }
     }
     pub fn today(&self) -> Date {

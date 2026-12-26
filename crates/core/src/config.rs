@@ -206,6 +206,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Double-clicking the far corner of the bar's edge shows the desktop. No visible button.
+    pub desktop_corner: bool,
 }
 
 impl Bar {
@@ -254,6 +256,8 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// The Phone Link companion beside Start, while a phone is connected.
+    pub phone_link: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -356,6 +360,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            desktop_corner: true,
         }
     }
 }
@@ -371,7 +376,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, phone_link: true }
     }
 }
 impl Default for Alerts {

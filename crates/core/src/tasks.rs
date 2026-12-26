@@ -130,6 +130,27 @@ pub struct Shortcut {
     pub file: String,
 }
 
+/// How an app id has to be started. Pins can carry any of these: a game link, a program or
+/// shortcut path, a package name with `!`, or a name only valid under the apps folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchKind {
+    Steam,
+    Path,
+    Package,
+    Folder,
+}
+pub fn launch_kind(id: &str) -> LaunchKind {
+    if id.starts_with("steam:") {
+        LaunchKind::Steam
+    } else if id.contains(":\\") || id.starts_with("\\\\") {
+        LaunchKind::Path
+    } else if id.contains('!') {
+        LaunchKind::Package
+    } else {
+        LaunchKind::Folder
+    }
+}
+
 /// The pins, with those that cannot be started exchanged for the app they stand for. That is a helper pinned
 /// from its window, or a name that only the shortcut on the taskbar uses. If the program is in no list of apps, it
 /// goes by its path, and if there is more to it than the program, by the shortcut. A pin that nobody recognises
@@ -144,7 +165,7 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> V
         let id = match app {
             Some(i) => apps[i].0,
             None if known || apps.is_empty() => p,
-            None if exe.is_empty() => shortcut.map_or(p, |s| &s.file),
+            None if exe.is_empty() => shortcut.map(|s| &s.file).filter(|f| !f.is_empty()).map_or(p, |f| f),
             None => exe,
         };
         let id = id.to_string();
@@ -162,9 +183,138 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
     (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
 }
 
+/// What the user is holding a dragged item over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DragTarget {
+    /// A running app icon on the bar: single window activates directly, multiple open previews.
+    App(String),
+    /// A specific window thumbnail inside the app preview popup.
+    Window(isize),
+}
+
+/// Tracks spring-loaded hover dwell while dragging text, files, or media over the bar.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DragHover {
+    target: Option<DragTarget>,
+    /// Whether the armed app had several windows when it was armed.
+    many: bool,
+    fired: bool,
+}
+
+impl DragHover {
+    pub const APP_SINGLE_MS: u64 = 450;
+    pub const APP_MULTI_MS: u64 = 380;
+    pub const WINDOW_MS: u64 = 320;
+
+    /// Update the target under the dragged pointer.
+    /// Returns `Some(delay_ms)` only when a new valid target begins dwelling.
+    pub fn hover(&mut self, next: Option<DragTarget>, windows: usize) -> Option<u64> {
+        // Same icon, same shape: pointer jitter must not restart the dwell.
+        // But an app that gains or loses windows mid-hover changes what firing
+        // should do (activate directly vs open previews), so it re-arms, and
+        // an app whose last window closed disarms instead of firing stale.
+        if next == self.target && (windows > 1) == self.many && windows > 0 {
+            return None;
+        }
+        self.fired = false;
+        self.many = windows > 1;
+        let delay = match &next {
+            Some(DragTarget::App(_)) if windows > 1 => Some(Self::APP_MULTI_MS),
+            Some(DragTarget::App(_)) if windows == 1 => Some(Self::APP_SINGLE_MS),
+            Some(DragTarget::Window(_)) => Some(Self::WINDOW_MS),
+            _ => None,
+        };
+        self.target = if delay.is_some() { next } else { None };
+        delay
+    }
+
+    /// Whether a dwell timer should be running for the current target.
+    /// Moving onto anything that is not a valid target disarms it, so the
+    /// caller can cancel a timer that would otherwise fire late.
+    pub fn pending(&self) -> bool {
+        self.target.is_some() && !self.fired
+    }
+
+    /// Consume the dwelling target once its timer expires. Never fires twice for the same hover.
+    pub fn fire(&mut self) -> Option<DragTarget> {
+        if self.fired {
+            return None;
+        }
+        self.fired = true;
+        self.target.clone()
+    }
+
+    /// Clear state on drag leave or drop.
+    pub fn leave(&mut self) {
+        self.target = None;
+        self.many = false;
+        self.fired = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_kind_tells_pins_apart() {
+        assert_eq!(launch_kind("steam://rungameid/10"), LaunchKind::Steam);
+        assert_eq!(launch_kind(r"C:\Apps\thing.exe"), LaunchKind::Path);
+        assert_eq!(launch_kind(r"C:\Users\me\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Thing.lnk"), LaunchKind::Path);
+        assert_eq!(launch_kind(r"\\server\share\thing.exe"), LaunchKind::Path);
+        assert_eq!(launch_kind("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"), LaunchKind::Package);
+        assert_eq!(launch_kind(r"Discord Inc\Discord.lnk"), LaunchKind::Folder);
+        assert_eq!(launch_kind("com.squirrel.Discord.Discord"), LaunchKind::Folder);
+    }
+    #[test]
+    fn a_pin_never_mends_to_nothing() {
+        let shortcuts = vec![Shortcut { id: "helper".into(), program: String::new(), file: String::new() }];
+        let apps = [("known", r"C:\known.exe")];
+        assert_eq!(mend(&s(&["helper"]), &shortcuts, &apps), s(&["helper"]));
+    }
+    #[test]
+    fn drag_hover_dwell_state_machine() {
+        let mut h = DragHover::default();
+        // Unrunning pinned app never arms a dwell timer.
+        assert_eq!(h.hover(Some(DragTarget::App("pin".into())), 0), None);
+        // Single-window app arms once; jitter on same icon does not restart timer.
+        assert_eq!(h.hover(Some(DragTarget::App("note".into())), 1), Some(DragHover::APP_SINGLE_MS));
+        assert_eq!(h.hover(Some(DragTarget::App("note".into())), 1), None);
+        // Fires once per hover.
+        assert_eq!(h.fire(), Some(DragTarget::App("note".into())));
+        assert_eq!(h.fire(), None);
+        // Multi-window app opens previews slightly sooner, then thumbnail arms window activation.
+        assert_eq!(h.hover(Some(DragTarget::App("browser".into())), 3), Some(DragHover::APP_MULTI_MS));
+        assert_eq!(h.fire(), Some(DragTarget::App("browser".into())));
+        assert_eq!(h.hover(Some(DragTarget::Window(42)), 1), Some(DragHover::WINDOW_MS));
+        assert_eq!(h.fire(), Some(DragTarget::Window(42)));
+        // Leaving resets state so returning arms cleanly again.
+        h.leave();
+        assert_eq!(h.hover(Some(DragTarget::App("note".into())), 1), Some(DragHover::APP_SINGLE_MS));
+        assert_eq!(h.hover(None, 0), None);
+        assert_eq!(h.fire(), None);
+    }
+    #[test]
+    fn drag_hover_rearms_when_windows_change_mid_hover() {
+        let mut h = DragHover::default();
+        // One window arms direct activation and stays pending through jitter.
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 1), Some(DragHover::APP_SINGLE_MS));
+        assert!(h.pending());
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 1), None);
+        assert!(h.pending());
+        // A second window opens mid-hover: re-arm so previews open instead.
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 2), Some(DragHover::APP_MULTI_MS));
+        // Back to one window re-arms direct activation again.
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 1), Some(DragHover::APP_SINGLE_MS));
+        // The last window closes mid-hover: disarm, never fire stale.
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 0), None);
+        assert!(!h.pending());
+        assert_eq!(h.fire(), None);
+        // Moving onto a non-target disarms a pending dwell.
+        assert_eq!(h.hover(Some(DragTarget::App("app".into())), 1), Some(DragHover::APP_SINGLE_MS));
+        assert_eq!(h.hover(None, 0), None);
+        assert!(!h.pending());
+    }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }
