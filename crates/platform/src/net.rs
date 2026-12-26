@@ -1,5 +1,6 @@
 //! Connection, Wi-Fi networks, Bluetooth.
 use crate::Post;
+use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -43,9 +44,52 @@ pub struct Net {
     pub scanning: bool,
     /// Windows wants the location permission before it lists networks.
     pub blocked: bool,
+    /// The network that is being joined right now.
+    pub joining: Option<String>,
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+}
+impl Net {
+    fn join(&mut self, ssid: &str) {
+        (self.joining, self.failed) = (Some(ssid.into()), None);
+    }
+    /// How joining went. A late answer about another network says nothing about the one that is being joined now.
+    fn joined(&mut self, ssid: &str, ok: bool) {
+        if self.joining.as_deref() == Some(ssid) {
+            self.joining = None;
+            self.failed = (!ok).then(|| ssid.into());
+        }
+    }
+    /// That it could not be joined was about the password that is gone now.
+    fn forgotten(&mut self, ssid: &str) {
+        self.failed.take_if(|f| f == ssid);
+    }
+}
+
+/// While Windows joins a network, and for some seconds after that, it lists little more than that one, even when a scan
+/// has just ended. So a network only goes when it has been missing in a few scans, one every ten seconds.
+const KEEP: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct Seen(HashMap<String, (Instant, Entry)>);
+impl Seen {
+    /// What to show now that Windows has listed these.
+    fn update(&mut self, list: Vec<Entry>, now: Instant) -> Vec<Wifi> {
+        self.0.values_mut().for_each(|(_, e)| e.wifi.connected = false);
+        self.0.extend(list.into_iter().map(|e| (e.wifi.ssid.clone(), (now, e))));
+        self.0.retain(|_, (at, _)| now.duration_since(*at) < KEEP);
+        let mut out: Vec<Wifi> = self.0.values().map(|(_, e)| e.wifi.clone()).collect();
+        // The one in use first, then those that are saved, then the strongest.
+        out.sort_by(|a, b| (!a.connected, !a.known, b.signal, &a.ssid).cmp(&(!b.connected, !b.known, a.signal, &b.ssid)));
+        out
+    }
+    /// It may be missing from the next list, and then stays as it is here.
+    fn forgotten(&mut self, ssid: &str) {
+        if let Some((_, e)) = self.0.get_mut(ssid) {
+            e.wifi.known = false;
+        }
+    }
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -61,6 +105,8 @@ pub enum Cmd {
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
     Check(String, u8, bool),
     Disconnect,
+    /// Drop what Windows has saved about this network, and leave it.
+    Forget(String),
 }
 
 fn radio(kind: RadioKind) -> Option<Radio> {
@@ -158,13 +204,12 @@ impl Wlan {
                 }
             }
             WlanFreeMemory(l as _);
-            out.sort_by_key(|e| (!e.wifi.connected, !e.wifi.known, std::cmp::Reverse(e.wifi.signal)));
             Ok(out)
         }
     }
-    fn read(&self, net: &mut Net) {
-        match self.list() {
-            Ok(l) => (net.networks, net.blocked) = (l, false),
+    fn read(&self, net: &mut Net, seen: &mut Seen) {
+        match self.entries() {
+            Ok(l) => (net.networks, net.blocked) = (seen.update(l, Instant::now()), false),
             Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
         }
     }
@@ -172,10 +217,10 @@ impl Wlan {
         self.entries().map(|v| v.into_iter().map(|e| e.wifi).collect())
     }
     /// `Some(forget_on_fail)` when a connection attempt started.
-    fn connect(&self, ssid: &str, password: Option<&str>) -> Option<bool> {
+    fn connect(&self, ssid: &str, password: Option<&str>, seen: &Seen) -> Option<bool> {
         let entries = self.entries().unwrap_or_default();
-        // Gone since the list was shown.
-        let e = entries.iter().find(|e| e.wifi.ssid == ssid)?;
+        // Not in the list any more, but maybe only for a moment.
+        let e = entries.iter().find(|e| e.wifi.ssid == ssid).or_else(|| seen.0.get(ssid).map(|(_, e)| e))?;
         let save = |xml: String, replace: bool| unsafe {
             let mut why = 0;
             WlanSetProfile(self.handle, &self.interface, 0, &HSTRING::from(xml), None, replace, None, &mut why) == 0
@@ -208,10 +253,9 @@ impl Wlan {
         }
         Some(forget_on_fail)
     }
-    fn forget(&self, profile: &str) {
-        unsafe {
-            WlanDeleteProfile(self.handle, &self.interface, &HSTRING::from(profile), None);
-        }
+    /// `true` when it is gone.
+    fn forget(&self, profile: &str) -> bool {
+        unsafe { WlanDeleteProfile(self.handle, &self.interface, &HSTRING::from(profile), None) == 0 }
     }
 }
 impl Drop for Wlan {
@@ -350,51 +394,70 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             }
         }
         let mut net = Net::default();
+        let mut seen = Seen::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
         let mut cmd = Cmd::Refresh;
         loop {
-            let scan = matches!(cmd, Cmd::Scan);
+            let mut scan = matches!(cmd, Cmd::Scan);
             let devices = matches!(cmd, Cmd::Devices);
             match cmd {
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
                     if let Some(done) = pending.take_if(|s| s.notice.until == until) {
-                        done.wlan.read(&mut net);
+                        done.wlan.read(&mut net, &mut seen);
                     }
                 }
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
                 Cmd::Connect(ssid, pw) => {
-                    net.failed = None;
-                    match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
+                    net.join(&ssid);
+                    match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref(), &seen)) {
                         Some(forget_on_fail) => later(&own, 1500, Cmd::Check(ssid, 10, forget_on_fail)),
-                        None => net.failed = Some(ssid),
+                        None => net.joined(&ssid, false),
                     }
                     later(&own, 2500, Cmd::Scan);
                 }
                 Cmd::Check(ssid, left, forget_on_fail) => {
                     if let Some(w) = Wlan::open() {
                         let on = w.list().is_ok_and(|l| l.iter().any(|w| w.ssid == ssid && w.connected));
-                        if on {
-                            later(&own, 0, Cmd::Scan);
-                        } else if left > 0 {
+                        if !on && left > 0 {
                             later(&own, 1500, Cmd::Check(ssid, left - 1, forget_on_fail));
                         } else {
                             // A wrong password must not stay, or nobody would be asked for the right one.
-                            if forget_on_fail {
+                            if !on && forget_on_fail {
                                 w.forget(&ssid);
                             }
-                            net.failed = Some(ssid);
-                            later(&own, 0, Cmd::Scan);
+                            net.joined(&ssid, on);
+                            // Just after joining Windows lists little more than this network. A scan from before does not help.
+                            (pending, scan) = (None, true);
                         }
+                    } else {
+                        net.joined(&ssid, false);
                     }
                 }
-                Cmd::Disconnect => unsafe {
+                Cmd::Disconnect => {
                     if let Some(w) = Wlan::open() {
-                        WlanDisconnect(w.handle, &w.interface, None);
+                        unsafe { WlanDisconnect(w.handle, &w.interface, None) };
                     }
-                },
+                    later(&own, 1000, Cmd::Scan);
+                }
+                Cmd::Forget(ssid) => {
+                    if let Some(w) = Wlan::open() {
+                        let list = w.list().unwrap_or_default();
+                        if let Some(n) = list.iter().find(|n| n.ssid == ssid && n.known) {
+                            if w.forget(&n.profile) {
+                                net.forgotten(&ssid);
+                                seen.forgotten(&ssid);
+                                if n.connected {
+                                    unsafe { WlanDisconnect(w.handle, &w.interface, None) };
+                                }
+                            }
+                        }
+                        w.read(&mut net, &mut seen);
+                    }
+                    later(&own, 1000, Cmd::Scan);
+                }
                 _ => {}
             }
             status(&mut net);
@@ -404,7 +467,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 pending = None;
             } else if scan && pending.is_none() {
                 if let Some(w) = Wlan::open() {
-                    w.read(&mut net);
+                    w.read(&mut net, &mut seen);
                     if !net.blocked {
                         pending = Scan::start(w, own.clone());
                     }
@@ -492,6 +555,35 @@ mod tests {
         );
     }
     #[test]
+    fn a_network_goes_only_when_it_is_missing_for_a_while() {
+        let w = |ssid: &str, signal, connected| Wifi { ssid: ssid.into(), signal, connected, ..Default::default() };
+        let e = |wifi| Entry { wifi, auth: DOT11_AUTH_ALGO_WPA3_SAE, cipher: DOT11_CIPHER_ALGO_CCMP };
+        let (mut seen, start) = (Seen::default(), Instant::now());
+        let at = |s| start + Duration::from_secs(s);
+        seen.update(vec![e(w("far", 20, false)), e(w("old", 90, true)), e(w("new", 50, false))], at(0));
+        // Joined another one, and Windows lists only that.
+        for s in [2, 10, 29] {
+            assert_eq!(seen.update(vec![e(w("new", 50, true))], at(s)), [w("new", 50, true), w("old", 90, false), w("far", 20, false)]);
+        }
+        // Those that are missing can still be joined, with the right kind of security.
+        assert_eq!(seen.0["far"].1.auth, DOT11_AUTH_ALGO_WPA3_SAE);
+        seen.update(vec![e(w("new", 50, true)), e(w("old", 80, false))], at(29));
+        assert_eq!(seen.update(vec![e(w("new", 50, true))], at(31)), [w("new", 50, true), w("old", 80, false)]);
+        // Nothing from an hour ago is shown when the panel opens again.
+        assert_eq!(seen.update(vec![e(w("cafe", 40, false))], at(3600)), [w("cafe", 40, false)]);
+    }
+
+    #[test]
+    fn a_forgotten_network_is_not_known_even_while_it_is_missing() {
+        let mut seen = Seen::default();
+        let wifi = Wifi { ssid: "home".into(), known: true, ..Default::default() };
+        let now = Instant::now();
+        seen.update(vec![Entry { wifi, auth: DOT11_AUTH_ALGO_RSNA_PSK, cipher: DOT11_CIPHER_ALGO_CCMP }], now);
+        seen.forgotten("home");
+        assert!(!seen.update(vec![], now)[0].known);
+    }
+
+    #[test]
     fn names_cannot_break_the_profile() {
         let p = profile_for("a<b>&\"c", "p&<w\">", DOT11_AUTH_ALGO_RSNA_PSK, DOT11_CIPHER_ALGO_CCMP).unwrap();
         assert!(p.contains("<name>a&lt;b&gt;&amp;&quot;c</name>") && p.contains("<keyMaterial>p&amp;&lt;w&quot;&gt;</keyMaterial>"));
@@ -504,5 +596,25 @@ mod tests {
         for auth in [DOT11_AUTH_ALGO_RSNA_PSK, DOT11_AUTH_ALGO_WPA_PSK, DOT11_AUTH_ALGO_WPA3_SAE] {
             assert!(profile_for("home", "", auth, DOT11_CIPHER_ALGO_CCMP).is_none());
         }
+    }
+    #[test]
+    fn a_late_answer_does_not_end_joining_another_network() {
+        let mut n = super::Net::default();
+        n.join("old");
+        n.join("new");
+        n.joined("old", false);
+        assert_eq!((n.joining.as_deref(), n.failed.as_deref()), (Some("new"), None));
+        n.joined("new", false);
+        assert_eq!((n.joining.as_deref(), n.failed.as_deref()), (None, Some("new")));
+        n.forgotten("old");
+        assert_eq!(n.failed.as_deref(), Some("new"));
+        n.forgotten("new");
+        assert_eq!(n.failed, None);
+        n.join("new");
+        n.joined("new", false);
+        n.join("new");
+        assert_eq!(n.failed, None);
+        n.joined("new", true);
+        assert_eq!((n.joining, n.failed), (None, None));
     }
 }

@@ -285,6 +285,7 @@ impl App {
                 self.dirty |= topic::NET;
             }
             Act::Connect(ssid, ask) => {
+                (self.st.wifi_open, self.st.wifi_forget, self.st.wifi_show) = (None, None, false);
                 if ask {
                     self.st.drafts.insert(Field::WifiPassword, TextBox::default());
                     self.st.wifi_ask = Some(ssid);
@@ -295,8 +296,30 @@ impl App {
                     let _ = self.to.net.send(net::Cmd::Connect(ssid, None));
                 }
             }
+            Act::Network(ssid) => {
+                let open = (self.st.wifi_open.as_ref() != Some(&ssid)).then_some(ssid);
+                self.set_field(None);
+                self.forget_password();
+                self.st.wifi_open = open;
+                self.dirty |= topic::VIEW;
+            }
             Act::Disconnect => {
+                self.st.wifi_open = None;
+                self.dirty |= topic::VIEW;
                 let _ = self.to.net.send(net::Cmd::Disconnect);
+            }
+            Act::ShowPassword => {
+                self.st.wifi_show ^= true;
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::AskForget(ssid) => {
+                self.st.wifi_forget = ssid;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Forget(ssid) => {
+                (self.st.wifi_open, self.st.wifi_forget) = (None, None);
+                self.dirty |= topic::VIEW;
+                let _ = self.to.net.send(net::Cmd::Forget(ssid));
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
@@ -566,6 +589,7 @@ impl App {
                     let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(self.st.draft(f).to_string())));
                 }
                 clear(self);
+                self.st.wifi_show = false;
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
             }

@@ -4,6 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use smooth_platform::net::Wifi;
 use smooth_platform::power::Mode;
 use std::rc::Rc;
 
@@ -48,6 +49,33 @@ fn brightness_never_controls_a_different_screen() {
     assert!(brightness(&st, ctx).is_none());
     st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
+}
+
+#[test]
+fn one_click_does_not_cut_the_connection() {
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let mut st = State::new(Default::default(), look);
+    let net = |ssid: &str, connected| Wifi { ssid: ssid.into(), secure: true, known: connected, connected, ..Default::default() };
+    let (home, other) = (net("home", true), net("other", false));
+    assert!(matches!(click(&st, &home), Some(Act::Network(s)) if s == "home"));
+    assert!(matches!(click(&st, &other), Some(Act::Connect(s, true)) if s == "other"));
+    st.wifi_open = Some("home".into());
+    assert!(opened(&st, &home) && !opened(&st, &other));
+    st.net.joining = Some("other".into());
+    assert!(click(&st, &other).is_none());
+
+    // A password is hidden until somebody wants to see it, and nothing else ever is.
+    assert!(st.masked(Field::WifiPassword) && !st.masked(Field::Search));
+    st.wifi_show = true;
+    assert!(!st.masked(Field::WifiPassword));
+
+    // One that could not be joined can be forgotten, if there is something to forget.
+    (st.net.joining, st.net.failed) = (None, Some("other".into()));
+    assert!(!opened(&st, &other));
+    let saved = Wifi { known: true, ..other };
+    assert!(opened(&st, &saved));
+    st.net.joining = Some("other".into());
+    assert!(!opened(&st, &saved));
 }
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
@@ -293,8 +321,25 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     } else if st.net.networks.is_empty() {
         ui.empty(a, g::WIFI[4], tr("Looking for networks…"), "");
     } else {
-        let ask = st.wifi_ask.is_some() as u8 as f32 * 46.0;
-        ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + ask));
+        let more = st.wifi_ask.is_some() as usize + st.net.networks.iter().filter(|w| opened(st, w)).count();
+        ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + more as f32 * 46.0));
+    }
+}
+
+/// Whether there are buttons under a network: when the one in use was clicked, and when a saved one could not be joined.
+/// Its password may have changed, and Windows asks for the new one only after the old one is forgotten.
+fn opened(st: &State, w: &Wifi) -> bool {
+    let is = |n: &Option<String>| n.as_deref() == Some(&w.ssid);
+    !is(&st.net.joining) && if w.connected { is(&st.wifi_open) } else { w.known && is(&st.net.failed) }
+}
+
+/// What a click on a network does. The one in use is not given up before somebody has seen what the button says,
+/// and one that is being joined is left alone.
+fn click(st: &State, w: &Wifi) -> Option<Act> {
+    match () {
+        _ if st.net.joining.as_deref() == Some(&w.ssid) => None,
+        _ if w.connected => Some(Act::Network(w.ssid.clone())),
+        _ => Some(Act::Connect(w.ssid.clone(), w.secure && !w.known)),
     }
 }
 
@@ -384,15 +429,21 @@ pub fn body(ui: &mut Ui, q: Quick) {
         Quick::Wifi => {
             for w in &st.net.networks {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
-                let ask = w.secure && !w.known;
-                ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect } else { Act::Connect(w.ssid.clone(), ask) }).role = Role::Radio(w.connected);
+                let act = click(st, w);
+                let joining = act.is_none();
+                if let Some(act) = act {
+                    ui.spot(r, &w.ssid, 12.0, act).role = Role::Radio(w.connected);
+                }
                 let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
                 r.cut_left(12.0);
                 if w.secure {
                     ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);
                 }
-                if w.connected {
+                if joining {
+                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
+                    ui.text(tr("Connecting…"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                } else if w.connected {
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
                     ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
                 } else if st.net.failed.as_deref() == Some(&w.ssid) {
@@ -401,10 +452,33 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 } else {
                     ui.text(&w.ssid, r, 13.0, 400, c.text);
                 }
+                if opened(st, w) {
+                    let mut f = a.cut_top(46.0).inset(0.0, 4.0);
+                    if st.wifi_forget.as_deref() == Some(&w.ssid) {
+                        ui.button(f.cut_right(84.0), None, tr("Forget"), Kind::Primary, Act::Forget(w.ssid.clone()));
+                        f.cut_right(8.0);
+                        ui.button(f.cut_right(84.0), None, tr("Cancel"), Kind::Normal, Act::AskForget(None));
+                        f.cut_right(8.0);
+                        f.cut_left(12.0);
+                        ui.text(tr("Forget this network?"), f, 13.0, 400, c.text);
+                    } else {
+                        if w.connected {
+                            let half = if w.known { (f.w - 8.0) / 2.0 } else { f.w };
+                            ui.button(f.cut_left(half), None, tr("Disconnect"), Kind::Normal, Act::Disconnect);
+                            f.cut_left(8.0);
+                        }
+                        if w.known {
+                            ui.button(f, None, tr("Forget"), Kind::Normal, Act::AskForget(Some(w.ssid.clone())));
+                        }
+                    }
+                }
                 if st.wifi_ask.as_deref() == Some(&w.ssid) {
                     let mut f = a.cut_top(46.0).inset(0.0, 4.0);
                     ui.button(f.cut_right(90.0), None, tr("Connect"), Kind::Primary, Act::Submit(Field::WifiPassword));
-                    f.cut_right(8.0);
+                    f.cut_right(4.0);
+                    let eye = f.cut_right(34.0);
+                    ui.icon_button(eye, if st.wifi_show { g::HIDE } else { g::SEE }, tr("Show password"), Act::ShowPassword).role = Role::Toggle(st.wifi_show);
+                    f.cut_right(4.0);
                     ui.field(f, Field::WifiPassword, tr("Password"), Some(g::KEY), 13.0);
                 }
             }

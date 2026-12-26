@@ -208,7 +208,14 @@ pub enum Act {
     RefreshWifi,
     Bluetooth(bool),
     Connect(String, bool),
+    /// Shows what can be done with the network in use, or hides it.
+    Network(String),
     Disconnect,
+    /// Shows the password that is being typed, or hides it again.
+    ShowPassword,
+    /// Asks whether to forget this network, or stops asking.
+    AskForget(Option<String>),
+    Forget(String),
     Output(String),
     Mixer,
     Mute,
@@ -427,7 +434,14 @@ pub struct State {
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
+    /// The network whose password is asked for.
     pub wifi_ask: Option<String>,
+    /// Whether that password can be read while it is typed.
+    pub wifi_show: bool,
+    /// The network in use, when it was clicked.
+    pub wifi_open: Option<String>,
+    /// The network that is forgotten if somebody says yes.
+    pub wifi_forget: Option<String>,
     pub switch: Vec<isize>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
@@ -509,6 +523,9 @@ impl State {
             selected: 0,
             screen_day: 0,
             wifi_ask: None,
+            wifi_show: false,
+            wifi_open: None,
+            wifi_forget: None,
             switch: vec![],
             monitor: 0,
             main: 0,
@@ -529,6 +546,10 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    /// Whether dots stand for what is typed here.
+    pub fn masked(&self, f: Field) -> bool {
+        f == Field::WifiPassword && !self.wifi_show
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
