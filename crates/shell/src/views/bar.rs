@@ -6,9 +6,9 @@ use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
-use smooth_core::date::{countdown, minutes, span, Date};
+use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{plural, tr, weekday_short};
+use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -721,7 +721,7 @@ fn pill(f: &mut Flow, st: &State) {
             let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
             f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
             f.gap(8.0);
-            f.text(&if min > 0 { format!("{} {min} min", tr("in")) } else { tr("now").to_string() }, 12.5, 400, c.dim);
+            f.text(&if min > 0 { smooth_core::i18n::in_minutes(min) } else { tr("now").to_string() }, 12.5, 400, c.dim);
             f.gap(18.0);
         }
     }

@@ -113,9 +113,9 @@ pub fn duration(text: &str) -> Option<i64> {
             return Some(());
         }
         let k = match unit.as_str() {
-            "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
-            "m" | "min" | "mins" | "minutes" | "minut" => 60,
-            "s" | "sec" | "secs" | "sek" => 1,
+            "h" | "hr" | "hour" | "hours" | "godz" | "g" | "시간" => 3600,
+            "m" | "min" | "mins" | "minutes" | "minut" | "분" => 60,
+            "s" | "sec" | "secs" | "sek" | "초" => 1,
             _ => return None,
         };
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
@@ -163,6 +163,8 @@ mod tests {
     }
     #[test]
     fn durations() {
+        assert_eq!(duration("1시간 30분"), Some(5400));
+        assert_eq!(duration("45초"), Some(45));
         for (s, v) in [
             ("25", 1500),
             ("10m", 600),
