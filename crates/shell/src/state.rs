@@ -54,6 +54,7 @@ pub enum Quick {
     Wifi,
     Bluetooth,
     Sound,
+    Microphone,
     Power,
 }
 
@@ -210,6 +211,7 @@ pub enum Act {
     Connect(String, bool),
     Disconnect,
     Output(String),
+    Microphone(String),
     Mixer,
     Mute,
     MuteApp(String, bool),
@@ -375,6 +377,7 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
+    pub microphone: os::audio::Mic,
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
@@ -465,6 +468,7 @@ impl State {
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
+            microphone: Default::default(),
             mixer: false,
             net: Default::default(),
             battery: None,

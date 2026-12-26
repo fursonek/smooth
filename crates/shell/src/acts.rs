@@ -298,6 +298,11 @@ impl App {
             Act::Disconnect => {
                 let _ = self.to.net.send(net::Cmd::Disconnect);
             }
+            Act::Microphone(id) => {
+                self.set(|c| c.bar.microphone = id.clone());
+                let _ = self.to.microphone.send(Some(id));
+                self.dirty |= topic::SOUND;
+            }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
                 let _ = self.to.audio.send(audio::Cmd::Device(id));

@@ -122,6 +122,7 @@ struct Passing {
 
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
+    pub microphone: Sender<Option<String>>,
     pub media: Sender<media::Cmd>,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
@@ -265,6 +266,7 @@ impl App {
         st.autostart = crate::install::autostart();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
+            microphone: audio::microphone(st.cfg.bar.order.contains(&Island::Microphone).then(|| st.cfg.bar.microphone.clone()), link.post(Msg::Microphone)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
@@ -944,6 +946,10 @@ impl App {
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
                     s.levels(&v, Duration::from_millis(60));
                 }
+            }
+            Msg::Microphone(m) => {
+                st.microphone = m;
+                self.dirty |= topic::MICROPHONE;
             }
             Msg::Sound(s) => {
                 // While a slider is being dragged it knows better.
@@ -1628,6 +1634,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
+            What::Quick(Quick::Microphone) => Island::Microphone,
             What::Weather | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
@@ -2114,6 +2121,9 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.bar.order.contains(&Island::Microphone) != now.bar.order.contains(&Island::Microphone) {
+            let _ = self.to.microphone.send(now.bar.order.contains(&Island::Microphone).then(|| now.bar.microphone.clone()));
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);

@@ -102,6 +102,7 @@ pub enum Island {
     Ai,
     Github,
     ScreenTime,
+    Microphone,
     Wallpaper,
     Tray,
     ShowDesktop,
@@ -119,6 +120,7 @@ impl Island {
         Island::Ai,
         Island::Github,
         Island::ScreenTime,
+        Island::Microphone,
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
@@ -184,6 +186,7 @@ pub struct Look {
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    pub microphone: String,
     pub order: Vec<Island>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
@@ -340,6 +343,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            microphone: String::new(),
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
