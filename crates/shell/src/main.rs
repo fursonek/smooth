@@ -54,7 +54,8 @@ fn main() {
         }
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    smooth_core::i18n::set_polish(util::system_look().polish);
+    let sys = util::system_look();
+    smooth_core::i18n::set_lang(smooth_core::i18n::auto_lang(sys.chinese, sys.polish));
     match first {
         "" | "--try" => run(first == "--try"),
         "--render" => {

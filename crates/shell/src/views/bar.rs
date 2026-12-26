@@ -531,7 +531,11 @@ pub fn greeting(st: &State) -> String {
     if name.is_empty() {
         hello.into()
     } else {
-        format!("{hello}, {name}")
+        if smooth_core::i18n::chinese() {
+            format!("{hello}，{name}")
+        } else {
+            format!("{hello}, {name}")
+        }
     }
 }
 /// The colour of the album cover, if that is wanted and there is one.
