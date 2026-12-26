@@ -58,6 +58,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
+        Quick::Microphone => (PAD * 2.0 + 48.0 + 44.0 * (st.microphone.devices.len() + 1) as f32 + 36.0).min(500.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
@@ -78,6 +79,11 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             } else {
                 ui.out.body = Some((a, n as f32 * 46.0));
             }
+        }
+        Quick::Microphone => {
+            let mut a = a;
+            head(ui, &mut a, tr("Microphone"), None);
+            ui.out.body = Some((a, 36.0 + 44.0 * (ui.st.microphone.devices.len() + 1) as f32));
         }
         Quick::Wifi => wifi(ui, a),
         Quick::Bluetooth => bluetooth(ui, a),
@@ -410,6 +416,13 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 }
                 ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
                 ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+            }
+        }
+        Quick::Microphone => {
+            ui.text(if st.microphone.available { tr("Listening") } else { tr("Not available") }, a.cut_top(36.0).inset(4.0, 0.0), 13.0, 400, if st.microphone.available { c.dim } else { c.warn });
+            choice(ui, a.cut_top(44.0).inset(0.0, 2.0), tr("System default"), st.cfg.bar.microphone.is_empty(), Act::Microphone(String::new()));
+            for d in &st.microphone.devices {
+                choice(ui, a.cut_top(44.0).inset(0.0, 2.0), &d.name, d.id == st.cfg.bar.microphone, Act::Microphone(d.id.clone()));
             }
         }
         Quick::Sound => {

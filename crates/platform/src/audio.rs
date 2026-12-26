@@ -386,3 +386,121 @@ mod tests {
         assert_eq!(bands(&vec![0.0; N], 0, 48000.0), [0.0; BANDS]);
     }
 }
+
+/// The selected input and whether it recently picked up sound. Audio is never saved.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mic {
+    pub devices: Vec<Device>,
+    pub selected: String,
+    pub available: bool,
+    pub heard: bool,
+    pub level: u8,
+}
+
+pub fn microphone(selected: Option<String>, post: Post<Mic>) -> Sender<Option<String>> {
+    let (tx, rx) = channel::<Option<String>>();
+    crate::util::thread("microphone", move || unsafe {
+        let mut selected = selected;
+        let mut previous = Mic::default();
+        let mut visual = 0.0f32;
+        loop {
+            if let Ok(id) = rx.try_recv() {
+                selected = id;
+            }
+            if selected.is_none() {
+                previous = Mic::default();
+                visual = 0.0;
+                post(previous.clone());
+                match rx.recv() {
+                    Ok(id) => selected = id,
+                    Err(_) => break,
+                }
+                continue;
+            }
+            let current = selected.clone().unwrap_or_default();
+            let mut available_devices = Vec::new();
+            let result = (|| -> Result<()> {
+                let e = enumerator()?;
+                let list = e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+                let mut devices = Vec::new();
+                for i in 0..list.GetCount()? {
+                    let d = list.Item(i)?;
+                    let p = d.OpenPropertyStore(STGM_READ)?;
+                    let key = PROPERTYKEY { fmtid: DEVPKEY_Device_FriendlyName.fmtid, pid: DEVPKEY_Device_FriendlyName.pid };
+                    devices.push(Device { id: take(d.GetId()?), name: p.GetValue(&key)?.to_string(), headphones: false });
+                }
+                available_devices = devices.clone();
+                let d = if current.is_empty() { e.GetDefaultAudioEndpoint(eCapture, eMultimedia)? } else { e.GetDevice(&HSTRING::from(&current))? };
+                let client: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
+                let format = client.GetMixFormat()?;
+                let channels = (*format).nChannels as usize;
+                let bits = (*format).wBitsPerSample;
+                let tag = (*format).wFormatTag as u32;
+                let is_float = tag == windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT
+                    || (tag == windows::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE
+                        && (*format).cbSize as usize >= std::mem::size_of::<WAVEFORMATEXTENSIBLE>() - std::mem::size_of::<WAVEFORMATEX>()
+                        && std::ptr::addr_of!((*(format as *const WAVEFORMATEXTENSIBLE)).SubFormat).read_unaligned() == windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+                let result = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 2_000_000, 0, format, None);
+                CoTaskMemFree(Some(format as _));
+                result?;
+                if !is_float || bits != 32 || channels == 0 {
+                    return Err(Error::from(windows::Win32::Foundation::E_FAIL));
+                }
+                let capture: IAudioCaptureClient = client.GetService()?;
+                client.Start()?;
+                let mut until = std::time::Instant::now();
+                let started = std::time::Instant::now();
+                while started.elapsed() < Duration::from_secs(3) {
+                    match rx.recv_timeout(Duration::from_millis(40)) {
+                        Ok(id) => {
+                            selected = id;
+                            break;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => return Err(Error::from(windows::Win32::Foundation::E_FAIL)),
+                        Err(RecvTimeoutError::Timeout) => {}
+                    }
+                    let (mut sum, mut count) = (0.0f64, 0usize);
+                    while capture.GetNextPacketSize()? > 0 {
+                        let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
+                        capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                        if !data.is_null() && flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 == 0 {
+                            for i in 0..frames as usize * channels {
+                                let v = *(data as *const f32).add(i) as f64;
+                                sum += v * v;
+                                count += 1;
+                            }
+                        }
+                        capture.ReleaseBuffer(frames)?;
+                    }
+                    let rms = if count > 0 { (sum / count as f64).sqrt() as f32 } else { 0.0 };
+                    if rms > 0.009 {
+                        until = std::time::Instant::now() + Duration::from_millis(550);
+                    }
+                    let target = smooth_core::microphone::target(rms);
+                    let smoothing = if target > visual { 0.65 } else { 0.20 };
+                    visual += (target - visual) * smoothing;
+                    let now = Mic { devices: devices.clone(), selected: current.clone(), available: true, heard: std::time::Instant::now() < until, level: (visual * 20.0).round() as u8 };
+                    if now != previous {
+                        previous = now.clone();
+                        post(now);
+                    }
+                }
+                let _ = client.Stop();
+                Ok(())
+            })();
+            if result.is_err() {
+                let now = Mic { devices: available_devices, selected: current.clone(), ..Default::default() };
+                if now != previous {
+                    previous = now.clone();
+                    post(now);
+                }
+                match rx.recv_timeout(Duration::from_secs(2)) {
+                    Ok(id) => selected = id,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    _ => {}
+                }
+            }
+        }
+    });
+    tx
+}

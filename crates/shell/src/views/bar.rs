@@ -135,6 +135,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Microphone => Some((tr("Microphone").into(), Act::Toggle(What::Quick(Quick::Microphone)))),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -262,6 +263,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Microphone => {
+            let level = st.microphone.level as f32 / 20.0;
+            let scale = st.cfg.bar.icon_size / 26.0;
+            let color = if st.microphone.heard { c.good } else { c.dim };
+            f.add(40.0, |ui, r| {
+                let width = 18.0 * scale;
+                for (i, (base, range)) in [(8.0, 12.0), (15.0, 14.0), (10.0, 13.0)].into_iter().enumerate() {
+                    let h = (base + range * level) * scale;
+                    ui.p.fill(rect(r.cx() - width / 2.0 + i as f32 * 7.0 * scale, r.cy() - h / 2.0, 4.0 * scale, h), 2.0 * scale, color);
+                }
+            });
+            return;
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
