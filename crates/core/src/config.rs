@@ -181,6 +181,8 @@ pub struct Bar {
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    /// Corner radius of app icons as a fraction of the icon size (`0.0` = square, `0.5` = circle).
+    pub icon_radius: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -211,6 +213,17 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const ICON_RADIUS_MIN: f32 = 0.0;
+    pub const ICON_RADIUS_MAX: f32 = 0.5;
+    pub const ICON_RADIUS_DEFAULT: f32 = 0.22;
+
+    /// Corner radius in device-independent pixels for an app icon of `size`.
+    pub fn icon_radius_for(&self, size: f32) -> f32 {
+        if !size.is_finite() || size <= 0.0 || !self.icon_radius.is_finite() || self.icon_radius <= 0.0 {
+            return 0.0;
+        }
+        size * self.icon_radius.clamp(Self::ICON_RADIUS_MIN, Self::ICON_RADIUS_MAX)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -331,6 +344,7 @@ impl Default for Bar {
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
+            icon_radius: Self::ICON_RADIUS_DEFAULT,
             magnify: true,
             middle_click_closes: false,
             labels: true,
@@ -433,6 +447,8 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.bar.icon_radius =
+            if self.bar.icon_radius.is_finite() { (self.bar.icon_radius.clamp(Bar::ICON_RADIUS_MIN, Bar::ICON_RADIUS_MAX) * 100.0).round() / 100.0 } else { Bar::ICON_RADIUS_DEFAULT };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -522,5 +538,21 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn icon_radius_defaults_clamps_and_scales() {
+        let d = Config::default();
+        assert_eq!(d.bar.icon_radius, Bar::ICON_RADIUS_DEFAULT);
+        assert!((d.bar.icon_radius_for(26.0) - 26.0 * 0.22).abs() < 1e-4);
+
+        let off = Config::parse("[bar]\nicon_radius = 0.0\n");
+        assert_eq!(off.bar.icon_radius, 0.0);
+        assert_eq!(off.bar.icon_radius_for(26.0), 0.0);
+
+        assert_eq!(Config::parse("[bar]\nicon_radius = -0.3\n").bar.icon_radius, 0.0);
+        assert_eq!(Config::parse("[bar]\nicon_radius = 1.2\n").bar.icon_radius, 0.5);
+        assert_eq!(Config::parse("[bar]\nicon_radius = \"round\"\n").bar.icon_radius, Bar::ICON_RADIUS_DEFAULT);
+        assert_eq!(d.bar.icon_radius_for(0.0), 0.0);
+        assert_eq!(d.bar.icon_radius_for(f32::NAN), 0.0);
     }
 }

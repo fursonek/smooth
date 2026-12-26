@@ -409,13 +409,30 @@ impl<'a> Painter<'a> {
     }
     /// The whole image inside `a`, keeping its shape.
     pub fn image_fit(&self, b: &Bitmap, a: Rect, opacity: f32) {
-        if !self.sees(a) {
+        self.image_fit_rounded(b, a, 0.0, opacity);
+    }
+    /// The whole image inside `a`, keeping its shape, clipped to rounded corners when `radius > 0`.
+    pub fn image_fit_rounded(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
+        if b.w == 0 || b.h == 0 || !self.sees(a) {
             return;
         }
         let Some(img) = self.upload(b) else { return };
         let k = (a.w / b.w as f32).min(a.h / b.h as f32);
-        let to = r(a.center(b.w as f32 * k, b.h as f32 * k));
-        unsafe { self.dc.DrawBitmap(&img, Some(&to), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) }
+        let fit = a.center(b.w as f32 * k, b.h as f32 * k);
+        let rad = radius.min(fit.w / 2.0).min(fit.h / 2.0);
+        if rad <= 0.0 {
+            let to = r(fit);
+            unsafe { self.dc.DrawBitmap(&img, Some(&to), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) }
+            return;
+        }
+        let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: fit.x, M32: fit.y };
+        unsafe {
+            let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+            let bp = D2D1_BRUSH_PROPERTIES { opacity, transform: m };
+            if let Ok(br) = self.dc.CreateBitmapBrush(&img, Some(&props), Some(&bp)) {
+                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(fit), radiusX: rad, radiusY: rad }, &br);
+            }
+        }
     }
     /// Draw inside `r` as if it were a painter of its own.
     pub fn inner(&mut self, r: Rect, draw: impl FnOnce(&mut Painter)) {
