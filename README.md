@@ -111,6 +111,19 @@ smooth.exe --install    copies it to your programs, with a shortcut
 The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
+**If Microsoft Defender calls it a trojan**, first check that your file is the published one. In PowerShell, this should print the sum
+that the [release page](https://github.com/fursonek/smooth/releases) shows next to `smooth.exe`:
+
+```
+(Get-FileHash .\smooth.exe -Algorithm SHA256).Hash
+```
+
+If it differs, do not run the file. If it is the same, you have the published file, and Microsoft can look at it again: send it as
+a [suspected false alarm](https://www.microsoft.com/wdsi/filesubmission), with the name Defender gave. Names that end in `!ml` come from
+machine learning and not from a known virus, but only Microsoft can take the detection back. Please leave Defender switched on.
+
+Versions after 0.5.0 also carry a proof that GitHub built them from this source: `gh attestation verify smooth.exe -R fursonek/smooth`.
+
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand.
 
