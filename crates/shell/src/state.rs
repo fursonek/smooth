@@ -93,6 +93,7 @@ impl Page {
 pub enum Tab {
     #[default]
     Stash,
+    Shelf,
     Todo,
     Notes,
 }
@@ -174,6 +175,8 @@ pub enum Act {
     StashPin(u64),
     StashDelete(u64),
     StashClear,
+    ShelfOpen(u64),
+    ShelfClear,
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
@@ -393,6 +396,8 @@ pub struct State {
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
+    /// Something from another program is held over us.
+    pub over: bool,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
@@ -478,6 +483,7 @@ impl State {
             own: vec![],
             todos: vec![],
             stash: Default::default(),
+            over: false,
             screen: Default::default(),
             accounts: vec![],
             found: Default::default(),
