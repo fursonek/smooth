@@ -159,6 +159,8 @@ pub struct App {
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
+    /// The font family last given to the painter, so a language change can swap it.
+    font: String,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -229,6 +231,30 @@ pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
 }
 
+fn interface_language(cfg: &Config, sys: &util::SystemLook) -> smooth_core::i18n::Lang {
+    use smooth_core::i18n::Lang as L;
+    match cfg.general.language {
+        Lang::En => L::En,
+        Lang::Pl => L::Pl,
+        Lang::Zh => L::Zh,
+        Lang::Auto if sys.polish => L::Pl,
+        Lang::Auto if util::system_chinese() => L::Zh,
+        Lang::Auto => L::En,
+    }
+}
+
+/// Chinese needs a face with the characters in it; the rest of the text follows it.
+fn font_family(cfg: &Config, lang: smooth_core::i18n::Lang) -> String {
+    if !cfg.look.font.is_empty() {
+        return cfg.look.font.clone();
+    }
+    if lang == smooth_core::i18n::Lang::Zh {
+        "Microsoft YaHei UI".to_string()
+    } else {
+        String::new()
+    }
+}
+
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
@@ -238,7 +264,10 @@ impl App {
         let host = win::host()?;
         let (link, rx) = Link::new(host);
         let gfx = Gfx::new()?;
-        gfx.shared.set_family(&cfg.look.font);
+        let lang = interface_language(&cfg, &look);
+        smooth_core::i18n::set_language(lang);
+        let font = font_family(&cfg, lang);
+        gfx.shared.set_family(&font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
@@ -275,6 +304,7 @@ impl App {
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
+            font,
             used_up: HashMap::new(),
             agents_at: None,
             hover: None,
@@ -1141,11 +1171,7 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_polish(match cfg.general.language {
-            Lang::Auto => sys.polish,
-            Lang::En => false,
-            Lang::Pl => true,
-        });
+        smooth_core::i18n::set_language(interface_language(cfg, &sys));
         let dark = match cfg.look.theme {
             Theme::Dark => true,
             Theme::Light => false,
@@ -2034,8 +2060,10 @@ impl App {
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
         if was.look != now.look || was.general.language != now.general.language {
-            if was.look.font != now.look.font {
-                self.gfx.shared.set_family(&now.look.font);
+            let font = font_family(&now, interface_language(&now, &self.st.look));
+            if font != self.font {
+                self.gfx.shared.set_family(&font);
+                self.font = font;
             }
             self.look();
             if was.look.glass != now.look.glass {

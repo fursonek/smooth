@@ -244,6 +244,8 @@ mod tests {
         assert!(all.len() > 300);
         let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
         assert!(missing.is_empty(), "{missing:?}");
+        let missing_zh: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known_in(smooth_core::i18n::Lang::Zh, t)).collect();
+        assert!(missing_zh.is_empty(), "no Chinese for: {missing_zh:?}");
     }
     #[test]
     fn the_web_is_always_an_option() {

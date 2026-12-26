@@ -171,6 +171,16 @@ pub fn system_look() -> SystemLook {
     }
 }
 
+/// Whether the interface language of Windows is Chinese.
+pub fn system_chinese() -> bool {
+    const LANG_CHINESE: u16 = 0x04;
+    unsafe {
+        let mut lang = [0u16; 85];
+        windows::Win32::Globalization::GetUserDefaultLocaleName(&mut lang);
+        windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == LANG_CHINESE || text(&lang).starts_with("zh")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
     pub id: isize,
