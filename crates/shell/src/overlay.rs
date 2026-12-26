@@ -130,6 +130,12 @@ fn reserved(c: &Config, scale: f32) -> i32 {
     }
 }
 
+/// One physical pixel short of the monitor width, so `SHQueryUserNotificationState` does not take
+/// the topmost popup overlay for a full-screen application (`QUNS_BUSY`).
+fn overlay_width(w: i32) -> i32 {
+    (w - 1).max(1)
+}
+
 /// Whether the bar keeps anything of the work area for itself. A bar that hides by itself still
 /// keeps two pixels of the edge, so that a maximised window does not cover the whole screen.
 pub fn keeps(c: &Config, trial: bool) -> bool {
@@ -193,7 +199,7 @@ pub struct Overlay {
 
 impl Overlay {
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
-        let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
+        let (show, input) = win::pair(m.x, m.y, overlay_width(m.w), m.h)?;
         Self::inside(gfx, st, m, show, input).inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
@@ -916,6 +922,8 @@ mod tests {
         assert!(!keeps(&c, true), "--try changes nothing");
         c.general.replace_taskbar = false;
         assert!(!keeps(&c, false));
+        assert_eq!(overlay_width(2880), 2879);
+        assert_eq!(overlay_width(1), 1);
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {
