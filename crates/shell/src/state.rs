@@ -2,6 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
+pub use smooth_core::config::Page;
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
@@ -73,22 +74,11 @@ pub enum Menu {
     Tray(Option<u32>, String),
 }
 
+/// What goes back to how it came.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Page {
-    General,
-    Look,
-    Bar,
-    Home,
-    Search,
-    Alerts,
-    Keys,
-    Ai,
-    Feeds,
-    Privacy,
-    About,
-}
-impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+pub enum Reset {
+    Page(Page),
+    All,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -224,6 +214,9 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    /// Ask before putting settings back.
+    AskReset(Reset),
+    Reset(Reset),
     Autostart(bool),
     Claude(Claude),
     /// Ask for a new version now.
@@ -434,6 +427,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// The settings ask whether to put this back.
+    pub resetting: Option<Reset>,
 }
 
 impl State {
@@ -514,6 +509,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            resetting: None,
         }
     }
     pub fn today(&self) -> Date {

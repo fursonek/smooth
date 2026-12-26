@@ -37,6 +37,10 @@ impl App {
         if at.slot == Slot::Menu {
             self.close_menu();
         }
+        // Doing anything else means no.
+        if self.st.resetting.take().is_some() {
+            self.dirty |= topic::VIEW;
+        }
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
@@ -377,6 +381,20 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
+            Act::AskReset(r) => {
+                self.st.resetting = Some(r);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Reset(r) => {
+                // What is being typed would otherwise be saved again after this.
+                self.set_field(None);
+                self.set(|c| match r {
+                    Reset::Page(p) => c.reset(p),
+                    Reset::All => Page::ALL.into_iter().for_each(|p| c.reset(p)),
+                });
+                self.fill_fields();
+                self.dirty |= topic::EDIT;
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());

@@ -1735,14 +1735,19 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
-                let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
-                    self.st.drafts.insert(f, TextBox::new(t));
-                }
+                self.st.resetting = None;
+                self.fill_fields();
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}
+        }
+    }
+    /// The fields in the settings say what is set.
+    pub fn fill_fields(&mut self) {
+        let c = &self.st.cfg;
+        for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+            self.st.drafts.insert(f, TextBox::new(t));
         }
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
