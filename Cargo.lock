@@ -136,6 +136,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-i18n"
+version = "0.5.0"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "smooth-motion"
 version = "0.5.0"
 

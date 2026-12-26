@@ -348,6 +348,12 @@ impl App {
             // The menu was in the way of whatever is under it: this click only closed it.
             return;
         }
+        if self.st.language_grid.target() > 0.0 {
+            let action = hit.and_then(|(slot, place)| self.screens[n].spot(slot, place?)).map(|(spot, _)| &spot.act);
+            if !matches!(action, Some(Act::Language(_))) {
+                return self.act(Act::Language(None), self.keyboard());
+            }
+        }
         let Some((slot, place)) = hit else { return };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
@@ -736,6 +742,7 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if self.st.language_grid.target() > 0.0 => return self.act(Act::Language(None), self.keyboard()),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -819,6 +826,12 @@ impl App {
         let all = s.page.order();
         if all.is_empty() {
             return;
+        }
+        if self.focus.is_none() && self.st.language_grid.target() > 0.0 {
+            let current = self.st.cfg.general.language;
+            if let Some(place) = all.iter().find(|p| matches!(s.page.spot(**p).map(|s| &s.act), Some(Act::Language(Some(lang))) if *lang == current)) {
+                return self.focus_on(n, slot, *place);
+            }
         }
         let now = self.focus.filter(|f| f.1 == slot).and_then(|f| all.iter().position(|p| *p == f.2));
         let next = match now {

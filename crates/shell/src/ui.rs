@@ -111,6 +111,8 @@ pub struct Spot {
     pub role: Role,
     /// Corner radius of the hover highlight; `None`: no highlight.
     pub glow: Option<f32>,
+    /// Share the gutter with adjacent cells without enlarging the visible highlight.
+    pub grid_gap: f32,
     /// A slider's value.
     pub value: f32,
     /// Shown in a bubble while hovering.
@@ -231,6 +233,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             detail: String::new(),
             role: Role::Button,
             glow: Some(glow),
+            grid_gap: 0.0,
             value: 0.0,
             tip: None,
             drag: None,
@@ -292,8 +295,19 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
-        for ((label, on, act), cell) in items.iter().zip(cells) {
+        if items.is_empty() {
+            return;
+        }
+        let mut row = r.inset(3.0, 3.0);
+        let widths: Vec<_> = items.iter().map(|(label, ..)| self.p.measure(label, 12.5, 600).ceil()).collect();
+        let space = row.w - 3.0 * (items.len() - 1) as f32;
+        let equal = space / items.len() as f32;
+        let padding = (space - widths.iter().sum::<f32>()) / items.len() as f32;
+        // Keep equal cells unless a longer label needs spare room from its neighbours.
+        let fit = padding >= 8.0 && widths.iter().any(|w| w + 8.0 > equal);
+        for ((label, on, act), width) in items.iter().zip(widths) {
+            let cell = row.cut_left(if fit { width + padding } else { equal });
+            row.cut_left(3.0);
             if *on {
                 self.p.fill(cell, 9.5, self.c.raised);
             }
@@ -413,5 +427,5 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {u}", if smooth_core::i18n::polish() { s.replace('.', ",") } else { s })
+    format!("{} {u}", smooth_core::i18n::decimal(s))
 }

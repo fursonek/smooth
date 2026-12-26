@@ -55,7 +55,25 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+macro_rules! languages {
+    ($($lang:ident => ($tag:literal, $name:literal, $rule:ident)),+ $(,)?) => {
+        choice!(Lang { Auto, En, $($lang),+ });
+        impl Lang {
+            pub fn locale(self) -> &'static crate::i18n::Locale {
+                use crate::i18n::Locale;
+                match self {
+                    Self::Auto | Self::En => &Locale { tag: "en", name: "English", auto: "Auto · English", plural: Plural::OneOther, text: "", offsets: &[] },
+                    $(Self::$lang => &Locale {
+                        tag: $tag, name: $name, auto: concat!("Auto · ", $name), plural: Plural::$rule,
+                        text: include_str!(concat!(env!("OUT_DIR"), "/", $tag)),
+                        offsets: include!(concat!(env!("OUT_DIR"), "/", $tag, ".rs")),
+                    }),+
+                }
+            }
+        }
+    };
+}
+include!("../locales.rs");
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -469,6 +487,7 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut c = Config::default();
+        c.general.language = Lang::ZhTw;
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);

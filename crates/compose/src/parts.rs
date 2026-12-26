@@ -218,8 +218,8 @@ impl Marquee {
 }
 
 /// Let a strip of scrolled content fade out at the edges of its view instead of being cut off.
-/// `scroller` moves the strips, `y` is the strip's place on it, `view` and `total` are heights.
-pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32, total: f32, soft: f32) -> Result<()> {
+/// `scroller` moves the strips, `view` and `total` are heights.
+pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, view: f32, total: f32, soft: f32) -> Result<()> {
     let c = &gfx.compositor;
     let g = c.CreateLinearGradientBrush()?;
     g.SetMappingMode(CompositionMappingMode::Absolute)?;
@@ -241,7 +241,9 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32
         }
         g.ColorStops()?.Append(&s)?;
     }
-    g.StartAnimation(h!("Offset"), &expr(format!("Vector2(0, -s.Offset.Y - {y})"))?)?;
+    let offset = expr("Vector2(0, -s.Offset.Y - strip.Offset.Y)".into())?;
+    offset.SetReferenceParameter(h!("strip"), &strip.visual)?;
+    g.StartAnimation(h!("Offset"), &offset)?;
     let b = c.CreateMaskBrush()?;
     b.SetSource(strip.brush())?;
     b.SetMask(&g)?;

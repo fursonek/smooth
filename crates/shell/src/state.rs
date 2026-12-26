@@ -143,6 +143,7 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 pub enum Act {
     None,
     Open(What),
+    Language(Option<smooth_core::config::Lang>),
     Toggle(What),
     Close,
     App(String),
@@ -406,6 +407,9 @@ pub struct State {
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
+    pub language_grid: smooth_motion::Animated,
+    pub language_expansion: f32,
+    pub closing_language: Option<smooth_core::config::Lang>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
@@ -489,6 +493,9 @@ impl State {
             day: Date::of(now),
             month: false,
             drafts: Default::default(),
+            language_grid: smooth_motion::Animated::new(0.0),
+            language_expansion: 0.0,
+            closing_language: None,
             field: None,
             results: vec![],
             clips: vec![],
@@ -650,7 +657,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: smooth_core::config::Lang::En, accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
@@ -673,7 +680,7 @@ mod tests {
     }
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: smooth_core::config::Lang::En, accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [pl] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
+/// `what out.png [light] [en|pl|zh-tw|zh-cn|ja|ko] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
 /// picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -35,14 +35,21 @@ pub fn run(args: &[String]) -> Result<()> {
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_polish(has("pl"));
+        use smooth_core::config::Lang;
+        let language = args.iter().skip(2).find_map(|arg| Lang::from_tag(arg)).unwrap_or(Lang::En);
+        smooth_core::i18n::set_language(language);
         let gfx = Gfx::new()?;
+        gfx.shared.set_locale(language.locale().tag);
+        #[cfg(debug_assertions)]
+        if args.first().is_some_and(|s| s == "audit") {
+            return audit(&gfx, std::path::Path::new(args.get(1).map_or("target/i18n/previews", String::as_str)));
+        }
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "pl" && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && Lang::from_tag(a).is_none() && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -76,6 +83,36 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         Ok(())
     }
+}
+
+/// Render in a separate process so changing languages cannot affect parallel tests.
+#[cfg(debug_assertions)]
+fn audit(gfx: &Rc<Gfx>, dir: &std::path::Path) -> Result<()> {
+    use smooth_core::config::Lang;
+    std::fs::create_dir_all(dir).unwrap();
+    let mut failed = false;
+    let mut views: Vec<_> = Page::ALL.iter().map(|page| format!("settings-{page:?}").to_lowercase()).collect();
+    views.extend(["languages", "welcome0", "welcome1", "welcome2", "home", "quick", "start"].map(String::from));
+    for &lang in &Lang::ALL[1..] {
+        smooth_core::i18n::set_language(lang);
+        gfx.shared.set_locale(lang.locale().tag);
+        for (theme, scale) in [("dark", 1.0), ("light", 1.25)] {
+            for name in &views {
+                let mut st = demo(theme == "dark", None, None);
+                let list = pick(&mut st, name).unwrap();
+                let file = dir.join(format!("{}-{theme}-{name}.png", lang.locale().tag));
+                gfx.shared.overflow.replace(Some(Vec::new()));
+                let (w, h, bgra) = paint(gfx, &st, &list, scale)?;
+                for issue in gfx.shared.overflow.take().unwrap() {
+                    eprintln!("{}: {issue}", file.display());
+                    failed = true;
+                }
+                os::image::save_png(&file, &Pixels { w, h, bgra })?;
+            }
+        }
+    }
+    assert!(!failed, "text overflow in locale previews");
+    Ok(())
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
@@ -196,6 +233,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "languages" => {
+            st.language_grid.set(1.0);
+            st.language_expansion = 1.0;
+            What::Settings(Page::General)
+        }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
@@ -469,7 +511,14 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
                 glass(p, st, r, views::radius(x, r.h));
-                view(p, st, ctx, x, r);
+                let draw = |p: &mut Painter| {
+                    view(p, st, ctx, x, r);
+                };
+                if st.language_expansion > 0.0 {
+                    p.isolated(draw);
+                } else {
+                    draw(p);
+                }
             }
         }
     })?;
@@ -480,11 +529,12 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
+    cfg.general.language = smooth_core::i18n::language();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
-    let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, polish: false, accent: None });
+    let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: smooth_core::config::Lang::En, accent: None });
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();

@@ -2,7 +2,7 @@
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
-use crate::views;
+use crate::views::{self, settings};
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
@@ -50,6 +50,7 @@ struct Body {
     scroller: ContainerVisual,
     strips: BTreeMap<i32, Layer>,
     hover: Frame,
+    in_grid: bool,
     ring: Option<Frame>,
     focus: Option<Frame>,
     caret: Option<Caret>,
@@ -78,13 +79,15 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, in_grid: false, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
         let last = ((self.total / TILE).ceil() as i32 - 1).max(0);
         let from = (((self.scroll - TILE * 0.5) / TILE).floor() as i32).clamp(0, last);
         let to = (((self.scroll + self.area.h + TILE * 0.5) / TILE).floor() as i32).clamp(0, last);
+        let split = matches!(w, What::Settings(crate::state::Page::General)).then(|| settings::language_end(cx.st, k));
+        let (from, to) = if split.is_some() { (0, 1) } else { (from, to) };
         let kids = self.scroller.Children()?;
         self.strips.retain(|i, l| {
             let keep = (from - !again as i32..=to + !again as i32).contains(i);
@@ -94,18 +97,27 @@ impl Body {
             keep
         });
         for i in from..=to {
-            if self.strips.contains_key(&i) && !again {
-                continue;
-            }
-            let y = i as f32 * TILE;
-            let h = TILE.min(self.total - y).max(1.0);
+            let (y, h) = match split {
+                Some(_) if i == 0 => (0.0, settings::LANGUAGE_TILE),
+                Some(y) => (y, self.total - y),
+                None => (i as f32 * TILE, TILE.min(self.total - i as f32 * TILE).max(1.0)),
+            };
             let fresh = !self.strips.contains_key(&i);
             if fresh {
                 self.strips.insert(i, cx.gfx.layer()?);
             }
             let l = &self.strips[&i];
+            if fresh || (split.is_some() && i == 1) {
+                l.visual.SetOffset(Vector3 { X: 0.0, Y: (y * k).round(), Z: 0.0 })?;
+            }
+            if !fresh && !again && (split.is_none() || i != 0) {
+                continue;
+            }
             let out = &mut self.out;
             l.paint(self.area.w, h, k, |p| {
+                if let Some(end) = split.filter(|_| i == 0) {
+                    p.clip(rect(0.0, 0.0, self.area.w, end));
+                }
                 p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
                     let mut ui = Ui::new(p, cx.st, cx.ctx);
                     views::body(&mut ui, w);
@@ -113,10 +125,8 @@ impl Body {
                 })
             })?;
             if fresh {
-                let top = (y * k).round();
-                l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
                 if self.limit() > 0.0 {
-                    soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
+                    soft_edges(cx.gfx, l, &self.scroller.cast()?, self.area.h * k, self.total * k, 26.0 * k)?;
                 }
                 kids.InsertAtBottom(&l.visual)?;
             }
@@ -348,6 +358,13 @@ impl Page {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
             self.focus(cx, w, None)?;
+        }
+        Ok(())
+    }
+
+    pub fn reflow(&mut self, cx: &Cx, w: &What) -> Result<()> {
+        if let Some(body) = &mut self.body {
+            body.paint(cx, w, false)?;
         }
         Ok(())
     }
@@ -611,7 +628,15 @@ impl Page {
     pub fn hit(&self, x: f32, y: f32) -> Option<Place> {
         if let Some(b) = self.body.as_ref().filter(|b| b.area.contains(x, y)) {
             let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
-            return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(Place::Body);
+            return b
+                .out
+                .spots
+                .iter()
+                .rposition(|s| {
+                    let pad = s.grid_gap * 0.5;
+                    s.r.contains(bx, by) || (pad > 0.0 && s.r.inset(-pad, -pad).contains(bx, by))
+                })
+                .map(Place::Body);
         }
         self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
     }
@@ -679,10 +704,13 @@ impl Page {
                 f.go(r, q * k, near(f, r), time)?;
                 done[0] = true;
             }
-            Some((Place::Body(_), r, q)) => {
-                if let Some(b) = &self.body {
+            Some((Place::Body(i), r, q)) => {
+                if let Some(b) = &mut self.body {
                     let r = px(r, k);
-                    b.hover.go(r, q * k, near(&b.hover, r), time)?;
+                    let grid = b.out.spots[i].grid_gap > 0.0;
+                    let motion = if grid && b.in_grid { spring } else { near(&b.hover, r) };
+                    b.hover.go(r, q * k, motion, time)?;
+                    b.in_grid = grid;
                     done[1] = true;
                 }
             }
@@ -691,7 +719,8 @@ impl Page {
         if let Some(f) = self.hover.as_ref().filter(|_| !done[0]) {
             f.hide(time)?;
         }
-        if let Some(b) = self.body.as_ref().filter(|_| !done[1]) {
+        if let Some(b) = self.body.as_mut().filter(|_| !done[1]) {
+            b.in_grid = false;
             b.hover.hide(time)?;
         }
         Ok(())

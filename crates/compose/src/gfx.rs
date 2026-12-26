@@ -1,6 +1,6 @@
 //! Devices shared by the whole process, and surfaces to paint on.
 use crate::painter::{Painter, Shared};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use windows::core::*;
 use windows::Foundation::Size;
@@ -78,6 +78,7 @@ impl Gfx {
                 Ok(())
             })();
             if made.is_ok() {
+                self.shared.clear_labels();
                 self.generation.set(self.generation.get() + 1);
             }
             made.is_ok()
@@ -85,6 +86,7 @@ impl Gfx {
     }
     /// Give back memory kept for speed; called when nothing is open.
     pub fn trim(&self) {
+        self.shared.clear_labels();
         unsafe {
             self.device.borrow().ClearResources(0);
             if let Ok(d) = self.d3d.borrow().cast::<IDXGIDevice3>() {
@@ -97,27 +99,40 @@ impl Gfx {
             visual: self.compositor.CreateSpriteVisual()?,
             brush: self.compositor.CreateSurfaceBrush()?,
             gfx: self.clone(),
-            surface: RefCell::new(None),
+            surface: OnceCell::new(),
             size: Cell::new((0, 0)),
             painted: Cell::new(0),
         })
     }
-    /// Paint into memory instead of on screen. Pixels are premultiplied BGRA.
-    pub fn offscreen(&self, w: u32, h: u32, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<Vec<u8>> {
+    /// Render a reusable bitmap on the same device as the compositor.
+    pub(crate) fn raster(&self, size: D2D_SIZE_U, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<(ID2D1DeviceContext, ID2D1Bitmap1)> {
         unsafe {
             let dc = self.device.borrow().CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let format = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
-            let mut props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: format, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, ..Default::default() };
-            let size = D2D_SIZE_U { width: w, height: h };
+            let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: format, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, ..Default::default() };
             let target = dc.CreateBitmap(size, None, 0, &props)?;
-            props.bitmapOptions = D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
-            let read = dc.CreateBitmap(size, None, 0, &props)?;
             dc.SetTarget(&target);
             dc.BeginDraw();
             dc.Clear(None);
             let base = Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: 0.0, M32: 0.0 };
-            draw(&mut Painter::new(&dc, self, base, scale, (w as f32 / scale, h as f32 / scale)));
+            draw(&mut Painter::new(&dc, self, base, scale, (size.width as f32 / scale, size.height as f32 / scale)));
             dc.EndDraw(None, None)?;
+            Ok((dc, target))
+        }
+    }
+    /// Paint into memory instead of on screen. Pixels are premultiplied BGRA.
+    pub fn offscreen(&self, w: u32, h: u32, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<Vec<u8>> {
+        unsafe {
+            let size = D2D_SIZE_U { width: w, height: h };
+            let (dc, target) = self.raster(size, scale, draw)?;
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: target.GetPixelFormat(),
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                ..Default::default()
+            };
+            let read = dc.CreateBitmap(size, None, 0, &props)?;
             read.CopyFromBitmap(None, &target, None)?;
             let m = read.Map(D2D1_MAP_OPTIONS_READ)?;
             let mut out = Vec::with_capacity((w * h * 4) as usize);
@@ -135,33 +150,38 @@ pub struct Layer {
     pub visual: SpriteVisual,
     brush: CompositionSurfaceBrush,
     gfx: Rc<Gfx>,
-    surface: RefCell<Option<CompositionDrawingSurface>>,
+    surface: OnceCell<ICompositionDrawingSurfaceInterop>,
     size: Cell<(i32, i32)>,
     painted: Cell<u64>,
 }
 
 impl Layer {
+    fn surface(&self, px: (i32, i32)) -> Result<&ICompositionDrawingSurfaceInterop> {
+        let interop = if let Some(surface) = self.surface.get() {
+            if self.size.get() == px {
+                return Ok(surface);
+            }
+            unsafe { surface.Resize(windows::Win32::Foundation::SIZE { cx: px.0, cy: px.1 })? };
+            surface
+        } else {
+            let s = self.gfx.surfaces.CreateDrawingSurface(Size { Width: px.0 as f32, Height: px.1 as f32 }, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied)?;
+            self.brush.SetSurface(&s)?;
+            self.brush.SetStretch(CompositionStretch::None)?;
+            self.brush.SetHorizontalAlignmentRatio(0.0)?;
+            self.brush.SetVerticalAlignmentRatio(0.0)?;
+            self.visual.SetBrush(&self.brush)?;
+            let surface = s.cast()?;
+            self.surface.get_or_init(|| surface)
+        };
+        self.visual.SetSize(Vector2 { X: px.0 as f32, Y: px.1 as f32 })?;
+        self.size.set(px);
+        Ok(interop)
+    }
     /// Paint `w`×`h` DIPs at `scale`. The surface is reused while the size stays the same.
     pub fn paint(&self, w: f32, h: f32, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<()> {
         let px = ((w * scale).ceil().max(1.0) as i32, (h * scale).ceil().max(1.0) as i32);
+        let interop = self.surface(px)?;
         unsafe {
-            let mut slot = self.surface.borrow_mut();
-            if slot.is_none() {
-                let s = self.gfx.surfaces.CreateDrawingSurface(Size { Width: px.0 as f32, Height: px.1 as f32 }, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied)?;
-                self.brush.SetSurface(&s)?;
-                self.brush.SetStretch(CompositionStretch::None)?;
-                self.brush.SetHorizontalAlignmentRatio(0.0)?;
-                self.brush.SetVerticalAlignmentRatio(0.0)?;
-                self.visual.SetBrush(&self.brush)?;
-                *slot = Some(s);
-                self.size.set(px);
-            }
-            let interop: ICompositionDrawingSurfaceInterop = slot.as_ref().unwrap().cast()?;
-            if self.size.get() != px {
-                interop.Resize(windows::Win32::Foundation::SIZE { cx: px.0, cy: px.1 })?;
-                self.size.set(px);
-            }
-            self.visual.SetSize(Vector2 { X: px.0 as f32, Y: px.1 as f32 })?;
             let mut at = POINT::default();
             let dc: ID2D1DeviceContext = interop.BeginDraw(None, &mut at)?;
             dc.SetDpi(96.0, 96.0);

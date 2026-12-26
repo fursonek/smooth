@@ -54,7 +54,12 @@ fn main() {
         }
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    smooth_core::i18n::set_polish(util::system_look().polish);
+    let system = util::system_look().language;
+    let language = match first {
+        "--install" | "--uninstall" => smooth_core::config::Config::load(&app::file("config.toml")).general.language.resolve(system),
+        _ => system,
+    };
+    smooth_core::i18n::set_language(language);
     match first {
         "" | "--try" => run(first == "--try"),
         "--render" => {

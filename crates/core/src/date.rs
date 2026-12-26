@@ -1,4 +1,5 @@
 //! Civil dates. Times are "local seconds": seconds since 1970-01-01 on the user's own clock.
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 
 pub const DAY: i64 = 86_400;
@@ -89,7 +90,9 @@ pub fn clock(minutes: i64, h24: bool) -> String {
     if h24 {
         format!("{h}:{m:02}")
     } else {
-        format!("{}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
+        let hour = if h % 12 == 0 { 12 } else { h % 12 };
+        let pattern = if h < 12 { tr("{} AM") } else { tr("{} PM") };
+        pattern.replace("{}", &format!("{hour}:{m:02}"))
     }
 }
 
@@ -103,25 +106,38 @@ pub fn countdown(secs: i64) -> String {
     }
 }
 
+fn unit(value: i64, pattern: &str) -> String {
+    pattern.replace("{}", &value.to_string())
+}
+
+fn pair(value: i64, base: i64, high: &str, low: &str) -> String {
+    let first = unit(value / base, high);
+    let rest = value % base;
+    if rest == 0 && !matches!(crate::i18n::language(), crate::config::Lang::En | crate::config::Lang::Pl) {
+        return first;
+    }
+    format!("{first} {}", unit(rest, low))
+}
+
 /// `4h 13m`, `8m`, `20s`.
 pub fn span(secs: i64) -> String {
     if (1..60).contains(&secs) {
-        return format!("{secs}s");
+        return unit(secs, tr("{}s"));
     }
     let m = (secs.max(0) + 30) / 60;
     if m >= 1440 {
-        format!("{}d {}h", m / 1440, m / 60 % 24)
+        pair(m / 60, 24, tr("{}d"), tr("{}h"))
     } else if m >= 60 {
-        format!("{}h {}m", m / 60, m % 60)
+        pair(m, 60, tr("{}h"), tr("{}m"))
     } else {
-        format!("{m}m")
+        unit(m, tr("{}m"))
     }
 }
 
 /// The same without rounding, for what somebody has asked for: `1m 30s`.
 pub fn exact(secs: i64) -> String {
     match secs {
-        61..3600 if secs % 60 != 0 => format!("{}m {}s", secs / 60, secs % 60),
+        61..3600 if secs % 60 != 0 => pair(secs, 60, tr("{}m"), tr("{}s")),
         _ => span(secs),
     }
 }

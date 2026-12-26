@@ -3,6 +3,12 @@
 const HINTS: &[&str] = &[
     "code",
     "otp",
+    "驗證碼",
+    "验证码",
+    "認証コード",
+    "確認コード",
+    "인증 코드",
+    "인증번호",
     "one-time",
     "one time",
     "passcode",
@@ -43,7 +49,7 @@ pub fn find(text: &str) -> Option<String> {
     if !HINTS.iter().any(|h| low.contains(h)) {
         return None;
     }
-    let hint_at = HINTS.iter().filter_map(|h| low.find(h)).min().unwrap_or(0);
+    let hint_at = HINTS.iter().filter_map(|h| low.find(h).map(|i| low[..i].chars().count())).min().unwrap_or(0);
     let bytes: Vec<char> = text.chars().collect();
     let mut toks: Vec<(usize, String, bool)> = Vec::new();
     let mut i = 0;
@@ -79,6 +85,9 @@ mod tests {
     use super::*;
     #[test]
     fn finds() {
+        for message in ["您的驗證碼是482913", "验证码：482913", "認証コードは482913です", "인증번호 482913"] {
+            assert_eq!(find(message).as_deref(), Some("482913"));
+        }
         assert_eq!(find("Your login code is 482913").as_deref(), Some("482913"));
         assert_eq!(find("482 913 to Twój kod weryfikacyjny").as_deref(), Some("482913"));
         assert_eq!(find("Verification code: 7KQ2XM").as_deref(), Some("7KQ2XM"));
