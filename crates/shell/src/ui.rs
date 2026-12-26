@@ -403,6 +403,18 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     }
 }
 
+/// The language of Windows, or English.
+pub fn tongue(w: &smooth_platform::util::SystemLook) -> smooth_core::i18n::Tongue {
+    use smooth_core::i18n::Tongue;
+    if w.polish {
+        Tongue::Pl
+    } else if w.russian {
+        Tongue::Ru
+    } else {
+        Tongue::En
+    }
+}
+
 /// `1,5 GB` style, short.
 pub fn bytes(n: u64) -> String {
     let n = n as f64;
@@ -413,5 +425,11 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {u}", if smooth_core::i18n::polish() { s.replace('.', ",") } else { s })
+    let u = match u {
+        "TB" => smooth_core::i18n::unit("TB", "ТБ"),
+        "GB" => smooth_core::i18n::unit("GB", "ГБ"),
+        "MB" => smooth_core::i18n::unit("MB", "МБ"),
+        _ => smooth_core::i18n::unit("KB", "КБ"),
+    };
+    format!("{} {u}", smooth_core::i18n::decimal(s))
 }

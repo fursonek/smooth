@@ -26,6 +26,9 @@ const HINTS: &[&str] = &[
     "codice",
     "bestätigung",
     "bestatigung",
+    "код",
+    "парол",
+    "подтвержд",
 ];
 
 fn plausible(tok: &str) -> bool {
@@ -43,7 +46,8 @@ pub fn find(text: &str) -> Option<String> {
     if !HINTS.iter().any(|h| low.contains(h)) {
         return None;
     }
-    let hint_at = HINTS.iter().filter_map(|h| low.find(h)).min().unwrap_or(0);
+    // Counted in characters, like the places of the codes below.
+    let hint_at = HINTS.iter().filter_map(|h| low.find(h)).min().map_or(0, |at| low[..at].chars().count());
     let bytes: Vec<char> = text.chars().collect();
     let mut toks: Vec<(usize, String, bool)> = Vec::new();
     let mut i = 0;
@@ -83,6 +87,8 @@ mod tests {
         assert_eq!(find("482 913 to Twój kod weryfikacyjny").as_deref(), Some("482913"));
         assert_eq!(find("Verification code: 7KQ2XM").as_deref(), Some("7KQ2XM"));
         assert_eq!(find("Kod: 0042. Ważny 10 minut").as_deref(), Some("0042"));
+        assert_eq!(find("Никому не сообщайте код: 4821. Покупка 1500 р").as_deref(), Some("4821"));
+        assert_eq!(find("482913 — ваш код подтверждения").as_deref(), Some("482913"));
         assert_eq!(find("G-123456 is your Google verification code").as_deref(), Some("123456"));
     }
     #[test]

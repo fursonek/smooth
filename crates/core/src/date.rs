@@ -105,6 +105,14 @@ pub fn countdown(secs: i64) -> String {
 
 /// `4h 13m`, `8m`, `20s`.
 pub fn span(secs: i64) -> String {
+    units(plain(secs))
+}
+/// The letters after the numbers in the language of the interface.
+fn units(s: String) -> String {
+    use crate::i18n::unit;
+    s.replace('d', unit("d", "д")).replace('h', unit("h", "ч")).replace('m', unit("m", "м")).replace('s', unit("s", "с"))
+}
+fn plain(secs: i64) -> String {
     if (1..60).contains(&secs) {
         return format!("{secs}s");
     }
@@ -121,7 +129,7 @@ pub fn span(secs: i64) -> String {
 /// The same without rounding, for what somebody has asked for: `1m 30s`.
 pub fn exact(secs: i64) -> String {
     match secs {
-        61..3600 if secs % 60 != 0 => format!("{}m {}s", secs / 60, secs % 60),
+        61..3600 if secs % 60 != 0 => units(format!("{}m {}s", secs / 60, secs % 60)),
         _ => span(secs),
     }
 }
