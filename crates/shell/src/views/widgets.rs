@@ -111,7 +111,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         Island::Disk => {
-            title(ui, &mut a, tr("Disks"), "");
+            let right = if st.stats.disks.is_empty() { String::new() } else { format!("{} {}", bytes(disk_totals(st).0), tr("free")) };
+            title(ui, &mut a, tr("Disks"), &right);
             a.cut_top(4.0);
             for d in &st.stats.disks {
                 let r = a.cut_top(72.0).inset(0.0, 4.0);
@@ -124,7 +125,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
                 let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
                 ui.p.fill(b, 3.5, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
+                ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, disk_color(&c, d.free, d.total));
                 ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
             }
             a.cut_top(6.0);
