@@ -434,6 +434,7 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub touchpad_windows_fallback: bool,
 }
 
 impl State {
@@ -514,6 +515,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            touchpad_windows_fallback: false,
         }
     }
     pub fn today(&self) -> Date {

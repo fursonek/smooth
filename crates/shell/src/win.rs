@@ -44,6 +44,7 @@ pub enum Ev {
     Key(u16),
     Char(char),
     Ime(Ime),
+    Touch(smooth_core::touchpad::TouchFrame),
     Active(isize, bool),
     /// The shell hook: code and window.
     Shell(u32, isize),
@@ -82,6 +83,7 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    static TOUCHPAD: RefCell<smooth_platform::touchpad::Parser> = const { RefCell::new(smooth_platform::touchpad::Parser::new()) };
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -179,6 +181,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_MOUSEWHEEL => {
                 push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
             }
+            WM_INPUT => {
+                TOUCHPAD.with_borrow_mut(|p| p.parse_each(l.0, |f| push(Ev::Touch(f))));
+                return DefWindowProcW(h, m, w, l);
+            }
             WM_SETCURSOR => {
                 if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
                     SetCursor(Some(c));
@@ -263,7 +269,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Ending);
                 return LRESULT(1);
             }
-            WM_ENDSESSION if w.0 != 0 => smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
+            WM_ENDSESSION if w.0 != 0 => {
+                smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2));
+                smooth_platform::touchpad::restore_windows_swipe();
+            }
             WM_GETOBJECT => {
                 if let Some(r) = crate::uia::answer(h, w, l) {
                     return r;
