@@ -1,6 +1,7 @@
 //! Live pictures of other windows, drawn by the window manager on top of everything else in ours.
-use smooth_shapes::{rect, Rect};
+use smooth_shapes::{geom::Projection, rect, Rect};
 use std::ffi::c_void;
+use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
@@ -29,6 +30,58 @@ pub struct Thumbs {
     win: HWND,
     tree: Option<Tree>,
     shown: Vec<Pic>,
+    moving: Option<Moving>,
+}
+
+struct Moving {
+    page: IDCompositionVisual2,
+    source: isize,
+    bands: Vec<Band>,
+    attached: bool,
+}
+
+struct Band {
+    id: isize,
+    page: IDCompositionVisual2,
+    size: (f32, f32),
+    range: (f32, f32),
+}
+
+impl Drop for Band {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DwmUnregisterThumbnail(self.id);
+        }
+    }
+}
+
+impl Moving {
+    fn new(t: &Tree, win: HWND, source: isize, crop: Rect, radius: f32, count: i32) -> Result<Self> {
+        unsafe {
+            let page = t.dev.CreateVisual()?;
+            page.SetOpacityMode(DCOMPOSITION_OPACITY_MODE_LAYER)?;
+            let mut bands = Vec::with_capacity(count as usize);
+            let height = crop.h as i32;
+            for i in 0..count {
+                // Share one source row across joins to cover sub-pixel rounding.
+                let start = i * height / count;
+                let end = ((i + 1) * height / count + 1).min(height);
+                let source_rect = RECT { left: crop.x as i32, top: crop.y as i32 + start, right: crop.right() as i32, bottom: crop.y as i32 + end };
+                let size = (crop.w, (end - start) as f32);
+                let child = t.dev.CreateVisual()?;
+                child.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
+                child.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+                let r = radius.min(size.1 * 0.5);
+                child.SetClip(&rounded_edges(t, size, if i == 0 { r } else { 0.0 }, if i + 1 == count { r } else { 0.0 })?)?;
+                let (content, id) = shared_picture(t, win, HWND(source as _), source_rect, true).ok_or_else(|| Error::from(E_FAIL))?;
+                let band = Band { id, page: child, size, range: (start as f32 / crop.h, end as f32 / crop.h) };
+                band.page.AddVisual(&content.cast::<IDCompositionVisual2>()?, false, None)?;
+                page.AddVisual(&band.page, true, None)?;
+                bands.push(band);
+            }
+            Ok(Self { page, source, bands, attached: false })
+        }
+    }
 }
 
 struct Pic {
@@ -44,7 +97,7 @@ struct Pic {
 
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![] }
+        Thumbs { win: HWND(win as _), tree: None, shown: vec![], moving: None }
     }
     fn tree(&mut self) -> Option<&Tree> {
         if self.tree.is_none() {
@@ -99,6 +152,85 @@ impl Thumbs {
             }
         }
     }
+    /// Allocate the picture while a caption button is held. It stays detached,
+    /// so holding the button or cancelling never covers the real application.
+    pub fn prepare(&mut self, source: isize, crop: Rect, radius: f32, bands: i32) -> bool {
+        if crop.w <= 0.0 || crop.h <= 0.0 {
+            return false;
+        }
+        self.stop_animation();
+        let win = self.win;
+        let Some(t) = self.tree() else { return false };
+        let count = bands.clamp(1, (crop.h as i32).clamp(1, 32));
+        let create = |n| Moving::new(t, win, source, crop, radius, n);
+        self.moving = create(count).or_else(|err| if count > 1 { create(1) } else { Err(err) }).ok();
+        self.moving.is_some()
+    }
+
+    /// One compositor transaction moves all strips together. A reversal reuses the
+    /// existing picture, with no second snapshot of a partially restored window.
+    pub fn animate(&mut self, source: isize, crop: Rect, time: Duration, radius: f32, bands: i32, sample: impl Fn(f32, f32, f32) -> Projection) -> bool {
+        if time.is_zero() {
+            return false;
+        }
+        let reuse = self.moving.as_ref().is_some_and(|m| m.source == source);
+        if !reuse && !self.prepare(source, crop, radius, bands) {
+            return false;
+        }
+        let play = |this: &mut Self| -> Result<()> {
+            let (Some(m), Some(t)) = (&mut this.moving, &this.tree) else { return Err(E_FAIL.into()) };
+            project(t, m, time, &sample)?;
+            unsafe {
+                if !m.attached {
+                    t.host.AddVisual(&m.page, false, None)?;
+                    m.attached = true;
+                }
+                t.dev.Commit()
+            }
+        };
+        if play(self).is_ok() {
+            return true;
+        }
+        // On constrained compositors a single perspective plane is still usable.
+        if self.moving.as_ref().is_some_and(|m| m.bands.len() > 1) && self.prepare(source, crop, radius, 1) && play(self).is_ok() {
+            return true;
+        }
+        self.stop_animation();
+        false
+    }
+
+    /// The real window has resumed painting underneath the last animation frame.
+    /// Dissolve the whole picture as one layer so adjacent strips stay seamless.
+    pub fn dissolve(&self, time: Duration) -> bool {
+        let (Some(m), Some(t)) = (&self.moving, &self.tree) else { return false };
+        let fade = || -> Result<()> {
+            unsafe {
+                let a = t.dev.CreateAnimation()?;
+                let k = time.as_secs_f32().recip();
+                a.AddCubic(0.0, 1.0, 0.0, -3.0 * k * k, 2.0 * k * k * k)?;
+                a.End(time.as_secs_f64(), 0.0)?;
+                m.page.cast::<IDCompositionVisual3>()?.SetOpacity(&a)?;
+                t.dev.Commit()
+            }
+        };
+        !time.is_zero() && fade().is_ok()
+    }
+
+    pub fn animating(&self) -> bool {
+        self.moving.as_ref().is_some_and(|m| m.attached)
+    }
+
+    pub fn stop_animation(&mut self) {
+        if let (Some(moving), Some(t)) = (self.moving.take(), &self.tree) {
+            if !moving.attached {
+                return;
+            }
+            unsafe {
+                let _ = t.host.RemoveVisual(&moving.page);
+                let _ = t.dev.Commit();
+            }
+        }
+    }
     fn drop_pic(&self, p: Pic) {
         unsafe {
             let _ = DwmUnregisterThumbnail(p.id);
@@ -122,19 +254,8 @@ impl Thumbs {
             let q = at.center((w * k).round(), (h * k).round());
             let q = rect(q.x.round(), q.y.round(), q.w, q.h);
             let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
-            if let (Some(f), Some(t)) = (shared(), self.tree()) {
-                const ENABLE_3D: u32 = 0x400_0000;
-                let p = DWM_THUMBNAIL_PROPERTIES {
-                    dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | ENABLE_3D,
-                    rcDestination: whole,
-                    rcSource: whole,
-                    opacity: 255,
-                    fVisible: true.into(),
-                    ..Default::default()
-                };
-                let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
-                if f(win, source, 2, &p, t.dev.as_raw(), &mut v, &mut id).is_ok() && !v.is_null() {
-                    let v = IUnknown::from_raw(v);
+            if let Some(t) = self.tree() {
+                if let Some((v, id)) = shared_picture(t, win, source, whole, false) {
                     if let Ok(page) = place(t, &v, q, k, (w, h), radius) {
                         let _ = DwmUnregisterThumbnail(plain);
                         return Some(Pic { source: src, at, fills: q, k, id, page: Some(page) });
@@ -146,6 +267,119 @@ impl Thumbs {
             p.put();
             Some(p)
         }
+    }
+}
+
+unsafe fn shared_picture(t: &Tree, win: HWND, source: HWND, source_rect: RECT, freeze: bool) -> Option<(IUnknown, isize)> {
+    const ENABLE_3D: u32 = 0x400_0000;
+    // Keep the last composed image through a state change. The live source can
+    // momentarily have no surface while an application redraws after a restore.
+    const FREEZE: u32 = 0x10_0000;
+    let p = DWM_THUMBNAIL_PROPERTIES {
+        dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | ENABLE_3D | if freeze { FREEZE } else { 0 },
+        rcDestination: RECT { left: 0, top: 0, right: source_rect.right - source_rect.left, bottom: source_rect.bottom - source_rect.top },
+        rcSource: source_rect,
+        opacity: 255,
+        fVisible: true.into(),
+        ..Default::default()
+    };
+    let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
+    let result = unsafe { shared()?(win, source, 2, &p, t.dev.as_raw(), &mut v, &mut id) };
+    let visual = (!v.is_null()).then(|| unsafe { IUnknown::from_raw(v) });
+    if result.is_ok() && id != 0 {
+        if let Some(visual) = visual {
+            return Some((visual, id));
+        }
+    }
+    if id != 0 {
+        let _ = unsafe { DwmUnregisterThumbnail(id) };
+    }
+    None
+}
+
+const SAMPLES: usize = 25;
+
+fn project(t: &Tree, m: &Moving, time: Duration, sample: &impl Fn(f32, f32, f32) -> Projection) -> Result<()> {
+    for band in &m.bands {
+        project_band(t, band, time, |p| sample(p, band.range.0, band.range.1))?;
+    }
+    let opacity = std::array::from_fn(|i| sample(i as f32 / (SAMPLES - 1) as f32, 0.0, 1.0).opacity);
+    unsafe { m.page.cast::<IDCompositionVisual3>()?.SetOpacity(&animation(t, time.as_secs_f64(), opacity)?) }
+}
+
+fn project_band(t: &Tree, m: &Band, time: Duration, sample: impl Fn(f32) -> Projection) -> Result<()> {
+    let samples: [Projection; SAMPLES] = std::array::from_fn(|i| sample(i as f32 / (SAMPLES - 1) as f32));
+    let frames = samples.map(|f| f.matrix(m.size.0, m.size.1));
+    if frames.iter().flatten().any(|n| !n.is_finite()) {
+        return Err(E_INVALIDARG.into());
+    }
+    unsafe {
+        let page = m.page.cast::<IDCompositionVisual3>()?;
+        let matrix = t.dev.CreateMatrixTransform3D()?;
+        let values = |i: usize| frames.map(|f| f[i]);
+        let seconds = time.as_secs_f64();
+        for (i, (row, col)) in [(0, 0), (1, 0), (1, 1), (1, 3), (3, 0), (3, 1), (3, 3)].into_iter().enumerate() {
+            let v = values(i);
+            if v.iter().all(|x| *x == v[0]) {
+                matrix.SetMatrixElement2(row, col, v[0])?;
+            } else {
+                matrix.SetMatrixElement(row, col, &animation(t, seconds, v)?)?;
+            }
+        }
+        // Keep the geometric fold even when a device cannot shade a DWM visual.
+        let light = samples.map(|f| f.light);
+        if light.iter().any(|v| *v != 0.0) {
+            let _ = shade(t, &page, seconds, light);
+        } else {
+            let _ = page.SetEffect(None);
+        }
+        page.SetTransform(&matrix)
+    }
+}
+
+/// Mix towards white on the lip and darken the paper behind it. Multiplying
+/// the highlight by source alpha leaves the transparent corners untouched.
+fn shade(t: &Tree, page: &IDCompositionVisual3, seconds: f64, light: [f32; SAMPLES]) -> Result<()> {
+    unsafe {
+        let effect = t.dev.cast::<IDCompositionDevice3>()?.CreateColorMatrixEffect()?;
+        let gain = animation(t, seconds, light.map(|v| 1.0 - v.abs()))?;
+        let highlight = animation(t, seconds, light.map(|v| v.max(0.0)))?;
+        for c in 0..3 {
+            effect.SetMatrixElement(c, c, &gain)?;
+            effect.SetMatrixElement(3, c, &highlight)?;
+        }
+        effect.SetMatrixElement2(3, 3, 1.0)?;
+        effect.SetClampOutput(true)?;
+        page.SetEffect(&effect)
+    }
+}
+
+/// Shape-preserving cubic Hermite interpolation. The two pieces meeting at a knot have
+/// the same velocity, and an opacity plateau cannot ring outside [0, 1].
+fn tangent(values: &[f32], i: usize) -> f32 {
+    if i == 0 || i + 1 == values.len() {
+        return 0.0;
+    }
+    let (a, b) = (values[i] - values[i - 1], values[i + 1] - values[i]);
+    if a * b <= 0.0 {
+        0.0
+    } else {
+        2.0 * a * b / (a + b)
+    }
+}
+
+fn animation(t: &Tree, seconds: f64, values: [f32; SAMPLES]) -> Result<IDCompositionAnimation> {
+    let step = seconds / (SAMPLES - 1) as f64;
+    let k = step.recip() as f32;
+    unsafe {
+        let animation = t.dev.CreateAnimation()?;
+        for (i, pair) in values.windows(2).enumerate() {
+            let delta = pair[1] - pair[0];
+            let (v, w) = (tangent(&values, i), tangent(&values, i + 1));
+            animation.AddCubic(i as f64 * step, pair[0], v * k, (3.0 * delta - 2.0 * v - w) * k * k, (v + w - 2.0 * delta) * k * k * k)?;
+        }
+        animation.End(seconds, values[SAMPLES - 1])?;
+        Ok(animation)
     }
 }
 
@@ -171,23 +405,29 @@ impl Pic {
     }
 }
 
-fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32) -> Result<IDCompositionVisual2> {
+fn rounded_edges(t: &Tree, size: (f32, f32), top: f32, bottom: f32) -> Result<IDCompositionRectangleClip> {
     unsafe {
-        let v: IDCompositionVisual2 = v.cast()?;
         let clip = t.dev.CreateRectangleClip()?;
         clip.SetLeft2(0.0)?;
         clip.SetTop2(0.0)?;
         clip.SetRight2(size.0)?;
         clip.SetBottom2(size.1)?;
-        let q = radius / k;
-        clip.SetTopLeftRadiusX2(q)?;
-        clip.SetTopLeftRadiusY2(q)?;
-        clip.SetTopRightRadiusX2(q)?;
-        clip.SetTopRightRadiusY2(q)?;
-        clip.SetBottomLeftRadiusX2(q)?;
-        clip.SetBottomLeftRadiusY2(q)?;
-        clip.SetBottomRightRadiusX2(q)?;
-        clip.SetBottomRightRadiusY2(q)?;
+        clip.SetTopLeftRadiusX2(top)?;
+        clip.SetTopLeftRadiusY2(top)?;
+        clip.SetTopRightRadiusX2(top)?;
+        clip.SetTopRightRadiusY2(top)?;
+        clip.SetBottomLeftRadiusX2(bottom)?;
+        clip.SetBottomLeftRadiusY2(bottom)?;
+        clip.SetBottomRightRadiusX2(bottom)?;
+        clip.SetBottomRightRadiusY2(bottom)?;
+        Ok(clip)
+    }
+}
+
+fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32) -> Result<IDCompositionVisual2> {
+    unsafe {
+        let v: IDCompositionVisual2 = v.cast()?;
+        let clip = rounded_edges(t, size, radius / k, radius / k)?;
         let page = t.dev.CreateVisual()?;
         page.SetTransform2(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: at.x, M32: at.y })?;
         page.SetClip(&clip)?;
@@ -199,6 +439,7 @@ fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32
 
 impl Drop for Thumbs {
     fn drop(&mut self) {
+        self.stop_animation();
         self.clear();
     }
 }

@@ -212,15 +212,30 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            if let Some(q) = l.row(tr("Shadow"), tr("Shadow around the bar and panels"), 252.0) {
+                let r = rect(q.right() - 244.0, q.cy() - 15.0, 192.0, 30.0);
+                l.ui.slider(r, cfg.look.shadow, None, tr("Shadow"), Slide::Shadow);
+                l.ui.center(&format!("{:.0}%", cfg.look.shadow * 100.0), rect(q.right() - 46.0, r.y, 46.0, r.h), 12.5, 600, l.ui.c.dim);
+            }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
+            l.pick(
+                tr("Window transitions"),
+                tr("Minimise from the title bar or Smooth"),
+                picks!(cfg.look.windows, look.windows; tr("System") => WindowMotion::System, tr("Scale") => WindowMotion::Scale, tr("Sweep") => WindowMotion::Sweep, tr("Peel") => WindowMotion::Peel, tr("Fade") => WindowMotion::Fade),
+            );
+            l.toggle(tr("Independent window animations"), tr("Keep the selected effect when Windows pauses animations"), cfg.look.independent_windows, |c| c.look.independent_windows ^= true);
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
-                l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
+                l.note(if cfg.look.animate_windows(true) {
+                    tr("Window transitions are on. Other animations follow Windows.")
+                } else {
+                    tr("Animation effects are switched off in Windows, so everything appears at once here too.")
+                });
             }
         }
         Page::Bar => {

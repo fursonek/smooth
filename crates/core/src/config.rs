@@ -53,6 +53,14 @@ choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
+choice!(WindowMotion { System, Scale, Sweep, Peel, Fade });
+
+impl WindowMotion {
+    pub fn curved(self) -> bool {
+        matches!(self, Self::Sweep | Self::Peel)
+    }
+}
+
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
@@ -157,11 +165,16 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    /// Opacity of the shadow around Smooth's glass surfaces, from 0 to 1.
+    pub shadow: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub windows: WindowMotion,
+    /// Opt in to dock transitions even if Windows temporarily suspends UI motion.
+    pub independent_windows: bool,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -304,16 +317,25 @@ impl Default for General {
         }
     }
 }
+impl Look {
+    pub fn animate_windows(&self, reduced: bool) -> bool {
+        self.windows != WindowMotion::System && (!reduced || self.independent_windows)
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            shadow: 0.45,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            windows: WindowMotion::System,
+            independent_windows: false,
             marquee: true,
             album_colour: true,
         }
@@ -432,6 +454,7 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.shadow = if self.look.shadow.is_finite() { self.look.shadow.clamp(0.0, 1.0) } else { Look::default().shadow };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -456,6 +479,31 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn window_appearance_keeps_defaults_and_clamps_shadow() {
+        let older = Config::parse("[look]\ntint = 0.8");
+        assert_eq!((older.look.shadow, older.look.windows), (Look::default().shadow, WindowMotion::System));
+        let c = Config::parse("[look]\nshadow = -1.0\nwindows = 'sweep'");
+        assert_eq!((c.look.shadow, c.look.windows), (0.0, WindowMotion::Sweep));
+        let paper = Config::parse("[look]\nwindows = 'peel'");
+        assert_eq!(paper.look.windows, WindowMotion::Peel);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&paper).unwrap()).look.windows, WindowMotion::Peel);
+        assert_eq!(Config::parse("[look]\nshadow = 2.0").look.shadow, 1.0);
+        assert_eq!(Config::parse("[look]\nshadow = nan").look.shadow, Look::default().shadow);
+    }
+    #[test]
+    fn independent_transitions_are_opt_in_and_never_override_system_mode() {
+        let mut c = Config::parse("[look]\nwindows = 'sweep'");
+        assert!(!c.look.animate_windows(true));
+        assert!(c.look.animate_windows(false));
+        c.look.independent_windows = true;
+        assert!(c.look.animate_windows(true));
+        c.look.windows = WindowMotion::System;
+        assert!(!c.look.animate_windows(true));
+        assert!(!c.look.animate_windows(false));
+        assert!(Config::parse("[look]\nwindows = 'scale'\nindependent_windows = true").look.animate_windows(true));
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

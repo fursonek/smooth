@@ -213,6 +213,166 @@ pub struct Landing {
 fn from(r: RECT) -> Rect {
     rect(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowFrame {
+    pub screen: isize,
+    pub bounds: Rect,
+    /// Visible part in coordinates of the full (including resize borders) DWM surface.
+    pub crop: Rect,
+    pub maximized: bool,
+}
+
+/// If the query fails, assume DWM will animate. Two overlapping paths look worse
+/// than leaving one native action alone.
+pub fn native_minimise_animation() -> bool {
+    let size = size_of::<ANIMATIONINFO>() as u32;
+    let mut info = ANIMATIONINFO { cbSize: size, iMinAnimate: 1 };
+    unsafe { SystemParametersInfoW(SPI_GETANIMATION, size, Some(&mut info as *mut _ as _), Default::default()).is_err() || info.iMinAnimate != 0 }
+}
+
+pub fn minimized(h: isize) -> bool {
+    unsafe { IsIconic(hwnd(h)).as_bool() }
+}
+
+/// Sample the actual restored frame without forcing a paint in another process.
+/// An empty invalid region alone does not mean that a GPU client has presented.
+pub fn painted_bounds(h: isize) -> Option<Rect> {
+    let w = hwnd(h);
+    unsafe {
+        if !IsWindowVisible(w).as_bool() || cloaked(w) || GetUpdateRect(w, None, false).as_bool() {
+            return None;
+        }
+        let mut bounds = RECT::default();
+        DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut bounds as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+        (bounds.right > bounds.left && bounds.bottom > bounds.top).then(|| from(bounds))
+    }
+}
+
+/// A minimised window's current rectangle can be at (-32000,-32000). Use its restore
+/// placement instead, converting workspace coordinates to desktop coordinates once.
+pub fn frame(h: isize, destination: isize, remembered: Option<WindowFrame>) -> Option<WindowFrame> {
+    unsafe {
+        let w = hwnd(h);
+        if !IsWindowVisible(w).as_bool() || cloaked(w) || hung(h) {
+            return None;
+        }
+        let monitor = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return None;
+        }
+        let thumb = DwmRegisterThumbnail(hwnd(destination), w).ok()?;
+        let size = DwmQueryThumbnailSourceSize(thumb);
+        let _ = DwmUnregisterThumbnail(thumb);
+        let size = size.ok()?;
+        let (width, height) = (size.cx as f32, size.cy as f32);
+        if width < 32.0 || height < 24.0 {
+            return None;
+        }
+        let display = from(info.rcMonitor);
+        let near = |x: f32, y: f32| (x - y).abs() <= 4.0;
+        let same_size = |r: Rect| near(r.w, width) && near(r.h, height);
+        let (bounds, crop, maximized) = if minimized(h) {
+            // Snap layouts and custom title bars don't necessarily use the restore
+            // rectangle reported by GetWindowPlacement. Prefer the last visible frame.
+            if let Some(previous) = remembered.filter(|f| f.screen == id_of(monitor) && same_size(f.bounds)) {
+                return Some(previous);
+            }
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            GetWindowPlacement(w, &mut p).ok()?;
+            let work = from(info.rcWork);
+            if p.flags.contains(WPF_RESTORETOMAXIMIZED) || same_size(work) {
+                let dpi = GetDpiForWindow(w);
+                let side = (GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)).max(0) as f32;
+                (work, rect(side, side, width, height), true)
+            } else {
+                let raw = from(p.rcNormalPosition).offset(work.x - display.x, work.y - display.y);
+                // Use the real thumbnail size. Borderless apps can still have WS_THICKFRAME.
+                let side = ((raw.w - width) * 0.5).round().clamp(0.0, 40.0);
+                let top = (raw.h - height - side).clamp(0.0, 40.0);
+                if (raw.w - width).abs() > 80.0 || (raw.h - height).abs() > 80.0 {
+                    return None;
+                }
+                (rect(raw.x + side, raw.y + top, width, height), rect(side, top, width, height), false)
+            }
+        } else {
+            let mut raw = RECT::default();
+            let mut visible = RECT::default();
+            GetWindowRect(w, &mut raw).ok()?;
+            DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut visible as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+            let seen = from(visible);
+            let left = (visible.left - raw.left).max(0) as f32;
+            let top = (visible.top - raw.top).max(0) as f32;
+            let crop = if same_size(from(raw)) && !same_size(seen) {
+                // Some borderless windows publish their raw dimensions as thumbnail size.
+                rect(left, top, seen.w.min(width - left), seen.h.min(height - top))
+            } else if (seen.w - width).abs() <= 32.0 && (seen.h - height).abs() <= 32.0 {
+                rect(left, top, width, height)
+            } else {
+                return None;
+            };
+            (seen, crop, IsZoomed(w).as_bool())
+        };
+        // A partially off-screen window is common. Clip it to the overlay when the
+        // missing area is off the desktop, but don't cut through a second monitor.
+        if bounds.w < 32.0
+            || bounds.h < 24.0
+            || crop.w < 1.0
+            || crop.h < 1.0
+            || (bounds.w - crop.w).abs() > 48.0
+            || (bounds.h - crop.h).abs() > 48.0
+            || bounds.right() <= display.x
+            || bounds.bottom() <= display.y
+            || bounds.x >= display.right()
+            || bounds.y >= display.bottom()
+        {
+            return None;
+        }
+        if GetSystemMetrics(SM_CMONITORS) > 1 {
+            for x in [bounds.x + 12.0, bounds.right() - 12.0] {
+                for y in [bounds.y + 12.0, bounds.bottom() - 12.0] {
+                    let other = MonitorFromPoint(POINT { x: x as i32, y: y as i32 }, MONITOR_DEFAULTTONULL);
+                    if !other.0.is_null() && other != monitor {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(WindowFrame { screen: id_of(monitor), bounds, crop, maximized })
+    }
+}
+
+/// Suppress DWM on the one window whose animation Smooth is preparing.
+/// Drop the guard on cancellation as well as on a completed state change.
+pub struct TransitionGuard {
+    window: isize,
+    owner: u32,
+}
+
+impl TransitionGuard {
+    pub fn acquire(window: isize) -> Option<Self> {
+        let owner = pid(hwnd(window));
+        if owner == 0 || !Self::set(window, true) {
+            return None;
+        }
+        Some(Self { window, owner })
+    }
+
+    fn set(window: isize, disabled: bool) -> bool {
+        let value = BOOL::from(disabled);
+        unsafe { DwmSetWindowAttribute(hwnd(window), DWMWA_TRANSITIONS_FORCEDISABLED, &value as *const _ as _, size_of::<BOOL>() as u32).is_ok() }
+    }
+}
+
+impl Drop for TransitionGuard {
+    fn drop(&mut self) {
+        if self.owner != 0 && pid(hwnd(self.window)) == self.owner {
+            Self::set(self.window, false);
+        }
+    }
+}
+
 /// Where window `h` goes when it is dropped at that point of the desktop. A maximised one stays
 /// maximised and a full-screen one full-screen, so on the screen they are on they go nowhere.
 /// Others keep their size.
@@ -425,12 +585,73 @@ pub fn listed_game(exe: &str) -> bool {
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
+    /// Press or release of an application's own minimise button.
+    Caption(isize, bool),
+    /// A native minimisation or restore. The window manager owns the window pixels.
+    Visibility(isize, bool),
     /// Another process took the foreground.
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
     Moved,
     /// A taskbar window of Explorer was shown.
     Taskbar,
+}
+
+/// Only inspect captures near a title bar. The target application still owns
+/// the entire gesture, including a drag off the button or a cancelled press.
+pub static CAPTIONS: AtomicBool = AtomicBool::new(false);
+
+fn in_button(r: RECT, p: POINT) -> bool {
+    p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+}
+
+fn title_button(info: &TITLEBARINFOEX, p: POINT) -> Option<bool> {
+    // The screen rect is authoritative. WM_NCHITTEST can use different
+    // coordinates for non-client controls on scaled monitors.
+    const UNAVAILABLE: u32 = 0x1;
+    const INVISIBLE: u32 = 0x8000;
+    (2..=5).find(|&i| in_button(info.rgrect[i], p)).map(|i| i == 2 && info.rgstate[i] & (UNAVAILABLE | INVISIBLE) == 0)
+}
+
+fn minimise_press(w: HWND) -> bool {
+    unsafe {
+        let mut p = POINT::default();
+        let mut r = RECT::default();
+        if w.is_invalid() || GetCursorPos(&mut p).is_err() || GetWindowRect(w, &mut r).is_err() || !in_button(r, p) {
+            return false;
+        }
+        let dpi = GetDpiForWindow(w).max(96) as f32;
+        let dx = (p.x - r.left).min(r.right - p.x) as f32 * 96.0 / dpi;
+        let dy = (p.y - r.top) as f32 * 96.0 / dpi;
+        if dy > 64.0 || dx > 260.0 || !WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32).contains(WS_MINIMIZEBOX) || IsIconic(w).as_bool() {
+            return false;
+        }
+        // Bounded queries run on the WinEvent thread, never the rendering thread.
+        let ask = |msg, param| {
+            let mut result = 0;
+            let flags = SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT;
+            (SendMessageTimeoutW(w, msg, WPARAM(0), param, flags, 14, Some(&mut result)).0 != 0).then_some(result as u32)
+        };
+        let mut info = TITLEBARINFOEX { cbSize: size_of::<TITLEBARINFOEX>() as u32, ..Default::default() };
+        if ask(WM_GETTITLEBARINFOEX, LPARAM(&mut info as *mut _ as isize)).is_none() {
+            return false;
+        }
+        if let Some(hit) = title_button(&info, p) {
+            return hit;
+        }
+        // Some apps paint their own controls. Only consider a client hit in
+        // the conventional minimise slot, and still require an actual minimise.
+        let point = LPARAM(((p.x & 0xffff) | (p.y << 16)) as isize);
+        match ask(WM_NCHITTEST, point) {
+            Some(HTMINBUTTON) => true,
+            Some(HTCLIENT) => {
+                let rtl = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32).contains(WS_EX_LAYOUTRTL);
+                let from_end = if rtl { p.x - r.left } else { r.right - p.x };
+                (92.0..=145.0).contains(&(from_end as f32 * 96.0 / dpi)) && dy <= 46.0
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Report `Change::Moved` as well.
@@ -440,6 +661,7 @@ const MOVES: Duration = Duration::from_millis(50);
 
 thread_local! {
     static POST: RefCell<Option<Post<Change>>> = const { RefCell::new(None) };
+    static CAPTURE: Cell<Option<(isize, isize)>> = const { Cell::new(None) };
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -452,12 +674,32 @@ pub fn watch(post: Post<Change>) {
             return;
         }
         let what = match ev {
+            EVENT_SYSTEM_CAPTURESTART => {
+                if !CAPTIONS.load(Relaxed) {
+                    return;
+                }
+                let root = unsafe { GetAncestor(h, GA_ROOT) };
+                if !minimise_press(root) {
+                    return;
+                }
+                CAPTURE.set(Some((id(h), id(root))));
+                Change::Caption(id(root), true)
+            }
+            EVENT_SYSTEM_CAPTUREEND => {
+                let Some((child, root)) = CAPTURE.get() else { return };
+                if child != id(h) {
+                    return;
+                }
+                CAPTURE.set(None);
+                Change::Caption(root, false)
+            }
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
                 Change::Foreground
             }
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
+            EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => Change::Visibility(id(h), ev == EVENT_SYSTEM_MINIMIZESTART),
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
@@ -505,6 +747,7 @@ pub fn watch(post: Post<Change>) {
         POST.set(Some(post));
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+            (EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
@@ -550,6 +793,20 @@ pub fn describe(exe: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn caption_hit_uses_physical_button_edges_even_on_a_negative_monitor() {
+        let mut title = TITLEBARINFOEX::default();
+        title.rgrect[2] = RECT { left: -197, top: 0, right: -137, bottom: 38 };
+        title.rgrect[3] = RECT { left: -137, top: 0, right: -77, bottom: 38 };
+        title.rgrect[5] = RECT { left: -77, top: 0, right: -17, bottom: 38 };
+        for (x, y, hit) in [(-197, 0, Some(true)), (-138, 37, Some(true)), (-137, 0, Some(false)), (-77, 10, Some(false)), (-180, 38, None)] {
+            assert_eq!(title_button(&title, POINT { x, y }), hit);
+        }
+        for disabled in [0x1, 0x8000] {
+            title.rgstate[2] = disabled;
+            assert_eq!(title_button(&title, POINT { x: -162, y: 18 }), Some(false));
+        }
+    }
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {
         assert!(!listed_game(""));
