@@ -89,6 +89,7 @@ the compositor on the graphics card either way. The device can be lost at any ti
 
 Icons are taken straight from the files they are in. The usual way, `IShellItemImageFactory`, leaves every icon it has touched in a list of the shell's, at
 256×256 and for as long as the process lives, which made 48 MB for some 230 apps.
+A program with no icon in its file is asked for the one its window shows.
 
 ## The loop
 
@@ -116,6 +117,10 @@ The low-level keyboard hook has a thread to itself and only runs a small state m
 not return within the time Windows allows, it would be removed without notice, so nothing else may happen there. The machine also compares
 its idea of the held keys with the real one, since key releases disappear behind the lock screen and administrator prompts. And a release always
 goes where its press went: if Windows saw Ctrl go down and not come up, it would stay down for every program.
+
+Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
+appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
+somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
 
 ## Handing on the keyboard
 
@@ -158,8 +163,8 @@ Whoever asks Explorer for something waits for its answer. That is what the threa
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
 
 The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
-A second copy of the program (`--strip`, gone at once) says where the strip is: Windows hands the rectangle over in shared memory, but only
-between two processes, and the first `Shell_TrayWnd` it finds is our own.
+When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
+copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 
 ## Hiding
 

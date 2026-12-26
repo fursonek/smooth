@@ -66,6 +66,7 @@ fn main() {
             "net" => {
                 let tx = net::start(show("net"));
                 let _ = tx.send(net::Cmd::Scan);
+                let _ = tx.send(net::Cmd::Devices);
                 wait(4000);
             }
             "power" => {
