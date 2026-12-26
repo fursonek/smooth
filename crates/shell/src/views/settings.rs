@@ -240,6 +240,47 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            if cfg.bar.edge == Edge::Bottom {
+                l.pick(tr("Pill"), "", picks!(cfg.bar.pill, bar.pill; tr("In the bar") => PillAt::Bar, tr("Alone at the top") => PillAt::Top));
+            }
+            if cfg.bar.pill_apart() {
+                l.pick(
+                    tr("Shape of the pill"),
+                    "",
+                    picks!(cfg.bar.pill_shape, bar.pill_shape; tr("Island") => PillShape::Island, tr("Notch") => PillShape::Notch, tr("Thin line") => PillShape::Line, tr("Hidden") => PillShape::Hidden),
+                );
+                if cfg.bar.pill_shape == PillShape::Hidden {
+                    l.toggle(tr("Leave a small line"), tr("It shows where the pill is"), cfg.bar.pill_mark, |c| c.bar.pill_mark ^= true);
+                } else {
+                    l.toggle(tr("Join the screen edge"), tr("Without a gap above it"), cfg.bar.pill_join, |c| c.bar.pill_join ^= true);
+                }
+                if cfg.bar.pill_shape == PillShape::Notch {
+                    l.toggle(tr("Words in the notch"), tr("Without them it stays empty until there is news"), cfg.bar.pill_words, |c| c.bar.pill_words ^= true);
+                }
+                if cfg.bar.pill_shape != PillShape::Island && !(cfg.bar.pill_shape == PillShape::Notch && cfg.bar.pill_words) {
+                    l.toggle(tr("Come out for news"), tr("Messages, codes, screenshots and the volume"), cfg.bar.pill_news, |c| c.bar.pill_news ^= true);
+                }
+                if cfg.bar.pill_shape == PillShape::Notch || cfg.bar.lets_through() {
+                    let name = if cfg.bar.pill_shape == PillShape::Notch { tr("Width of the notch") } else { tr("Width of the place to point at") };
+                    pixels(l, name, cfg.bar.pill_width, (Bar::PILL_WIDTH_MIN, Bar::PILL_WIDTH_MAX), Slide::PillWidth);
+                }
+            }
+            if cfg.bar.shape() != PillShape::Hidden {
+                l.pick(tr("Open the pill"), "", picks!(cfg.bar.pill_opens, bar.pill_opens; tr("By clicking") => PillOpens::Click, tr("By pointing") => PillOpens::Hover));
+            }
+            if cfg.bar.opens() == PillOpens::Hover {
+                l.pick(
+                    tr("Wait before it opens"),
+                    tr("Also before it closes again"),
+                    picks!(cfg.bar.pill_wait, bar.pill_wait; tr("Short") => PillWait::Fast, tr("Medium") => PillWait::Balanced, tr("Long") => PillWait::Slow),
+                );
+                if cfg.bar.joined() || cfg.bar.lets_through() {
+                    l.pick(tr("Where to point"), "", picks!(cfg.bar.pill_zone, bar.pill_zone; tr("Anywhere on it") => PillZone::All, tr("Only at the edge") => PillZone::Edge));
+                    if cfg.bar.pill_zone == PillZone::Edge {
+                        pixels(l, tr("Depth of the edge"), cfg.bar.pill_edge, (Bar::PILL_EDGE_MIN, Bar::PILL_EDGE_MAX), Slide::PillEdge);
+                    }
+                }
+            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
@@ -255,7 +296,12 @@ fn rows(l: &mut List, p: Page) {
                 picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
             );
             match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+                Hide::Never => {
+                    l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
+                    if cfg.bar.reserve_space && cfg.bar.pill_apart() {
+                        l.toggle(tr("Keep space for the pill"), tr("Maximised windows begin below it"), cfg.bar.pill_space, |c| c.bar.pill_space ^= true);
+                    }
+                }
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
@@ -488,6 +534,15 @@ fn rows(l: &mut List, p: Page) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+
+/// A slider with the number of pixels next to it.
+fn pixels(l: &mut List, name: &str, now: f32, (min, max): (f32, f32), slide: Slide) {
+    if let Some(q) = l.row(name, "", 250.0) {
+        l.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), (now - min) / (max - min), None, name, slide);
+        let color = l.ui.c.text;
+        l.ui.right(&format!("{} px", now as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+    }
+}
 
 fn accent(l: &mut List) {
     let st = l.ui.st;

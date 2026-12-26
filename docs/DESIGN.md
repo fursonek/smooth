@@ -34,6 +34,8 @@ Each monitor has a pair of windows covering all of it:
 
 One pair per screen, however many islands there are, is what makes a pill able to grow into a panel without any window being
 resized. With *Floating panels* enabled, the same pair draws the panel separately and leaves the islands in place.
+A pill on its own at the top (`bar.pill`) lives in the same pair, only its edge is another: `Bar::edge_of` says which. A window can
+reserve only one strip of the screen, so the showing window keeps the one for the bar and the input window the one for the pill.
 Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
 
 Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`).
@@ -177,6 +179,9 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
+- A pill at the top can be out of sight, or a thin line. Then it is not in the region of the input window, so clicks and moves go to what is
+  behind it, and nobody tells Smooth that the pointer is there. This is the one thing that is asked for over and over while the bar rests: where the
+  pointer is, every 100 ms, and every 40 ms near the upper edge. It happens only with that shape and opening by pointing.
 - The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
@@ -282,7 +287,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
+- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `bar-notch`, `home`,
   `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.

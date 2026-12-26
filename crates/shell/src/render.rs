@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Island, PillAt, PillShape};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -212,6 +212,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
+        // The bar, and its page in the settings, with the pill on its own at the top.
+        _ if name.strip_prefix("settings-bar-").or(name.strip_prefix("bar-")).is_some() => {
+            let shape = match name.rsplit('-').next() {
+                Some("island") => PillShape::Island,
+                Some("notch") => PillShape::Notch,
+                Some("line") => PillShape::Line,
+                Some("hidden") => PillShape::Hidden,
+                _ => return None,
+            };
+            (st.cfg.bar.pill, st.cfg.bar.pill_shape, st.cfg.bar.pill_join) = (PillAt::Top, shape, shape == PillShape::Notch);
+            st.code = None;
+            if name.starts_with("bar") {
+                return Some(vec![]);
+            }
+            What::Settings(Page::Bar)
+        }
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
@@ -452,8 +468,10 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    // Of the screen only the edges with something on them.
+    let above = if st.cfg.bar.pill_apart() { 90.0 } else { 0.0 };
     let (w, h) = match list.first() {
-        None => (1920.0, 130.0),
+        None => (1920.0, 130.0 + above),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -469,9 +487,15 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    let up = i == Island::Pill && st.cfg.bar.pill_apart();
+                    let r = if up { r } else { r.offset(0.0, h - ctx.h) };
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    let q = views::radius(&what, r.h);
+                    // What is no more than a stroke has no glass.
+                    if !up || r.h > 10.0 {
+                        let over = if up && st.cfg.bar.joined() { q } else { 0.0 };
+                        glass(p, st, rect(r.x, r.y - over, r.w, r.h + over), q);
+                    }
                     view(p, st, ctx, &what, r);
                 }
             }

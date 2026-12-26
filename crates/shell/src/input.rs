@@ -8,7 +8,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, Island, PillOpens, PillZone};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -93,8 +93,8 @@ impl App {
         if !self.at_edge(&self.screens[n]) {
             return;
         }
-        let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
-        self.screens[n].touched(&self.st, self.motion, x);
+        let at = self.screens[n].desktop_point(self.last.0, self.last.1);
+        self.screens[n].touched(self.motion, at);
         self.after(Tick::Reveal, 30);
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
@@ -150,7 +150,7 @@ impl App {
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
-                        let home = self.screens[n].nest(&self.st).unwrap_or_default();
+                        let home = self.screens[n].nest().unwrap_or_default();
                         self.feel(n, Slot::Pop, place, None);
                         self.close(false);
                         self.point(n, None);
@@ -226,6 +226,7 @@ impl App {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
+        self.on_the_pill(hit, at.map(|a| a.1));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
@@ -269,6 +270,70 @@ impl App {
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
     }
 
+    /// The pill can open under a pointer that rests on it.
+    fn on_the_pill(&mut self, hit: Option<(isize, Slot, Option<Place>)>, y: Option<f32>) {
+        let bar = &self.st.cfg.bar;
+        // Where clicks go through, no moves arrive either: `watch` looks for itself.
+        if bar.opens() != PillOpens::Hover || crate::views::bar::through(&self.st) {
+            return;
+        }
+        let over = matches!(hit, Some((_, Slot::Bar(Island::Pill), _)));
+        self.pill_left |= !over;
+        let there = over && (bar.pill_zone == PillZone::All || !bar.joined() || y.is_some_and(|y| y < bar.pill_edge));
+        // Messages, codes and pictures have something of their own to click.
+        let home = !matches!(self.st.pill(), Pill::Toast | Pill::Code | Pill::Shot);
+        let free = self.shown.panel.is_none() && self.shown.menu.is_none() && matches!(self.grab, Grab::None) && !self.game;
+        if !(there && home && free && self.pill_left) {
+            self.cancel(Tick::PillOpen);
+        } else if !self.waiting(Tick::PillOpen) {
+            self.after(Tick::PillOpen, bar.pill_wait.times().0);
+        }
+    }
+
+    /// Look where the pointer is, for a pill that hears nothing of it. Returns when to look again.
+    pub fn watch(&mut self) -> u64 {
+        let (x, y) = self.pointer();
+        let m = util::monitor_at(x, y);
+        let Some(n) = self.screens.iter().position(|s| s.m.id == m) else { return 100 };
+        let (px, py) = self.screens[n].desktop_point(x, y);
+        if self.soft && self.panel() == Some(&What::Home) {
+            // The pointer may be gone before the panel has heard of it.
+            let over = self.shown.panel.as_ref().is_some_and(|p| p.monitor == m) && self.screens[n].hit(&self.st, px, py).is_some();
+            if self.shown.menu.is_some() || !matches!(self.grab, Grab::None) {
+                return 100;
+            }
+            if over && self.hover.is_none() {
+                self.point(n, Some((px, py)));
+            } else if !over && !self.waiting(Tick::Unhover) {
+                self.after(Tick::Unhover, self.st.cfg.bar.pill_wait.times().1);
+            }
+            return 100;
+        }
+        let there = self.over_nothing() == Some(n);
+        let free = self.shown.panel.is_none() && self.shown.menu.is_none() && matches!(self.grab, Grab::None) && !self.game && !self.covered.contains(&m);
+        if !rests(&mut self.pill_left, there, util::mouse_down(), free) {
+            self.cancel(Tick::PillOpen);
+        } else if !self.waiting(Tick::PillOpen) {
+            self.after(Tick::PillOpen, self.st.cfg.bar.pill_wait.times().0);
+        }
+        // Nothing can happen soon while it is far away.
+        if py < 200.0 {
+            40
+        } else {
+            100
+        }
+    }
+    /// The screen where the pointer is at the place of a pill that is not to be seen.
+    pub fn over_nothing(&self) -> Option<usize> {
+        let (x, y) = self.pointer();
+        let m = util::monitor_at(x, y);
+        let n = self.screens.iter().position(|s| s.m.id == m)?;
+        let s = &self.screens[n];
+        let (px, py) = s.desktop_point(x, y);
+        let (half, deep) = self.st.cfg.bar.reach();
+        ((px - s.ctx.w / 2.0).abs() <= half && (0.0..deep).contains(&py) && crate::views::bar::through(&self.st)).then_some(n)
+    }
+
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
@@ -288,7 +353,9 @@ impl App {
                     self.cancel(Tick::Unhover);
                     self.after(Tick::Tip, 60);
                 }
-                _ if over_it => self.cancel(Tick::Unhover),
+                // A menu belongs to what it was opened on.
+                _ if over_it || self.shown.menu.is_some() => self.cancel(Tick::Unhover),
+                (_, Some(What::Home)) if self.st.cfg.bar.opens() == PillOpens::Hover => self.after(Tick::Unhover, self.st.cfg.bar.pill_wait.times().1),
                 _ => self.after(Tick::Unhover, 260),
             }
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
@@ -550,6 +617,8 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::PillWidth => self.set(|c| c.bar.pill_width = (Bar::PILL_WIDTH_MIN + (Bar::PILL_WIDTH_MAX - Bar::PILL_WIDTH_MIN) * v).round()),
+            Slide::PillEdge => self.set(|c| c.bar.pill_edge = (Bar::PILL_EDGE_MIN + (Bar::PILL_EDGE_MAX - Bar::PILL_EDGE_MIN) * v).round()),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -592,8 +661,10 @@ impl App {
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        // The first island to the right of the pointer comes after it. A pill on its own is not one of the bar.
+        let apart = self.st.cfg.bar.pill_apart();
+        let row = self.screens[n].bar.iter().filter(|b| b.0 != i && !(apart && b.0 == Island::Pill));
+        let next = row.filter(|b| b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
@@ -1322,9 +1393,36 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     }
 }
 
+/// Whether the pointer rests at a hidden pill to open it. `left`: it has been elsewhere since the last time. Whoever
+/// presses a button there means what is behind the pill, and has to come again.
+fn rests(left: &mut bool, there: bool, down: bool, free: bool) -> bool {
+    *left = !there || *left && !down;
+    there && free && *left
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_pill_waits_for_a_pointer_that_rests() {
+        let mut left = true;
+        assert!(!rests(&mut left, false, false, true), "elsewhere");
+        assert!(rests(&mut left, true, false, true));
+        assert!(!rests(&mut left, true, false, false), "a game or another panel");
+        assert!(rests(&mut left, true, false, true));
+        // A click on a tab behind it, and staying there after it.
+        assert!(!rests(&mut left, true, true, true));
+        assert!(!rests(&mut left, true, false, true));
+        assert!(!rests(&mut left, false, false, true));
+        assert!(rests(&mut left, true, false, true));
+        // Dragging a window along the edge.
+        rests(&mut left, false, true, true);
+        assert!(!rests(&mut left, true, true, true));
+        // It has just closed under the pointer.
+        left = false;
+        assert!(!rests(&mut left, true, false, true));
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {
