@@ -28,6 +28,17 @@ pub fn known(en: &str) -> bool {
     table().contains_key(en)
 }
 
+/// Russian uses the first form for 1, 21, 31, … but the third for 11, 111, …
+/// Supply the forms in the order used with 1, 2 and 5, e.g. ["окно", "окна", "окон"].
+pub fn russian_plural(n: u64, forms: [&str; 3]) -> &str {
+    match (n % 10, n % 100) {
+        (_, 11..=14) => forms[2],
+        (1, _) => forms[0],
+        (2..=4, _) => forms[1],
+        _ => forms[2],
+    }
+}
+
 /// `n` of something, with Polish plural forms: `plural(5, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"])`.
 pub fn plural(n: u64, one: &str, many: &str, pl: [&str; 3]) -> String {
     let word = if polish() {
@@ -91,6 +102,36 @@ pub fn long_date(d: crate::date::Date) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn russian_catalog_matches_the_source_keys() {
+        let mut seen = std::collections::HashSet::new();
+        for line in include_str!("ru.txt").lines() {
+            let (key, value) = line.split_once(" = ").expect("expected an English key and a Russian translation");
+            assert!(known(key), "unknown key: {key}");
+            assert!(seen.insert(key), "duplicate key: {key}");
+            assert!(!value.trim().is_empty(), "empty translation: {key}");
+            assert_eq!(key.matches("{}").count(), value.matches("{}").count(), "{key}");
+        }
+        for key in table().keys() {
+            assert!(seen.contains(key), "missing translation: {key}");
+        }
+    }
+
+    #[test]
+    fn russian_plurals() {
+        let windows = |n| russian_plural(n, ["окно", "окна", "окон"]);
+        for n in [1, 21, 31, 101, 121] {
+            assert_eq!(windows(n), "окно", "{n}");
+        }
+        for n in [2, 3, 4, 22, 24, 102, 123] {
+            assert_eq!(windows(n), "окна", "{n}");
+        }
+        for n in [0, 5, 10, 11, 12, 13, 14, 20, 25, 100, 111, 114] {
+            assert_eq!(windows(n), "окон", "{n}");
+        }
+    }
+
     #[test]
     fn plurals_and_dates() {
         let p = ["plik", "pliki", "plików"];
