@@ -273,6 +273,10 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Pigułka i tak wysuwa się przy powiadomieniach, kodach i zmianie głośności.
 Islands = Wyspy
 Drag islands along the bar to arrange them. = Przeciągaj wyspy wzdłuż paska, żeby je ułożyć.
+Text in the pill = Tekst w pigułce
+Shown at rest; empty for the greeting = W spoczynku; puste pole to powitanie
+Hide the pill when idle = Ukryj bezczynną pigułkę
+The clock opens the home panel too = Panel główny otwiera też zegar
 Magnify icons = Powiększaj ikony
 Middle-click to close an app = Zamykaj aplikację środkowym przyciskiem myszy
 Closes all its windows instead of opening a new one = Zamyka wszystkie jej okna zamiast otwierać nowe

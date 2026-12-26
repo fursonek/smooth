@@ -583,7 +583,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::PillText | Field::Font | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -592,6 +592,7 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
+            Field::PillText => self.set(|c| c.bar.pill_text = t),
             Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {
                 // A pasted address of the profile is fine too.

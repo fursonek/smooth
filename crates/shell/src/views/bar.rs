@@ -20,6 +20,8 @@ const START: &str = "start:";
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
+/// The most room for a text of one's own.
+const IDLE_W: f32 = 320.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out from left to right. Without a painter it only measures.
@@ -534,6 +536,13 @@ pub fn greeting(st: &State) -> String {
         format!("{hello}, {name}")
     }
 }
+/// What the pill says when it has nothing to tell.
+fn idle_text(st: &State) -> String {
+    match st.cfg.bar.pill_text.trim() {
+        "" => greeting(st),
+        own => own.into(),
+    }
+}
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State) -> Color {
     st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(st.pal.accent)
@@ -553,7 +562,9 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
             f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
+            let text = idle_text(st);
+            let w = f.sh.measure(&text, 13.5, 600, None).0.ceil() + 1.0;
+            f.add(w.min(IDLE_W), |ui, r| ui.text(&text, r, 13.5, 600, c.text));
             f.gap(20.0);
         }
         Pill::Agents => {
