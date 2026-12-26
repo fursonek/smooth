@@ -41,7 +41,8 @@ pub mod topic {
     pub const PILL: u32 = 1 << 21;
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
-    pub const PLAYERS: u32 = 1 << 24;
+    pub const DISKS: u32 = 1 << 24;
+    pub const PLAYERS: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -78,7 +79,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
-        What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
+        What::Island(I::Disk) => DISKS,
+        What::Island(I::Memory | I::Cpu | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
@@ -92,7 +94,7 @@ pub fn topics(w: &What) -> u32 {
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
-        What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
+        What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER | PRIVACY,
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,

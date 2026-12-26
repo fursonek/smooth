@@ -331,6 +331,7 @@ impl App {
                 self.dirty |= topic::POWER;
             }
 
+            Act::RefreshTray => tray::refresh(),
             Act::Tray(i) => {
                 let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());
                 if !again {
@@ -405,6 +406,17 @@ impl App {
                     self.dirty |= topic::UPDATE;
                     crate::update::fetch(&self.link, r, self.run.trial);
                 }
+            }
+            Act::NightLight => {
+                match smooth_platform::night::toggle() {
+                    Some(on) => self.st.night_light = Some(on),
+                    None => {
+                        self.st.night_light = smooth_platform::night::active();
+                        self.say(tr("Night light"), tr("That did not work"));
+                    }
+                }
+                self.dirty |= topic::POWER;
+                self.later(Tick::NightLight, 220);
             }
             Act::ColorPicker => {
                 self.close(false);
@@ -501,7 +513,14 @@ impl App {
             let ((left, top), (right, bottom)) = (point(at.from.x, at.from.y), point(at.from.right(), at.from.bottom()));
             // Some programs open their menu with the left button too.
             if c == tray::Click::Right || self.shown.panel.is_none() {
-                self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
+                let input = screen.input;
+                if c == tray::Click::Right && self.panel() == Some(&What::Quick(Quick::Main)) {
+                    self.st.quick_min_height = crate::views::quick::size(&self.st, screen.ctx, Quick::Main).1;
+                }
+                self.begin_tray_menu(input, t.hwnd, tray::owner_pid(&t));
+                if c == tray::Click::Right {
+                    wins::watch_tray_popup(tray::owner_pid(&t), x, y);
+                }
             }
             tray::click(&t, c, x, y, RECT { left, top, right, bottom });
         }

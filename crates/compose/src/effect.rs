@@ -9,6 +9,7 @@ use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 
 pub enum Value {
     F32(f32),
+    Matrix([f32; 6]),
     U32(u32),
 }
 
@@ -20,6 +21,12 @@ pub struct Effect {
 }
 
 impl Effect {
+    /// Stretch a narrow band of the window, retaining the horizontal position of each colour.
+    pub fn extend_edge(source: IGraphicsEffectSource, height: f32, band: f32, bottom: bool) -> IGraphicsEffect {
+        let scale = height / band;
+        let dy = if bottom { 0. } else { height * (1. - scale) };
+        Effect { id: CLSID_D2D12DAffineTransform, values: vec![Value::U32(1), Value::U32(1), Value::Matrix([1., 0., 0., scale, 0., dy]), Value::F32(0.)], source }.into()
+    }
     pub fn saturation(source: IGraphicsEffectSource, amount: f32) -> IGraphicsEffect {
         Effect { id: CLSID_D2D1Saturation, values: vec![Value::F32(amount)], source }.into()
     }
@@ -50,6 +57,7 @@ impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
     }
     fn GetProperty(&self, i: u32) -> Result<IPropertyValue> {
         match self.values.get(i as usize) {
+            Some(Value::Matrix(m)) => PropertyValue::CreateSingleArray(m)?.cast(),
             Some(Value::F32(v)) => PropertyValue::CreateSingle(*v)?.cast(),
             Some(Value::U32(v)) => PropertyValue::CreateUInt32(*v)?.cast(),
             None => Err(E_INVALIDARG.into()),

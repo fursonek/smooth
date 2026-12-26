@@ -339,13 +339,13 @@ static LISTENING: AtomicU32 = AtomicU32::new(0);
 /// Listen to what `app` plays and report how much each band moves, about 30 times a second. `app` is the name the
 /// player has in the media controls.
 /// Only the levels leave this function; the sound itself is thrown away.
-pub fn listen(app: String, post: Post<[f32; BANDS]>) {
+pub fn listen(app: String, eco: bool, post: Post<[f32; BANDS]>) {
     let me = LISTENING.fetch_add(1, Relaxed) + 1;
     crate::util::thread("levels", move || {
         let mut flat = true;
         while LISTENING.load(Relaxed) == me {
             // The output may change or vanish; start over with whatever is there.
-            let _ = capture(me, &app, &post, &mut flat);
+            let _ = capture(me, &app, eco, &post, &mut flat);
             if LISTENING.load(Relaxed) != me {
                 break;
             }
@@ -394,7 +394,7 @@ fn rank(app: &str, playing: &[Session], peak: f32, usual: bool) -> (bool, bool, 
 }
 
 const N: usize = 1024;
-fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
+fn capture(me: u32, app: &str, eco: bool, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
     unsafe {
         let e = enumerator()?;
         let d = output_of(&e, app)?;
@@ -415,7 +415,7 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
         let mut at = 0;
         let mut dance = Dance::default();
         while LISTENING.load(Relaxed) == me {
-            std::thread::sleep(Duration::from_millis(33));
+            std::thread::sleep(Duration::from_millis(if eco { 66 } else { 33 }));
             if LISTENING.load(Relaxed) != me {
                 break;
             }
@@ -493,14 +493,16 @@ impl Dance {
 
 /// Loudness of five bands in dB, from the last `N` samples.
 fn bands(ring: &[f32], at: usize, rate: f32) -> [f32; BANDS] {
-    let mut re: Vec<f32> = (0..N).map(|i| ring[(at + i) % N] * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos())).collect();
-    let mut im = vec![0f32; N];
+    // The Hann window depends only on the fixed FFT size, never on the audio samples.
+    static HANN: std::sync::LazyLock<[f32; N]> = std::sync::LazyLock::new(|| std::array::from_fn(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos()));
+    let mut re: [f32; N] = std::array::from_fn(|i| ring[(at + i) % N] * HANN[i]);
+    let mut im = [0f32; N];
     fft(&mut re, &mut im);
     const EDGES: [f32; BANDS + 1] = [50.0, 160.0, 400.0, 1000.0, 3000.0, 10000.0];
     std::array::from_fn(|b| {
         let i = |hz: f32| ((hz * N as f32 / rate) as usize).clamp(1, N / 2 - 1);
         let (lo, hi) = (i(EDGES[b]), i(EDGES[b + 1]).max(i(EDGES[b]) + 1));
-        let peak = (lo..hi).map(|k| re[k].hypot(im[k])).fold(0.0, f32::max) / (N as f32 / 4.0);
+        let peak = (lo..hi).map(|k| re[k] * re[k] + im[k] * im[k]).fold(0.0, f32::max).sqrt() / (N as f32 / 4.0);
         // Music gets quieter towards the treble; lift it so that all bars dance.
         20.0 * (peak * (1.0 + b as f32 * 0.9)).max(1e-6).log10()
     })

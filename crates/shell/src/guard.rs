@@ -50,6 +50,21 @@ pub fn watch(pid: u32) {
     taskbar::settle();
     // Come back after a crash, but not in circles, and not when somebody ended it on purpose.
     let (code, lived) = code;
+    if code == APEX_PAUSE {
+        // Stay out through Alt-Tab, recorder restarts and brief transitions between game processes.
+        let mut absent = 0;
+        while !running() {
+            absent = if matches!(capture_processes(), Some(Capture { apex: false, .. })) { absent + 1 } else { 0 };
+            if absent >= 2 {
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = Command::new(exe).spawn();
+                }
+                break;
+            }
+            std::thread::sleep(second * 2);
+        }
+        return;
+    }
     if (code == PANIC || code >= 0xC000_0000) && lived > 60 {
         if let Ok(exe) = std::env::current_exe() {
             let _ = Command::new(exe).spawn();
@@ -98,5 +113,75 @@ pub fn ended(pid: u32, time: Duration) -> bool {
         let gone = WaitForSingleObject(p, time.as_millis() as u32) == WAIT_OBJECT_0;
         let _ = CloseHandle(p);
         gone
+    }
+}
+
+// Private exit status after App::leave restored Explorer. The existing guard
+// has no windows, input hooks or compositor and can wait independently.
+pub const APEX_PAUSE: u32 = 0x41504558;
+
+#[derive(Default)]
+struct Capture {
+    apex: bool,
+    medal: bool,
+}
+
+impl Capture {
+    fn observe(&mut self, name: &str) {
+        self.apex |= name.eq_ignore_ascii_case("r5apex.exe") || name.eq_ignore_ascii_case("r5apex_dx12.exe");
+        self.medal |= name.eq_ignore_ascii_case("MedalEncoder.exe");
+    }
+}
+
+pub fn apex_with_medal() -> bool {
+    capture_processes().is_some_and(|c| c.apex && c.medal)
+}
+
+// Read names only. No handle to the protected game or its anti-cheat is needed.
+fn capture_processes() -> Option<Capture> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut found = Capture::default();
+    unsafe {
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(list, &mut entry);
+        while more.is_ok() {
+            if matches!(entry.szExeFile[0], 82 | 114 | 77 | 109) {
+                found.observe(&util::text(&entry.szExeFile));
+            }
+            if found.apex && found.medal {
+                break;
+            }
+            more = Process32NextW(list, &mut entry);
+        }
+        let complete = more.is_ok() || GetLastError() == ERROR_NO_MORE_FILES;
+        let _ = CloseHandle(list);
+        complete.then_some(found)
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    #[test]
+    fn only_apex_with_encoder() {
+        for name in ["r5apex.exe", "R5APEX_DX12.EXE"] {
+            let mut c = Capture::default();
+            c.observe(name);
+            assert!(c.apex && !c.medal);
+            c.observe("Medal.exe");
+            assert!(!c.medal);
+            c.observe("medalencoder.exe");
+            assert!(c.apex && c.medal);
+        }
+        let mut c = Capture::default();
+        c.observe("MedalEncoder.exe");
+        c.observe("EAAntiCheat.GameServiceLauncher.exe");
+        c.observe("r5apex.exe.bak");
+        assert!(c.medal && !c.apex);
+    }
+    #[test]
+    fn process_snapshot_completes() {
+        assert!(capture_processes().is_some());
     }
 }

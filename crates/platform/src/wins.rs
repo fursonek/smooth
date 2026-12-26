@@ -198,6 +198,140 @@ pub fn pid(h: HWND) -> u32 {
     unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
     p
 }
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+fn popup_target(anchor: (i32, i32), area: RECT, r: RECT) -> Option<(i32, i32)> {
+    let (x, y) = anchor;
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if w < 16 || h < 16 || w > area.right - area.left || h > area.bottom - area.top {
+        return None;
+    }
+    // A tall menu may legitimately touch the top. Only correct remote corners.
+    let near = (x.clamp(r.left, r.right) - x).abs() < 96 && (y.clamp(r.top, r.bottom) - y).abs() < 96;
+    let corner = r.top <= area.top + 64 && (r.left <= area.left + 64 || r.right >= area.right - 64);
+    if near || !corner {
+        return None;
+    }
+    let left = if x + w + 3 <= area.right { x + 3 } else { x - w - 3 };
+    let top = if y + h + 3 <= area.bottom { y + 3 } else { y - h - 3 };
+    Some((left.clamp(area.left, area.right - w), top.clamp(area.top, area.bottom - h)))
+}
+
+#[test]
+fn popup_corner_only() {
+    let area = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+    let r = RECT { left: -1920, top: 0, right: -1720, bottom: 300 };
+    assert_eq!(popup_target((-100, 900), area, r), Some((-303, 597)));
+    assert_eq!(popup_target((-1800, 230), area, r), None);
+    assert_eq!(popup_target((-1800, 900), area, RECT { left: -200, right: 0, ..r }), Some((-1797, 597)));
+}
+
+fn ghub_tray(pid: u32) -> bool {
+    process_path(pid).is_some_and(|p| file_stem(&p).eq_ignore_ascii_case("lghub_system_tray"))
+}
+
+// Logitech's dedicated tray process draws its own borderless panel. It can reuse
+// a hidden window and does not have to use the native menu class or WS_POPUP.
+fn ghub_panel(w: i32, h: i32, style: u32) -> bool {
+    (140..=1050).contains(&w) && (80..=1400).contains(&h) && style & WS_CHILD.0 == 0
+}
+
+#[test]
+fn ghub_custom_panel_at_origin() {
+    let r = RECT { left: 0, top: 0, right: 437, bottom: 470 };
+    assert!(ghub_panel(437, 470, 0));
+    assert!(!ghub_panel(2560, 1440, 0));
+    assert!(!ghub_panel(437, 470, WS_CHILD.0));
+    let area = RECT { left: 0, top: 0, right: 2560, bottom: 1365 };
+    assert_eq!(popup_target((2228, 1324), area, r), Some((1788, 851)));
+}
+
+fn menus_of(owner: u32, logitech: bool) -> Vec<isize> {
+    unsafe extern "system" fn collect(h: HWND, l: LPARAM) -> BOOL {
+        let (owner, logitech, out) = unsafe { &mut *(l.0 as *mut (u32, bool, Vec<isize>)) };
+        if !unsafe { IsWindowVisible(h).as_bool() } {
+            return true.into();
+        }
+        let process = pid(h);
+        if process != *owner && !(*logitech && ghub_tray(process)) {
+            return true.into();
+        }
+        let style = unsafe { GetWindowLongW(h, GWL_STYLE) } as u32;
+        if *logitech && ghub_tray(process) {
+            let mut r = RECT::default();
+            if unsafe { GetWindowRect(h, &mut r).is_ok() } && ghub_panel(r.right - r.left, r.bottom - r.top, style) && !cloaked(h) {
+                out.push(id(h));
+            }
+        } else if matches!(class(h).as_str(), "#32768" | "Chrome_WidgetWin_2") && style & WS_POPUP.0 != 0 {
+            out.push(id(h));
+        }
+        true.into()
+    }
+    let mut list = (owner, logitech, Vec::<isize>::new());
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut list as *mut _ as isize));
+    }
+    list.2
+}
+
+/// Watch only the first popup triggered by this click, never an existing app window.
+pub fn watch_tray_popup(owner: u32, x: i32, y: i32) {
+    if owner == 0 {
+        return;
+    }
+    let logitech = process_path(owner).is_some_and(|p| matches!(file_stem(&p).to_ascii_lowercase().as_str(), "lghub_system_tray" | "lghub_agent" | "lghub"));
+    let old = menus_of(owner, logitech);
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        if !GetMonitorInfoW(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+            return;
+        }
+    }
+    crate::util::thread("tray-popup", move || {
+        let mut selected = None;
+        let delays: &[u64] = if logitech { &[12, 18, 30, 50, 80, 120, 180, 240, 350, 450] } else { &[30, 45, 75, 120, 180, 250] };
+        for &delay in delays {
+            std::thread::sleep(Duration::from_millis(delay));
+            let candidates = menus_of(owner, logitech);
+            if selected.is_some_and(|h| !candidates.contains(&h)) {
+                return;
+            }
+            for handle in candidates {
+                if old.contains(&handle) || selected.is_some_and(|h| h != handle) {
+                    continue;
+                }
+                let h = hwnd(handle);
+                let mut r = RECT::default();
+                unsafe {
+                    if GetWindowRect(h, &mut r).is_err() || r.right - r.left < 16 || r.bottom - r.top < 16 {
+                        continue;
+                    }
+                    selected = Some(handle);
+                    if let Some((a, b)) = popup_target((x, y), info.rcWork, r) {
+                        if pid(h) == owner || (logitech && ghub_tray(pid(h))) {
+                            let _ = SetWindowPos(h, None, a, b, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+                        }
+                    }
+                }
+                // G HUB sometimes sets the position again after loading its device list.
+                if !logitech {
+                    return;
+                }
+                break;
+            }
+        }
+    });
+}
+
+pub fn menu_open(owner: isize) -> bool {
+    unsafe {
+        let tid = GetWindowThreadProcessId(hwnd(owner), None);
+        [tid, 0].into_iter().any(|id| {
+            let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            GetGUIThreadInfo(id, &mut info).is_ok() && info.flags.contains(GUI_INMENUMODE)
+        })
+    }
+}
+
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }

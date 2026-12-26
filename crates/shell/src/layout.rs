@@ -13,10 +13,56 @@ pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
+pub fn position(b: &smooth_core::config::Bar, i: Island) -> u16 {
+    b.positions
+        .get(&i)
+        .copied()
+        .unwrap_or(match i {
+            Island::Apps => 0,
+            Island::Status | Island::ShowDesktop => 1000,
+            Island::Pill => 500,
+            _ => 750,
+        })
+        .min(1000)
+}
+
+/// Return the centre and a label for the active guide.
+pub fn snap(x: f32, width: f32, half: f32, others: &[Rect]) -> (f32, &'static str) {
+    let threshold = (width * 0.009).clamp(10., 22.);
+    for (target, name) in [(width / 2., "Centre"), (width / 4., "25 %"), (width * 0.75, "75 %"), (MARGIN + half, "Left edge"), (width - MARGIN - half, "Right edge")] {
+        if (target - x).abs() <= threshold {
+            return (target, name);
+        }
+    }
+    let left = others.iter().filter(|r| r.cx() < x).map(|r| r.right()).max_by(f32::total_cmp);
+    let right = others.iter().filter(|r| r.cx() > x).map(|r| r.x).min_by(f32::total_cmp);
+    if let (Some(a), Some(b)) = (left, right) {
+        let middle = (a + b) / 2.;
+        if b - a >= 2. * (half + GAP) && (x - middle).abs() <= threshold {
+            return (middle, "Equal gaps");
+        }
+    }
+    (x, "")
+}
+
+fn distribute(row: &mut [Placed<Island>], width: f32) {
+    let free = width - 2. * MARGIN - row.iter().map(|p| p.w).sum::<f32>();
+    let gap = free / (row.len().saturating_sub(1).max(1) as f32);
+    let mut x = MARGIN;
+    for p in row {
+        p.x = x;
+        x += p.w + gap;
+    }
+}
+
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let order = &st.cfg.bar.order;
+    let b = &st.cfg.bar;
+    let mut order = b.order.clone();
+    if b.free {
+        order.sort_by_key(|i| position(b, *i));
+    }
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
@@ -39,7 +85,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
     // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
-    let corner = items.pop_if(|i| i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
+    let corner = items.pop_if(|i| !b.free && i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
     let mut placed = row(&items, ctx.w, GAP);
     let corner = corner.filter(|c| {
         let room = placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x);
@@ -49,7 +95,72 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         room
     });
-    if let Some((i, s)) = grown {
+    if b.free && b.equal_gaps {
+        distribute(&mut placed, ctx.w);
+        if let Some((i, s)) = grown {
+            if let Some(k) = placed.iter().position(|p| p.kind == i) {
+                let mut x = (placed[k].x + (placed[k].w - s.0) / 2.).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
+                placed[k].x = x;
+                placed[k].w = s.0;
+                for p in placed[..k].iter_mut().rev() {
+                    p.x = p.x.min(x - GAP - p.w);
+                    x = p.x;
+                }
+                x = placed[k].x + s.0;
+                for p in &mut placed[k + 1..] {
+                    p.x = p.x.max(x + GAP);
+                    x = p.x + p.w;
+                }
+                placed.retain(|p| p.kind == i || p.x >= MARGIN - 0.01 && p.x + p.w <= ctx.w - MARGIN + 0.01);
+            }
+        }
+    } else if b.free {
+        // Keep each preferred centre unless an edge or a neighbour constrains it.
+        let mut left = MARGIN;
+        for p in &mut placed {
+            if let Some((i, s)) = grown {
+                if p.kind == i {
+                    p.w = s.0;
+                }
+            }
+            p.x = (ctx.w * position(b, p.kind) as f32 / 1000. - p.w / 2.).max(left);
+            left = p.x + p.w + GAP;
+        }
+        let mut right = ctx.w - MARGIN;
+        for p in placed.iter_mut().rev() {
+            p.x = p.x.min(right - p.w);
+            right = p.x - GAP;
+        }
+        // A centred island takes precedence over its neighbours when space permits.
+        if grown.is_none() {
+            if let Some(k) = placed.iter().position(|p| position(b, p.kind) == 500) {
+                let a = (ctx.w - placed[k].w) / 2.;
+                let fits = |s: &[Placed<Island>]| s.iter().map(|p| p.w + GAP).sum::<f32>() + MARGIN <= a;
+                if fits(&placed[..k]) && fits(&placed[k + 1..]) {
+                    placed[k].x = a;
+                    let mut edge = a;
+                    for p in placed[..k].iter_mut().rev() {
+                        p.x = p.x.min(edge - GAP - p.w);
+                        edge = p.x;
+                    }
+                    let mut edge = a + placed[k].w;
+                    for p in &mut placed[k + 1..] {
+                        p.x = p.x.max(edge + GAP);
+                        edge = p.x + p.w;
+                    }
+                }
+            }
+        }
+        if placed.first().is_some_and(|p| p.x < MARGIN) {
+            if let Some((i, s)) = grown {
+                let x = (ctx.w * position(b, i) as f32 / 1000. - s.0 / 2.).clamp(MARGIN, (ctx.w - MARGIN - s.0).max(MARGIN));
+                if let Some(p) = placed.iter_mut().find(|p| p.kind == i) {
+                    p.x = x;
+                }
+                placed = grow(&placed, i, s.0, 0., ctx.w, GAP, MARGIN);
+            }
+        }
+    } else if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
         let hold = match at.cmp(&mid) {
@@ -119,6 +230,29 @@ mod tests {
         Gfx::fonts().unwrap()
     }
     #[test]
+    fn alignment_guides() {
+        assert_eq!(snap(963., 1920., 50., &[]).0, 960.);
+        assert_eq!(snap(302., 1920., 50., &[rect(100., 0., 100., 40.), rect(400., 0., 80., 40.)]).0, 300.);
+        let mut row = [80., 170., 90., 135.].map(|w| Placed { kind: Island::Apps, x: 0., w });
+        distribute(&mut row, 1440.);
+        let gaps: Vec<_> = row.windows(2).map(|p| p[1].x - p[0].x - p[0].w).collect();
+        assert!(gaps.iter().all(|v| (v - gaps[0]).abs() < 0.001));
+    }
+    #[test]
+    fn free_positions() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        st.cfg.bar.free = true;
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert_eq!(v[0].0, Island::Apps);
+        assert_eq!(v[0].1.x, MARGIN);
+        assert_eq!(v.last().unwrap().1.right(), ctx.w - MARGIN);
+        assert!(v.windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x));
+        st.cfg.bar.positions.insert(Island::Pill, 350);
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert!((v.iter().find(|p| p.0 == Island::Pill).unwrap().1.cx() - 672.).abs() < 1.);
+    }
+    #[test]
     fn tray_only_takes_space_for_visible_pins() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
@@ -131,6 +265,13 @@ mod tests {
         st.tray.push(icon);
         let shown = islands(&st, &sh, &mut ctx, None);
         assert!(shown.iter().any(|(i, r)| *i == Island::Tray && r.w > 0.0));
+        st.cfg.bar.free = true;
+        st.cfg.bar.positions.insert(Island::Pill, 500);
+        let free = islands(&st, &sh, &mut ctx, None);
+        assert!(free.iter().any(|(i, r)| *i == Island::Tray && r.w > 0.0));
+        assert_eq!(free.iter().find(|p| p.0 == Island::Pill).unwrap().1.cx(), ctx.w / 2.0);
+        assert!(free.windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x));
+        st.cfg.bar.free = false;
         st.tray[0].hidden = true;
         assert_eq!(islands(&st, &sh, &mut ctx, None), original);
         st.tray[0].hidden = false;

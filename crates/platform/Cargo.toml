@@ -12,3 +12,4 @@ smooth-core.workspace = true
 windows.workspace = true
 windows-core.workspace = true
 windows-collections.workspace = true
+win-nightlight-lib = "=0.6.0"

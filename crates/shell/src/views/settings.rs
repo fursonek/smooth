@@ -209,10 +209,12 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+            l.toggle(tr("Eco mode"), tr("Slower bar statistics and audio animation"), cfg.general.eco, |c| c.general.eco ^= true);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.toggle(tr("Medal and Apex"), tr("Pause Smooth until Apex closes when Medal is running"), cfg.games.medal_apex, |c| c.games.medal_apex ^= true);
         }
         Page::Look => {
             l.section(tr("Glass"));
@@ -225,6 +227,19 @@ fn rows(l: &mut List, p: Page) {
             if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+            }
+            let amount = (cfg.look.edge_blur * 100.).round() as u32;
+            let info = if amount == 0 { tr("Off").to_string() } else { format!("{amount} %") };
+            if let Some(q) = l.row(tr("Bar edge blur"), &info, 230.) {
+                let r = rect(q.right() - 220., q.cy() - 15., 220., 30.);
+                l.ui.slider(r, cfg.look.edge_blur, None, tr("Bar edge blur"), Slide::EdgeBlur);
+            }
+            if cfg.look.glass == Glass::Live && cfg.look.edge_blur > 0. && cfg.bar.reserve_space && cfg.bar.hide == Hide::Never {
+                let info = format!("{} %", (cfg.look.window_blend * 100.).round() as u32);
+                if let Some(q) = l.row(tr("Extend window colours"), &info, 230.) {
+                    let r = rect(q.right() - 220., q.cy() - 15., 220., 30.);
+                    l.ui.slider(r, cfg.look.window_blend, None, tr("Extend window colours"), Slide::WindowBlend);
+                }
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
@@ -261,6 +276,20 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
+            l.toggle(tr("Free placement"), "", cfg.bar.free, |c| c.bar.free ^= true);
+            if cfg.bar.free {
+                l.toggle(tr("Equal gaps"), tr("Spread across the screen"), cfg.bar.equal_gaps, |c| c.bar.equal_gaps ^= true);
+                l.note(tr("Hold Shift to move without snapping."));
+                for &i in cfg.bar.order.iter().filter(|_| !cfg.bar.equal_gaps) {
+                    let pos = crate::layout::position(&cfg.bar, i);
+                    let label =
+                        if pos == 500 { format!("{} · 50 %", tr("Centre")) } else { format!("{:.1} %", pos as f32 / 10.).replace('.', if smooth_core::i18n::decimal_comma() { "," } else { "." }) };
+                    if let Some(q) = l.row(island_name(i), &label, 270.) {
+                        let r = rect(q.right() - 260., q.cy() - 15., 260., 30.);
+                        l.ui.slider(r, pos as f32 / 1000., None, island_name(i), Slide::Position(i));
+                    }
+                }
+            }
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);

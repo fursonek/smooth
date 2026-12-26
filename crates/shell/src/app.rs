@@ -44,6 +44,7 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    NightLight,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -234,6 +235,8 @@ pub struct App {
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     quit: bool,
+    medal_check: Option<Instant>,
+    resume_after_apex: bool,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -331,6 +334,8 @@ impl App {
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
+            medal_check: None,
+            resume_after_apex: false,
         };
         a.tidy();
         if a.st.stash.forget_codes() {
@@ -500,8 +505,10 @@ impl App {
                 Tick::Stats,
                 if self.st.cpu.len() < 2 {
                     250
-                } else if widget.is_some() {
+                } else if widget.is_some_and(|i| measured(&i)) {
                     1000
+                } else if self.st.cfg.general.eco {
+                    4000
                 } else {
                     2000
                 },
@@ -531,7 +538,7 @@ impl App {
         if player != self.listening {
             self.listening = player.clone();
             if let Some(app) = player {
-                audio::listen(app, self.link.post(Msg::Levels));
+                audio::listen(app, self.st.cfg.general.eco, self.link.post(Msg::Levels));
             } else {
                 audio::stop_listening();
                 self.st.levels = [0.0; os::audio::BANDS];
@@ -566,6 +573,7 @@ impl App {
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
+                    cache_disks: self.st.cfg.general.eco && widget != Some(Island::Disk),
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     top: match widget {
@@ -606,7 +614,26 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::NightLight => {
+                if self.panel() == Some(&What::Quick(Quick::Main)) {
+                    let actual = smooth_platform::night::active();
+                    if actual != self.st.night_light {
+                        self.st.night_light = actual;
+                        self.dirty |= topic::POWER;
+                    }
+                    self.after(Tick::NightLight, 750);
+                }
+            }
             Tick::Look => {
+                // Movement can fire Look many times a second. Only sample at the idle rate.
+                if !self.quit && !self.run.trial && !self.run.hands_off && self.st.cfg.games.medal_apex && self.medal_check.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                    self.medal_check = Some(Instant::now());
+                    if crate::guard::apex_with_medal() {
+                        self.resume_after_apex = true;
+                        self.quit();
+                        return;
+                    }
+                }
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
@@ -942,7 +969,7 @@ impl App {
                 st.levels = v;
                 let flat = v == [0.0; os::audio::BANDS];
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
-                    s.levels(&v, Duration::from_millis(60));
+                    s.levels(&v, Duration::from_millis(if st.cfg.general.eco { 94 } else { 60 }));
                 }
             }
             Msg::Sound(s) => {
@@ -1009,6 +1036,9 @@ impl App {
                 }
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();
+                }
+                if st.stats.disks.first() != s.disks.first() {
+                    self.dirty |= topic::DISKS;
                 }
                 st.stats = s;
                 if let Some(t) = top {
@@ -1619,6 +1649,7 @@ impl App {
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
         self.clear_tray_menu();
+        self.st.quick_min_height = 0.;
         self.close_menu();
         self.cancel(Tick::Unhover);
         // A screen that has just lost its bar cannot show anything.
@@ -1644,6 +1675,10 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
+        if what == What::Quick(Quick::Main) {
+            self.st.night_light = smooth_platform::night::active();
+            self.after(Tick::NightLight, 750);
+        }
         if self.game && matches!(what, What::Start | What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
                 screen.vanish(false);
@@ -1748,6 +1783,7 @@ impl App {
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.clear_tray_menu();
+        self.st.quick_min_height = 0.;
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
@@ -1910,6 +1946,11 @@ impl App {
 
     fn tray_foreground(&mut self, settled: bool) {
         let Some(menu) = &mut self.tray_menu else { return };
+        // Some apps host their popup on another thread or in a helper process.
+        if wins::menu_open(menu.window) {
+            self.after(Tick::TrayMenu, 150);
+            return;
+        }
         let front = wins::foreground();
         let foreground = if front == menu.input {
             Foreground::Panel
@@ -1939,7 +1980,12 @@ impl App {
 
     fn tray(&mut self, e: tray::Event) {
         match e {
-            tray::Event::Icons(v) => {
+            tray::Event::Icons(mut v) => {
+                for icon in v.iter_mut().filter(|t| t.tip.trim().is_empty() && t.displayable()) {
+                    if let Some(exe) = util::process_path(tray::owner_pid(icon)) {
+                        icon.tip = self.st.apps.iter().find(|app| app.target.eq_ignore_ascii_case(&exe)).map_or_else(|| util::file_stem(&exe), |app| app.name.clone());
+                    }
+                }
                 let mut icons = self.st.icons.borrow_mut();
                 icons.retain(|k, _| !k.starts_with("tray:"));
                 for (i, t) in v.iter().enumerate() {
@@ -2114,6 +2160,13 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.general.eco != now.general.eco {
+            self.cancel(Tick::Stats);
+            if self.listening.is_some() {
+                audio::stop_listening();
+                self.listening = None;
+            }
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
@@ -2246,15 +2299,16 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
 }
 
 /// Start the interface and stay in it until the end.
-pub fn start(run: Run) -> Result<()> {
+pub fn start(run: Run) -> Result<bool> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
     // Animations need it for as long as the thread runs.
     let _queue =
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
-    App::new(run)?.main_loop();
-    Ok(())
+    let mut app = App::new(run)?;
+    app.main_loop();
+    Ok(app.resume_after_apex)
 }
 
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {

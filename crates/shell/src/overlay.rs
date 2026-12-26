@@ -116,6 +116,7 @@ pub struct Shown {
     pub picker: Option<Panel>,
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
+    pub guide: Option<(isize, String)>,
     pub cargo: Option<Cargo>,
 }
 
@@ -139,6 +140,8 @@ pub struct Overlay {
     _target: DesktopWindowTarget,
     /// The islands, and what opens above them.
     bars: ContainerVisual,
+    guides: ContainerVisual,
+    fade: ContainerVisual,
     panels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
@@ -195,8 +198,12 @@ impl Overlay {
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
+        let fade = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&fade)?;
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
+        let guides = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&guides)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
@@ -208,6 +215,8 @@ impl Overlay {
             gfx: gfx.clone(),
             _target: target,
             bars,
+            guides,
+            fade,
             panels,
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
@@ -271,6 +280,7 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
+        let _ = self.edge_fade(st, matches!(backdrop, Backdrop::Live));
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
@@ -278,6 +288,90 @@ impl Overlay {
         }
         self.target = None;
         Ok(())
+    }
+
+    // A non-interactive layer behind the bar. Its mask peaks exactly at the work-area
+    // boundary, then fades out over the last few pixels of the maximised window.
+    fn edge_fade(&self, st: &State, live: bool) -> Result<()> {
+        use windows_numerics::{Vector2, Vector3};
+        let c = &self.gfx.compositor;
+        let opacity = st.cfg.look.edge_blur;
+        self.fade.Children()?.RemoveAll()?;
+        self.fade.SetIsVisible(self.side == Side::Here)?;
+        if opacity <= 0. {
+            return Ok(());
+        }
+        self.fade.SetOpacity(opacity)?;
+        let bottom = st.cfg.bar.edge == Edge::Bottom;
+        let reserved = st.cfg.bar.reserve_space && st.cfg.bar.hide == smooth_core::config::Hide::Never;
+        let blend = if reserved && live { st.cfg.look.window_blend } else { 0. };
+        let overlap = if reserved { 26. + 14. * blend } else { 10. };
+        let height = ((layout::STRIP + overlap) * self.scale).round();
+        let seam = overlap / (layout::STRIP + overlap);
+        self.fade.SetOffset(Vector3 { X: 0., Y: if bottom { self.m.h as f32 - height } else { 0. }, Z: 0. })?;
+        let gradient = |rgb: [u8; 3], stops: &[(f32, u8)]| -> Result<CompositionLinearGradientBrush> {
+            let g = c.CreateLinearGradientBrush()?;
+            g.SetStartPoint(Vector2 { X: 0., Y: if bottom { 0. } else { 1. } })?;
+            g.SetEndPoint(Vector2 { X: 0., Y: if bottom { 1. } else { 0. } })?;
+            for &(at, a) in stops {
+                let color = windows::UI::Color { A: a, R: rgb[0], G: rgb[1], B: rgb[2] };
+                g.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
+            }
+            Ok(g)
+        };
+        let add = |brush: CompositionBrush| -> Result<()> {
+            let v = c.CreateSpriteVisual()?;
+            v.SetSize(Vector2 { X: self.m.w as f32, Y: height })?;
+            v.SetBrush(&brush)?;
+            self.fade.Children()?.InsertAtTop(&v)
+        };
+        let blur = || -> Result<()> {
+            let mask = c.CreateMaskBrush()?;
+            let src = CompositionEffectSourceParameter::Create(h!("desktop"))?;
+            let fx = smooth_compose::effect::Effect::blur(src.cast()?, 6. * self.scale);
+            let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+            brush.SetSourceParameter(h!("desktop"), &c.CreateHostBackdropBrush()?)?;
+            mask.SetSource(&brush)?;
+            mask.SetMask(&gradient([255; 3], &[(0., 0), (seam * 0.25, 18), (seam * 0.65, 176), (seam, 255), (seam + 0.07, 255), (0.80, 194), (1., 152)])?)?;
+            add(mask.cast()?)
+        };
+        let blurred = live && blur().is_ok();
+        // The base layer softens the wallpaper. Above it, draw the area inside the
+        // window, stopping short of the seam so the wallpaper cannot dominate it.
+        let extend = || -> Result<()> {
+            let mask = c.CreateMaskBrush()?;
+            let src = CompositionEffectSourceParameter::Create(h!("windowEdge"))?;
+            let soft = smooth_compose::effect::Effect::blur(src.cast()?, 5. * self.scale);
+            let fx = smooth_compose::effect::Effect::extend_edge(soft.cast()?, height, (overlap - 11.) * self.scale, bottom);
+            let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+            brush.SetSourceParameter(h!("windowEdge"), &c.CreateHostBackdropBrush()?)?;
+            mask.SetSource(&brush)?;
+            let strength = |a: f32| (a * blend).round() as u8;
+            let at = |p: f32| seam + (1. - seam) * p;
+            mask.SetMask(&gradient(
+                [255; 3],
+                &[
+                    (0., 0),
+                    (seam * 0.25, 0),
+                    (seam * 0.5, strength(62.)),
+                    (seam * 0.82, strength(224.)),
+                    (seam, strength(255.)),
+                    (at(0.18), strength(250.)),
+                    (at(0.5), strength(202.)),
+                    (at(0.8), strength(123.)),
+                    (1., strength(65.)),
+                ],
+            )?)?;
+            add(mask.cast()?)
+        };
+        let extended = blurred && blend > 0. && extend().is_ok();
+        let tint = if st.pal.dark { [9, 13, 20] } else { [230, 235, 243] };
+        if extended {
+            let at_edge = (57. - blend * 47.) as u8;
+            let at_end = (83. - blend * 38.) as u8;
+            return add(gradient(tint, &[(0., 0), (seam * 0.5, 6), (seam, at_edge), (1., at_end)])?.cast()?);
+        }
+        add(gradient(tint, &[(0., 0), (seam * 0.5, 12), (seam, if blurred { 57 } else { 124 }), (1., if blurred { 83 } else { 103 })])?.cast()?)
     }
 
     /// Keep maximised windows off the bar.
@@ -319,7 +413,7 @@ impl Overlay {
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
-        let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let (panel, menu, mut tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
@@ -333,14 +427,35 @@ impl Overlay {
                 });
             }
         }
-        if self.alone {
+        if self.alone && !st.cfg.bar.free {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
             }
         }
+        if self.guides.Children()?.Count()? > 0 {
+            self.guides.Children()?.RemoveAll()?;
+        }
         if let Some((i, x)) = shown.held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
-                p.1.x = x - p.1.w / 2.0;
+                if let Some((_, label)) = shown.guide.as_ref().filter(|g| g.0 == self.m.id) {
+                    tip = Some(Panel { what: What::Tip(label.clone()), monitor: self.m.id, from: p.1 });
+                    let c = &self.gfx.compositor;
+                    let k = self.scale;
+                    for f in [0.25, 0.5, 0.75] {
+                        let at = self.ctx.w * f;
+                        let on = (at - p.1.cx()).abs() < 1.;
+                        let line = c.CreateSpriteVisual()?;
+                        let brush = c.CreateColorBrushWithColor(windows::UI::Color { A: if on { 255 } else { 175 }, R: if on { 38 } else { 145 }, G: 210, B: 255 })?;
+                        line.SetBrush(&brush)?;
+                        let w = if on { 3. } else { 1. };
+                        let y = if st.cfg.bar.edge == Edge::Bottom { p.1.y - 112. } else { p.1.bottom() };
+                        line.SetSize(windows_numerics::Vector2 { X: w, Y: 112. * k })?;
+                        line.SetOffset(windows_numerics::Vector3 { X: (at * k - w / 2.).round(), Y: y * k, Z: 0. })?;
+                        self.guides.Children()?.InsertAtTop(&line)?;
+                    }
+                } else if !st.cfg.bar.free {
+                    p.1.x = x - p.1.w / 2.;
+                }
             }
         }
         let bottom = st.cfg.bar.edge == Edge::Bottom;
@@ -752,6 +867,7 @@ impl Overlay {
 
     /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
     pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side, from: Option<f32>) {
+        let _ = self.fade.SetIsVisible(side == Side::Here);
         let was = std::mem::replace(&mut self.side, side);
         if was == side {
             return;
@@ -1009,4 +1125,34 @@ mod tests {
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn desktop_blur_and_gradient_compose() -> Result<()> {
+    use windows::Win32::System::WinRT::*;
+    unsafe {
+        RoInitialize(RO_INIT_SINGLETHREADED)?;
+        let _queue =
+            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: std::mem::size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
+        let gfx = Gfx::new()?;
+        let c = &gfx.compositor;
+        let mask = c.CreateMaskBrush()?;
+        let src = CompositionEffectSourceParameter::Create(h!("desktop"))?;
+        let soft = smooth_compose::effect::Effect::blur(src.cast()?, 6.);
+        for bottom in [false, true] {
+            let fx = smooth_compose::effect::Effect::extend_edge(soft.cast()?, 120., 35., bottom);
+            let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+            brush.SetSourceParameter(h!("desktop"), &c.CreateHostBackdropBrush()?)?;
+            mask.SetSource(&brush)?;
+            let g = c.CreateLinearGradientBrush()?;
+            for (at, a) in [(0., 0), (0.3, 255), (1., 152)] {
+                g.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, windows::UI::Color { A: a, R: 255, G: 255, B: 255 })?)?;
+            }
+            mask.SetMask(&g)?;
+            let sprite = c.CreateSpriteVisual()?;
+            sprite.SetBrush(&mask)?;
+        }
+    }
+    Ok(())
 }
