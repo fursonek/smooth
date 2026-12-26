@@ -1838,6 +1838,10 @@ impl App {
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
+    /// Suppress pill pop-ups (including login codes and screenshots) while Windows reports a presentation or full-screen view.
+    pub fn presenting_quiet(&self) -> bool {
+        self.st.cfg.alerts.quiet_when_presenting && wins::presenting()
+    }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
@@ -1850,6 +1854,9 @@ impl App {
         }
         // The agents of T3 Code are told about by `agents`, which knows the thread.
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
+            return;
+        }
+        if self.presenting_quiet() {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);

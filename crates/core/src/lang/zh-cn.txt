@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Hide pop-ups while presenting = 演示时隐藏弹窗
+Keeps alerts, login codes and screenshots off the pill in full screen = 全屏时不在胶囊中显示通知、验证码和截图

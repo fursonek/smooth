@@ -552,3 +552,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Hide pop-ups while presenting = Skrýt vyskakovací okna při prezentaci
+Keeps alerts, login codes and screenshots off the pill in full screen = Skryje oznámení, kódy a snímky v pilulce na celé obrazovce

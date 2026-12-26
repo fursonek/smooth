@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Hide pop-ups while presenting = Sunum sırasında açılır bildirimleri gizle
+Keeps alerts, login codes and screenshots off the pill in full screen = Tam ekranda bildirimleri, giriş kodlarını ve ekran görüntülerini hapta gizler
