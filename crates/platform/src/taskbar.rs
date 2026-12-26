@@ -20,6 +20,44 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 fn note() -> PathBuf {
     data_dir().join("taskbar.txt")
 }
+fn shutdown_note() -> PathBuf {
+    data_dir().join("shutdown.txt")
+}
+/// Mark that Windows is shutting down/rebooting so the guard leaves the taskbar hidden
+/// for the next boot (when Smooth will start automatically).
+pub fn mark_shutdown() {
+    let _ = smooth_core::store::write_atomic(&shutdown_note(), b"1");
+}
+pub fn clear_shutdown() {
+    let _ = std::fs::remove_file(shutdown_note());
+}
+pub fn shutting_down() -> bool {
+    shutdown_note().exists() || unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+}
+/// Immediately hide Explorer's taskbar windows without touching `taskbar.txt` or waiting on Explorer.
+/// Used during early boot suppression before Smooth creates its UI/tray host.
+pub fn hide_native_now() -> bool {
+    let bars = explorer_bars();
+    for h in &bars {
+        unsafe {
+            let _ = ShowWindowAsync(*h, SW_HIDE);
+        }
+    }
+    !bars.is_empty()
+}
+/// Ensure Explorer's taskbar is in auto-hide state on a background worker (recording original state once).
+pub fn ensure_autohide() {
+    ask(|| {
+        let state = (!hidden()).then(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32);
+        if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
+            return;
+        }
+        RETURNED.store(false, SeqCst);
+        let _ = hide_native_now();
+        set_state(ABS_AUTOHIDE);
+        let _ = hide_native_now();
+    });
+}
 
 /// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
 pub fn explorer_bars() -> Vec<HWND> {
@@ -97,10 +135,8 @@ pub fn hide() {
         RETURNED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
         cover();
-        if state.is_some() {
-            set_state(ABS_AUTOHIDE);
-            cover();
-        }
+        set_state(ABS_AUTOHIDE);
+        cover();
     });
 }
 /// Hide what Explorer has shown again.

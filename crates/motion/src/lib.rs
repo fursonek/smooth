@@ -188,7 +188,15 @@ impl Motion {
     }
     /// Going back over it.
     pub fn sink(&self) -> Option<Spring> {
-        self.spring(24.0, 1.0)
+        self.spring(15.0, 1.0)
+    }
+    /// How long the bar takes to glide away when hiding.
+    pub fn hide(&self) -> Duration {
+        self.time(260.0)
+    }
+    /// Opening or closing a Start folder.
+    pub fn folder(&self) -> Duration {
+        self.time(200.0)
     }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {

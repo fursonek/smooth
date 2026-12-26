@@ -1,6 +1,6 @@
 //! What makes the bar feel alive: coming out from under the pointer, icons that give way and hop,
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
-use crate::glass::{fade, go, scale, single, span, ui_color, Glass};
+use crate::glass::{fade, fade_out, go, scale, single, span, ui_color, Glass};
 use crate::{Bitmap, Gfx, Painter};
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -50,13 +50,33 @@ impl Carrier {
         scale(&self.visual, start(from.scale), 1.0, on, after)?;
         fade(&self.visual, start(0.0), 1.0, time, after)
     }
-    /// Go there and disappear.
-    pub fn leave(&self, to: Away, on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
+    /// Go there and disappear smoothly.
+    pub fn leave(&self, to: Away, _on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
         self.gone.set(Some(Instant::now() + after + time));
-        go(&self.visual, h!("Offset.X"), None, to.x, on, after)?;
-        go(&self.visual, h!("Offset.Y"), None, to.y, on, after)?;
-        scale(&self.visual, None, to.scale, on, after)?;
-        fade(&self.visual, None, 0.0, time, after)
+        if time.is_zero() {
+            go(&self.visual, h!("Offset.X"), None, to.x, None, Duration::ZERO)?;
+            go(&self.visual, h!("Offset.Y"), None, to.y, None, Duration::ZERO)?;
+            scale(&self.visual, None, to.scale, None, Duration::ZERO)?;
+            return fade_out(&self.visual, Duration::ZERO, Duration::ZERO);
+        }
+        let c = self.visual.Compositor()?;
+        let curve = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.2, Y: 1.0 })?;
+        let slide = |name: &HSTRING, target: f32| -> Result<()> {
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            a.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+            a.InsertKeyFrameWithEasingFunction(1.0, target, &curve)?;
+            a.SetDuration(span(time))?;
+            if !after.is_zero() {
+                a.SetDelayTime(span(after))?;
+                a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+            }
+            self.visual.StartAnimation(name, &a)
+        };
+        slide(h!("Offset.X"), to.x)?;
+        slide(h!("Offset.Y"), to.y)?;
+        slide(h!("Scale.X"), to.scale)?;
+        slide(h!("Scale.Y"), to.scale)?;
+        fade_out(&self.visual, time, after)
     }
 }
 

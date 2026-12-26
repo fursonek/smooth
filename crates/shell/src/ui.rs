@@ -33,6 +33,7 @@ pub mod g {
     pub const PIN: char = '\u{E718}';
     pub const UNPIN: char = '\u{E77A}';
     pub const CLOSE: char = '\u{E711}';
+    pub const MINIMIZE: char = '\u{E921}';
     pub const CHECK: char = '\u{E73E}';
     pub const RIGHT: char = '\u{E76C}';
     pub const LEFT: char = '\u{E76B}';
@@ -85,6 +86,10 @@ pub mod g {
     pub const EDIT: char = '\u{E70F}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
+    pub const PHONE: char = '\u{E717}';
+    pub const MOBILE: char = '\u{E8EA}';
+    pub const MESSAGE: char = '\u{E8BD}';
+    pub const SHARE: char = '\u{E72D}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }
@@ -187,6 +192,8 @@ pub struct Ctx {
     pub monitor: isize,
     pub w: f32,
     pub h: f32,
+    /// The bar is stretched across the whole edge for a maximised window.
+    pub docked: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -405,13 +412,15 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
 
 /// `1,5 GB` style, short.
 pub fn bytes(n: u64) -> String {
+    let ru = smooth_core::i18n::locale() == smooth_core::i18n::Locale::Ru;
+    let units = if ru { ["ТБ", "ГБ", "МБ", "КБ"] } else { ["TB", "GB", "MB", "KB"] };
     let n = n as f64;
-    let (v, u) = match n {
-        n if n >= 1e12 => (n / 1099511627776.0, "TB"),
-        n if n >= 1e9 => (n / 1073741824.0, "GB"),
-        n if n >= 1e6 => (n / 1048576.0, "MB"),
-        _ => (n / 1024.0, "KB"),
+    let (v, u, is_kb) = match n {
+        n if n >= 1e12 => (n / 1099511627776.0, units[0], false),
+        n if n >= 1e9 => (n / 1073741824.0, units[1], false),
+        n if n >= 1e6 => (n / 1048576.0, units[2], false),
+        _ => (n / 1024.0, units[3], true),
     };
-    let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {u}", if smooth_core::i18n::polish() { s.replace('.', ",") } else { s })
+    let s = if v >= 100.0 || is_kb { format!("{v:.0}") } else { format!("{v:.1}") };
+    format!("{} {u}", if smooth_core::i18n::comma_decimal() { s.replace('.', ",") } else { s })
 }

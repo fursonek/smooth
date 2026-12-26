@@ -364,6 +364,193 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
     }
 }
 
+/// Pinned apps and folders from Windows 11's native Start menu (`start2.bin`).
+pub fn start_pins(apps: &[App], default_folder: &str) -> Option<(Vec<String>, Vec<smooth_core::config::StartFolder>)> {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    let path = base.join(r"Packages\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\LocalState\start2.bin");
+    let buf = std::fs::read(path).ok()?;
+    let json = decrypt_start2(&buf)?;
+    let pairs: Vec<(&str, &str)> = apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+    let (pins, folders) = smooth_core::tasks::parse_start2(&json, |raw| resolve_start_id(raw, apps, &pairs), default_folder);
+    (!pins.is_empty()).then_some((pins, folders))
+}
+
+fn resolve_start_id(raw: &str, apps: &[App], pairs: &[(&str, &str)]) -> Option<String> {
+    let bare = raw.strip_prefix("W~").or_else(|| raw.strip_prefix("P~")).unwrap_or(raw).trim();
+    if bare.is_empty() {
+        return None;
+    }
+    if let Some(a) = apps.iter().find(|a| a.id.eq_ignore_ascii_case(bare)) {
+        return Some(a.id.clone());
+    }
+    let expanded = expand_known_folder(bare);
+    let path = expanded.as_deref().unwrap_or(bare);
+    if let Some(a) = apps.iter().find(|a| !a.target.is_empty() && a.target.eq_ignore_ascii_case(path)) {
+        return Some(a.id.clone());
+    }
+    if let Some(i) = smooth_core::tasks::match_app(bare, path, pairs) {
+        return Some(apps[i].id.clone());
+    }
+    if path.contains(":\\") && Path::new(path).exists() {
+        return Some(path.to_string());
+    }
+    Some(bare.to_string())
+}
+
+/// Expands `{6D809377-6AF0-444B-8957-A3773F02200E}\App\app.exe` using `SHGetKnownFolderPath`.
+fn expand_known_folder(s: &str) -> Option<String> {
+    let rest = s.strip_prefix('{')?;
+    let (guid_str, tail) = rest.split_once("}\\")?;
+    let guid = parse_guid(guid_str)?;
+    let dir = known_dir(&guid)?;
+    Some(dir.join(tail).to_string_lossy().into_owned())
+}
+
+fn parse_guid(s: &str) -> Option<GUID> {
+    let p: Vec<&str> = s.split('-').collect();
+    if p.len() != 5 || p[0].len() != 8 || p[1].len() != 4 || p[2].len() != 4 || p[3].len() != 4 || p[4].len() != 12 {
+        return None;
+    }
+    let d1 = u32::from_str_radix(p[0], 16).ok()?;
+    let d2 = u16::from_str_radix(p[1], 16).ok()?;
+    let d3 = u16::from_str_radix(p[2], 16).ok()?;
+    let tail = format!("{}{}", p[3], p[4]);
+    let mut d4 = [0u8; 8];
+    for (i, slot) in d4.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&tail[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(GUID::from_values(d1, d2, d3, d4))
+}
+
+struct Mt19937 {
+    mt: [u32; 624],
+    idx: usize,
+}
+impl Mt19937 {
+    fn new(seed: u32) -> Self {
+        let mut mt = [0u32; 624];
+        mt[0] = seed;
+        for i in 1..624 {
+            let s = mt[i - 1] ^ (mt[i - 1] >> 30);
+            mt[i] = s.wrapping_mul(1_812_433_253).wrapping_add(i as u32);
+        }
+        Self { mt, idx: 624 }
+    }
+    fn twist(&mut self) {
+        for i in 0..624 {
+            let y = (self.mt[i] & 0x8000_0000) | (self.mt[(i + 1) % 624] & 0x7fff_ffff);
+            self.mt[i] = self.mt[(i + 397) % 624] ^ (y >> 1) ^ if y & 1 != 0 { 0x9908_b0df } else { 0 };
+        }
+        self.idx = 0;
+    }
+    fn gen(&mut self) -> u32 {
+        if self.idx >= 624 {
+            self.twist();
+        }
+        let mut y = self.mt[self.idx];
+        self.idx += 1;
+        y ^= y >> 11;
+        y ^= (y << 7) & 0x9d2c_5680;
+        y ^= (y << 15) & 0xefc6_0000;
+        y ^= y >> 18;
+        y
+    }
+}
+
+fn uniform_u32(mt: &mut Mt19937, r: u32) -> u32 {
+    if r == 0 {
+        return 0;
+    }
+    if r == u32::MAX {
+        return mt.gen();
+    }
+    let b = r + 1;
+    loop {
+        let v = mt.gen();
+        if !(u32::MAX / b <= v / b && u32::MAX % b != r) {
+            return v % b;
+        }
+    }
+}
+
+fn alpha_numeric(seed: u32, len: usize) -> Vec<u8> {
+    let mut mt = Mt19937::new(seed);
+    let mut v;
+    loop {
+        v = mt.gen();
+        if v / 0x3e9 <= 0x417873 {
+            break;
+        }
+    }
+    for _ in 0..(v % 0x3e9) {
+        mt.gen();
+    }
+    let mut out = Vec::with_capacity(len);
+    for _ in 0..len {
+        loop {
+            v = mt.gen();
+            if v / 0x60 <= 0x2aa_aaa9 {
+                break;
+            }
+        }
+        out.push(((v % 0x60) + 0x20) as u8);
+    }
+    out
+}
+
+/// Decrypt Windows 11's `start2.bin` container into its UTF-8 JSON layout.
+fn decrypt_start2(buf: &[u8]) -> Option<String> {
+    if buf.len() < 44 {
+        return None;
+    }
+    let ft_low = u32::from_le_bytes(buf[0x20..0x24].try_into().ok()?);
+    let ft_high = u32::from_le_bytes(buf[0x24..0x28].try_into().ok()?);
+    let total_len = u32::from_le_bytes(buf[0x28..0x2c].try_into().ok()?) as usize;
+    if total_len < 0x200 || 44 + total_len > buf.len() {
+        return None;
+    }
+    let ct_len = total_len - 0x200;
+    let pre_pad = (Mt19937::new(0x00af_4d97 ^ ft_low).gen() & 0x1ff) as usize;
+    let ct = buf.get(0x2c + pre_pad..0x2c + pre_pad + ct_len)?;
+    let mut m = Mt19937::new(ft_high ^ ft_low ^ 0x3b21_d91e);
+    let key_seed = m.gen();
+    let key_len = 64 + uniform_u32(&mut m, 64) as usize;
+    let iv_seed = m.gen();
+    let key = alpha_numeric(key_seed, key_len);
+    let iv = alpha_numeric(iv_seed, 16);
+    let plain = aes_cbc_decrypt(key.get(..32)?, &iv, ct)?;
+    String::from_utf8(plain).ok()
+}
+
+fn aes_cbc_decrypt(key: &[u8], iv: &[u8], ct: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    unsafe {
+        let mut alg = BCRYPT_ALG_HANDLE::default();
+        BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_AES_ALGORITHM, None, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0)).ok().ok()?;
+        let mode: Vec<u8> = BCRYPT_CHAIN_MODE_CBC.as_wide().iter().chain(&[0]).flat_map(|u| u.to_le_bytes()).collect();
+        let res = (|| -> Result<Vec<u8>> {
+            BCryptSetProperty(alg.into(), BCRYPT_CHAINING_MODE, &mode, 0).ok()?;
+            let mut key_h = BCRYPT_KEY_HANDLE::default();
+            BCryptGenerateSymmetricKey(alg, &mut key_h, None, key, 0).ok()?;
+            let out = (|| -> Result<Vec<u8>> {
+                let mut iv_buf = iv.to_vec();
+                let mut len = 0u32;
+                BCryptDecrypt(key_h, Some(ct), None, Some(&mut iv_buf), None, &mut len, BCRYPT_BLOCK_PADDING).ok()?;
+                let mut iv_buf = iv.to_vec();
+                let mut plain = vec![0u8; len as usize];
+                let mut written = 0u32;
+                BCryptDecrypt(key_h, Some(ct), None, Some(&mut iv_buf), Some(&mut plain), &mut written, BCRYPT_BLOCK_PADDING).ok()?;
+                plain.truncate(written as usize);
+                Ok(plain)
+            })();
+            let _ = BCryptDestroyKey(key_h);
+            out
+        })();
+        let _ = BCryptCloseAlgorithmProvider(alg, 0);
+        res.ok()
+    }
+}
+
 /// Recently used documents, newest first: name and full path.
 pub fn recent(max: usize) -> Vec<(String, String)> {
     let Some(dir) = std::env::var_os("APPDATA") else { return vec![] };
@@ -509,6 +696,17 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reads_native_start_menu_if_present() {
+        let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else { return };
+        let path = base.join(r"Packages\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\LocalState\start2.bin");
+        if !path.is_file() {
+            return;
+        }
+        let buf = std::fs::read(path).unwrap();
+        let json = decrypt_start2(&buf).expect("start2.bin should decrypt");
+        assert!(json.contains("pinnedList"));
+    }
     #[test]
     fn a_shortcut_with_arguments_does_not_own_the_program() {
         let a = |n: &str, t: &str| App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() };

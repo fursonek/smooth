@@ -1,7 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{grows_from, panel_owner, Slot};
+use crate::overlay::{panel_island, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -34,7 +34,7 @@ impl App {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
-                if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
+                if matches!(at.slot, Slot::Bar(i) if self.shown.panel.as_ref().is_some_and(|p| panel_island(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
@@ -43,17 +43,31 @@ impl App {
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
-                self.open(w, Some(at.monitor), from)
+                let origin = match at.slot {
+                    Slot::Bar(i) if w == What::Home => Some(i),
+                    _ => None,
+                };
+                self.open_at(w, Some(at.monitor), from, origin)
             }
             Act::Toggle(w) => {
-                if self.is_open(&w, at.monitor) && !self.soft {
+                let origin = match at.slot {
+                    Slot::Bar(i) if w == What::Home => Some(i),
+                    _ => None,
+                };
+                let same_origin = origin.is_none() || self.shown.panel.as_ref().and_then(|p| p.origin) == origin;
+                if self.is_open(&w, at.monitor) && same_origin && !self.soft {
                     self.close(true)
                 } else {
                     let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
-                    self.open(w, Some(at.monitor), from)
+                    self.open_at(w, Some(at.monitor), from, origin)
                 }
             }
-            Act::Close => self.close(true),
+            Act::Close => {
+                if matches!(self.panel(), Some(What::Settings(_))) && self.st.settings_minimized.take().is_some() {
+                    self.dirty |= topic::APPS;
+                }
+                self.close(true);
+            }
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
@@ -73,12 +87,188 @@ impl App {
                 self.set(|c| c.bar.pins = Some(v));
             }
             Act::StartPin(id, on) => {
-                let mut v = crate::views::start::pinned(&self.st);
-                v.retain(|p| *p != id);
-                if on {
-                    v.push(id);
+                let (mut pins, mut folders) = self.start_layout();
+                pins.retain(|p| *p != id);
+                for f in &mut folders {
+                    f.apps.retain(|p| *p != id);
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
+                if on {
+                    pins.push(id);
+                }
+                self.set(|c| {
+                    c.bar.start_pins = Some(pins);
+                    c.bar.start_folders = folders;
+                });
+            }
+            Act::FolderOpen(id) => {
+                self.commit_field();
+                self.st.start_folder = id.clone();
+                self.st.folder_adding = false;
+                if let Some(fid) = &id {
+                    let name = crate::views::start::folders(&self.st).iter().find(|f| f.id == *fid).map(|f| f.name.clone()).unwrap_or_default();
+                    self.st.drafts.insert(Field::FolderName, TextBox::new(&name));
+                    self.set_field(None);
+                } else {
+                    self.set_field(Some(Field::Search));
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::FolderNew(initial) => {
+                let (mut pins, mut folders) = self.start_layout();
+                let mut n = folders.len() + 1;
+                let id = loop {
+                    let candidate = format!("f{n}");
+                    if !folders.iter().any(|f| f.id == candidate) {
+                        break candidate;
+                    }
+                    n += 1;
+                };
+                let key = smooth_core::config::folder_key(&id);
+                let name = tr("New folder").to_string();
+                let mut apps = vec![];
+                if let Some(app_id) = initial.clone() {
+                    for f in &mut folders {
+                        f.apps.retain(|p| *p != app_id);
+                    }
+                    if let Some(pos) = pins.iter().position(|p| *p == app_id) {
+                        pins[pos] = key.clone();
+                    } else {
+                        pins.push(key.clone());
+                    }
+                    apps.push(app_id);
+                } else {
+                    pins.push(key.clone());
+                }
+                folders.push(smooth_core::config::StartFolder { id: id.clone(), name: name.clone(), apps });
+                self.set(|c| {
+                    c.bar.start_pins = Some(pins);
+                    c.bar.start_folders = folders;
+                });
+                self.st.start_folder = Some(id);
+                self.st.folder_adding = initial.is_none();
+                let mut tb = TextBox::new(&name);
+                tb.select_all();
+                self.st.drafts.insert(Field::FolderName, tb);
+                self.set_field(Some(Field::FolderName));
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::FolderRename(fid) => {
+                let name = crate::views::start::folders(&self.st).iter().find(|f| f.id == fid).map(|f| f.name.clone()).unwrap_or_default();
+                self.st.start_folder = Some(fid);
+                self.st.folder_adding = false;
+                let mut tb = TextBox::new(&name);
+                tb.select_all();
+                self.st.drafts.insert(Field::FolderName, tb);
+                self.set_field(Some(Field::FolderName));
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::FolderDelete(fid) => {
+                let (mut pins, mut folders) = self.start_layout();
+                let key = smooth_core::config::folder_key(&fid);
+                let apps = folders.iter().position(|f| f.id == fid).map(|i| folders.remove(i).apps).unwrap_or_default();
+                if let Some(pos) = pins.iter().position(|p| *p == key) {
+                    pins.remove(pos);
+                    let mut at = pos;
+                    for a in apps {
+                        if !pins.contains(&a) {
+                            pins.insert(at, a);
+                            at += 1;
+                        }
+                    }
+                } else {
+                    for a in apps {
+                        if !pins.contains(&a) {
+                            pins.push(a);
+                        }
+                    }
+                }
+                self.set(|c| {
+                    c.bar.start_pins = Some(pins);
+                    c.bar.start_folders = folders;
+                });
+                if self.st.start_folder.as_deref() == Some(fid.as_str()) {
+                    self.st.start_folder = None;
+                    self.st.folder_adding = false;
+                    self.set_field(Some(Field::Search));
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::FolderAdd(fid, app_id) => {
+                let (mut pins, mut folders) = self.start_layout();
+                pins.retain(|p| *p != app_id);
+                for f in &mut folders {
+                    if f.id == fid {
+                        if !f.apps.contains(&app_id) {
+                            f.apps.push(app_id.clone());
+                        }
+                    } else {
+                        f.apps.retain(|p| *p != app_id);
+                    }
+                }
+                self.set(|c| {
+                    c.bar.start_pins = Some(pins);
+                    c.bar.start_folders = folders;
+                });
+            }
+            Act::FolderRemove(fid, app_id) => {
+                let (mut pins, mut folders) = self.start_layout();
+                let key = smooth_core::config::folder_key(&fid);
+                for f in &mut folders {
+                    if f.id == fid {
+                        f.apps.retain(|p| *p != app_id);
+                    }
+                }
+                if !pins.contains(&app_id) {
+                    let at = pins.iter().position(|p| *p == key).map_or(pins.len(), |i| i + 1);
+                    pins.insert(at, app_id);
+                }
+                self.set(|c| {
+                    c.bar.start_pins = Some(pins);
+                    c.bar.start_folders = folders;
+                });
+            }
+            Act::FolderToggleAdd => {
+                self.st.folder_adding ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FolderPickApp(fid, app_id) => {
+                let (mut pins, mut folders) = self.start_layout();
+                let already = folders.iter().any(|f| f.id == fid && f.apps.contains(&app_id));
+                if already {
+                    for f in &mut folders {
+                        if f.id == fid {
+                            f.apps.retain(|p| *p != app_id);
+                        }
+                    }
+                } else {
+                    pins.retain(|p| *p != app_id);
+                    for f in &mut folders {
+                        if f.id == fid {
+                            if !f.apps.contains(&app_id) {
+                                f.apps.push(app_id.clone());
+                            }
+                        } else {
+                            f.apps.retain(|p| *p != app_id);
+                        }
+                    }
+                }
+                self.set(|c| {
+                    c.bar.start_pins = Some(pins);
+                    c.bar.start_folders = folders;
+                });
+            }
+            Act::ImportStart => {
+                if let Some((pins, folders)) = apps::start_pins(&self.st.apps, tr("Folder")) {
+                    self.st.native_start_pins = pins.clone();
+                    self.st.native_start_folders = folders.clone();
+                    self.set(|c| {
+                        c.bar.start_pins = Some(pins);
+                        c.bar.start_folders = folders;
+                    });
+                    self.say(tr("Imported from Windows Start"), "");
+                } else {
+                    self.say(tr("Nothing to import from Windows Start"), "");
+                }
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -388,6 +578,18 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::SettingsMinimize => {
+                if let Some(What::Settings(p)) = self.panel().cloned() {
+                    self.st.settings_minimized = Some(p);
+                    self.close(true);
+                    self.dirty |= topic::APPS | topic::VIEW;
+                }
+            }
+            Act::SettingsRestore => {
+                let page = self.st.settings_minimized.take().unwrap_or(Page::General);
+                self.open(What::Settings(page), Some(at.monitor), None);
+                self.dirty |= topic::APPS | topic::VIEW;
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
@@ -406,6 +608,10 @@ impl App {
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
+    }
+    /// Current Start menu pinned layout (materialised from native Windows Start if not yet edited).
+    fn start_layout(&self) -> (Vec<String>, Vec<smooth_core::config::StartFolder>) {
+        (crate::views::start::pinned(&self.st), crate::views::start::folders(&self.st).to_vec())
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, monitor: isize) {
@@ -583,7 +789,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::FolderName => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -597,6 +803,26 @@ impl App {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::FolderName => {
+                if let Some(fid) = self.st.start_folder.clone() {
+                    if !t.is_empty() {
+                        let (pins, mut folders) = self.start_layout();
+                        let mut changed = false;
+                        for f in &mut folders {
+                            if f.id == fid && f.name != t {
+                                f.name = t.clone();
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            self.set(|c| {
+                                c.bar.start_pins = Some(pins);
+                                c.bar.start_folders = folders;
+                            });
+                        }
+                    }
+                }
             }
             _ => {}
         }

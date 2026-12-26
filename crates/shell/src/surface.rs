@@ -281,17 +281,35 @@ impl Page {
         }
     }
 
-    /// The list that was there fades out under the new one, then goes.
-    fn retire(&mut self, cx: &Cx, old: Body) -> Result<()> {
-        let out = cx.motion.content_out();
+    /// The list that was there fades (and optionally zooms) out under the new one, then goes.
+    fn retire(&mut self, cx: &Cx, old: Body, anim: views::ContentAnim) -> Result<()> {
+        let k = cx.scale;
+        let out = match anim {
+            views::ContentAnim::Fade => cx.motion.content_out(),
+            views::ContentAnim::ZoomIn | views::ContentAnim::ZoomOut => cx.motion.folder(),
+        };
+        if !out.is_zero() {
+            match anim {
+                views::ContentAnim::ZoomIn => {
+                    old.scroller.SetCenterPoint(Vector3 { X: old.area.w * k * 0.5, Y: old.area.h * k * 0.35, Z: 0.0 })?;
+                    zoom(&old.scroller, None, 0.94, out)?;
+                }
+                views::ContentAnim::ZoomOut => {
+                    old.scroller.SetCenterPoint(Vector3 { X: old.area.w * k * 0.5, Y: old.area.h * k * 0.32, Z: 0.0 })?;
+                    zoom(&old.scroller, None, 0.86, out)?;
+                    go(&old.scroller, h!("Offset.Y"), None, -(old.scroll * k).round() + 14.0 * k, cx.motion.retreat(), Duration::ZERO)?;
+                }
+                views::ContentAnim::Fade => {}
+            }
+        }
         fade(&old.clip, None, 0.0, out, Duration::ZERO)?;
         self.gone.push((self.root.clone(), old.clip.cast()?, Instant::now() + out));
         Ok(())
     }
 
     /// `at`: the glass' target in units of the interface. `swap`: another list under the same
-    /// chrome, so the list cross-fades and starts at its top, however alike the two lists are.
-    fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
+    /// chrome, so the list transitions and starts at its top, however alike the two lists are.
+    fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: Option<views::ContentAnim>) -> Result<()> {
         let k = cx.scale;
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
@@ -314,14 +332,32 @@ impl Page {
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
-                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                if swap.is_some() || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
-                    if swap {
+                    if let Some(anim) = swap {
                         b.scroll = 0.0;
-                        fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                        let dur = match anim {
+                            views::ContentAnim::Fade => cx.motion.content_in(),
+                            views::ContentAnim::ZoomIn | views::ContentAnim::ZoomOut => cx.motion.folder(),
+                        };
+                        fade(&b.clip, Some(0.0), 1.0, dur, Duration::ZERO)?;
+                        if !dur.is_zero() {
+                            match anim {
+                                views::ContentAnim::ZoomIn => {
+                                    b.scroller.SetCenterPoint(Vector3 { X: area.w * k * 0.5, Y: area.h * k * 0.32, Z: 0.0 })?;
+                                    scale(&b.scroller, Some(0.86), 1.0, cx.motion.panel(), Duration::ZERO)?;
+                                    go(&b.scroller, h!("Offset.Y"), Some(16.0 * k), 0.0, cx.motion.panel(), Duration::ZERO)?;
+                                }
+                                views::ContentAnim::ZoomOut => {
+                                    b.scroller.SetCenterPoint(Vector3 { X: area.w * k * 0.5, Y: area.h * k * 0.35, Z: 0.0 })?;
+                                    scale(&b.scroller, Some(0.94), 1.0, cx.motion.retreat(), Duration::ZERO)?;
+                                }
+                                views::ContentAnim::Fade => {}
+                            }
+                        }
                         if let Some(old) = was {
-                            self.retire(cx, old)?;
+                            self.retire(cx, old, anim)?;
                         }
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
@@ -336,15 +372,15 @@ impl Page {
             }
             None => {
                 if let Some(b) = self.body.take() {
-                    if swap {
-                        self.retire(cx, b)?;
+                    if let Some(anim) = swap {
+                        self.retire(cx, b, anim)?;
                     } else {
                         self.drop_part(&b.clip);
                     }
                 }
             }
         }
-        if swap {
+        if swap.is_some() {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
             self.focus(cx, w, None)?;
@@ -629,6 +665,15 @@ impl Page {
             _ => r,
         })
     }
+    /// Spots inside the scrolled body, with their rects in page coordinates (scroll applied).
+    pub fn body_spots(&self) -> Vec<(Rect, &Spot)> {
+        let Some(b) = &self.body else { return vec![] };
+        b.out.spots.iter().map(|s| (s.r.offset(b.area.x, b.area.y - b.scroll), s)).collect()
+    }
+    /// The visible area of the scrolled body in page coordinates.
+    pub fn body_area(&self) -> Option<Rect> {
+        self.body.as_ref().map(|b| b.area)
+    }
     /// Whether something in the scrolled part can be seen.
     pub fn in_view(&self, r: Rect) -> bool {
         self.body.as_ref().is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)
@@ -789,7 +834,7 @@ impl Surface {
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
-        s.page.paint(cx, &s.glass, what, r, false)?;
+        s.page.paint(cx, &s.glass, what, r, None)?;
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
@@ -805,11 +850,11 @@ impl Surface {
         }
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
-        if change == views::Change::Content {
-            // The chrome is painted again where it stands; only the list cross-fades.
+        if let views::Change::Content(anim) = change {
+            // The chrome is painted again where it stands; only the list transitions.
             self.key = key;
             self.swapped = true;
-            self.page.paint(cx, &self.glass, what, r, true)?;
+            self.page.paint(cx, &self.glass, what, r, Some(anim))?;
         } else if change == views::Change::Page {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
@@ -824,7 +869,7 @@ impl Surface {
                 self.glass.pin(&next.above, next.size.w, next.size.h)?;
                 next.ring = Some(f);
             }
-            next.paint(cx, &self.glass, what, r, false)?;
+            next.paint(cx, &self.glass, what, r, None)?;
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
             if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
@@ -839,7 +884,7 @@ impl Surface {
             was.leave(out)?;
             self.old.push((was, Instant::now() + out));
         } else if sized || other || dirty & views::topics(what) != 0 {
-            self.page.paint(cx, &self.glass, what, r, false)?;
+            self.page.paint(cx, &self.glass, what, r, None)?;
         }
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
@@ -851,7 +896,7 @@ impl Surface {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
-        next.paint(cx, &self.glass, &self.what, self.rect, false)?;
+        next.paint(cx, &self.glass, &self.what, self.rect, None)?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll)?;
         }

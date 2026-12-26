@@ -38,6 +38,8 @@ pub enum Ev {
     Clipboard,
     Settings(u32),
     Display,
+    /// DWM composition restarted or reconfigured (e.g. DWMBlurGlass or early boot).
+    DwmChanged,
     /// Woke up from sleep.
     Resumed,
     /// The screen went on or off, or the session was locked or unlocked.
@@ -178,12 +180,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
             WM_SETTINGCHANGE => push(Ev::Settings(w.0 as u32)),
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
+            // WM_DWMCOMPOSITIONCHANGED
+            0x031E => push(Ev::DwmChanged),
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
                 PBT_POWERSETTINGCHANGE => {
                     let s = &*(l.0 as *const POWERBROADCAST_SETTING);
                     if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE {
                         push(Ev::Visible(s.Data[0] != 0));
+                    } else {
+                        push(Ev::Power);
                     }
                 }
                 _ => push(Ev::Power),
@@ -197,7 +203,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Ending);
                 return LRESULT(1);
             }
-            WM_ENDSESSION if w.0 != 0 => smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
+            WM_ENDSESSION if w.0 != 0 => {
+                // Keep the native taskbar hidden across reboot when Smooth will auto-start, so
+                // Windows never flashes the old taskbar for 2-3 seconds before Smooth appears.
+                if smooth_platform::taskbar::hidden() && crate::install::autostart() {
+                    smooth_platform::taskbar::mark_shutdown();
+                } else {
+                    smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2));
+                }
+            }
             WM_GETOBJECT => {
                 if let Some(r) = crate::uia::answer(h, w, l) {
                     return r;
@@ -243,6 +257,7 @@ pub fn host() -> Result<isize> {
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
         let _ = RegisterShellHookWindow(h);
         let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_POWER_SAVING_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
@@ -269,6 +284,14 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
         }
         Ok((id(show), id(input)))
+    }
+}
+/// Re-assert DWM host backdrop support on an overlay window (needed if DWM restarted or settled after logon).
+pub fn enable_backdrop(h: isize) {
+    unsafe {
+        use windows::Win32::Graphics::Dwm::*;
+        let on = BOOL(1);
+        let _ = DwmSetWindowAttribute(hwnd(h), DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
     }
 }
 /// Let the window take clicks in these rounded boxes (`left, top, right, bottom, radius`) only.

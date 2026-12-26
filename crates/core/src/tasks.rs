@@ -115,6 +115,43 @@ pub struct Shortcut {
     pub file: String,
 }
 
+/// Parse the decrypted JSON of Windows 11's `start2.bin` into Start pins and folders.
+/// `resolve` maps a raw `W~...` / `P~...` id from `start2.bin` to an app id.
+pub fn parse_start2(json: &str, mut resolve: impl FnMut(&str) -> Option<String>, default_folder: &str) -> (Vec<String>, Vec<crate::config::StartFolder>) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return (vec![], vec![]) };
+    let Some(list) = v.get("pinnedList").and_then(|x| x.as_array()) else { return (vec![], vec![]) };
+    let mut pins = vec![];
+    let mut folders = vec![];
+    for entry in list {
+        if entry.get("pinType").and_then(|x| x.as_i64()) == Some(2) {
+            let Some(items) = entry.get("items").and_then(|x| x.as_array()) else { continue };
+            let mut apps = vec![];
+            for it in items {
+                if let Some(id) = it.get("id").and_then(|x| x.as_str()).and_then(&mut resolve) {
+                    if !apps.contains(&id) {
+                        apps.push(id);
+                    }
+                }
+            }
+            if apps.is_empty() {
+                continue;
+            }
+            let id = entry.get("id").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("win-{}", folders.len() + 1));
+            let name = entry.get("name").and_then(|x| x.as_str()).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(default_folder).to_string();
+            let key = crate::config::folder_key(&id);
+            if !pins.contains(&key) {
+                pins.push(key);
+                folders.push(crate::config::StartFolder { id, name, apps });
+            }
+        } else if let Some(id) = entry.get("id").and_then(|x| x.as_str()).and_then(&mut resolve) {
+            if !pins.contains(&id) {
+                pins.push(id);
+            }
+        }
+    }
+    (pins, folders)
+}
+
 /// The pins, with those that cannot be started exchanged for the app they stand for. That is a helper pinned
 /// from its window, or a name that only the shortcut on the taskbar uses. If the program is in no list of apps, it
 /// goes by its path, and if there is more to it than the program, by the shortcut. A pin that nobody recognises
@@ -122,6 +159,12 @@ pub struct Shortcut {
 pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in pins {
+        if crate::config::folder_id(p).is_some() {
+            if !out.contains(p) {
+                out.push(p.clone());
+            }
+            continue;
+        }
         let known = apps.iter().any(|a| a.0 == p);
         let shortcut = shortcuts.iter().find(|s| s.id == *p);
         let exe = if p.contains(":\\") { p } else { shortcut.map_or("", |s| &s.program) };
@@ -239,7 +282,18 @@ mod tests {
         assert_eq!(media_owner("BROWSER.exe", [work, work].into_iter()), Some("work.lnk"));
         assert_eq!(media_owner("", [("task", "", "")].into_iter()), None);
     }
-
+    #[test]
+    fn parses_windows_start_folders() {
+        let j = r#"{"pinnedList":[
+            {"id":"{f1}","pinType":2,"name":"Games","items":[{"id":"W~Steam"},{"id":"P~Xbox!App"}]},
+            {"id":"W~Chrome"},
+            {"id":"{empty}","pinType":2,"name":"Empty","items":[]}
+        ]}"#;
+        let (pins, folders) = parse_start2(j, |s| Some(s.trim_start_matches("W~").trim_start_matches("P~").to_string()), "Folder");
+        assert_eq!(pins, ["folder:{f1}", "Chrome"]);
+        assert_eq!(folders.len(), 1);
+        assert_eq!((folders[0].name.as_str(), folders[0].apps.as_slice()), ("Games", &["Steam".to_string(), "Xbox!App".to_string()][..]));
+    }
     #[test]
     fn whose_window() {
         let apps = [

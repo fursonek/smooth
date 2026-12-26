@@ -108,13 +108,23 @@ pub struct Key {
     content: String,
 }
 
+/// How a list swap animates under the same chrome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentAnim {
+    Fade,
+    /// Opening a Start folder.
+    ZoomIn,
+    /// Closing a Start folder.
+    ZoomOut,
+}
+
 /// How much of a surface a change replaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     /// The same list: paint in place.
     InPlace,
-    /// The same panel, another list in it: the chrome stays, only the list cross-fades.
-    Content,
+    /// The same panel, another list in it: the chrome stays, only the list transitions.
+    Content(ContentAnim),
     /// Another panel: the whole page cross-fades.
     Page,
 }
@@ -123,7 +133,14 @@ pub fn change(old: &Key, new: &Key) -> Change {
     if old.shell != new.shell {
         Change::Page
     } else if old.content != new.content {
-        Change::Content
+        let old_f = old.content.starts_with("folder:");
+        let new_f = new.content.starts_with("folder:");
+        let anim = match (old_f, new_f) {
+            (false, true) => ContentAnim::ZoomIn,
+            (true, false) => ContentAnim::ZoomOut,
+            _ => ContentAnim::Fade,
+        };
+        Change::Content(anim)
     } else {
         Change::InPlace
     }
@@ -145,7 +162,13 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
+        What::Start => (
+            format!("start{}", st.draft(Field::Search).is_empty()),
+            match &st.start_folder {
+                Some(fid) => format!("folder:{fid}:{}", st.folder_adding),
+                None => String::new(),
+            },
+        ),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
@@ -240,18 +263,23 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::i18n::Locale::En, accent: None };
         let mut st = State::new(Default::default(), look);
         let home = key(&st, &What::Home);
         st.tab = Tab::Todo;
         let todo = key(&st, &What::Home);
-        assert_eq!(change(&home, &todo), Change::Content);
+        assert_eq!(change(&home, &todo), Change::Content(ContentAnim::Fade));
         st.month = true;
         assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
-        assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
+        assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content(ContentAnim::Fade));
         let clips = key(&st, &What::Clips);
         st.sort = smooth_core::stash::Sort::Pictures;
-        assert_eq!(change(&clips, &key(&st, &What::Clips)), Change::Content);
+        assert_eq!(change(&clips, &key(&st, &What::Clips)), Change::Content(ContentAnim::Fade));
+        let start_root = key(&st, &What::Start);
+        st.start_folder = Some("dev".into());
+        let start_folder = key(&st, &What::Start);
+        assert_eq!(change(&start_root, &start_folder), Change::Content(ContentAnim::ZoomIn));
+        assert_eq!(change(&start_folder, &start_root), Change::Content(ContentAnim::ZoomOut));
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
