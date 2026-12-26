@@ -16,6 +16,21 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(ToastPosition { BottomLeft, BottomCenter, BottomRight, TopLeft, TopCenter, TopRight });
+
+impl ToastPosition {
+    /// Horizontal and vertical anchors, as fractions of the available space.
+    pub fn anchor(self) -> (f32, f32) {
+        match self {
+            Self::BottomLeft => (0.0, 1.0),
+            Self::BottomCenter => (0.5, 1.0),
+            Self::BottomRight => (1.0, 1.0),
+            Self::TopLeft => (0.0, 0.0),
+            Self::TopCenter => (0.5, 0.0),
+            Self::TopRight => (1.0, 0.0),
+        }
+    }
+}
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -249,6 +264,7 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    pub toast_position: ToastPosition,
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
@@ -382,7 +398,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, toast_position: ToastPosition::BottomLeft, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -502,10 +518,12 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut c = Config::default();
+        assert_eq!(Config::parse("[alerts]\nin_pill = true").alerts.toast_position, ToastPosition::BottomLeft);
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         c.bar.secondary_order = Some(vec![Island::Cpu, Island::Apps]);
+        c.alerts.toast_position = ToastPosition::TopRight;
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);

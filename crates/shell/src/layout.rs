@@ -3,7 +3,7 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Edge, Island, ToastPosition};
 use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -82,8 +82,11 @@ pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect 
     let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(ctx.h - bar_depth) - gap - s.1 } else { from.bottom().max(bar_depth) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
-pub fn toast(ctx: Ctx, (w, h): (f32, f32)) -> Rect {
-    rect(MARGIN, ctx.h - MARGIN - h, w, h)
+pub fn toast(ctx: Ctx, (w, h): (f32, f32), position: ToastPosition) -> Rect {
+    let (ax, ay) = position.anchor();
+    let w = w.min((ctx.w - MARGIN * 2.0).max(1.0));
+    let h = h.min((ctx.h - MARGIN * 2.0).max(1.0));
+    rect(MARGIN + (ctx.w - MARGIN * 2.0 - w).max(0.0) * ax, MARGIN + (ctx.h - MARGIN * 2.0 - h).max(0.0) * ay, w, h)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
@@ -261,7 +264,17 @@ mod tests {
         assert!(row.iter().all(|(_, r)| r.h == 40.0 && r.bottom() == 1069.0));
         st.cfg.bar.edge = Edge::Top;
         assert!(islands(&st, &sh, &mut ctx, true, None).iter().all(|(_, r)| r.h == 40.0 && r.y == 11.0));
-        let corner = toast(ctx, bar::toast_size(&st, &sh));
+        let corner = toast(ctx, bar::toast_size(&st, &sh), st.cfg.alerts.toast_position);
         assert_eq!((corner.x, corner.bottom()), (MARGIN, 1080.0 - MARGIN));
+    }
+
+    #[test]
+    fn detached_notifications_have_six_screen_anchors() {
+        use ToastPosition::*;
+        let (ctx, _) = screen(1000.0, 800.0);
+        for (position, x, y) in [(TopLeft, 8.0, 8.0), (TopCenter, 350.0, 8.0), (TopRight, 692.0, 8.0), (BottomLeft, 8.0, 720.0), (BottomCenter, 350.0, 720.0), (BottomRight, 692.0, 720.0)] {
+            assert_eq!(toast(ctx, (300.0, 72.0), position), rect(x, y, 300.0, 72.0));
+        }
+        assert_eq!(toast(ctx, (1200.0, 1000.0), BottomRight), rect(8.0, 8.0, 984.0, 784.0));
     }
 }

@@ -214,9 +214,8 @@ impl App {
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
-            Act::DoNotDisturb => {
-                let on = !self.st.cfg.alerts.do_not_disturb;
-                if on {
+            Act::DoNotDisturb(on) => {
+                if on && !self.st.cfg.alerts.do_not_disturb {
                     self.st.toast = None;
                 }
                 self.set(|c| c.alerts.do_not_disturb = on);

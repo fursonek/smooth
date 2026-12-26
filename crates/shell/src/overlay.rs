@@ -390,10 +390,12 @@ impl Overlay {
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+        let toast_position = st.cfg.alerts.toast_position;
+        let toast_anchor = toast_position.anchor();
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
-                What::Toast => layout::toast(cx.ctx, s),
+                What::Toast => layout::toast(cx.ctx, s, toast_position),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -406,7 +408,7 @@ impl Overlay {
         let slots = [
             (&mut self.pop, floating(&panel, false), edge),
             (&mut self.sheet, floating(&panel, true), (0.5, 0.5)),
-            (&mut self.toast, toast, (0.0, 1.0)),
+            (&mut self.toast, toast, toast_anchor),
             (&mut self.menu, menu, (0.0, 0.0)),
             (&mut self.tip, tip, edge),
         ];
@@ -414,6 +416,9 @@ impl Overlay {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
+                    if p.what == What::Toast {
+                        s.glass.set_anchor(anchor.0, anchor.1)?;
+                    }
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| s.what == p.what).or(motion.panel()) })?;
                 }
@@ -428,7 +433,8 @@ impl Overlay {
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
                     if p.what == What::Toast {
-                        s.glass.slide_in(if motion.reduced { 0.0 } else { 18.0 * self.scale }, time.mul_f32(1.45))?;
+                        let dy = if motion.reduced { 0.0 } else { 18.0 * self.scale * (2.0 * toast_anchor.1 - 1.0) };
+                        s.glass.slide_in(dy, time.mul_f32(1.45))?;
                     } else {
                         s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
                     }
