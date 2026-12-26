@@ -530,6 +530,14 @@ impl State {
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
     }
+    pub fn clock_hms(&self, t: i64) -> String {
+        let base = self.clock(t.rem_euclid(86_400) / 60);
+        let sec = t.rem_euclid(60);
+        match base.split_once(' ') {
+            Some((hm, suf)) => format!("{hm}:{sec:02} {suf}"),
+            None => format!("{base}:{sec:02}"),
+        }
+    }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
     }

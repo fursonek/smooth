@@ -310,11 +310,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+            let (shown, sample) = if st.cfg.general.clock_seconds {
+                let sample = if st.h24() { "88:88:88".to_string() } else { "12:88:88 PM".to_string() };
+                (st.clock_hms(st.now), sample)
+            } else {
+                (st.clock(minutes(st.now)), st.clock(20 * 60))
+            };
+            let now = smooth_core::i18n::long_date(day) + ", " + &shown;
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+                f.sized(&shown, &sample, 13.5, 600, c.text);
             });
             f.gap(6.0);
             return;
