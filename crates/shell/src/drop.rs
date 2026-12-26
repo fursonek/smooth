@@ -3,7 +3,7 @@ use crate::win::{push, Ev};
 use smooth_platform::clipboard;
 use smooth_platform::util::hwnd;
 use std::cell::Cell;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -12,11 +12,18 @@ use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::*;
 
+/// Updated by `App::dragged`: only accept drops when hovering the pill / open Stash with storable data.
+static ACCEPT_DROP: AtomicBool = AtomicBool::new(false);
+
+pub fn set_accept(on: bool) {
+    ACCEPT_DROP.store(on, Relaxed);
+}
+
 #[implement(IDropTarget)]
 struct Target {
     win: isize,
-    /// Whether there is anything we can keep in what is being dragged.
-    good: Cell<bool>,
+    /// Whether there is anything Smooth's Stash can keep in what is being dragged.
+    storable: Cell<bool>,
     /// Draws the dragged picture under the pointer, as Explorer does.
     helper: Option<IDropTargetHelper>,
 }
@@ -50,7 +57,7 @@ impl Target {
         (p.x, p.y)
     }
     fn effect(&self) -> DROPEFFECT {
-        if self.good.get() {
+        if self.storable.get() && ACCEPT_DROP.load(Relaxed) {
             DROPEFFECT_COPY
         } else {
             DROPEFFECT_NONE
@@ -60,28 +67,28 @@ impl Target {
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
         unsafe {
-            let ok = !crate::take::OURS.load(Relaxed) && d.as_ref().is_some_and(|d| [CF_HDROP, CF_UNICODETEXT].iter().any(|f| d.QueryGetData(&format(*f)).is_ok()));
-            self.good.set(ok);
-            *out = self.effect();
+            let storable = !crate::take::OURS.load(Relaxed) && d.as_ref().is_some_and(|d| [CF_HDROP, CF_UNICODETEXT].iter().any(|f| d.QueryGetData(&format(*f)).is_ok()));
+            self.storable.set(storable);
+            let fx = self.effect();
+            *out = fx;
             if let (Some(h), Some(d)) = (&self.helper, d.as_ref()) {
-                let _ = h.DragEnter(hwnd(self.win), d, &POINT { x: pt.x, y: pt.y }, self.effect());
+                let _ = h.DragEnter(hwnd(self.win), d, &POINT { x: pt.x, y: pt.y }, fx);
             }
         }
-        if self.good.get() {
-            push(Ev::Drag(self.win, Some(self.over(pt))));
-        }
+        // Always report drag coordinates (including images, URLs, and Smooth's own drags) so
+        // hovering an app icon can bring that window forward without accepting a drop on the bar.
+        push(Ev::Drag(self.win, Some(self.over(pt)), self.storable.get()));
         Ok(())
     }
     fn DragOver(&self, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
+        let fx = self.effect();
         unsafe {
-            *out = self.effect();
+            *out = fx;
             if let Some(h) = &self.helper {
-                let _ = h.DragOver(&POINT { x: pt.x, y: pt.y }, self.effect());
+                let _ = h.DragOver(&POINT { x: pt.x, y: pt.y }, fx);
             }
         }
-        if self.good.get() {
-            push(Ev::Drag(self.win, Some(self.over(pt))));
-        }
+        push(Ev::Drag(self.win, Some(self.over(pt)), self.storable.get()));
         Ok(())
     }
     fn DragLeave(&self) -> Result<()> {
@@ -90,17 +97,20 @@ impl IDropTarget_Impl for Target_Impl {
                 let _ = h.DragLeave();
             }
         }
-        if self.good.get() {
-            push(Ev::Drag(self.win, None));
-        }
+        set_accept(false);
+        push(Ev::Drag(self.win, None, false));
         Ok(())
     }
-    fn Drop(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
-        unsafe { *out = self.effect() };
-        if let Some(d) = d.as_ref().filter(|_| self.good.get()) {
+    fn Drop(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, _pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
+        let fx = self.effect();
+        let accept = self.storable.get() && ACCEPT_DROP.load(Relaxed);
+        set_accept(false);
+        push(Ev::Drag(self.win, None, false));
+        unsafe { *out = if accept { fx } else { DROPEFFECT_NONE } };
+        if let Some(d) = d.as_ref().filter(|_| accept) {
             if let Some(h) = &self.helper {
                 unsafe {
-                    let _ = h.Drop(d, &POINT { x: pt.x, y: pt.y }, self.effect());
+                    let _ = h.Drop(d, &POINT { x: _pt.x, y: _pt.y }, fx);
                 }
             }
             let f = files(d);
@@ -115,7 +125,7 @@ impl IDropTarget_Impl for Target_Impl {
 pub fn accept(win: isize) {
     unsafe {
         let helper = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok();
-        let t: IDropTarget = Target { win, good: Cell::new(false), helper }.into();
+        let t: IDropTarget = Target { win, storable: Cell::new(false), helper }.into();
         let _ = RegisterDragDrop(hwnd(win), &t);
     }
 }
