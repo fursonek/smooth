@@ -57,6 +57,34 @@ choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
+choice!(
+    /// One of the small tiles in quick settings.
+    Tile {
+        Quiet,
+        Focus,
+        Dark,
+        Screenshot,
+        Picker,
+        Night,
+        Cast,
+        Access,
+        WindowsDark,
+        Awake,
+        Tasks,
+        Calculator,
+        Terminal,
+        Files,
+        Clipboard,
+        Wallpaper,
+        Hotspot,
+        Vpn,
+        Display,
+        Keyboard,
+        Windows,
+        Lock,
+        Sleep
+    }
+);
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
 impl Size {
@@ -129,6 +157,19 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub quick: QuickCfg,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickCfg {
+    /// The small tiles, in order.
+    pub tiles: Vec<Tile>,
+}
+impl Default for QuickCfg {
+    fn default() -> Self {
+        Self { tiles: Tile::ALL[..8].to_vec() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -419,11 +460,19 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            quick: section(&t, "quick"),
         };
         c.repair();
         c
     }
     pub fn repair(&mut self) {
+        let mut tiles = vec![];
+        self.quick.tiles.retain(|t| {
+            !tiles.contains(t) && {
+                tiles.push(*t);
+                true
+            }
+        });
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
@@ -456,6 +505,12 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn each_tile_once() {
+        let c = Config::parse("[quick]\ntiles = [\"dark\", \"quiet\", \"dark\"]");
+        assert_eq!(c.quick.tiles, [Tile::Dark, Tile::Quiet]);
+        assert_eq!(Config::parse("").quick.tiles.len(), 8);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

@@ -4,7 +4,7 @@ use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Spinner, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
@@ -44,6 +44,23 @@ pub enum Place {
     Body(usize),
 }
 
+type Spinners = Vec<(Rect, Color, Spinner)>;
+/// Have these rings turn and no others. One that stays goes on where it is.
+fn spin(cx: &Cx, kids: &VisualCollection, all: &mut Spinners, want: &[(Rect, Color)]) -> Result<()> {
+    let want: Vec<_> = want.iter().map(|(r, c)| (px(*r, cx.scale), *c)).collect();
+    for (.., s) in all.extract_if(.., |s| !want.contains(&(s.0, s.1))) {
+        kids.Remove(&s.visual)?;
+    }
+    for (r, c) in want {
+        if !all.iter().any(|s| (s.0, s.1) == (r, c)) {
+            let s = Spinner::new(cx.gfx, r, c, !cx.motion.reduced)?;
+            kids.InsertAtTop(&s.visual)?;
+            all.push((r, c, s));
+        }
+    }
+    Ok(())
+}
+
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Body {
     clip: ContainerVisual,
@@ -53,6 +70,7 @@ struct Body {
     ring: Option<Frame>,
     focus: Option<Frame>,
     caret: Option<Caret>,
+    spins: Spinners,
     thumb: SpriteVisual,
     area: Rect,
     total: f32,
@@ -78,7 +96,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, spins: vec![], thumb, area, total, scroll: 0.0, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -150,6 +168,7 @@ impl Body {
                 }
             }
         }
+        spin(cx, &kids, &mut self.spins, &self.out.spins)?;
         Ok(())
     }
     /// Scroll no further than it takes to see all of `r`.
@@ -236,6 +255,7 @@ pub struct Page {
     ring: Option<Frame>,
     focus: Option<Frame>,
     caret: Option<Caret>,
+    spins: Spinners,
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
@@ -265,6 +285,7 @@ impl Page {
             ring: None,
             focus: None,
             caret: None,
+            spins: vec![],
             wave: None,
             marquee: None,
             sprites: HashMap::new(),
@@ -429,6 +450,7 @@ impl Page {
                 }
             }
         }
+        spin(cx, &kids, &mut self.spins, &self.out.spins)?;
         Ok(())
     }
 

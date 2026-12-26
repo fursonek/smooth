@@ -1,4 +1,4 @@
-//! The pill's main panel: music, timer, things kept, the day.
+//! The panels of the pill and of the clock: music, timer, things kept, the day.
 use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
@@ -38,27 +38,33 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+/// Whether there is music, a timer and the calendar. What has to do with time belongs to the clock: `day`.
+fn has(st: &State, day: bool) -> (bool, bool, bool) {
     let h = &st.cfg.home;
+    (h.media && !day && st.track.is_some(), h.timer && day, h.calendar && day)
+}
+
+pub fn size(st: &State, ctx: Ctx, day: bool) -> (f32, f32) {
+    let (music, time, days) = has(st, day);
     let mut y = PAD + 50.0 + 12.0;
-    if h.media && st.track.is_some() {
+    if music {
         y += 116.0 + 10.0;
     }
-    if h.timer {
+    if time {
         y += 52.0 + 10.0;
     }
     if tab(st).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
     }
-    if h.calendar {
+    if days {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
     (W, y.min(ctx.h - 24.0))
 }
 
-pub fn draw(ui: &mut Ui) {
+pub fn draw(ui: &mut Ui, day: bool) {
     let (st, c) = (ui.st, ui.c);
-    let h = &st.cfg.home;
+    let (music, time, days) = has(st, day);
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
@@ -71,18 +77,18 @@ pub fn draw(ui: &mut Ui) {
         ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), 15.0, Act::Open(What::Update));
         head.cut_right(8.0);
     }
-    let time = st.clock(minutes(st.now));
-    let w = ui.p.measure(&time, 30.0, 600) + 6.0;
-    ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
+    let now = st.clock(minutes(st.now));
+    let w = ui.p.measure(&now, 30.0, 600) + 6.0;
+    ui.right(&now, head.cut_right(w), 30.0, 600, c.text);
     head.cut_right(10.0);
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
-    if h.media && st.track.is_some() {
+    if music {
         media(ui, a.cut_top(116.0));
         a.cut_top(10.0);
     }
-    if h.timer {
+    if time {
         timer(ui, a.cut_top(52.0));
         a.cut_top(10.0);
     }
@@ -123,7 +129,7 @@ pub fn draw(ui: &mut Ui) {
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
     }
-    if h.calendar {
+    if days {
         calendar(ui, a);
     }
 }

@@ -63,6 +63,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        jobs::DNS => std::process::exit(jobs::choose_dns(arg(1), arg(2))),
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         taskbar::PLACE => taskbar::place(&args[1..]),

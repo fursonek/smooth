@@ -307,3 +307,30 @@ impl Lens {
         self.props.StartAnimation(h!("k"), &a)
     }
 }
+
+/// A ring that turns while something is under way.
+pub struct Spinner {
+    pub visual: SpriteVisual,
+    _picture: Layer,
+}
+impl Spinner {
+    pub fn new(gfx: &Rc<Gfx>, r: Rect, col: Color, turns: bool) -> Result<Spinner> {
+        let picture = gfx.layer()?;
+        let side = r.w.min(r.h).round();
+        let wide = (side * 0.13).max(1.5);
+        picture.paint(side, side, 1.0, |p| p.ring(side / 2.0, side / 2.0, (side - wide) / 2.0 - 0.5, wide, 0.3, col, col.alpha(col.a * 0.22)))?;
+        let v = picture.visual.clone();
+        v.SetOffset(v3((r.x + (r.w - side) / 2.0).round(), (r.y + (r.h - side) / 2.0).round()))?;
+        v.SetCenterPoint(v3(side / 2.0, side / 2.0))?;
+        if turns {
+            let c = &gfx.compositor;
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrame(0.0, 0.0)?;
+            a.InsertKeyFrameWithEasingFunction(1.0, 360.0, &c.CreateLinearEasingFunction()?)?;
+            a.SetDuration(span(Duration::from_millis(900)))?;
+            a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+            v.StartAnimation(h!("RotationAngleInDegrees"), &a)?;
+        }
+        Ok(Spinner { visual: v, _picture: picture })
+    }
+}

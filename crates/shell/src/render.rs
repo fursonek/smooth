@@ -84,10 +84,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "day" => What::Day,
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
-            What::Home
+            What::Day
         }
         "notes" => {
             st.tab = Tab::Notes;
@@ -185,6 +186,28 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "wifi" => What::Quick(Quick::Wifi),
+        "network" => What::Quick(Quick::Network),
+        "tiles" => What::Quick(Quick::Tiles),
+        "device" => {
+            st.device_at = "Headphones".into();
+            What::Quick(Quick::Device)
+        }
+        "pairing" => {
+            st.net.pin = Some(("482 913".into(), true));
+            st.net.pairing = Some(("near".into(), true));
+            What::Quick(Quick::Bluetooth)
+        }
+        "towns" => {
+            st.choosing_town = true;
+            st.towns = [("Kraków", "Małopolskie, Polska"), ("Krakow", "Wisconsin, United States")].map(|(n, r)| Town { name: n.into(), region: r.into(), lat: 50.0, lon: 20.0 }).into();
+            What::Weather
+        }
+        "no-weather" => {
+            st.weather = None;
+            What::Weather
+        }
+        "menu-tile" => What::Menu(Menu::Tile(smooth_core::config::Tile::Dark)),
+        "menu-wifi" => What::Menu(Menu::Wifi("Lighthouse".into())),
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "mixer" | "mixer-empty" => {
             st.mixer = true;
@@ -582,8 +605,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
-    let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new(), auth: 7 };
+    let bt = |n: &str, connected, battery| os::net::Bluetooth { id: n.into(), name: n.into(), connected, battery, audio: true, address: "AC:12:2F:40:9B:07".into() };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
@@ -594,8 +617,29 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
         failed: Some("Harbour Guest".into()),
-        devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
+        devices: vec![bt("Headphones", true, Some(80)), bt("Loudspeaker", false, None), os::net::Bluetooth { audio: false, ..bt("Keyboard", false, None) }],
+        pairing: None,
+        missed: Some("Loudspeaker".into()),
+        near: vec![os::pair::Near { id: "near".into(), name: "Travel Keys".into() }, os::pair::Near { id: "watch".into(), name: "Watch 5".into() }],
+        seeking: true,
+        pin: None,
+        joining: None,
+        info: Some(Box::new(os::net::Info {
+            ssid: "Lighthouse".into(),
+            auto: Some(true),
+            password: None,
+            interface: Some(windows::core::GUID::zeroed()),
+            frequency: 5220,
+            speed: (1201, 1201),
+            mac: "02:00:5E:10:00:01".into(),
+            addresses: vec!["192.168.1.20".into()],
+            gateway: "192.168.1.1".into(),
+            dns: vec!["94.140.14.14".into(), "94.140.15.15".into()],
+            chosen: vec!["94.140.14.14".into(), "94.140.15.15".into()],
+        })),
     };
+    st.wifi_ask = Some("Library".into());
+    st.wifi_at = "Lighthouse".into();
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
