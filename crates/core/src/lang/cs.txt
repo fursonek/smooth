@@ -67,6 +67,7 @@ Code from {} = Kód od: {}
 Stash = Odkládací plocha
 To do = Úkoly
 Notifications = Oznámení
+Add = Přidat
 Add a to-do = Přidat úkol
 Nothing here yet = Zatím tu nic není
 What you copy waits here for you = Tady na vás čeká to, co zkopírujete

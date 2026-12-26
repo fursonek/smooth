@@ -69,6 +69,7 @@ Code from {} = Kodu gönderen: {}
 Stash = Pano
 To do = Yapılacaklar
 Notifications = Bildirimler
+Add = Ekle
 Add a to-do = Görev ekle
 Nothing here yet = Henüz bir şey yok
 What you copy waits here for you = Kopyaladıklarınız burada görünür

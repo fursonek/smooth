@@ -66,6 +66,7 @@ Code from {} = Код от {}
 Stash = Сохранённое
 To do = Задачи
 Notifications = Уведомления
+Add = Добавить
 Add a to-do = Добавить задачу
 Nothing here yet = Здесь пока пусто
 What you copy waits here for you = Здесь хранятся скопированные элементы

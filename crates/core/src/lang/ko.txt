@@ -68,6 +68,7 @@ Code from {} = 코드 발신자: {}
 Stash = 보관함
 To do = 할 일
 Notifications = 알림
+Add = 추가
 Add a to-do = 할 일 추가
 Nothing here yet = 아직 아무것도 없습니다
 What you copy waits here for you = 복사한 내용이 여기에 표시됩니다

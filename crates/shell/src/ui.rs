@@ -314,6 +314,14 @@ impl<'a, 'p> Ui<'a, 'p> {
         let s = self.spot(r, placeholder, 14.0, Act::Field(f));
         s.role = Role::Field;
         s.glow = None;
+        // Something typed gets a button, so that Enter is not the only way to add it.
+        if matches!(f, Field::Todo | Field::Agenda) && self.st.drafts.get(&f).is_some_and(|d| !d.text.trim().is_empty()) {
+            let add = smooth_core::i18n::tr("Add");
+            let w = self.p.measure(add, 13.0, 600) + 28.0;
+            a.w += 10.0;
+            self.button(a.cut_right(w).center(w, r.h - 8.0), None, add, Kind::Primary, Act::Submit(f));
+            a.cut_right(8.0);
+        }
         self.edit(a, f, placeholder, size);
     }
     /// The text of a field, its selection, inline IME composition and caret.
