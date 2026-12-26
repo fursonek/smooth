@@ -49,6 +49,18 @@ pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Tas
     own.filter(|t| !t.windows.is_empty() || pins && t.pinned).collect()
 }
 
+/// Windows for the Alt+Tab switcher. When `this_screen_only` is set, keeps only those on `screen`,
+/// falling back to all windows if that screen has none.
+pub fn switch_windows(wins: &[(isize, isize)], screen: isize, this_screen_only: bool) -> Vec<isize> {
+    if this_screen_only {
+        let own: Vec<isize> = wins.iter().filter(|&&(_, m)| m == screen).map(|&(h, _)| h).collect();
+        if !own.is_empty() {
+            return own;
+        }
+    }
+    wins.iter().map(|&(h, _)| h).collect()
+}
+
 /// Pins first and in their order, then the rest as it was. For when the pins become known after the open windows.
 pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
@@ -225,6 +237,16 @@ mod tests {
         assert_eq!(there[0].windows, [4], "not the one on the other screen");
         let main = only(&all, true, |h| h == 1);
         assert_eq!((ids(&main).as_str(), main[1].windows.len()), ("abx", 0), "pins stay, without a mark");
+    }
+    #[test]
+    fn switch_windows_filters_by_screen_with_fallback() {
+        let wins = [(10, 1), (20, 2), (30, 1), (40, 2)];
+        assert_eq!(switch_windows(&wins, 1, false), [10, 20, 30, 40]);
+        assert_eq!(switch_windows(&wins, 1, true), [10, 30]);
+        assert_eq!(switch_windows(&wins, 2, true), [20, 40]);
+        assert_eq!(switch_windows(&wins, 3, true), [10, 20, 30, 40]);
+        assert!(switch_windows(&[], 1, false).is_empty());
+        assert!(switch_windows(&[], 1, true).is_empty());
     }
     #[test]
     fn a_helper_belongs_to_its_app() {
