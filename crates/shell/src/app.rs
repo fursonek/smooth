@@ -14,6 +14,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::lyrics::{self, Song};
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -61,6 +62,10 @@ pub enum Tick {
     Haul,
     /// Icons of what is being started hop again.
     Hop,
+    /// The next line of the song.
+    Line,
+    /// Ask for the words of what has been playing for a moment.
+    Lyrics,
     Switcher,
     Apps,
     Files,
@@ -169,6 +174,8 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
+    /// Songs whose words were asked for.
+    songs: HashMap<String, Vec<Song>>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
@@ -226,6 +233,8 @@ pub struct App {
     pub taking: Option<crate::clips::Taking>,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
+    /// The song has to be found in its words at once: they have only just come into view.
+    pub find_line: bool,
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
@@ -242,6 +251,10 @@ pub fn file(name: &str) -> PathBuf {
 
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
+}
+/// What a song is remembered by.
+fn song_key(t: &media::Track) -> String {
+    format!("{}\n{}", t.title, t.artist)
 }
 
 impl App {
@@ -291,6 +304,7 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
+            songs: HashMap::new(),
             agents_at: None,
             hover: None,
             pointer: None,
@@ -326,6 +340,7 @@ impl App {
             sketch: None,
             taking: None,
             reveal: false,
+            find_line: false,
             apps_at: None,
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
@@ -462,11 +477,13 @@ impl App {
         }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
-        if std::mem::take(&mut self.reveal) {
+        let find = std::mem::take(&mut self.find_line);
+        if std::mem::take(&mut self.reveal) || find {
+            let middle = (self.st.tab == Tab::Lyrics && self.panel() == Some(&What::Home)).then_some(find);
             if let Some((n, slot)) = self.front() {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
                     let what = s.what.clone();
-                    s.page.reveal(cx, &what)
+                    s.page.reveal(cx, &what, middle)
                 });
             }
         }
@@ -519,6 +536,14 @@ impl App {
         } else if home && playing {
             self.after(Tick::Second, 1000);
         }
+        let sings = self.st.track.as_ref().filter(|t| t.playing && self.visible).and_then(|t| {
+            let now = t.now();
+            self.st.lyrics.iter().find(|l| l.at > now).map(|l| l.at - now)
+        });
+        match sings {
+            Some(s) => self.later(Tick::Line, (s * 1000.0) as u64 + 5),
+            None => self.cancel(Tick::Line),
+        }
         // When does what the pill shows run out?
         let now = Instant::now();
         let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
@@ -557,6 +582,23 @@ impl App {
                     self.timer_done();
                 }
                 self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+            }
+            Tick::Line => {
+                self.dirty |= topic::MEDIA;
+                self.reveal |= self.st.tab == Tab::Lyrics && self.panel() == Some(&What::Home);
+            }
+            Tick::Lyrics => {
+                let Some(t) = self.st.track.as_ref().filter(|t| t.playing) else { return };
+                let key = song_key(t);
+                if !self.songs.contains_key(&key) {
+                    if let Some(url) = lyrics::address(&t.title, &t.artist, t.duration) {
+                        if self.songs.len() > 200 {
+                            self.songs.clear();
+                        }
+                        self.songs.insert(key.clone(), vec![]);
+                        jobs::songs(&self.link, key, url);
+                    }
+                }
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -935,6 +977,15 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                self.lyrics();
+            }
+            Msg::Songs(key, found) => {
+                match found {
+                    Some(v) => self.songs.insert(key, v),
+                    // To be asked for when it plays again.
+                    None => self.songs.remove(&key),
+                };
+                self.lyrics();
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -1570,6 +1621,24 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
     }
 
+    /// The words that go with what is playing, as far as they are known.
+    fn lyrics(&mut self) {
+        let on = self.st.cfg.home.lyrics;
+        let track = self.st.track.as_ref().filter(|_| on);
+        let known = track.and_then(|t| Some((self.songs.get(&song_key(t))?, t.duration)));
+        let wanted = known.is_none() && track.is_some_and(|t| t.playing) && !self.run.hands_off;
+        let lines = known.and_then(|(v, d)| lyrics::pick(v, d)).map(|s| s.lines.clone()).unwrap_or_default();
+        if wanted {
+            // Who skips through a list wants none of them.
+            self.later(Tick::Lyrics, 1200);
+        }
+        if lines != self.st.lyrics {
+            self.st.lyrics = lines;
+            self.find_line = self.st.tab == Tab::Lyrics;
+            self.dirty |= topic::MEDIA;
+        }
+    }
+
     fn power(&mut self) -> bool {
         let before = self.st.battery;
         let b = power::battery();
@@ -1706,6 +1775,7 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
+                self.find_line = self.st.tab == Tab::Lyrics;
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
@@ -2114,6 +2184,9 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.home.lyrics != now.home.lyrics {
+            self.lyrics();
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);

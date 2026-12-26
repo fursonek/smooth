@@ -91,6 +91,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
             }
+            if st.track.is_some() && st.cfg.home.media {
+                let label = if st.cfg.home.lyrics { tr("Hide lyrics") } else { tr("Show lyrics") };
+                v.extend([i(g::TEXT, label, Act::Set(std::rc::Rc::new(|c| c.home.lyrics ^= true))), None]);
+            }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
