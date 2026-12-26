@@ -143,6 +143,17 @@ pub fn mode_name(m: Mode) -> &'static str {
     }
 }
 
+fn current_output(st: &State) -> (char, Option<&str>) {
+    let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
+    let icon = if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER };
+    (icon, out.map(|d| d.name.as_str()))
+}
+
+pub(super) fn output_button(ui: &mut Ui, r: Rect) {
+    let label = tr("System sound output");
+    ui.icon_button(r, current_output(ui.st).0, label, Act::Open(What::Quick(Quick::Sound))).tip = Some(label.into());
+}
+
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let n = &st.net;
@@ -173,17 +184,8 @@ fn main(ui: &mut Ui, mut a: Rect) {
     wide(ui, row[1], g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
     a.cut_top(8.0);
     let row = a.cut_top(62.0).columns(2, 8.0);
-    let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
-    wide(
-        ui,
-        row[0],
-        if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER },
-        tr("Sound"),
-        out.map_or(tr("No output"), |d| &d.name),
-        !st.sound.muted && out.is_some(),
-        Act::Mute,
-        Some(Act::Open(What::Quick(Quick::Sound))),
-    );
+    let (icon, out) = current_output(st);
+    wide(ui, row[0], icon, tr("Sound"), out.unwrap_or(tr("No output")), !st.sound.muted && out.is_some(), Act::Mute, Some(Act::Open(What::Quick(Quick::Sound))));
     let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
     let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
@@ -194,10 +196,12 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
     let mut volume = a.cut_top(38.0);
     let button = volume.cut_right(38.0);
+    let output = volume.cut_right(38.0);
     volume.cut_right(6.0);
     ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
     a.cut_top(10.0);
 
+    output_button(ui, output);
     let label = tr("Volume mixer");
     let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
     toggle.role = Role::Toggle(st.mixer);
