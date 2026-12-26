@@ -398,6 +398,41 @@ pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> 
         q.left < r && q.right > l && q.top < b && q.bottom > t
     }
 }
+fn is_shell_overlay(class: &str, exe: &str) -> bool {
+    if matches!(class, "MultitaskingViewFrame" | "XamlExplorerHostIslandWindow" | "ForegroundStaging") {
+        return true;
+    }
+    let name = file_stem(exe);
+    name.eq_ignore_ascii_case("StartMenuExperienceHost")
+        || name.eq_ignore_ascii_case("SearchHost")
+        || name.eq_ignore_ascii_case("SearchApp")
+        || name.eq_ignore_ascii_case("SearchUI")
+        || name.eq_ignore_ascii_case("ShellExperienceHost")
+}
+
+/// Whether `h` belongs to a native Windows shell overlay (Start menu, Search, Task View, etc.).
+pub fn shell_overlay(h: isize) -> bool {
+    if h == 0 {
+        return false;
+    }
+    unsafe {
+        let w = hwnd(h);
+        let mut p = 0;
+        GetWindowThreadProcessId(w, Some(&mut p));
+        if p == 0 || p == GetCurrentProcessId() {
+            return false;
+        }
+        let c = class(w);
+        if c == "ApplicationFrameWindow" {
+            if let Ok(inner) = FindWindowExW(Some(w), None, w!("Windows.UI.Core.CoreWindow"), None) {
+                GetWindowThreadProcessId(inner, Some(&mut p));
+            }
+        }
+        let exe = process_path(p).unwrap_or_default();
+        is_shell_overlay(&c, &exe)
+    }
+}
+
 /// Windows itself says a full-screen game is running.
 pub fn game_running() -> bool {
     unsafe { SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) }
@@ -589,5 +624,18 @@ mod tests {
         assert!(overlay_style(WS_EX_NOACTIVATE));
         assert!(!overlay_style(WS_EX_TOOLWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
+    }
+    #[test]
+    fn shell_overlay_identifies_windows_start_and_excludes_desktop_and_apps() {
+        assert!(is_shell_overlay("Windows.UI.Core.CoreWindow", r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"));
+        assert!(is_shell_overlay("Windows.UI.Core.CoreWindow", r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe"));
+        assert!(is_shell_overlay("Windows.UI.Core.CoreWindow", r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe"));
+        assert!(is_shell_overlay("MultitaskingViewFrame", r"C:\Windows\explorer.exe"));
+        assert!(is_shell_overlay("XamlExplorerHostIslandWindow", r"C:\Windows\explorer.exe"));
+        assert!(!is_shell_overlay("Progman", r"C:\Windows\explorer.exe"));
+        assert!(!is_shell_overlay("WorkerW", r"C:\Windows\explorer.exe"));
+        assert!(!is_shell_overlay("CabinetWClass", r"C:\Windows\explorer.exe"));
+        assert!(!is_shell_overlay("Chrome_WidgetWin_1", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+        assert!(!is_shell_overlay("GLFW30", r"C:\Program Files\Java\bin\javaw.exe"));
     }
 }
