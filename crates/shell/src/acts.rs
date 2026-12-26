@@ -54,6 +54,13 @@ impl App {
                 }
             }
             Act::Close => self.close(true),
+            Act::InputLayouts => self.open_input_layouts(at),
+            Act::InputLayout(target, layout) => {
+                if !smooth_platform::keys::request_input_layout(target, layout) {
+                    self.say(tr("Windows did not allow it"), tr("Keyboard layout"));
+                }
+                self.input_language_hint();
+            }
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),

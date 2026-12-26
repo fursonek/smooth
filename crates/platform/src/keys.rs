@@ -81,6 +81,167 @@ pub fn input_language_label(lang: u16) -> String {
     smooth_core::input_language::label(lang, &iso)
 }
 
+/// A window and its focused child from before the shell took the keyboard. Remember the IDs so
+/// a stale or recycled HWND cannot turn a selection into a message to another application.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputTarget {
+    pub window: isize,
+    thread: u32,
+    pid: u32,
+    focus: isize,
+    focus_thread: u32,
+    focus_pid: u32,
+}
+impl InputTarget {
+    pub fn capture(window: isize) -> Option<Self> {
+        unsafe {
+            let h = crate::util::hwnd(window);
+            let mut pid = 0;
+            let thread = GetWindowThreadProcessId(h, Some(&mut pid));
+            if thread == 0 || pid == GetCurrentProcessId() {
+                return None;
+            }
+            let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            let focus = if GetGUIThreadInfo(thread, &mut info).is_ok() && (info.hwndFocus == h || IsChild(h, info.hwndFocus).as_bool()) { info.hwndFocus } else { h };
+            let mut focus_pid = 0;
+            let focus_thread = GetWindowThreadProcessId(focus, Some(&mut focus_pid));
+            if focus_thread == 0 || focus_pid == GetCurrentProcessId() {
+                return None;
+            }
+            Some(Self { window, thread, pid, focus: crate::util::id(focus), focus_thread, focus_pid })
+        }
+    }
+    pub fn valid(self) -> bool {
+        unsafe {
+            let h = crate::util::hwnd(self.window);
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid)) == self.thread && pid == self.pid
+        }
+    }
+    fn recipient(self) -> Option<HWND> {
+        if !self.valid() {
+            return None;
+        }
+        unsafe {
+            let h = crate::util::hwnd(self.window);
+            let focus = crate::util::hwnd(self.focus);
+            let mut pid = 0;
+            let thread = GetWindowThreadProcessId(focus, Some(&mut pid));
+            if thread == self.focus_thread && pid == self.focus_pid && (focus == h || IsChild(h, focus).as_bool()) {
+                Some(focus)
+            } else {
+                // The old control vanished. Never send to a recycled handle.
+                Some(h)
+            }
+        }
+    }
+    pub fn current(self) -> Option<isize> {
+        let h = self.recipient()?;
+        unsafe {
+            let thread = GetWindowThreadProcessId(h, None);
+            let layout = GetKeyboardLayout(thread);
+            (thread != 0 && !layout.0.is_null()).then_some(layout.0 as isize)
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputLayout {
+    pub id: isize,
+    pub name: String,
+}
+
+fn loaded_layouts() -> Vec<HKL> {
+    unsafe {
+        let count = GetKeyboardLayoutList(None);
+        if count <= 0 {
+            return vec![];
+        }
+        let mut layouts = vec![HKL::default(); count as usize];
+        let n = GetKeyboardLayoutList(Some(&mut layouts));
+        layouts.truncate(n.max(0) as usize);
+        layouts.retain(|h| !h.0.is_null());
+        layouts
+    }
+}
+
+/// The high word is the device ID. Special layouts use Fxxx, whose low twelve bits match the
+/// registry's Layout Id. Default layouts repeat their LANGID; IMEs can have an E-prefixed KLID.
+fn layout_registry_key(hkl: isize, names: &[String], layout_id: impl Fn(&str) -> Option<u16>) -> Option<&str> {
+    let (lang, device) = (hkl as u16, ((hkl as usize >> 16) & 0xffff) as u16);
+    let exact = format!("{:08X}", hkl as u32);
+    let default = format!("0000{lang:04X}");
+    let matches_id = |k: &String| layout_id(k) == Some(device & 0x0fff);
+    if device == lang {
+        names.iter().find(|k| k.eq_ignore_ascii_case(&default))
+    } else if device & 0xf000 == 0xf000 {
+        let suffix = format!("{lang:04X}");
+        names.iter().find(|k| k.to_uppercase().ends_with(&suffix) && matches_id(k)).or_else(|| names.iter().find(|k| matches_id(k)))
+    } else {
+        names.iter().find(|k| k.eq_ignore_ascii_case(&exact))
+    }
+    .map(String::as_str)
+}
+
+fn layout_registry_name(hkl: isize, names: &[String]) -> Option<String> {
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    const ROOT: &str = r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts";
+    let key = layout_registry_key(hkl, names, |k| {
+        let path = format!(r"{ROOT}\{k}");
+        crate::util::reg_text(HKEY_LOCAL_MACHINE, &path, "Layout Id").and_then(|v| u16::from_str_radix(v.trim(), 16).ok())
+    })?;
+    let path = format!(r"{ROOT}\{key}");
+    if let Some(indirect) = crate::util::reg_text(HKEY_LOCAL_MACHINE, &path, "Layout Display Name") {
+        use windows::Win32::UI::Shell::SHLoadIndirectString;
+        let mut buf = [0u16; 256];
+        if unsafe { SHLoadIndirectString(&windows::core::HSTRING::from(indirect), &mut buf, None) }.is_ok() {
+            let text = crate::util::text(&buf);
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    crate::util::reg_text(HKEY_LOCAL_MACHINE, &path, "Layout Text")
+}
+
+/// Enumerate only when opening the menu. Do not activate layouts on the shell thread to name them.
+pub fn input_layouts() -> Vec<InputLayout> {
+    use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SLOCALIZEDDISPLAYNAME};
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    let names = crate::util::reg_keys(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts");
+    let mut layouts = vec![];
+    for h in loaded_layouts() {
+        let id = h.0 as isize;
+        if layouts.iter().any(|l: &InputLayout| l.id == id) {
+            continue;
+        }
+        let mut buf = [0u16; 128];
+        let lang = if unsafe { GetLocaleInfoW(u32::from(id as u16), LOCALE_SLOCALIZEDDISPLAYNAME, Some(&mut buf)) } > 0 { crate::util::text(&buf) } else { input_language_label(id as u16) };
+        let name = layout_registry_name(id, &names).filter(|n| !n.is_empty()).map_or_else(|| format!("{lang} · {:08X}", id as u32), |n| format!("{lang} · {n}"));
+        layouts.push(InputLayout { id, name });
+    }
+    // Even custom or otherwise indistinguishable registrations remain individually selectable.
+    let labels: Vec<_> = layouts.iter().map(|l| l.name.clone()).collect();
+    for layout in &mut layouts {
+        if labels.iter().filter(|n| **n == layout.name).count() > 1 {
+            layout.name = format!("{:08X} · {}", layout.id as u32, layout.name);
+        }
+    }
+    layouts
+}
+
+/// Ask the original application to change its own input language. WM_INPUTLANGCHANGEREQUEST is
+/// advisory: an application may reject the request. The indicator always reads Windows afterwards.
+pub fn request_input_layout(target: InputTarget, layout: isize) -> bool {
+    if !loaded_layouts().iter().any(|h| h.0 as isize == layout) {
+        return false;
+    }
+    let Some(h) = target.recipient() else {
+        return false;
+    };
+    unsafe { PostMessageW(Some(h), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(layout)).is_ok() }
+}
+
 /// What to do with one key event. No system calls, so it can be tested.
 #[derive(Debug)]
 struct Machine {
@@ -478,6 +639,20 @@ mod tests {
         assert!(h.event(VK_LWIN.0, false, &win));
         assert!(!h.event(VK_SPACE.0, true, &none));
         assert!(!h.event(VK_SPACE.0, false, &none));
+    }
+    #[test]
+    fn layout_registry_keys_distinguish_default_special_and_ime() {
+        let names = ["00000409", "00000419", "00010409", "00010419", "E0010411"].map(str::to_owned);
+        let id = |k: &str| match k {
+            "00010409" | "00010419" => Some(2),
+            _ => None,
+        };
+        assert_eq!(layout_registry_key(0x0409_0409, &names, id), Some("00000409"));
+        assert_eq!(layout_registry_key(0x0419_0419, &names, id), Some("00000419"));
+        assert_eq!(layout_registry_key(0xf002_0409, &names, id), Some("00010409"));
+        assert_eq!(layout_registry_key(0xf002_0419, &names, id), Some("00010419"));
+        assert_eq!(layout_registry_key(0xe001_0411, &names, id), Some("E0010411"));
+        assert_eq!(layout_registry_key(0xf009_0419, &names, id), None);
     }
     #[test]
     fn numbered_apps() {

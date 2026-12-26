@@ -517,7 +517,10 @@ impl App {
         if !self.st.cfg.bar.keyboard_layout || !self.visible {
             return;
         }
-        let lang = keys::foreground_input_language();
+        let lang = match self.shown.menu.as_ref().map(|p| &p.what) {
+            Some(What::Menu(Menu::InputLayouts(target, _, _))) => target.current().map(|id| id as u16),
+            _ => keys::foreground_input_language(),
+        };
         if lang != self.st.input_lang {
             self.st.input_lang = lang;
             let label = lang.map(keys::input_language_label).unwrap_or_default();
@@ -1662,8 +1665,34 @@ impl App {
         self.st.wifi_ask = None;
         self.st.drafts.remove(&Field::WifiPassword);
     }
+    pub fn open_input_layouts(&mut self, at: crate::acts::At) {
+        let front = wins::foreground();
+        let previous = if self.screens.iter().any(|s| s.input == front) { self.before } else { front };
+        let Some(target) = keys::InputTarget::capture(previous) else {
+            self.say(tr("Windows did not allow it"), tr("Keyboard layout"));
+            return;
+        };
+        let layouts = keys::input_layouts();
+        if layouts.is_empty() {
+            self.say(tr("Windows did not allow it"), tr("Keyboard layout"));
+            return;
+        }
+        let active = target.current();
+        self.close(false);
+        self.open_menu(What::Menu(Menu::InputLayouts(target, layouts, active)), at.monitor, at.x, at.y);
+    }
+
     pub fn close_menu(&mut self) {
-        if self.shown.menu.take().is_some() {
+        if let Some(menu) = self.shown.menu.take() {
+            if let What::Menu(Menu::InputLayouts(target, _, _)) = menu.what {
+                // Restore only if our menu still has the keyboard. An ordinary focus change by
+                // the user must never bring the old app back to the front.
+                let front = wins::foreground();
+                if self.screens.iter().any(|s| s.input == front) && target.valid() {
+                    wins::activate(target.window);
+                }
+                self.input_language_hint();
+            }
             self.focus = None;
             self.dirty |= topic::VIEW;
         }

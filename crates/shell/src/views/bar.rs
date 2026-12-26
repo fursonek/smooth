@@ -309,7 +309,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
             if st.cfg.bar.keyboard_layout {
                 let label = if st.input_layout.is_empty() { "—" } else { &st.input_layout };
-                chunk(f, tr("Keyboard layout"), label.to_owned(), Act::None, &mut |f| {
+                chunk(f, tr("Keyboard layout"), label.to_owned(), Act::InputLayouts, &mut |f| {
                     // The status chunks already add spacing on both sides. Measure the actual label.
                     f.text(label, 13.0, 600, c.text);
                 });

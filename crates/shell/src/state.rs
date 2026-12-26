@@ -65,6 +65,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    InputLayouts(os::keys::InputTarget, Vec<os::keys::InputLayout>, Option<isize>),
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -145,6 +146,8 @@ pub enum Act {
     Open(What),
     Toggle(What),
     Close,
+    InputLayouts,
+    InputLayout(os::keys::InputTarget, isize),
     App(String),
     Windows(String),
     Launch(String),
