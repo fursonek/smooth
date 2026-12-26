@@ -11,7 +11,7 @@
 @add_tomorrow = tomorrow
 @add_days = monday, mon | tuesday, tue | wednesday, wed | thursday, thu | friday, fri | saturday, sat | sunday, sun
 @add_short = mon, tue, wed, thu, fri, sat, sun
-@add_months = jan | feb | mar | apr | may | jun | jul | aug | sep, sept | oct | nov | dec
+@add_months = jan | feb | mar | apr | | jun | jul | aug | sep, sept | oct | nov | dec
 @add_ordinals = st, nd, rd, th
 @add_of = of
 @add_joiners = at, on, @
