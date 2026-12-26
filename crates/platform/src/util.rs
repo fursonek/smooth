@@ -13,6 +13,28 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// A handle follows a file across renames on its volume. The original path of
+/// a running program, on the other hand, can already belong to another file.
+pub fn file_location(file: &std::fs::File) -> Option<PathBuf> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows::Win32::Storage::FileSystem::{GetFileInformationByHandle, GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION, FILE_NAME_NORMALIZED};
+
+    let handle = |f: &std::fs::File| HANDLE(f.as_raw_handle());
+    let identity = |f: &std::fs::File| {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(handle(f), &mut info) }.ok()?;
+        Some((info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow))
+    };
+    let mut buf = vec![0u16; 32768];
+    let n = unsafe { GetFinalPathNameByHandleW(handle(file), &mut buf, FILE_NAME_NORMALIZED) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
+    let current = std::fs::File::open(&path).ok()?;
+    (identity(file)? == identity(&current)?).then_some(path)
+}
+
 pub fn hwnd(h: isize) -> HWND {
     HWND(h as _)
 }

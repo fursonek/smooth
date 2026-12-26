@@ -8,9 +8,11 @@ use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
 use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::web;
+use std::fs::File;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
 
@@ -29,6 +31,33 @@ pub fn memory_file() -> PathBuf {
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }
+// Open once while the launch path is still valid. Rust shares the handle for
+// deletion, so Explorer and the updater can still rename the program.
+static RUNNING: OnceLock<File> = OnceLock::new();
+
+pub fn track_program() {
+    if let Ok(f) = File::open(exe()) {
+        let _ = RUNNING.set(f);
+    }
+}
+
+fn target(file: &File) -> Option<PathBuf> {
+    let path = smooth_platform::util::file_location(file)?;
+    if !path.extension()?.eq_ignore_ascii_case("exe") {
+        return None;
+    }
+    // Keep ordinary paths for the shortcut, autostart and installed-copy checks.
+    let original = exe();
+    if original.canonicalize().ok().as_ref() == Some(&path) {
+        return Some(original);
+    }
+    Some(path)
+}
+
+fn missing() -> String {
+    tr("The file was moved or deleted").into()
+}
+
 /// The files next to the program that updating needs: the one to come and the one before.
 fn new(exe: &Path) -> PathBuf {
     exe.with_extension("new.exe")
@@ -38,7 +67,9 @@ fn old(exe: &Path) -> PathBuf {
 }
 /// Once nobody needs them any more.
 pub fn clean() {
-    clean_beside(&exe());
+    if let Some(path) = RUNNING.get().and_then(target).filter(|p| *p == exe()) {
+        clean_beside(&path);
+    }
 }
 pub fn clean_beside(exe: &Path) {
     for f in [new(exe), old(exe)] {
@@ -72,7 +103,7 @@ pub fn look(link: &Link) {
 pub fn fetch(link: &Link, r: Release, trial: bool) {
     let link = link.clone();
     thread("update", move || {
-        let done = bytes(&link, &r).and_then(|b| replace(&exe(), &b, &r, trial));
+        let done = bytes(&link, &r).and_then(|b| replace(RUNNING.get().ok_or_else(missing)?, &b, &r, trial));
         link.send(Msg::Updated(done));
     });
 }
@@ -98,7 +129,9 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
-fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), String> {
+fn replace(running: &File, bytes: &[u8], r: &Release, trial: bool) -> Result<(), String> {
+    let path = target(running).ok_or_else(missing)?;
+    let exe = path.as_path();
     let (new, old) = (new(exe), old(exe));
     let write = || {
         use std::io::Write;
@@ -113,9 +146,17 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
         return Err(tr("The new version does not start on this computer").into());
     }
     make_room(&old, Duration::from_secs(30));
+    // The version check and waiting for the previous update can take seconds.
+    if target(running).as_deref() != Some(exe) {
+        let _ = std::fs::remove_file(&new);
+        return Err(missing());
+    }
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
-    swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
+    if let Err(e) = swapped {
+        let _ = std::fs::remove_file(&new);
+        return Err(if e.kind() == std::io::ErrorKind::NotFound { missing() } else { format!("{} {e}", tr("Smooth cannot change its own file:")) });
+    }
     let mut c = Command::new(&old);
     c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
     c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
@@ -195,6 +236,24 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
 mod tests {
     use super::*;
     #[test]
+    fn updates_follow_the_running_file_and_leave_its_replacement_alone() {
+        let dir = std::env::temp_dir().join(format!("smooth-move-{}", std::process::id()));
+        let dest = dir.join("Yeni Klasör");
+        std::fs::create_dir_all(&dest).unwrap();
+        let original = dir.join("smooth.exe");
+        let moved = dest.join("Smooth (1).exe");
+        std::fs::write(&original, "program").unwrap();
+        let running = File::open(&original).unwrap();
+        std::fs::rename(&original, &moved).unwrap();
+        std::fs::write(&original, "unrelated").unwrap();
+        assert_eq!(target(&running), Some(moved.canonicalize().unwrap()));
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "unrelated");
+        std::fs::rename(&moved, moved.with_extension("txt")).unwrap();
+        assert_eq!(target(&running), None);
+        drop(running);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn names_of_the_files() {
         let exe = Path::new(r"C:\Some.folder\smooth.exe");
         assert_eq!(new(exe), Path::new(r"C:\Some.folder\smooth.new.exe"));
@@ -225,7 +284,7 @@ mod tests {
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
         let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
-        assert!(replace(&exe, b"not a program", &r, false).is_err());
+        assert!(replace(&File::open(&exe).unwrap(), b"not a program", &r, false).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
