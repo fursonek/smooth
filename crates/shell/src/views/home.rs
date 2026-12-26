@@ -182,17 +182,22 @@ fn media(ui: &mut Ui, r: Rect) {
         let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
         let v = (now / t.duration) as f32;
         ui.p.fill(bar, 2.0, c.track);
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+        ui.p.fill(ui.fixed(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), bar), 2.0, tint);
         if t.can_seek {
-            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+            ui.p.circle(ui.fixed(rect(bar.x + bar.w * v, bar.y, 0.0, 0.0), bar).x, bar.cy(), 5.0, tint.mix(c.text, 0.3));
             let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
             s.role = Role::Slider;
             s.glow = None;
             s.value = v;
         }
         let w = 56.0;
-        ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
+        let mut ends = [countdown(now as i64), countdown(t.duration as i64)];
+        if ui.p.mirrored() {
+            // A song runs from left to right in every language.
+            ends.reverse();
+        }
+        ui.text(&ends[0], keys.cut_left(w), 11.5, 400, c.dim);
+        ui.right(&ends[1], keys.cut_right(w), 11.5, 400, c.dim);
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
@@ -208,7 +213,7 @@ pub(super) fn transport_keys(
 ) {
     let c = ui.c;
     let m = keys.center(128.0, 32.0);
-    let [p, k, n] = [0.0, 48.0, 96.0].map(|x| rect(m.x + x, m.y, 32.0, 32.0));
+    let [p, k, n] = [0.0, 48.0, 96.0].map(|x| ui.fixed(rect(m.x + x, m.y, 32.0, 32.0), m));
     if let Some(cmd) = prev {
         ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(cmd));
     }

@@ -8,9 +8,10 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
+use smooth_compose::painter::reads_rtl;
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{rtl, tr};
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
@@ -517,6 +518,7 @@ impl App {
 
     fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
         let v = if thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w };
+        let v = if leftward(s) { 1.0 - v } else { v };
         self.slide_to(s, v.clamp(0.0, 1.0));
     }
     pub fn slide_to(&mut self, s: &Slide, v: f32) {
@@ -572,7 +574,9 @@ impl App {
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
-        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
+        // Counted the way the row runs.
+        let way = if rtl() { -1.0 } else { 1.0 };
+        let to = drop_index(&centres.iter().map(|c| c.1 * way).collect::<Vec<_>>(), from, x * way);
         if to != from {
             let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
             if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
@@ -592,8 +596,9 @@ impl App {
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        // The first island behind the pointer, the way the row runs, comes after it.
+        let way = if rtl() { -1.0 } else { 1.0 };
+        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && (b.1.rect.cx() - x) * way > 0.0).min_by(|a, b| (a.1.rect.cx() * way).total_cmp(&(b.1.rect.cx() * way))).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
@@ -681,11 +686,13 @@ impl App {
         if self.composing() {
             self.cancel_ime();
         }
-        let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
+        let Some((r, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.offset(s.rect.x, 0.0), q))) else { return };
         let sh = self.gfx.shared.clone();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
         let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
-        t.place(sh.char_at(&shown, size, 400, x - left), select);
+        // The text begins at the edge where reading does.
+        let left = if rtl() { r.right() - sh.measure(&shown, size, 400, None).0 } else { r.x };
+        t.place(sh.char_at(&shown, size, 400, x - left, rtl() && reads_rtl(&shown)), select);
         self.dirty |= topic::EDIT;
     }
     /// Typing into a field; `true` when it changed the text.
@@ -694,8 +701,16 @@ impl App {
         let t = self.st.drafts.entry(f).or_default();
         let before = t.text.clone();
         match k {
-            VK_LEFT => t.go(if ctrl { Move::WordLeft } else { Move::Left }, shift),
-            VK_RIGHT => t.go(if ctrl { Move::WordRight } else { Move::Right }, shift),
+            // Where the layout and the text run from right to left, what comes next is on the left.
+            VK_LEFT | VK_RIGHT => t.go(
+                match ((k == VK_RIGHT) != (rtl() && reads_rtl(&t.text)), ctrl) {
+                    (true, false) => Move::Right,
+                    (true, true) => Move::WordRight,
+                    (false, false) => Move::Left,
+                    (false, true) => Move::WordLeft,
+                },
+                shift,
+            ),
             VK_HOME => t.go(Move::Start, shift),
             VK_END => t.go(Move::End, shift),
             VK_BACK => t.delete(if ctrl { Move::WordLeft } else { Move::Left }),
@@ -960,7 +975,7 @@ impl App {
         let Some((s, r)) = self.screens[n].spot(slot, p).map(|(s, r)| (s.clone(), r)) else { return };
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
         let act = if menu { s.alt } else { s.act };
-        let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
+        let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (start_of(r), r.bottom()) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
     }
     /// Arrow keys on a slider change it.
@@ -968,7 +983,7 @@ impl App {
         let Some((w, slot, p)) = self.focus else { return false };
         let Some(n) = self.index(w) else { return false };
         let Some((Act::Slide(s), v)) = self.screens[n].spot(slot, p).map(|(s, _)| (s.act.clone(), s.value)) else { return false };
-        self.slide_to(&s, (v + by).clamp(0.0, 1.0));
+        self.slide_to(&s, (if leftward(&s) { v - by } else { v + by }).clamp(0.0, 1.0));
         self.slide_end(&s);
         true
     }
@@ -1151,8 +1166,7 @@ impl App {
         let filter = !self.st.draft(Field::Filter).is_empty();
         match k {
             VK_ESCAPE => return self.end_switch(true),
-            VK_LEFT => return self.choose(-1),
-            VK_RIGHT => return self.choose(1),
+            VK_LEFT | VK_RIGHT => return self.choose(if (k == VK_LEFT) != rtl() { -1 } else { 1 }),
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
@@ -1274,7 +1288,7 @@ impl App {
                 self.dirty |= topic::EDIT;
                 self.edited(*f);
             }
-            _ => self.act(s.act, At { monitor: self.screens[n].m.id, slot, from: r, x: r.x, y: r.bottom() }),
+            _ => self.act(s.act, At { monitor: self.screens[n].m.id, slot, from: r, x: start_of(r), y: r.bottom() }),
         }
     }
 
@@ -1286,6 +1300,20 @@ impl App {
         let side = if ux + 180.0 > s.ctx.w { -90.0 } else { 90.0 };
         self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
         self.dirty |= topic::VIEW;
+    }
+}
+
+/// Whether a slider fills up towards the left. A song runs from left to right in every language.
+fn leftward(s: &Slide) -> bool {
+    rtl() && !matches!(s, Slide::Seek)
+}
+
+/// The edge where reading begins: a menu asked for by a key opens there.
+fn start_of(r: Rect) -> f32 {
+    if rtl() {
+        r.right()
+    } else {
+        r.x
     }
 }
 

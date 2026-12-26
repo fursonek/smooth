@@ -8,7 +8,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::i18n::{plural, rtl, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -537,7 +537,7 @@ pub fn greeting(st: &State) -> String {
     if name.is_empty() {
         hello.into()
     } else {
-        format!("{hello}, {name}")
+        format!("{hello}{} {name}", if rtl() { '،' } else { ',' })
     }
 }
 /// The colour of the album cover, if that is wanted and there is one.
@@ -759,7 +759,7 @@ pub fn code(ui: &mut Ui) {
     let total = n as f32 * w + (n as f32 - 1.0) * gap + if half < n { mid - gap } else { 0.0 };
     let mut x = row.cx() - total / 2.0;
     for (i, ch) in k.digits.chars().enumerate() {
-        let r = rect(x, row.y, w, row.h);
+        let r = ui.fixed(rect(x, row.y, w, row.h), row);
         ui.p.fill(r, 13.0, if k.copied { c.good.alpha(0.22) } else { c.card });
         ui.center(&ch.to_string(), r, 28.0, 600, if k.copied { c.good } else { c.text });
         x += w + if i + 1 == half { mid } else { gap };

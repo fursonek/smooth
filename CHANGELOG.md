@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- Smooth speaks Arabic. Everything then runs from right to left: the bar, the panels, the menus and the arrow keys. Dates, times and
+  timers can be typed in Arabic too, also with Arabic digits.
+
 ## 0.6.0
 
 ### New
