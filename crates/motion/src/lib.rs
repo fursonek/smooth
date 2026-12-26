@@ -183,6 +183,14 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    /// The Alt+Tab selection frame, with its own multiplier on top of the global speed.
+    /// `None` factor means the frame jumps straight to its place.
+    pub fn follow_switcher(&self, factor: Option<f32>) -> Option<Spring> {
+        if self.reduced {
+            return None;
+        }
+        factor.map(|f| Spring::new(22.0 * self.k() * f, if self.style == Style::Calm { 1.0 } else { 0.82 }))
+    }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
     }
