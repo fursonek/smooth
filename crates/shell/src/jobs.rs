@@ -383,6 +383,8 @@ pub struct Found {
     pub codex_since: Option<i64>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// The same for Orca.
+    pub orca: Option<usize>,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -412,12 +414,18 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if let Some(home) = &home {
             all.extend(codex(home.join("sessions"), codex_since));
         }
+        let orca = std::env::var_os("APPDATA").and_then(|d| std::fs::read_to_string(PathBuf::from(d).join(r"orca\orca-usage-readings.json")).ok());
+        let orca = orca.map(|t| usage::orca(&t));
+        let orca_found = orca.as_ref().map(Vec::len);
+        if cfg.orca {
+            all.extend(orca.into_iter().flatten().filter(|p| cfg.codex || p.id != "codex"));
+        }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), orca: orca_found, own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
