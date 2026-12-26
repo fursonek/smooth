@@ -1078,7 +1078,10 @@ impl App {
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
-                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    let screen = self.here();
+                    self.switch_screen = Some(screen);
+                    let wins: Vec<(isize, isize)> = self.st.wins.iter().map(|w| (w.hwnd, w.monitor)).collect();
+                    self.switch_all = smooth_core::tasks::switch_windows(&wins, screen, self.st.cfg.general.alt_tab_this_screen);
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);
@@ -1131,7 +1134,7 @@ impl App {
     }
     pub fn open_switcher(&mut self) {
         if keys::SWITCHING.load(Relaxed) && !self.switch_all.is_empty() {
-            self.open(What::Switcher, Some(self.here()), None);
+            self.open(What::Switcher, Some(self.switch_screen.unwrap_or_else(|| self.here())), None);
         }
     }
     fn end_switch(&mut self, back: bool) {
@@ -1146,6 +1149,7 @@ impl App {
         keys::SWITCHING.store(false, Relaxed);
         self.st.switch.clear();
         self.switch_all.clear();
+        self.switch_screen = None;
     }
     fn switch_key(&mut self, k: VIRTUAL_KEY) {
         let filter = !self.st.draft(Field::Filter).is_empty();
