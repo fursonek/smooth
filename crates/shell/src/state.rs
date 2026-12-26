@@ -130,6 +130,7 @@ pub enum Slide {
 pub enum Session {
     Lock,
     Sleep,
+    Hibernate,
     SignOut,
     Restart,
     ShutDown,
@@ -368,6 +369,7 @@ pub struct State {
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
+    pub hibernate: bool,
     pub in_use: os::privacy::InUse,
 
     pub stats: os::stats::Stats,
@@ -458,6 +460,7 @@ impl State {
             screens: vec![],
             mode: None,
             plans: vec![],
+            hibernate: false,
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),

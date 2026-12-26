@@ -121,10 +121,11 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 13] = [
+    let commands: [(&'static str, char, Act); 14] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
+        ("Hibernate", g::HIBERNATE, Act::Session(Session::Hibernate)),
         ("Restart", g::RESTART, Act::Session(Session::Restart)),
         ("Shut down", g::POWER, Act::Session(Session::ShutDown)),
         ("Sign out", g::SIGN_OUT, Act::Session(Session::SignOut)),
@@ -137,7 +138,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
-        if name == "Weather" && st.weather.is_none() {
+        if (name == "Weather" && st.weather.is_none()) || (name == "Hibernate" && !st.hibernate) {
             continue;
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
@@ -244,6 +245,13 @@ mod tests {
         assert!(all.len() > 300);
         let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
         assert!(missing.is_empty(), "{missing:?}");
+    }
+    #[test]
+    fn hibernate_appears_in_search_only_when_available() {
+        let mut st = state();
+        assert!(!results(&st, "hiber").iter().any(|h| matches!(h.act, Act::Session(Session::Hibernate))));
+        st.hibernate = true;
+        assert_eq!(results(&st, "hiber")[0].title, "Hibernate");
     }
     #[test]
     fn the_web_is_always_an_option() {

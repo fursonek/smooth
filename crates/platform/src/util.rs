@@ -302,13 +302,31 @@ pub fn user_name() -> String {
 }
 
 pub mod session {
-    //! Lock, sleep, sign out, restart, shut down.
+    //! Lock, sleep, hibernate, sign out, restart, shut down.
     use windows::core::*;
     use windows::Win32::Foundation::*;
     use windows::Win32::Security::*;
     use windows::Win32::System::Power::*;
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
     use windows::Win32::System::Shutdown::*;
     use windows::Win32::System::Threading::*;
+
+    const FLYOUT: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings";
+    const HIBERFILE_TYPE_REDUCED: u8 = 1;
+
+    pub(crate) fn hibernate_shown(s4: bool, hiberfile: bool, hiber_type: u8, flyout: Option<u32>) -> bool {
+        s4 && hiberfile && hiber_type != HIBERFILE_TYPE_REDUCED && flyout == Some(1)
+    }
+
+    /// Whether Windows has hibernation enabled and shown in the power menu.
+    pub fn can_hibernate() -> bool {
+        let mut caps = SYSTEM_POWER_CAPABILITIES::default();
+        if !unsafe { GetPwrCapabilities(&mut caps) } {
+            return false;
+        }
+        let flyout = super::reg_u32(HKEY_LOCAL_MACHINE, FLYOUT, "ShowHibernateOption");
+        hibernate_shown(caps.SystemS4, caps.HiberFilePresent, caps.HiberFileType, flyout)
+    }
 
     pub fn lock() {
         unsafe {
@@ -335,6 +353,10 @@ pub mod session {
     pub fn sleep() {
         let _ = allow();
         std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
+    }
+    pub fn hibernate() {
+        let _ = allow();
+        std::thread::spawn(|| unsafe { SetSuspendState(true, false, false) });
     }
     pub fn restart() {
         let _ = allow();
@@ -365,5 +387,16 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn hibernate_follows_windows_availability_and_menu_setting() {
+        use super::session::hibernate_shown;
+        assert!(hibernate_shown(true, true, 2, Some(1)));
+        assert!(!hibernate_shown(false, true, 2, Some(1)), "firmware does not support S4");
+        assert!(!hibernate_shown(true, false, 2, Some(1)), "hiberfile is missing");
+        assert!(!hibernate_shown(true, true, 1, Some(1)), "reduced hiberfile is Fast Startup only");
+        assert!(!hibernate_shown(true, true, 2, Some(0)), "hidden in Power Options");
+        assert!(!hibernate_shown(true, true, 2, None), "not enabled in Power Options");
     }
 }
