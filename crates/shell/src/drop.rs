@@ -105,7 +105,7 @@ impl IDropTarget_Impl for Target_Impl {
             }
             let f = files(d);
             let t = if f.is_empty() { text(d) } else { None };
-            push(Ev::Drop(self.win, f, t));
+            push(Ev::Drop(self.win, self.over(pt), f, t));
         }
         Ok(())
     }
