@@ -55,6 +55,7 @@ impl Time {
         // Some languages put an ending behind it: 15:30'da.
         let tok = tok.split_once(['\'', '’']).filter(|t| !t.1.is_empty() && t.1.chars().all(char::is_alphabetic)).map_or(tok, |t| t.0);
         let tok = say.iter().flat_map(|w| &w.particles).filter_map(|p| tok.strip_suffix(p)).min_by_key(|t| t.len()).unwrap_or(tok);
+        let tok = tok.strip_prefix('@').unwrap_or(tok);
         let cut = |of: Of| say.iter().flat_map(|w| of(w)).find_map(|p| tok.strip_suffix(p).or_else(|| tok.strip_prefix(p)));
         let (body, pm) = match (cut(|w| &w.pm), cut(|w| &w.am)) {
             (Some(t), _) => (t.trim(), Some(true)),
@@ -196,7 +197,7 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
         text = narrow(&text).split_whitespace().map(|p| apart(w, p) + " ").collect();
     }
     let toks: Vec<&str> = text.split_whitespace().collect();
-    let low: Vec<String> = toks.iter().map(|t| t.trim_matches([',', ';']).to_lowercase()).collect();
+    let low: Vec<String> = toks.iter().map(|t| t.trim_matches([',', ';', '.']).to_lowercase()).collect();
     let mut day = None;
     let mut minutes = None;
     // The places of the words that make the title.
@@ -340,6 +341,12 @@ mod tests {
         assert_eq!(p("Dentist 3pm"), Some(("Dentist".into(), t, Some(900))));
         assert_eq!(p("Dentist at 3 pm tomorrow"), Some(("Dentist".into(), t.add(1), Some(900))));
         assert_eq!(p("Dentist at 3 pm, room 5"), Some(("Dentist room 5".into(), t, Some(900))), "as with \"3pm,\"");
+        assert_eq!(p("Dentist 3 p.m."), Some(("Dentist".into(), t, Some(900))));
+        assert_eq!(p("Dentist 9 a.m."), Some(("Dentist".into(), t, Some(540))));
+        assert_eq!(p("Dentist @3pm"), Some(("Dentist".into(), t, Some(900))));
+        assert_eq!(p("Dentist tomorrow."), Some(("Dentist".into(), t.add(1), None)));
+        assert_eq!(p("Exam this Friday"), Some(("Exam".into(), t.add(1), None)));
+        assert_eq!(p("Exam next Friday"), Some(("Exam".into(), t.add(1), None)));
         assert_eq!(p("Dentysta jutro o 15:30"), Some(("Dentysta".into(), t.add(1), Some(930))));
         assert_eq!(p("Call Sam on Friday"), Some(("Call Sam".into(), t.add(1), None)));
         assert_eq!(p("Obiad w czwartek 12.00"), Some(("Obiad".into(), t.add(7), Some(720))));
