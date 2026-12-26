@@ -112,6 +112,14 @@ fn main() {
                 }
             }
             "tidy" => util::give_back(),
+            "live" => {
+                let path = std::env::args().nth(2).unwrap_or_default();
+                let frame = live_wallpaper::extract_frame(&path, 320);
+                println!("extract_frame: {:?}", frame.as_ref().map(|p| (p.w, p.h, p.bgra.len())));
+                let (hw, first_frame, t, err) = live_wallpaper::probe_video(&path, 2500);
+                println!("probe_video: hw={hw} first_frame={first_frame} time={t:.3}s err={err:?}");
+                break;
+            }
             // Time to look at the process from outside.
             "pause" => wait(4000),
             "tray" => {

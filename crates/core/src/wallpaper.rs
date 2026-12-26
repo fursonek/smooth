@@ -42,6 +42,43 @@ fn hex(n: u8) -> char {
     }
 }
 
+/// Computes a normalized `[left, top, right, bottom]` source crop rectangle in `0.0..=1.0`
+/// so a video of `(src_w, src_h)` fills a surface of `(dst_w, dst_h)` without distortion
+/// or letterboxing (CSS `object-fit: cover` equivalent).
+pub fn cover_source_rect(src_w: u32, src_h: u32, dst_w: i32, dst_h: i32) -> (f32, f32, f32, f32) {
+    if src_w == 0 || src_h == 0 || dst_w <= 0 || dst_h <= 0 {
+        return (0.0, 0.0, 1.0, 1.0);
+    }
+    let src_aspect = src_w as f32 / src_h as f32;
+    let dst_aspect = dst_w as f32 / dst_h as f32;
+    if (src_aspect - dst_aspect).abs() < 1e-3 {
+        return (0.0, 0.0, 1.0, 1.0);
+    }
+    if src_aspect > dst_aspect {
+        // Video is wider than destination: crop left/right symmetrically.
+        let keep = (dst_aspect / src_aspect).clamp(0.0, 1.0);
+        let pad = (1.0 - keep) * 0.5;
+        (pad, 0.0, 1.0 - pad, 1.0)
+    } else {
+        // Video is taller than destination: crop top/bottom symmetrically.
+        let keep = (src_aspect / dst_aspect).clamp(0.0, 1.0);
+        let pad = (1.0 - keep) * 0.5;
+        (0.0, pad, 1.0, 1.0 - pad)
+    }
+}
+
+/// Human-readable error category for a Media Foundation `MF_MEDIA_ENGINE_ERR` code.
+pub fn media_error_label(code: u16) -> &'static str {
+    match code {
+        1 => "aborted",
+        2 => "network error",
+        3 => "decode error",
+        4 => "unsupported format or source",
+        5 => "encrypted media",
+        _ => "unknown error",
+    }
+}
+
 /// Serialized representation of the user's normal desktop wallpaper, stored before
 /// starting a live wallpaper so it can always be restored after an unexpected exit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,5 +146,17 @@ mod tests {
         let c = SavedDesktop::Colour(20, 22, 30);
         assert_eq!(SavedDesktop::decode(&c.encode()), Some(c));
         assert_eq!(SavedDesktop::decode("garbage"), None);
+    }
+
+    #[test]
+    fn cover_source_rect_crops_without_distortion() {
+        assert_eq!(cover_source_rect(1920, 1080, 1920, 1080), (0.0, 0.0, 1.0, 1.0));
+        assert_eq!(cover_source_rect(0, 1080, 1920, 1080), (0.0, 0.0, 1.0, 1.0));
+        // Ultrawide video on 16:9 screen crops horizontally.
+        let (l, t, r, b) = cover_source_rect(3840, 1080, 1920, 1080);
+        assert!((l - 0.25).abs() < 1e-4 && (r - 0.75).abs() < 1e-4 && t == 0.0 && b == 1.0);
+        // Portrait video on landscape screen crops vertically.
+        let (l, t, r, b) = cover_source_rect(1080, 1920, 1080, 1080);
+        assert!(l == 0.0 && r == 1.0 && t > 0.2 && b < 0.8);
     }
 }

@@ -242,9 +242,10 @@ fn live_wallpaper_card(ui: &mut Ui, a: &mut Rect) {
 }
 
 fn tr_error(e: &str) -> &'static str {
-    match e {
-        "Live wallpaper file is missing" => tr("Live wallpaper file is missing"),
-        _ => tr("Could not play this video file"),
+    if e.contains("missing") {
+        tr("Live wallpaper file is missing")
+    } else {
+        tr("Could not play this video file")
     }
 }
 

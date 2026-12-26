@@ -223,9 +223,23 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Auto-pause in full-screen"), "", cfg.wallpaper.auto_pause, |c| c.wallpaper.auto_pause ^= true);
             l.toggle(tr("Mute"), "", cfg.wallpaper.muted, |c| c.wallpaper.muted ^= true);
             if !cfg.wallpaper.video.is_empty() {
-                l.button(&smooth_platform::util::file_stem(&cfg.wallpaper.video), tr("Live wallpaper"), tr("Restore"), Act::RestoreWallpaper);
-            } else {
+                let status = match &st.live_status {
+                    LiveStatus::Playing => tr("Playing"),
+                    LiveStatus::Paused => tr("Paused"),
+                    LiveStatus::AutoPaused => tr("Paused (full-screen)"),
+                    LiveStatus::Error(e) if e == "Live wallpaper file is missing" => tr("Live wallpaper file is missing"),
+                    LiveStatus::Error(_) => tr("Could not play this video file"),
+                    LiveStatus::Idle => tr("Live wallpaper"),
+                };
+                l.button(&smooth_platform::util::file_stem(&cfg.wallpaper.video), status, tr("Restore"), Act::RestoreWallpaper);
                 l.button(tr("Live wallpaper"), "", tr("Choose video…"), Act::ChooseVideo);
+            } else {
+                let sub = match &st.live_status {
+                    LiveStatus::Error(e) if e == "Live wallpaper file is missing" => tr("Live wallpaper file is missing"),
+                    LiveStatus::Error(_) => tr("Could not play this video file"),
+                    _ => "",
+                };
+                l.button(tr("Live wallpaper"), sub, tr("Choose video…"), Act::ChooseVideo);
             }
             if !st.look.animations {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));

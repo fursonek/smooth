@@ -1108,6 +1108,10 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
+            Msg::VideoChosen(path) => {
+                os::live_wallpaper::log(&format!("app received VideoChosen: {path}"));
+                self.apply_live_wallpaper(path);
+            }
             Msg::VideoFrame(path, pixels, accent) => {
                 let bmp = pixels.map(|p| Bitmap::new(p.w, p.h, p.bgra));
                 let is_active = path == st.cfg.wallpaper.video;
@@ -1134,8 +1138,9 @@ impl App {
                         st.live_status = if st.cfg.wallpaper.paused { LiveStatus::Paused } else { LiveStatus::AutoPaused };
                     }
                     os::live_wallpaper::Event::Error(e) => {
+                        os::live_wallpaper::log(&format!("app received LiveWallpaper Error: {e}"));
                         st.live_status = LiveStatus::Error(e.clone());
-                        self.say(tr("Live wallpaper"), tr("Could not play this video file"));
+                        self.say(tr("Live wallpaper"), if e == "Live wallpaper file is missing" { tr("Live wallpaper file is missing") } else { tr("Could not play this video file") });
                     }
                     os::live_wallpaper::Event::Stopped => st.live_status = LiveStatus::Idle,
                     os::live_wallpaper::Event::Ready => {}
@@ -1266,7 +1271,9 @@ impl App {
     }
 
     pub fn apply_live_wallpaper(&mut self, path: String) {
+        os::live_wallpaper::log(&format!("apply_live_wallpaper: {path}"));
         if !smooth_core::wallpaper::is_video_path(&path) || !std::path::Path::new(&path).is_file() {
+            os::live_wallpaper::log(&format!("apply_live_wallpaper rejected missing/unsupported: {path}"));
             self.st.live_status = LiveStatus::Error("Live wallpaper file is missing".into());
             self.say(tr("Live wallpaper"), tr("Live wallpaper file is missing"));
             self.dirty |= topic::WALL;
@@ -1278,15 +1285,17 @@ impl App {
             c.wallpaper.video = path.clone();
             c.wallpaper.paused = false;
         });
-        if let Some(a) = accent {
-            self.st.accent = a;
-            self.look();
-            self.restyle();
-        }
+        // Persist immediately so a crash or restart keeps the newly chosen video.
+        self.save();
         if let Some(b) = thumb {
             self.st.wallpaper = Some(b);
         } else {
             jobs::video_frame(&self.link, path.clone());
+        }
+        if let Some(a) = accent {
+            self.st.accent = a;
+            self.look();
+            self.restyle();
         }
         self.start_live_wallpaper(&path);
     }
