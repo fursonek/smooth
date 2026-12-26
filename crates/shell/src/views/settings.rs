@@ -4,7 +4,6 @@ use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
-use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
@@ -190,10 +189,11 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             l.section(tr("Basics"));
-            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
+            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl, "中文" => Lang::Zh));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
+            l.toggle(tr("Show seconds"), "", cfg.general.show_seconds, |c| c.general.show_seconds ^= true);
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
@@ -356,7 +356,8 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {
-                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]));
+                    let sub =
+                        format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"], "个账户有限额"));
                     l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
                 }
                 None => {
@@ -373,7 +374,7 @@ fn rows(l: &mut List, p: Page) {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
                     Some(0) => tr("No limits in there").to_string(),
-                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]),
+                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"], "个账户有限额"),
                     None => String::new(),
                 };
                 let gone = s.clone();
@@ -449,7 +450,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(smooth_core::APP);
             let u = &st.update;
             let title = format!("{} {}", tr("Version"), Version::own());
-            let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock(minutes(t))));
+            let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock_plain(t)));
             match (&u.stage, u.newer()) {
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
                 (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),

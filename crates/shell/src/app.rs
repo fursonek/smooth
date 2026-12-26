@@ -454,6 +454,11 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// The clock is on show and wants its seconds: the status island of the bar, or Home.
+    fn seconds_wanted(&self) -> bool {
+        self.st.cfg.general.show_seconds && (self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) || self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here))
+    }
+
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
@@ -478,15 +483,17 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
-        // The second hand: a running timer, or a song that is being looked at.
+        // The second hand: a running timer, a song that is being looked at, or the seconds of the clock.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if home && playing || self.seconds_wanted() {
             self.after(Tick::Second, 1000);
+        } else {
+            self.cancel(Tick::Second);
         }
         // When does what the pill shows run out?
         let now = Instant::now();
@@ -521,6 +528,13 @@ impl App {
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
+                }
+                if self.seconds_wanted() {
+                    let now = util::local_now();
+                    if now != self.st.now {
+                        self.st.now = now;
+                        self.dirty |= topic::CLOCK;
+                    }
                 }
                 self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
             }
@@ -1071,10 +1085,19 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_polish(match cfg.general.language {
-            Lang::Auto => sys.polish,
-            Lang::En => false,
-            Lang::Pl => true,
+        smooth_core::i18n::set_lang(match cfg.general.language {
+            Lang::Auto => {
+                if sys.chinese {
+                    smooth_core::i18n::Lang::Zh
+                } else if sys.polish {
+                    smooth_core::i18n::Lang::Pl
+                } else {
+                    smooth_core::i18n::Lang::En
+                }
+            }
+            Lang::En => smooth_core::i18n::Lang::En,
+            Lang::Pl => smooth_core::i18n::Lang::Pl,
+            Lang::Zh => smooth_core::i18n::Lang::Zh,
         });
         let dark = match cfg.look.theme {
             Theme::Dark => true,

@@ -84,12 +84,24 @@ pub fn stamp(secs: i64) -> String {
     format!("{} {:02}{:02}{:02}", Date::of(secs).key(), s / 3600, s / 60 % 60, s % 60)
 }
 
-pub fn clock(minutes: i64, h24: bool) -> String {
-    let (h, m) = (minutes / 60 % 24, minutes % 60);
+/// `14:32`, or `14:32:05` when `seconds` is on.
+pub fn clock(secs: i64, h24: bool, seconds: bool) -> String {
+    let s = secs.rem_euclid(DAY);
+    let (h, m, sec) = (s / 3600 % 24, s / 60 % 60, s % 60);
     if h24 {
-        format!("{h}:{m:02}")
+        if seconds {
+            format!("{h}:{m:02}:{sec:02}")
+        } else {
+            format!("{h}:{m:02}")
+        }
     } else {
-        format!("{}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
+        let h = if h % 12 == 0 { 12 } else { h % 12 };
+        let ap = if s < 12 * 3600 { "AM" } else { "PM" };
+        if seconds {
+            format!("{h}:{m:02}:{sec:02} {ap}")
+        } else {
+            format!("{h}:{m:02} {ap}")
+        }
     }
 }
 
@@ -143,9 +155,13 @@ mod tests {
     #[test]
     fn formats() {
         assert_eq!(stamp(Date::new(2026, 12, 25).at(14 * 60 + 3) + 7), "2026-12-25 140307");
-        assert_eq!(clock(0, false), "12:00 AM");
-        assert_eq!(clock(13 * 60 + 5, false), "1:05 PM");
-        assert_eq!(clock(13 * 60 + 5, true), "13:05");
+        assert_eq!(clock(0, false, false), "12:00 AM");
+        assert_eq!(clock(13 * 3600 + 5 * 60, false, false), "1:05 PM");
+        assert_eq!(clock(13 * 3600 + 5 * 60, true, false), "13:05");
+        assert_eq!(clock(14 * 3600 + 32 * 60 + 5, true, true), "14:32:05");
+        assert_eq!(clock(14 * 3600 + 32 * 60 + 5, false, true), "2:32:05 PM");
+        assert_eq!(clock(12 * 3600 + 32 * 60 + 5, false, true), "12:32:05 PM");
+        assert_eq!(clock(5 * 60 + 7, false, true), "12:05:07 AM");
         assert_eq!(countdown(3723), "1:02:03");
         assert_eq!(span(4 * 3600 + 13 * 60), "4h 13m");
         assert_eq!((span(0), span(4), span(59), span(61), exact(90)), ("0m".into(), "4s".into(), "59s".into(), "1m".into(), "1m 30s".into()));

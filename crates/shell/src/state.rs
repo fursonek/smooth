@@ -514,8 +514,19 @@ impl State {
             Clock::H12 => false,
         }
     }
-    pub fn clock(&self, minutes: i64) -> String {
-        smooth_core::date::clock(minutes, self.h24())
+    pub fn clock(&self, secs: i64) -> String {
+        smooth_core::date::clock(secs, self.h24(), self.cfg.general.show_seconds)
+    }
+    /// The clock of a moment that is fixed — an hour of the weather, the start of an agenda —
+    /// which never shows seconds.
+    pub fn clock_plain(&self, secs: i64) -> String {
+        smooth_core::date::clock(secs, self.h24(), false)
+    }
+    /// The widest the clock can get, so that the island holding it does not twitch as the
+    /// seconds change.
+    pub fn clock_wide(&self) -> String {
+        let secs = if self.cfg.general.show_seconds { 12 * 3600 + 59 * 60 + 59 } else { 20 * 3600 };
+        smooth_core::date::clock(secs, self.h24(), self.cfg.general.show_seconds)
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
@@ -650,7 +661,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, chinese: false, accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
@@ -673,7 +684,7 @@ mod tests {
     }
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, chinese: false, accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {
