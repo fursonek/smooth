@@ -70,6 +70,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// The languages to type in.
+    Typing,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -175,8 +177,8 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
-    /// Type in the next language.
-    NextLanguage,
+    /// Type in this language.
+    TypeIn(os::typing::Language),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),

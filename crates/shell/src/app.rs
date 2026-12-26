@@ -70,6 +70,8 @@ pub enum Tick {
     Rescan,
     /// Which language is typed now?
     Typing,
+    /// Has the window the keyboard again that is to change its language?
+    TypeIn,
     Weather,
     Calendars,
     Github,
@@ -220,6 +222,8 @@ pub struct App {
     pub switch_all: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
+    /// The language that was chosen, and when.
+    pub type_in: Option<(os::typing::Language, Instant)>,
     pub flight: Option<crate::clips::Flight>,
     pub shots: smooth_core::stash::ShotOffers,
     /// What Windows shows the volume in, and whether the pill does it instead.
@@ -325,6 +329,7 @@ impl App {
             starting: vec![],
             switch_all: vec![],
             pasting: None,
+            type_in: None,
             flight: None,
             shots: Default::default(),
             bubble: Default::default(),
@@ -616,6 +621,7 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Typing => self.typing(),
+            Tick::TypeIn => self.go_on_typing_in(),
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
             Tick::Seen => self.hide_loudness(),
@@ -1465,6 +1471,10 @@ impl App {
 
     /// Windows says when the language changes, but not to everybody and not always, so this is asked now and then too.
     fn typing(&mut self) {
+        if self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Typing)) {
+            // The keyboard is with the menu, which is about the window that had it before.
+            return;
+        }
         let t = &mut self.st.typing;
         let (now, all) = (os::typing::language().unwrap_or(t.now), os::typing::languages());
         if (now, &all) != (t.now, &t.all) {
@@ -1474,6 +1484,20 @@ impl App {
             (t.now, t.all) = (now, all);
             self.dirty |= topic::TYPING;
         }
+    }
+
+    /// Each window can have its own language, so the one that is meant has to have the keyboard first.
+    fn go_on_typing_in(&mut self) {
+        let Some((l, since)) = self.type_in else { return };
+        let front = wins::foreground();
+        let waiting = self.before != 0 && (front == 0 || self.screens.iter().any(|s| s.input == front));
+        // It needs a moment to give the keyboard to the field that had it.
+        if since.elapsed() < Duration::from_millis(40) || waiting && since.elapsed() < Duration::from_secs(1) {
+            return self.after(Tick::TypeIn, 15);
+        }
+        self.type_in = None;
+        os::typing::choose(l);
+        self.after(Tick::Typing, 60);
     }
 
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
@@ -1823,6 +1847,15 @@ impl App {
         if self.shown.menu.take().is_some() {
             self.focus = None;
             self.dirty |= topic::VIEW;
+        }
+    }
+    /// Close the menu from within. The one of the languages is for whoever is writing, so the keyboard goes back.
+    pub fn dismiss_menu(&mut self) {
+        let back = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Typing));
+        self.close_menu();
+        let front = wins::foreground();
+        if back && self.shown.panel.is_none() && self.screens.iter().any(|s| s.input == front) && wins::exists(self.before) {
+            wins::activate(self.before);
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {

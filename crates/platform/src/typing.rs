@@ -63,11 +63,9 @@ pub fn name(l: Language) -> String {
     unsafe { GetLocaleInfoEx(&HSTRING::from(language_name(l)), LOCALE_SNATIVELANGUAGENAME, Some(&mut b)) };
     crate::util::text(&b)
 }
-/// Ask the window that is typed in for the next language. It may refuse, as those that run as administrator do.
-pub fn next() {
-    let all = layouts();
-    let at = language().and_then(|l| all.iter().position(|k| of(*k) == l));
-    let Some(k) = all.get(at.map_or(0, |i| (i + 1) % all.len())) else { return };
+/// Ask the window that is typed in for another language. It may refuse, as those that run as administrator do.
+pub fn choose(l: Language) {
+    let Some(k) = layouts().into_iter().find(|k| of(*k) == l) else { return };
     unsafe {
         let _ = PostMessageW(Some(target()), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(k.0 as isize));
     }

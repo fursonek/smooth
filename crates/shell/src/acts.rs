@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, typing, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -35,14 +35,19 @@ impl App {
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
-            self.close_menu();
+            self.dismiss_menu();
         }
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
+                    let before = self.before;
                     self.close(false);
+                    if m == Menu::Typing {
+                        // The keyboard goes back there.
+                        self.before = before;
+                    }
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
             }
@@ -129,9 +134,9 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
-            Act::NextLanguage => {
-                typing::next();
-                self.after(Tick::Typing, 60);
+            Act::TypeIn(l) => {
+                self.type_in = Some((l, Instant::now()));
+                self.later(Tick::TypeIn, 0);
             }
             Act::CloseWindow(h) => {
                 wins::close(h);

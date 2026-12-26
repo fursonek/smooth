@@ -208,6 +208,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "menu-typing" => What::Menu(Menu::Typing),
         "menu-power" => What::Menu(Menu::Power),
         "tip" => What::Tip("Visual Studio Code".into()),
         "loudness" | "loudness-none" => {

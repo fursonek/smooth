@@ -327,7 +327,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 });
             }
             if let Some(name) = st.typing.name().filter(|_| st.cfg.bar.input_language) {
-                chunk(f, tr("Input language"), name.into(), Act::NextLanguage, &mut |f| {
+                chunk(f, tr("Input language"), name.into(), Act::Open(What::Menu(Menu::Typing)), &mut |f| {
                     // As wide as the widest of them, so that nothing moves when it changes.
                     let wide = |s: &String| f.sh.measure(s, 12.5, 600, None).0;
                     let like = st.typing.names.iter().map(|n| short_language(n)).max_by(|a, b| wide(a).total_cmp(&wide(b))).unwrap_or_default();
