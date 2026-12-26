@@ -1,7 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
-use crate::overlay::{Cargo, Panel, Side, Slot};
+use crate::overlay::{Cargo, Panel, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
@@ -64,6 +64,10 @@ impl App {
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
                 if matches!(self.grab, Grab::None) && !self.run.hands_off {
                     if let Some(n) = self.index(h) {
+                        if self.revealing == Some(self.screens[n].m.id) {
+                            self.revealing = None;
+                            self.cancel(Tick::Reveal);
+                        }
                         self.point(n, None);
                     }
                 }
@@ -83,14 +87,22 @@ impl App {
 
     /// The pointer moved on screen `n`; if the bar is away, see whether it is being called.
     fn at_the_edge(&mut self, n: usize) {
-        // What is full screen has the edge to itself: a video has buttons there, and in a game the
-        // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        let monitor = self.screens[n].m.id;
+        let delay = self.edge_delay(&self.screens[n]);
+        if self.revealing == Some(monitor) && delay.is_some() {
             return;
         }
-        let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
-        self.screens[n].touched(&self.st, self.motion, x);
-        self.after(Tick::Reveal, 30);
+        if let Some(delay) = delay {
+            self.revealing = Some(monitor);
+            self.later(Tick::Reveal, delay);
+            if !self.covered.contains(&monitor) {
+                let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
+                self.screens[n].touched(&self.st, self.motion, x);
+            }
+        } else if self.revealing == Some(monitor) {
+            self.revealing = None;
+            self.cancel(Tick::Reveal);
+        }
     }
     fn moved(&mut self, h: isize, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
@@ -126,7 +138,7 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
-                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
+                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG && !self.st.own_only(self.screens[n].m.id) => {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
@@ -234,7 +246,7 @@ impl App {
             if let Some(k) = self.index(w) {
                 let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
                 if let Slot::Bar(i) = slot {
-                    self.screens[k].lift(&self.st, i, false, self.motion);
+                    self.screens[k].hover_island(i, false, self.motion);
                 }
                 if slot == Slot::Bar(Island::Apps) {
                     self.screens[k].magnify(None, self.motion);
@@ -244,7 +256,7 @@ impl App {
         if let Some((_, slot, place)) = hit {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
             if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
-                self.screens[n].lift(&self.st, i, true, self.motion);
+                self.screens[n].hover_island(i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
@@ -270,8 +282,8 @@ impl App {
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
-        let windows = match &spot {
-            Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
+        let windows = match (&spot, hit) {
+            (Some((Act::App(id), _)), Some((h, Slot::Bar(_), _))) => self.index(h).filter(|&n| !self.st.windows_on(id, self.screens[n].m.id).is_empty()).map(|_| id.clone()),
             _ => None,
         };
         if self.soft {
@@ -312,7 +324,7 @@ impl App {
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
-            if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
+            if !self.st.windows_on(id, mon).is_empty() {
                 if self.soft || self.shown.panel.is_none() {
                     self.open_soft(What::Windows(id.clone()), mon, r);
                 }
@@ -581,16 +593,19 @@ impl App {
         }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((i, x));
+        let screen = &self.screens[n];
+        let primary = screen.m.primary;
+        self.shown.held = Some((screen.m.id, i, x));
         self.dirty |= topic::VIEW;
         // The first island to the right of the pointer comes after it.
         let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
-        let mut order = self.st.cfg.bar.order.clone();
+        let before = self.st.cfg.bar.islands(primary);
+        let mut order = before.to_vec();
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
         order.insert(at, i);
-        if order != self.st.cfg.bar.order {
-            self.set(|c| c.bar.order = order);
+        if order != before {
+            self.set(|c| *c.bar.islands_mut(primary) = order);
         }
     }
 

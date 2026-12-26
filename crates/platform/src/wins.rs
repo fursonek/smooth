@@ -147,7 +147,7 @@ impl Lister {
                     return None;
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
-                let monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize };
+                let monitor = monitor_of(id(h));
                 Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor })
             })
             .collect();
@@ -155,6 +155,10 @@ impl Lister {
         owners.retain(|h, _| live.contains(h));
         out
     }
+}
+
+pub fn monitor_of(h: isize) -> isize {
+    unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST).0 as isize }
 }
 
 pub fn foreground() -> isize {

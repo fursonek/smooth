@@ -54,6 +54,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
+        What::Toast => tr("Notification").into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
@@ -89,6 +90,7 @@ pub fn topics(w: &What) -> u32 {
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
+        What::Toast => NOTES | ICONS,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
@@ -132,6 +134,7 @@ pub fn change(old: &Key, new: &Key) -> Change {
 pub fn key(st: &State, w: &What) -> Key {
     use smooth_core::config::Island as I;
     let (shell, content) = match w {
+        What::Toast => (st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)), String::new()),
         What::Island(I::Pill) => (
             match st.pill() {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
@@ -162,6 +165,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
+        What::Toast => bar::toast_size(st, sh),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
@@ -188,6 +192,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
     match w {
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
+        What::Toast => 19.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
@@ -203,6 +208,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
+        What::Toast => bar::draw_toast(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),

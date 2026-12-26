@@ -214,6 +214,12 @@ impl App {
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
+            Act::DoNotDisturb(on) => {
+                if on && !self.st.cfg.alerts.do_not_disturb {
+                    self.st.toast = None;
+                }
+                self.set(|c| c.alerts.do_not_disturb = on);
+            }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
                     if self.copy(&c.digits) {

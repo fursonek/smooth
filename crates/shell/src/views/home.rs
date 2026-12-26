@@ -11,6 +11,8 @@ use smooth_core::{rect, Rect};
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+const QUIET_BANNER: f32 = 44.0;
+const QUIET_GAP: f32 = 10.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -41,6 +43,9 @@ fn agenda_height(st: &State) -> f32 {
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
+    if st.cfg.alerts.do_not_disturb {
+        y += QUIET_BANNER + QUIET_GAP;
+    }
     if h.media && st.track.is_some() {
         y += 116.0 + 10.0;
     }
@@ -62,6 +67,8 @@ pub fn draw(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
+    quiet_control(ui, head.cut_left(68.0).center(68.0, 32.0));
+    head.cut_left(12.0);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     if let Some(r) = st.update.newer() {
@@ -78,6 +85,17 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
+    if st.cfg.alerts.do_not_disturb {
+        let banner = a.cut_top(QUIET_BANNER);
+        ui.p.fill(banner, 14.0, c.accent.alpha(0.10));
+        let mut label = banner.inset(12.0, 0.0);
+        ui.p.icon(g::MOON, label.cut_left(20.0), 16.0, c.accent);
+        label.cut_left(8.0);
+        let mut text = label.center(label.w, 34.0);
+        ui.text(tr("Do not disturb is on"), text.cut_top(18.0), 13.0, 600, c.text);
+        ui.text(tr("New ones wait quietly in the home panel"), text, 12.0, 400, c.dim);
+        a.cut_top(QUIET_GAP);
+    }
     if h.media && st.track.is_some() {
         media(ui, a.cut_top(116.0));
         a.cut_top(10.0);
@@ -125,6 +143,30 @@ pub fn draw(ui: &mut Ui) {
     }
     if h.calendar {
         calendar(ui, a);
+    }
+}
+
+fn quiet_control(ui: &mut Ui, r: Rect) {
+    let c = ui.c;
+    ui.p.fill(r, 16.0, c.well);
+    let cells = r.inset(3.0, 3.0).columns(2, 2.0);
+    let options = [(false, g::BELL, tr("Allow notification pop-ups")), (true, g::MOON, tr("Do not disturb"))];
+    for ((quiet, icon, label), cell) in options.into_iter().zip(cells) {
+        let selected = ui.st.cfg.alerts.do_not_disturb == quiet;
+        if selected {
+            ui.p.fill(cell, 13.0, if quiet { c.accent.alpha(0.23) } else { c.raised });
+        }
+        let foreground = if selected && quiet {
+            c.accent
+        } else if selected {
+            c.text
+        } else {
+            c.dim
+        };
+        ui.p.icon(icon, cell, 16.0, foreground);
+        let spot = ui.spot(cell, label, 13.0, Act::DoNotDisturb(quiet));
+        spot.role = Role::Radio(selected);
+        spot.tip = Some(label.into());
     }
 }
 

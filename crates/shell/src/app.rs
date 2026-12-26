@@ -2,7 +2,7 @@
 //! what the change touched. Between events it sleeps.
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{grows_from, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
@@ -190,6 +190,7 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    pub revealing: Option<isize>,
     pub game: bool,
     visible: bool,
     listening: bool,
@@ -290,6 +291,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            revealing: None,
             game: false,
             visible: true,
             listening: false,
@@ -456,13 +458,12 @@ impl App {
 
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let stats = widget.is_some_and(|i| measured(&i)) || self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|(i, _)| measured(i)));
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -563,6 +564,11 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::Look => {
+                if self.screens.iter().any(|s| self.st.own_only(s.m.id) && self.st.cfg.bar.islands(s.m.primary).contains(&Island::Apps))
+                    && self.st.wins.iter().any(|w| wins::monitor_of(w.hwnd) != w.monitor)
+                {
+                    self.windows();
+                }
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
@@ -574,9 +580,11 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
-                    self.revealed = Some(s.m.id);
-                    self.look_around();
+                if let Some(monitor) = self.revealing.take() {
+                    if self.screen(monitor).is_some_and(|s| self.edge_delay(s).is_some()) {
+                        self.revealed = Some(monitor);
+                        self.look_around();
+                    }
                 }
             }
             Tick::Hop => self.hop(),
@@ -627,7 +635,8 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
-                self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+                let shown = self.screens.iter().any(|s| self.st.cfg.bar.islands(s.m.primary).contains(&Island::Ai));
+                self.after(Tick::Limits, if shown { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -1121,10 +1130,11 @@ impl App {
 
     fn monitors(&self) -> Vec<util::Monitor> {
         let all = util::monitors();
+        let has_bar = |m: &util::Monitor| !self.st.cfg.bar.islands(m.primary).is_empty();
         match self.run.screens {
-            0 if self.st.cfg.bar.all_screens => all,
+            0 if self.st.cfg.bar.all_screens => all.into_iter().filter(has_bar).collect(),
             0 => all.into_iter().take(1).collect(),
-            bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
+            bits => all.into_iter().enumerate().filter(|(n, m)| bits >> n & 1 == 1 && has_bar(m)).map(|m| m.1).collect(),
         }
     }
     fn build(&mut self) -> Result<()> {
@@ -1161,6 +1171,8 @@ impl App {
         let _ = self.to.light.send(power::Cmd::Refresh);
     }
     pub fn start_over(&mut self) {
+        self.cancel(Tick::Reveal);
+        (self.revealed, self.revealing) = (None, None);
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1327,35 +1339,38 @@ impl App {
         if game != self.game {
             self.game = game;
             if game {
+                self.cancel(Tick::Reveal);
+                (self.revealed, self.revealing) = (None, None);
                 self.close(false);
                 keys::stop();
             } else {
                 self.take_over();
             }
-            for s in &self.screens {
-                s.vanish(game);
-            }
             self.dirty |= topic::CLOCK;
         }
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+            let near = self.screens.iter().any(|s| s.m.id == m && self.near(s));
+            let busy = self.shown.panel.as_ref().is_some_and(|p| p.monitor == m) || self.shown.menu.as_ref().is_some_and(|p| p.monitor == m) || !matches!(self.grab, crate::input::Grab::None);
             if !near && !busy {
                 self.revealed = None;
             } else {
                 self.after(Tick::Look, 400);
             }
         }
+        for s in self.screens.iter().filter(|s| covered.contains(&s.m.id) && !self.covered.contains(&s.m.id)) {
+            s.raise();
+        }
         self.covered = covered;
         self.aside();
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        let pill = self.st.pill();
+        let mut corner_toast = None;
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id);
-            self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
@@ -1370,14 +1385,19 @@ impl App {
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
-            let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            let pointed = pill != Pill::Toast && s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            let can_show_toast = s.m.primary && !full && pill == Pill::Toast;
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                middle: panel == Some(true) || cargo || can_show_toast || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                news: pointed || shot || self.st.cfg.bar.islands(s.m.primary).contains(&Island::Pill) && self.news(&pill, full),
             });
+            let pill_expanded = self.shown.panel.as_ref().is_some_and(|p| p.monitor == id && grows_from(&self.st, &p.what) == Some(Island::Pill));
+            if can_show_toast && (side != Side::Here || pill_expanded) {
+                corner_toast = Some(id);
+            }
             if s.side != side {
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
@@ -1387,15 +1407,18 @@ impl App {
                 self.after(Tick::Look, 400);
             }
         }
+        if self.shown.toast != corner_toast {
+            self.shown.toast = corner_toast;
+            self.dirty |= topic::VIEW;
+        }
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
-    fn news(&self, full: bool) -> bool {
+    fn news(&self, pill: &Pill, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        *pill == Pill::Volume || !full && (*pill == Pill::Shot || *pill == Pill::Code && code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1410,13 +1433,16 @@ impl App {
         let (x, y) = self.pointer();
         (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
     }
+    pub fn edge_delay(&self, s: &Overlay) -> Option<u64> {
+        self.at_edge(s).then(|| s.side.edge_delay(self.covered.contains(&s.m.id), self.game)).flatten()
+    }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
         (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
+        self.depth(s).is_some_and(|d| d >= 0 && (d as f32) <= (6.0 * s.scale).max(4.0))
     }
     fn near(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
@@ -1472,6 +1498,12 @@ impl App {
             Some(p) => p.monitor,
             None => self.here(),
         });
+        // Keyboard shortcuts still work when a secondary bar omits their panel's island.
+        let monitor = if grows_from(&self.st, &what).is_some_and(|i| self.screen(monitor).is_some_and(|s| !self.st.cfg.bar.islands(s.m.primary).contains(&i))) {
+            self.screens.first().map_or(monitor, |s| s.m.id)
+        } else {
+            monitor
+        };
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
@@ -1939,12 +1971,14 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens || was.bar.islands(false).is_empty() != now.bar.islands(false).is_empty()
+        {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
             if let Some(p) = open {
-                self.open(p.what, Some(p.monitor), None);
+                let monitor = self.screen(p.monitor).map_or(self.st.monitor, |s| s.m.id);
+                self.open(p.what, Some(monitor), None);
             }
         }
         let g = |c: &Config| {
@@ -1970,7 +2004,8 @@ impl App {
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
         }
-        if was.ai != now.ai {
+        let ai_on = |c: &Config| (c.bar.islands(true).contains(&Island::Ai), c.bar.all_screens && c.bar.islands(false).contains(&Island::Ai));
+        if was.ai != now.ai || ai_on(&was) != ai_on(&now) {
             self.after(Tick::Limits, 0);
         }
         if now.general.updates && !was.general.updates {
