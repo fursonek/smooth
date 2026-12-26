@@ -40,6 +40,14 @@ pub fn explorer_bars() -> Vec<HWND> {
     out
 }
 
+/// Right after signing in Explorer may not be there yet, and there would be nothing to hide.
+pub fn await_explorer(time: Duration) {
+    let since = Instant::now();
+    while explorer_bars().is_empty() && since.elapsed() < time {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
 fn data(h: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, ..Default::default() }
 }
@@ -190,7 +198,7 @@ impl Strip {
         ask(move || {
             let mut d = data(crate::util::hwnd(hwnd));
             d.uCallbackMessage = message;
-            unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
+            crate::tray::direct(|| unsafe { SHAppBarMessage(ABM_NEW, &mut d) });
         });
         Strip { hwnd }
     }
@@ -198,14 +206,14 @@ impl Strip {
         let (from, to) = if top { (m.y, m.y + height) } else { (m.y + m.h - height, m.y + m.h) };
         let edge = if top { ABE_TOP } else { ABE_BOTTOM };
         let strip = [self.hwnd as i64, edge as i64, m.x as i64, from as i64, (m.x + m.w) as i64, to as i64];
-        ask(move || send_out(strip));
+        ask(move || crate::tray::direct(|| send_out(strip)));
     }
 }
 impl Drop for Strip {
     fn drop(&mut self) {
         let h = self.hwnd;
         ask(move || {
-            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(crate::util::hwnd(h))) };
+            crate::tray::direct(|| unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(crate::util::hwnd(h))) });
         });
     }
 }
@@ -234,9 +242,21 @@ pub fn place(args: &[String]) {
     let [h, edge, left, top, right, bottom] = n[..] else { return };
     let mut d = data(crate::util::hwnd(h as isize));
     d.uEdge = edge as u32;
-    d.rc = RECT { left: left as i32, top: top as i32, right: right as i32, bottom: bottom as i32 };
     // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
-    unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
+    let mut to = |rc| {
+        d.rc = rc;
+        unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
+    };
+    let rc = RECT { left: left as i32, top: top as i32, right: right as i32, bottom: bottom as i32 };
+    to(rc);
+    // Should the place not be free after that, a slightly different strip makes Explorer look again.
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let known = unsafe { GetMonitorInfoW(MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST), &mut i).as_bool() };
+    let above = edge as u32 == ABE_TOP;
+    if known && if above { i.rcWork.top < rc.bottom } else { i.rcWork.bottom > rc.top } {
+        to(if above { RECT { bottom: rc.bottom - 1, ..rc } } else { RECT { top: rc.top + 1, ..rc } });
+        to(rc);
+    }
 }
 
 #[cfg(test)]

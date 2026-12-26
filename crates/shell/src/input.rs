@@ -73,6 +73,8 @@ impl App {
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
+            // Our own Escape, meant for the menu of Windows.
+            Ev::Key(k) if k == VK_ESCAPE.0 && self.claiming.is_some() => {}
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
             _ => {}

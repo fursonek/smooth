@@ -22,6 +22,8 @@ type Done = windows::core::Result<()>;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+/// How Windows starts it, as opposed to somebody who wants to see something.
+pub const STARTUP: &str = "--startup";
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth";
 
 fn exe() -> PathBuf {
@@ -38,10 +40,32 @@ pub fn autostart() -> bool {
 pub fn set_autostart(on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        start_with_windows(&exe())
     } else {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+        smooth_platform::logon::remove();
         Ok(())
+    }
+}
+/// Windows keeps the programs in `RUN` waiting until long after the desktop is there, with its own taskbar in view.
+/// A task is started at once. The entry stays: it is what Task Manager shows and switches off, and it does the job
+/// where tasks are not allowed. Whichever comes second finds Smooth running and leaves.
+fn start_with_windows(exe: &Path) -> Done {
+    util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &entry(exe))?;
+    let _ = smooth_platform::logon::set(exe, STARTUP);
+    Ok(())
+}
+fn entry(exe: &Path) -> String {
+    format!("\"{}\" {STARTUP}", exe.display())
+}
+/// Smooth is to start with Windows: see to it that it really will, and soon. Earlier versions knew only the entry.
+pub fn mend_autostart() {
+    let exe = exe();
+    if !autostart() || exe != home().join("smooth.exe") {
+        return;
+    }
+    if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_none_or(|t| t != entry(&exe)) || !smooth_platform::logon::is_set(&exe) {
+        let _ = start_with_windows(&exe);
     }
 }
 
@@ -96,7 +120,7 @@ pub fn install() -> Done {
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+            start_with_windows(&to)?;
         }
         Command::new(&to).spawn().map_err(wrong)?;
     }
