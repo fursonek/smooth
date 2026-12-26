@@ -1,4 +1,5 @@
 //! Small helpers shared by the other modules.
+use smooth_core::config::Lang;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
@@ -142,10 +143,30 @@ pub struct SystemLook {
     pub transparency: bool,
     pub animations: bool,
     pub h24: bool,
-    pub polish: bool,
+    pub language: Lang,
     /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
     pub accent: Option<u32>,
 }
+/// Prefer a supported Windows display language, then the regional format.
+fn system_language(ui: u16, locale: &str) -> Lang {
+    match ui & 0x3ff {
+        0x15 => Lang::Pl,
+        0x19 => Lang::Ru,
+        _ if locale.starts_with("pl") => Lang::Pl,
+        _ if locale.starts_with("ru") => Lang::Ru,
+        _ => Lang::En,
+    }
+}
+
+#[test]
+fn language_follows_windows() {
+    assert_eq!(system_language(0x0419, "en-US"), Lang::Ru);
+    assert_eq!(system_language(0x0415, "ru-RU"), Lang::Pl);
+    assert_eq!(system_language(0x0409, "ru-KZ"), Lang::Ru);
+    assert_eq!(system_language(0x0409, "pl-PL"), Lang::Pl);
+    assert_eq!(system_language(0x0409, "en-US"), Lang::En);
+}
+
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
@@ -159,7 +180,7 @@ pub fn system_look() -> SystemLook {
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            language: system_language(windows::Win32::Globalization::GetUserDefaultUILanguage(), &text(&lang)),
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
