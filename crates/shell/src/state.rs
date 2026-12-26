@@ -126,6 +126,7 @@ pub enum Slide {
     IconSize,
     ShelfStrength,
     ShelfRound,
+    ShelfWide,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

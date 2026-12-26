@@ -522,6 +522,9 @@ fn shelf(l: &mut List) {
             l.ui.right(&says, rect(q.right() - 54.0, q.y, 54.0, q.h), 12.5, 400, c);
         }
     };
+    if s.form == ShelfForm::Dock {
+        slider(tr("Width"), tr("From the islands to the edges of the screen"), s.wide, super::bar::percent(s.wide), Slide::ShelfWide);
+    }
     if s.glass != Glass::Solid {
         slider(tr("Strength of the colour"), tr("Less lets more of the blur through"), s.strength, super::bar::percent(s.strength), Slide::ShelfStrength);
     }

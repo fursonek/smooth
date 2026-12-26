@@ -69,7 +69,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 pub fn shelf(st: &State, ctx: Ctx, row: (f32, f32)) -> Rect {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     if st.cfg.shelf.form == ShelfForm::Dock {
-        let (l, r) = ((row.0 - MARGIN).max(0.0), (row.1 + MARGIN).min(ctx.w));
+        let near = 1.0 - st.cfg.shelf.wide;
+        let (l, r) = ((row.0 - MARGIN).max(0.0) * near, ctx.w - (ctx.w - row.1 - MARGIN).max(0.0) * near);
         return rect(l, if bottom { ctx.h - STRIP } else { MARGIN / 2.0 }, r - l, STRIP - MARGIN / 2.0);
     }
     rect(0.0, if bottom { ctx.h - STRIP } else { 0.0 }, ctx.w, STRIP)
@@ -154,10 +155,13 @@ mod tests {
                 st.cfg.bar.edge = edge;
                 let v = islands(&st, &sh, &mut ctx, None);
                 let row = (v[0].1.x, v.last().unwrap().1.right());
-                for form in [ShelfForm::Strip, ShelfForm::Dock] {
-                    st.cfg.shelf.form = form;
+                for (form, wide) in [(ShelfForm::Strip, 0.0), (ShelfForm::Dock, 0.0), (ShelfForm::Dock, 0.4), (ShelfForm::Dock, 1.0)] {
+                    (st.cfg.shelf.form, st.cfg.shelf.wide) = (form, wide);
                     let s = shelf(&st, ctx, row);
                     assert!(s.x >= 0.0 && s.right() <= w && s.y >= 0.0 && s.bottom() <= h, "{s:?} on {w}x{h}");
+                    if wide == 1.0 {
+                        assert_eq!((s.x, s.w), (0.0, w));
+                    }
                     for (i, r) in &v {
                         assert!(r.x >= s.x && r.right() <= s.right() && r.y >= s.y && r.bottom() <= s.bottom(), "{i:?} {r:?} in {s:?}");
                     }

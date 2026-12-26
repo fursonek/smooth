@@ -524,3 +524,5 @@ Less lets more of the blur through = Mniej koloru to więcej rozmytego tła
 Round corners = Zaokrąglenie rogów
 Thin outline = Cienki kontur
 Shadow = Cień
+Width = Szerokość
+From the islands to the edges of the screen = Od wysp do krawędzi ekranu

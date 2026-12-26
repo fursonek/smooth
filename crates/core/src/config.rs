@@ -211,6 +211,8 @@ pub struct Shelf {
     pub strength: f32,
     /// Radius of the corners in units of the interface.
     pub round: f32,
+    /// How far a panel around the islands reaches beyond them: 0 not at all, 1 to the edges of the screen.
+    pub wide: f32,
     pub line: bool,
     pub shadow: bool,
 }
@@ -390,7 +392,7 @@ impl Default for Look {
 }
 impl Default for Shelf {
     fn default() -> Self {
-        Self { form: ShelfForm::Off, when: ShelfWhen::Always, glass: Glass::Live, color: String::new(), strength: 0.35, round: 0.0, line: true, shadow: false }
+        Self { form: ShelfForm::Off, when: ShelfWhen::Always, glass: Glass::Live, color: String::new(), strength: 0.35, round: 0.0, wide: 0.0, line: true, shadow: false }
     }
 }
 impl Default for Bar {
@@ -516,6 +518,7 @@ impl Config {
         let s = &mut self.shelf;
         s.strength = if s.strength.is_finite() { s.strength.clamp(0.0, 1.0) } else { 0.35 };
         s.round = if s.round.is_finite() { s.round.clamp(0.0, Shelf::ROUND_MAX).round() } else { 0.0 };
+        s.wide = if s.wide.is_finite() { s.wide.clamp(0.0, 1.0) } else { 0.0 };
         if !matches!(s.color.as_str(), "" | "accent") && Color::parse(&s.color).is_none() {
             s.color.clear();
         }
@@ -542,8 +545,9 @@ mod tests {
     #[test]
     fn the_shelf_is_off_until_wanted_and_mends_bad_values() {
         assert_eq!(Config::parse("").shelf.form, ShelfForm::Off);
-        let c = Config::parse("[shelf]\nform = \"dock\"\nglass = \"nonsense\"\nstrength = 7.0\nround = -3.0\ncolor = \"blue\"\n");
+        let c = Config::parse("[shelf]\nform = \"dock\"\nglass = \"nonsense\"\nstrength = 7.0\nround = -3.0\nwide = 2.0\ncolor = \"blue\"\n");
         assert_eq!((c.shelf.form, c.shelf.glass, c.shelf.strength, c.shelf.round, c.shelf.color.as_str()), (ShelfForm::Dock, Glass::Live, 1.0, 0.0, ""));
+        assert_eq!(c.shelf.wide, 1.0);
         let mut s = Shelf { color: "#ff0000".into(), strength: 0.5, line: false, ..Default::default() };
         let theme = Palette::new(true, crate::color::rgb(0x7aa2f7), 0.6);
         let red = crate::color::rgb(0xff0000);

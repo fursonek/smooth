@@ -368,6 +368,10 @@ impl Overlay {
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
         }
     }
+    /// The space for the bar is kept, or not wanted.
+    pub fn has_room(&self) -> bool {
+        self.strip.as_ref().is_none_or(|s| s.kept(&self.m))
+    }
     pub fn forget_strip(&mut self) {
         self.strip = None;
     }

@@ -45,6 +45,8 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    /// Has Explorer kept the space for the bar?
+    Room,
     Tip,
     /// The pointer left a preview.
     Unhover,
@@ -198,6 +200,10 @@ pub struct App {
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
     failed: u32,
+    /// The taskbar of Explorer, to know when there is a new one.
+    explorer: isize,
+    /// How many times in a row the space for the bar was asked for in vain.
+    no_room: u32,
     pub tray_click: Option<(usize, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
@@ -296,6 +302,8 @@ impl App {
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
+            explorer: taskbar::explorer(),
+            no_room: 0,
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
@@ -567,6 +575,7 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover(),
+            Tick::Room => self.room(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -691,6 +700,10 @@ impl App {
                 }
             }
             Ev::Settings(what) => {
+                // SPI_SETWORKAREA
+                if what == 0x2f {
+                    self.later(Tick::Room, 700);
+                }
                 // SPI_SETDESKWALLPAPER
                 if what == 0x14 {
                     self.wallpaper();
@@ -720,6 +733,11 @@ impl App {
             }
             Ev::Power => self.power(),
             Ev::Explorer => {
+                // Our own tray host says the same thing to make programs send their icons, and every window of ours hears it.
+                let now = taskbar::explorer();
+                if now == 0 || std::mem::replace(&mut self.explorer, now) == now {
+                    return;
+                }
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
                     taskbar::cover_again();
@@ -1232,6 +1250,23 @@ impl App {
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
+        }
+        if on {
+            self.later(Tick::Room, 1500);
+        }
+    }
+    /// See whether the space for the bar is there, and ask again if not: less and less often, and not for ever.
+    fn room(&mut self) {
+        const TRIES: u32 = 6;
+        if self.screens.iter().all(|s| s.has_room()) {
+            self.no_room = 0;
+        } else if self.no_room < TRIES {
+            self.no_room += 1;
+            for s in self.screens.iter_mut().filter(|s| !s.has_room()) {
+                s.forget_strip();
+            }
+            self.reserve();
+            self.later(Tick::Room, 1500 << self.no_room);
         }
     }
 
