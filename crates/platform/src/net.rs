@@ -65,6 +65,16 @@ pub enum Cmd {
     Disconnect,
 }
 
+fn radio(kind: RadioKind) -> Option<Radio> {
+    Radio::GetRadiosAsync().ok()?.join().ok()?.into_iter().find(|r| r.Kind().is_ok_and(|k| k == kind))
+}
+fn power(kind: RadioKind, on: bool) {
+    let _ = Radio::RequestAccessAsync().and_then(|a| a.join());
+    if let Some(r) = radio(kind) {
+        let _ = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|a| a.join());
+    }
+}
+
 pub const HOTSPOT_SETTINGS: &str = "ms-settings:network-mobilehotspot";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,16 +128,6 @@ mod hotspot {
     fn uncertain_states_offer_settings_instead_of_a_toggle() {
         assert_eq!(snapshot(State::Unknown, || unreachable!()), None);
         assert_eq!(snapshot(State::InTransition, || unreachable!()), None);
-    }
-}
-
-fn radio(kind: RadioKind) -> Option<Radio> {
-    Radio::GetRadiosAsync().ok()?.join().ok()?.into_iter().find(|r| r.Kind().is_ok_and(|k| k == kind))
-}
-fn power(kind: RadioKind, on: bool) {
-    let _ = Radio::RequestAccessAsync().and_then(|a| a.join());
-    if let Some(r) = radio(kind) {
-        let _ = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|a| a.join());
     }
 }
 
@@ -422,13 +422,13 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                         done.wlan.read(&mut net);
                     }
                 }
+                Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
+                Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
                 Cmd::Hotspot(on) => {
                     if hotspot::set(on).is_none() {
                         crate::util::open(HOTSPOT_SETTINGS);
                     }
                 }
-                Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
-                Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
@@ -462,11 +462,11 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 _ => {}
             }
             status(&mut net);
+            let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
+            (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
             if refresh_hotspot {
                 net.hotspot = hotspot::read();
             }
-            let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
-            (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
             if net.wifi != Some(true) {
                 pending = None;
             } else if scan && pending.is_none() {
