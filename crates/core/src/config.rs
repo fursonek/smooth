@@ -144,6 +144,8 @@ pub struct General {
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
+    /// Use Iranian Solar Hijri (Jalali) calendar dates & month names.
+    pub jalali: bool,
     pub week_starts_monday: bool,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
@@ -298,6 +300,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
+            jalali: false,
             week_starts_monday: true,
             welcomed: false,
             updates: true,
