@@ -21,6 +21,13 @@ pub struct Row {
     pub background: String,
 }
 
+/// In the order in which the database is asked.
+impl From<[String; 9]> for Row {
+    fn from([id, title, project, parent, run, status, queued, request, background]: [String; 9]) -> Row {
+        Row { id, title, project, parent, run, status, queued: queued == "1", request, background }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     /// Stopped by the user, or never started.
@@ -104,6 +111,28 @@ pub fn agents(rows: &[Row]) -> Vec<Agent> {
     out
 }
 
+/// Where T3 Code works when that is not Windows itself, by its `desktop-settings.json`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wsl {
+    /// `None` is the one Windows takes when nobody says which.
+    pub distro: Option<String>,
+    /// Nothing runs on the side of Windows, what is there was left behind.
+    pub only: bool,
+}
+pub fn wsl(settings: &str) -> Option<Wsl> {
+    let v: Value = serde_json::from_str(settings).ok()?;
+    let on = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
+    let distro = v.get("wslDistro").and_then(Value::as_str).filter(|d| !d.is_empty()).map(String::from);
+    on("wslBackendEnabled").then(|| Wsl { distro, only: on("wslOnly") })
+}
+
+/// What the reader in WSL says: the environment there and its threads, `None` when it does not understand them.
+/// The outer `None` is for a line of somebody else.
+pub fn told(line: &str) -> Option<(String, Option<Vec<Row>>)> {
+    let (env, rows): (String, Option<Vec<[String; 9]>>) = serde_json::from_str(line).ok()?;
+    Some((env, rows.map(|r| r.into_iter().map(Row::from).collect())))
+}
+
 /// What the user may want to hear about since the last look. A thread seen for the first time is no news:
 /// it has only been renamed or opened again.
 pub fn news<'a>(was: &[Agent], now: &'a [Agent]) -> Vec<&'a Agent> {
@@ -155,6 +184,26 @@ mod tests {
         assert_eq!((v.len(), v[0].phase, v[0].title.as_str()), (1, Phase::Approval, "a"));
         // One that goes in circles.
         assert!(agents(&[Row { parent: "c".into(), ..row("b", "running") }, asks]).is_empty());
+    }
+    #[test]
+    fn it_can_work_in_a_distribution() {
+        let of = |distro: Option<&str>, only| Some(Wsl { distro: distro.map(String::from), only });
+        assert_eq!(wsl(r#"{"wslBackendEnabled":true,"wslDistro":"Ubuntu","wslOnly":true}"#), of(Some("Ubuntu"), true));
+        assert_eq!(wsl(r#"{"wslBackendEnabled":true,"wslDistro":null}"#), of(None, false));
+        // T3 Code stays on Windows unless the first of the two is on as well.
+        for off in [r#"{"wslBackendEnabled":false,"wslDistro":"Ubuntu","wslOnly":true}"#, r#"{"wslOnly":true}"#, "{}", "[]", "", r#"{"wslBackendEnabled":"true"}"#] {
+            assert_eq!(wsl(off), None, "{off}");
+        }
+    }
+    #[test]
+    fn the_reader_in_wsl_is_understood() {
+        let (env, rows) = told(r#"["e1", [["a", "Zażółć", "p", "", "1", "running", "1", "", "[]"]]]"#).unwrap();
+        let queued = Row { title: "Zażółć".into(), project: "p".into(), queued: true, background: "[]".into(), ..row("a", "running") };
+        assert_eq!((env.as_str(), rows), ("e1", Some(vec![queued])));
+        assert_eq!(told(r#"["e1", null]"#), Some(("e1".into(), None)));
+        for other in ["Welcome to Ubuntu", "", "{}", r#"["e1"]"#, r#"["e1", [["too", "few"]]]"#] {
+            assert_eq!(told(other), None, "{other}");
+        }
     }
     #[test]
     fn only_changes_are_news() {
