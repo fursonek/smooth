@@ -162,6 +162,8 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     CloseWindow(isize),
+    /// Put all windows away, or bring them back.
+    Desktop,
     Media(os::media::Cmd),
     Timer(i64),
     Focus,

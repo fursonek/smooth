@@ -105,11 +105,26 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    /// One button: point at it to see the desktop, click it to go there.
+    Desktop,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Tray,
+        Island::Desktop,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -171,6 +186,9 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// The desktop island has been put on this bar once. Settings from before there was one lack this, and get it then.
+    #[serde(default)]
+    pub desktop_offered: bool,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -183,6 +201,8 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    /// Pointing at the preview of a window shows the window itself, and at the desktop button the desktop.
+    pub peek: bool,
     pub labels: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -324,7 +344,8 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai, Desktop],
+            desktop_offered: true,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -333,6 +354,7 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            peek: true,
             labels: true,
             disk: DiskShows::Free,
             pins: None,
@@ -431,6 +453,10 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        // New islands are not forced on anyone, but this one is shown once: whoever takes it off keeps it off.
+        if !std::mem::replace(&mut self.bar.desktop_offered, true) && !self.bar.order.contains(&Island::Desktop) {
+            self.bar.order.push(Island::Desktop);
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -464,6 +490,25 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn peeking_is_on_until_it_is_switched_off() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.peek);
+        c.bar.peek = false;
+        assert!(!Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.peek);
+    }
+
+    #[test]
+    fn the_desktop_island_comes_once_and_stays_away_when_taken_off() {
+        assert_eq!(Config::default().bar.order.last(), Some(&Island::Desktop));
+        // Settings written before there was one.
+        let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
+        assert_eq!(c.bar.order.last(), Some(&Island::Desktop));
+        c.bar.order.retain(|i| *i != Island::Desktop);
+        let again = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!again.bar.order.contains(&Island::Desktop));
     }
 
     #[test]

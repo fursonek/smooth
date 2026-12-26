@@ -191,6 +191,17 @@ Windows keeps it on its screen otherwise. Everything is posted, never sent, so a
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
 
+## Peeking
+
+A pointer that rests on a preview for 400 ms sees the window itself, with every other window as an outline of glass. The window manager does
+that, at the request the taskbar makes too (`wins::peek`); it is not documented. Our windows are left out of it, so the previews stay.
+The desktop island asks for the same with our own window, which is empty wherever there is no bar: every window steps aside. A click on it
+posts to Explorer's taskbar what Win+D does.
+
+`core/peek.rs` decides: the first window has to be waited for, the next comes at once, and the gap between two previews changes nothing.
+A press ends it before anything else happens. Every other way out (a key, a window that closes, a panel that leaves) is found when
+the loop settles, which asks only while a window is being shown. The guard ends it for a program that died in the middle.
+
 ## Notification-area icons
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
