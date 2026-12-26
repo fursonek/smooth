@@ -327,6 +327,7 @@ impl App {
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
+        os::power::watch_hibernate(a.link.post(Msg::Hibernate));
         a.refresh_apps();
         a.wallpaper();
         a.power();
@@ -947,6 +948,7 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
+            Msg::Hibernate(on) => self.hibernate_changed(on),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
@@ -1523,12 +1525,23 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
     }
 
+    /// Hibernate is in the power menu and in search only while Windows has it switched on.
+    fn hibernate_changed(&mut self, on: bool) {
+        if self.st.can_hibernate == on {
+            return;
+        }
+        self.st.can_hibernate = on;
+        self.refresh_search();
+        self.dirty |= topic::POWER | topic::SEARCH | topic::VIEW;
+    }
+
     fn power(&mut self) {
         let b = power::battery();
         if b != self.st.battery {
             self.st.battery = b;
             self.dirty |= topic::POWER;
         }
+        self.hibernate_changed(power::can_hibernate());
     }
     /// Give the time since the last look to the app that was in front, unless nobody was there.
     fn screen_time(&mut self) {

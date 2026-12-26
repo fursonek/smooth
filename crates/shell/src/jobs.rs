@@ -69,6 +69,8 @@ pub enum Msg {
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    /// Windows has hibernation switched on or off.
+    Hibernate(bool),
 }
 
 /// A way back to the interface's thread, which it wakes up.
