@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::Looks;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{face, lines, link, session, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -23,7 +23,7 @@ pub struct Note {
     /// Seconds since 1970, UTC.
     pub at: i64,
     pub face: Option<Face>,
-    /// Where a click leads, when the notification says so itself.
+    /// Where a click leads, when the notification says so.
     pub link: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -62,22 +62,23 @@ fn stamp() -> Option<(Stamp, Option<Stamp>)> {
 /// out the pictures. `None` when the list cannot be read or looks different than expected. `known` are those
 /// from the last time.
 fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
-    const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
+    const ONE: &CStr =
+        c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime, n.\"Group\" FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
     let db = Db::open(&database()?)?;
     let mut out = vec![];
     for id in ids {
-        let Some([xml, sender, at]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
+        let Some([xml, sender, at, group]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 4]>::try_from(r).ok()) else { continue };
         let mut lines = lines(&xml);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         out.push(Note {
             id: *id,
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
+            link: link(&xml).or_else(|| session(&sender, &group)),
             aumid: sender,
             title,
             body: lines.join("\n"),
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
-            link: link(&xml),
         });
     }
     Some(out)
