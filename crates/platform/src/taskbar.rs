@@ -3,9 +3,7 @@
 //! Before anything is hidden the original state is written to a file. As long as that file
 //! exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
 use crate::util::data_dir;
-use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::OnceLock;
@@ -13,7 +11,7 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Threading::{GetCurrentProcessId, CREATE_NO_WINDOW};
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -38,6 +36,49 @@ pub fn explorer_bars() -> Vec<HWND> {
         }
     }
     out
+}
+
+// Commands of Explorer's taskbar. Microsoft does not document the numbers. The official ways look for the first taskbar and may find
+// ours, or end in a message that no program can open this.
+const RUN: usize = 401;
+const SHOW_DESKTOP: usize = 407;
+
+fn command(bar: HWND, id: usize) -> bool {
+    unsafe { PostMessageW(Some(bar), WM_COMMAND, WPARAM(id), LPARAM(0)).is_ok() }
+}
+/// Hide all windows, or bring back those that were hidden. Explorer keeps track of them.
+pub fn toggle_desktop() -> bool {
+    explorer_bars().first().is_some_and(|b| command(*b, SHOW_DESKTOP))
+}
+/// Open the window that runs a command, and bring it to the front. Waits for it, so not for the interface.
+pub fn run_dialog() -> bool {
+    let Some(bar) = explorer_bars().first().copied() else { return false };
+    let mut explorer = 0;
+    unsafe { GetWindowThreadProcessId(bar, Some(&mut explorer)) };
+    let dialogs = || {
+        let (mut out, mut after) = (vec![], None);
+        while let Ok(h) = unsafe { FindWindowExW(None, after, w!("#32770"), None) } {
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+            if pid == explorer && unsafe { IsWindowVisible(h) }.as_bool() {
+                out.push(h);
+            }
+            after = Some(h);
+        }
+        out
+    };
+    let before = dialogs();
+    if !command(bar, RUN) {
+        return false;
+    }
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(20));
+        if let Some(h) = dialogs().into_iter().find(|h| !before.contains(h)) {
+            crate::util::foreground(h);
+            return true;
+        }
+    }
+    false
 }
 
 fn data(h: HWND) -> APPBARDATA {
@@ -97,10 +138,8 @@ pub fn hide() {
         RETURNED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
         cover();
-        if state.is_some() {
-            set_state(ABS_AUTOHIDE);
-            cover();
-        }
+        set_state(ABS_AUTOHIDE);
+        cover();
     });
 }
 /// Hide what Explorer has shown again.
@@ -181,6 +220,42 @@ pub fn settle() {
     }
 }
 
+/// The screen-edge rectangle a strip reserves on `m`.
+pub fn strip_rect(m: &crate::util::Monitor, edge: smooth_core::config::Edge, thick: i32) -> RECT {
+    use smooth_core::config::Edge;
+    let t = thick.max(0);
+    let (left, top, right, bottom) = match edge {
+        Edge::Top => (m.x, m.y, m.x + m.w, m.y + t),
+        Edge::Bottom => (m.x, m.y + m.h - t, m.x + m.w, m.y + m.h),
+        Edge::Left => (m.x, m.y, m.x + t, m.y + m.h),
+        Edge::Right => (m.x + m.w - t, m.y, m.x + m.w, m.y + m.h),
+    };
+    RECT { left, top, right, bottom }
+}
+
+/// Whether `work` (`left, top, right, bottom`) still overlaps the reserved edge strip.
+pub fn strip_uncovered(work: (i32, i32, i32, i32), m: &crate::util::Monitor, edge: smooth_core::config::Edge, thick: i32) -> bool {
+    use smooth_core::config::Edge;
+    if thick <= 0 {
+        return false;
+    }
+    match edge {
+        Edge::Top => work.1 < m.y + thick,
+        Edge::Bottom => work.3 > m.y + m.h - thick,
+        Edge::Left => work.0 < m.x + thick,
+        Edge::Right => work.2 > m.x + m.w - thick,
+    }
+}
+
+/// Current work area of `monitor` as `(left, top, right, bottom)`.
+pub fn work_area(monitor: isize) -> Option<(i32, i32, i32, i32)> {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(HMONITOR(monitor as _), &mut info).as_bool() }.then(|| {
+        let r = info.rcWork;
+        (r.left, r.top, r.right, r.bottom)
+    })
+}
+
 /// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
 pub struct Strip {
     hwnd: isize,
@@ -197,14 +272,21 @@ impl Strip {
     /// Reserve a strip of `thick` pixels along one edge of the monitor.
     pub fn set(&self, m: &crate::util::Monitor, edge: smooth_core::config::Edge, thick: i32) {
         use smooth_core::config::Edge;
-        let (abe, left, top, right, bottom) = match edge {
-            Edge::Top => (ABE_TOP, m.x, m.y, m.x + m.w, m.y + thick),
-            Edge::Bottom => (ABE_BOTTOM, m.x, m.y + m.h - thick, m.x + m.w, m.y + m.h),
-            Edge::Left => (ABE_LEFT, m.x, m.y, m.x + thick, m.y + m.h),
-            Edge::Right => (ABE_RIGHT, m.x + m.w - thick, m.y, m.x + m.w, m.y + m.h),
+        let rc = strip_rect(m, edge, thick);
+        let abe = match edge {
+            Edge::Top => ABE_TOP,
+            Edge::Bottom => ABE_BOTTOM,
+            Edge::Left => ABE_LEFT,
+            Edge::Right => ABE_RIGHT,
         };
-        let strip = [self.hwnd as i64, abe as i64, left as i64, top as i64, right as i64, bottom as i64];
-        ask(move || send_out(strip));
+        let hwnd = self.hwnd;
+        ask(move || {
+            let mut d = data(crate::util::hwnd(hwnd));
+            d.uEdge = abe;
+            d.rc = rc;
+            // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
+            unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
+        });
     }
 }
 impl Drop for Strip {
@@ -216,38 +298,76 @@ impl Drop for Strip {
     }
 }
 
-/// How a second copy of the program is told to place a strip, see `place`.
-pub const PLACE: &str = "--strip";
-
-/// Windows gives the rectangle of a strip to the process that owns `Shell_TrayWnd`, in shared memory. But where our tray
-/// host is in front that is ourselves, and to its own process it gives a mere address, which means nothing to Explorer when
-/// the host passes it on. So another process has to ask.
-fn send_out(strip: [i64; 6]) {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let Ok(mut child) = Command::new(exe).arg(PLACE).args(strip.map(|n| n.to_string())).creation_flags(CREATE_NO_WINDOW.0).spawn() else { return };
-    // If Explorer hangs, so does whoever asks it, and the next request must not wait for that.
-    let since = Instant::now();
-    while matches!(child.try_wait(), Ok(None)) {
-        if since.elapsed() > Duration::from_secs(3) {
-            let _ = child.kill();
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-/// The other process: window, edge, left, top, right, bottom. The window must have its `Strip` already.
-pub fn place(args: &[String]) {
-    let n: Vec<i64> = args.iter().filter_map(|a| a.parse().ok()).collect();
-    let [h, edge, left, top, right, bottom] = n[..] else { return };
-    let mut d = data(crate::util::hwnd(h as isize));
-    d.uEdge = edge as u32;
-    d.rc = RECT { left: left as i32, top: top as i32, right: right as i32, bottom: bottom as i32 };
-    // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
-    unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "shows the real desktop twice, run with Smooth replacing the taskbar"]
+    fn show_desktop_minimizes_and_restores_a_window() {
+        unsafe {
+            let h = CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Smooth test"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 80, 240, 100, None, None, None, None).unwrap();
+            let settle = || {
+                let until = Instant::now() + Duration::from_millis(800);
+                while Instant::now() < until {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&msg);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            };
+            settle();
+            for minimized in [true, false] {
+                assert!(toggle_desktop());
+                settle();
+                assert_eq!(IsIconic(h).as_bool(), minimized);
+            }
+            DestroyWindow(h).unwrap();
+        }
+    }
+
+    #[test]
+    fn strip_rect_and_work_area_check_every_edge() {
+        use smooth_core::config::Edge;
+        let m = crate::util::Monitor { id: 1, name: String::new(), x: -1920, y: 120, w: 1920, h: 1200, scale: 1.0, primary: false };
+        let bottom = strip_rect(&m, Edge::Bottom, 60);
+        assert_eq!((bottom.left, bottom.top, bottom.right, bottom.bottom), (-1920, 1260, 0, 1320));
+        let top = strip_rect(&m, Edge::Top, 60);
+        assert_eq!((top.left, top.top, top.right, top.bottom), (-1920, 120, 0, 180));
+        let left = strip_rect(&m, Edge::Left, 60);
+        assert_eq!((left.left, left.top, left.right, left.bottom), (-1920, 120, -1860, 1320));
+        let right = strip_rect(&m, Edge::Right, 60);
+        assert_eq!((right.left, right.top, right.right, right.bottom), (-60, 120, 0, 1320));
+
+        // Full monitor work area leaves the strip uncovered.
+        for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+            assert!(strip_uncovered((-1920, 120, 0, 1320), &m, edge, 60));
+        }
+        // Exact reservation or extra space reserved by another bar is covered.
+        assert!(!strip_uncovered((-1920, 120, 0, 1260), &m, Edge::Bottom, 60));
+        assert!(!strip_uncovered((-1920, 120, 0, 1200), &m, Edge::Bottom, 60));
+        assert!(!strip_uncovered((-1920, 180, 0, 1320), &m, Edge::Top, 60));
+        assert!(!strip_uncovered((-1920, 220, 0, 1320), &m, Edge::Top, 60));
+        assert!(!strip_uncovered((-1860, 120, 0, 1320), &m, Edge::Left, 60));
+        assert!(!strip_uncovered((-1800, 120, 0, 1320), &m, Edge::Left, 60));
+        assert!(!strip_uncovered((-1920, 120, -60, 1320), &m, Edge::Right, 60));
+        assert!(!strip_uncovered((-1920, 120, -120, 1320), &m, Edge::Right, 60));
+        assert!(!strip_uncovered((-1920, 120, 0, 1320), &m, Edge::Bottom, 0));
+    }
+    #[test]
+    #[ignore = "opens a window of Windows for a moment"]
+    fn the_run_window_comes_to_the_front() {
+        assert!(run_dialog());
+        std::thread::sleep(Duration::from_millis(200));
+        unsafe {
+            let h = GetForegroundWindow();
+            let mut name = [0; 20];
+            let n = GetClassNameW(h, &mut name) as usize;
+            assert_eq!(String::from_utf16_lossy(&name[..n]), "#32770");
+            PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+        }
+    }
     #[test]
     fn nobody_waits_for_an_explorer_that_does_not_answer() {
         let (tx, rx) = channel::<()>();
