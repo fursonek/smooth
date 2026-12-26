@@ -60,7 +60,7 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
-mode, colour picker, night light, and the icons other programs keep in the notification area.
+mode, colour picker, night light and its strength, and the icons other programs keep in the notification area.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
@@ -187,7 +187,9 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 ## Known limits
 
 - Virtual desktops and Win+Tab stay with Windows.
-- Night light and casting have no public interface, so those tiles open the page Windows has for them.
+- Casting has no public interface, so its tile opens the page Windows has for it. Night light has none either: Smooth changes the records Windows
+  keeps about it, and if it does not know their form, that tile opens the page too. The schedule is always set there.
+- A screen where the NVIDIA setting "Override to reference mode" is on ignores night light.
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
   Alt+Tab behave as usual there.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:

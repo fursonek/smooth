@@ -148,6 +148,7 @@ Light = Hell
 Screenshot = Screenshot
 Colour picker = Farbpipette
 Night light = Nachtmodus
+Strength = Stärke
 Cast = Übertragen
 Accessibility = Barrierefreiheit
 In the background = Im Hintergrund

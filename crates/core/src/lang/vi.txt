@@ -151,6 +151,7 @@ Light = Sáng
 Screenshot = Chụp màn hình
 Colour picker = Bộ chọn màu
 Night light = Ánh sáng đêm
+Strength = Cường độ
 Cast = Truyền
 Accessibility = Trợ năng
 In the background = Chạy nền

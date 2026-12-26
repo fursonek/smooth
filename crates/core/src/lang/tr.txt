@@ -150,6 +150,7 @@ Light = Açık
 Screenshot = Ekran alıntısı
 Colour picker = Renk seçici
 Night light = Gece ışığı
+Strength = Yoğunluk
 Cast = Yansıt
 Accessibility = Erişilebilirlik
 In the background = Arka planda

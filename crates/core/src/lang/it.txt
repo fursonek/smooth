@@ -147,6 +147,7 @@ Light = Chiaro
 Screenshot = Screenshot
 Colour picker = Contagocce
 Night light = Luce notturna
+Strength = Intensità
 Cast = Trasmetti
 Accessibility = Accessibilità
 In the background = In background

@@ -150,6 +150,7 @@ Light = ライト
 Screenshot = スクリーンショット
 Colour picker = カラーピッカー
 Night light = 夜間モード
+Strength = 強さ
 Cast = キャスト
 Accessibility = アクセシビリティ
 In the background = バックグラウンド

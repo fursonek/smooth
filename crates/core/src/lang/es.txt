@@ -150,6 +150,7 @@ Light = Claro
 Screenshot = Captura
 Colour picker = Cuentagotas
 Night light = Luz nocturna
+Strength = Intensidad
 Cast = Proyectar
 Accessibility = Accesibilidad
 In the background = En segundo plano
