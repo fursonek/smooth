@@ -24,6 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 pub enum Msg {
     PanelBrightness(Option<u8>),
     PanelResult(u8),
+    DisplayName(String),
     Transfer(crate::productivity::Event),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),

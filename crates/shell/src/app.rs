@@ -41,6 +41,7 @@ pub enum Tick {
     RefreshBrightness,
     SliderSettled,
     StartupCheck(u8),
+    ConnectExplorer,
     SampleBrightness,
     Workspace,
     Devices,
@@ -143,6 +144,7 @@ pub struct Services {
 /// How it was started.
 #[derive(Clone, Copy, Default)]
 pub struct Run {
+    pub startup: bool,
     pub welcome: bool,
     /// Beside the Windows taskbar: no keys taken, nothing hidden.
     pub trial: bool,
@@ -244,13 +246,21 @@ impl App {
         win::register()?;
         let host = win::host()?;
         let (link, rx) = Link::new(host);
+        // At logon, overlap private storage startup with compositor creation.
+        let stash = run.startup.then(|| std::thread::Builder::new().name("load stash".into()).spawn(crate::privacy::load).ok()).flatten();
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
-        st.user = util::user_name();
+        if run.startup {
+            st.user = std::env::var("USERNAME").unwrap_or_default();
+            let name = link.post(Msg::DisplayName);
+            util::thread("display name", move || name(util::user_name()));
+        } else {
+            st.user = util::user_name();
+        }
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
-        match crate::privacy::load() {
+        match stash.and_then(|job| job.join().ok()).unwrap_or_else(crate::privacy::load) {
             Ok(data) => st.stash = data,
             Err(_) => st.tools.locked = true,
         }
@@ -326,19 +336,34 @@ impl App {
         };
         a.tidy();
         a.look();
-        a.windows();
-        a.build()?;
-        a.take_over();
+        if !run.startup {
+            a.windows();
+        }
+        a.build(!run.startup)?;
+        if run.startup {
+            // Commit the dock before listing other processes or waiting for Explorer.
+            let _ = a.settle();
+            a.after(Tick::ConnectExplorer, 1);
+            a.after(Tick::Windows, 120);
+        } else {
+            a.take_over();
+        }
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
-        a.refresh_apps();
+        if !run.startup {
+            a.refresh_apps();
+        }
         a.wallpaper();
         a.power();
         let now = Instant::now();
         for t in [Tick::Devices, Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
-            a.at(t, now);
+            if run.startup && !matches!(t, Tick::Look | Tick::Minute) {
+                a.after(t, 500);
+            } else {
+                a.at(t, now);
+            }
         }
         a.after(Tick::SampleBrightness, 200);
         if !run.trial && !run.hands_off {
@@ -567,9 +592,19 @@ impl App {
                 let _ = self.to.stats.send(top);
             }
             Tick::SliderSettled => {}
+            Tick::ConnectExplorer => {
+                // Our tray host uses Explorer's class name. Only start it after
+                // the real taskbar exists, without holding up the compositor.
+                if self.screens.is_empty() || taskbar::explorer_bars().is_empty() {
+                    self.after(Tick::ConnectExplorer, if self.st.started.elapsed() < Duration::from_secs(5) { 75 } else { 1000 });
+                } else {
+                    self.take_over();
+                    self.refresh_apps();
+                }
+            }
             Tick::StartupCheck(n) => {
                 // Explorer can recreate its taskbar several times during sign-in.
-                if self.st.cfg.general.replace_taskbar && !self.game && self.visible {
+                if !self.waiting(Tick::ConnectExplorer) && self.st.cfg.general.replace_taskbar && !self.game && self.visible {
                     if taskbar::hidden() {
                         taskbar::cover();
                     } else {
@@ -1011,6 +1046,10 @@ impl App {
                     }
                 }
             }
+            Msg::DisplayName(name) => {
+                st.user = name;
+                self.dirty |= topic::ALL;
+            }
             Msg::PanelResult(p) => {
                 st.brightness_baseline = Some(p);
                 if self.visible && !self.game && st.cfg.look.brightness_popup {
@@ -1280,7 +1319,7 @@ impl App {
             bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
         }
     }
-    fn build(&mut self) -> Result<()> {
+    fn build(&mut self, reserve_now: bool) -> Result<()> {
         self.screens.clear();
         for m in self.monitors() {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
@@ -1295,7 +1334,9 @@ impl App {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
         self.restyle();
-        self.reserve();
+        if reserve_now {
+            self.reserve();
+        }
         Ok(())
     }
     /// Screens came, went or changed size.
@@ -1317,7 +1358,7 @@ impl App {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
-        if self.build().is_ok() {
+        if self.build(!self.waiting(Tick::ConnectExplorer)).is_ok() {
             if self.failed >= GIVE_BACK {
                 self.take_over();
             }

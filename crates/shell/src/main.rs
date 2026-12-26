@@ -64,11 +64,6 @@ fn main() {
             if !install::autostart() {
                 return;
             }
-            // Wait only on sign-in. A late startup command must not open Settings over an existing instance.
-            let start = Instant::now();
-            while taskbar::explorer_bars().is_empty() && start.elapsed() < Duration::from_secs(30) {
-                std::thread::sleep(Duration::from_millis(250));
-            }
             run(false, false, true);
         }
         "" | "--try" | "--welcome" => run(first == "--try", first == "--welcome", false),
@@ -116,7 +111,7 @@ fn run(trial: bool, welcome: bool, startup: bool) {
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, welcome, hands_off: var("SMOOTH_TEST").is_some(), screens };
+    let how = app::Run { startup, trial, welcome, hands_off: var("SMOOTH_TEST").is_some(), screens };
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
