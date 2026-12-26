@@ -177,6 +177,9 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    /// Overrides keyed by the Windows display device name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub hide_by_screen: BTreeMap<String, Hide>,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
@@ -195,6 +198,10 @@ pub struct Bar {
 }
 
 impl Bar {
+    pub fn hide_on(&self, screen: &str) -> Hide {
+        self.hide_by_screen.get(screen).copied().unwrap_or(self.hide)
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -329,6 +336,7 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            hide_by_screen: BTreeMap::new(),
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
@@ -456,6 +464,22 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bar_hiding_can_differ_between_screens() {
+        let c = Config::parse(
+            r"[bar]
+hide = 'always'
+[bar.hide_by_screen]
+'\\.\DISPLAY2' = 'never'
+'\\.\DISPLAY3' = 'covered'",
+        );
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved.bar.hide_on(r"\\.\DISPLAY1"), Hide::Always);
+        assert_eq!(saved.bar.hide_on(r"\\.\DISPLAY2"), Hide::Never);
+        assert_eq!(saved.bar.hide_on(r"\\.\DISPLAY3"), Hide::Covered);
+        assert_eq!(saved, c);
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
