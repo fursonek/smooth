@@ -38,6 +38,14 @@ pub fn explorer_bars() -> Vec<HWND> {
     out
 }
 
+/// Hide all windows, or bring back those that were hidden. Explorer keeps track of them. It is asked directly, because the
+/// official way looks for the first taskbar and may find ours.
+pub fn toggle_desktop() -> bool {
+    // The number of the entry in the menu of its taskbar. Microsoft does not document it.
+    const SHOW_DESKTOP: usize = 407;
+    explorer_bars().first().is_some_and(|h| unsafe { PostMessageW(Some(*h), WM_COMMAND, WPARAM(SHOW_DESKTOP), LPARAM(0)).is_ok() })
+}
+
 fn data(h: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, ..Default::default() }
 }
@@ -95,10 +103,8 @@ pub fn hide() {
         RETURNED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
         cover();
-        if state.is_some() {
-            set_state(ABS_AUTOHIDE);
-            cover();
-        }
+        set_state(ABS_AUTOHIDE);
+        cover();
     });
 }
 /// Hide what Explorer has shown again.
@@ -245,6 +251,32 @@ impl Drop for Strip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "shows the real desktop twice, run with Smooth replacing the taskbar"]
+    fn show_desktop_minimizes_and_restores_a_window() {
+        unsafe {
+            let h = CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Smooth test"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 80, 240, 100, None, None, None, None).unwrap();
+            let settle = || {
+                let until = Instant::now() + Duration::from_millis(800);
+                while Instant::now() < until {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&msg);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            };
+            settle();
+            for minimized in [true, false] {
+                assert!(toggle_desktop());
+                settle();
+                assert_eq!(IsIconic(h).as_bool(), minimized);
+            }
+            DestroyWindow(h).unwrap();
+        }
+    }
+
     #[test]
     fn strip_rect_and_work_area_check_top_and_bottom() {
         let m = crate::util::Monitor { id: 1, name: String::new(), x: -1920, y: 120, w: 1920, h: 1200, scale: 1.0, primary: false };
