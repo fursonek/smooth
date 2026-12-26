@@ -43,6 +43,7 @@ pub struct Shared {
     family: RefCell<(HSTRING, HSTRING)>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
     locale: RefCell<HSTRING>,
+    rtl: std::cell::Cell<bool>,
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
@@ -69,6 +70,7 @@ impl Shared {
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
                 locale: Default::default(),
+                rtl: std::cell::Cell::new(false),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
         }
@@ -84,10 +86,13 @@ impl Shared {
     pub fn cut(&self) -> Vec<String> {
         self.cut.replace(Some(Default::default())).into_iter().flatten().collect()
     }
-    /// A tag such as `ja-JP`.
+    /// A tag such as `ja-JP` or `ar`.
     pub fn set_locale(&self, tag: &str) {
-        if *self.locale.borrow() != tag {
+        let primary = tag.split(['-', '_']).next().unwrap_or("");
+        let rtl = matches!(primary, "ar" | "he" | "fa" | "ur");
+        if *self.locale.borrow() != tag || self.rtl.get() != rtl {
             *self.locale.borrow_mut() = tag.into();
+            self.rtl.set(rtl);
             self.formats.borrow_mut().clear();
             self.widths.borrow_mut().clear();
         }
@@ -114,10 +119,14 @@ impl Shared {
                 fam.0.clone()
             };
             let f = self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &*self.locale.borrow())?;
-            f.SetTextAlignment(match align {
-                Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
-                Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
-                Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            let rtl = !icon && self.rtl.get();
+            if rtl {
+                f.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?;
+            }
+            f.SetTextAlignment(match (align, rtl) {
+                (Align::Left, false) | (Align::Right, true) => DWRITE_TEXT_ALIGNMENT_LEADING,
+                (Align::Center, _) => DWRITE_TEXT_ALIGNMENT_CENTER,
+                (Align::Right, false) | (Align::Left, true) => DWRITE_TEXT_ALIGNMENT_TRAILING,
             })?;
             f.SetParagraphAlignment(if wrap { DWRITE_PARAGRAPH_ALIGNMENT_NEAR } else { DWRITE_PARAGRAPH_ALIGNMENT_CENTER })?;
             f.SetWordWrapping(if wrap { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP })?;

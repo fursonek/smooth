@@ -30,6 +30,8 @@ enum Rule {
     Polish,
     /// 1 and 21, 2-4 and 22-24, the rest, with the teens as the rest.
     EastSlavic,
+    /// 0 and 3-10 (mod 100) take the plural form; 1, 2, 11+ take the singular form.
+    Arabic,
 }
 impl Rule {
     fn form(self, n: u64) -> usize {
@@ -46,13 +48,14 @@ impl Rule {
             (Rule::EastSlavic, 1, t) if t != 11 => 0,
             (Rule::Polish | Rule::EastSlavic, 2..=4, t) if !(12..=14).contains(&t) => 1,
             (Rule::Polish | Rule::EastSlavic, ..) => 2,
+            (Rule::Arabic, _, t) => (n == 0 || (3..=10).contains(&t)) as usize,
         }
     }
     #[cfg(test)]
     fn forms(self) -> usize {
         match self {
             Rule::One => 1,
-            Rule::OneOther | Rule::French => 2,
+            Rule::OneOther | Rule::French | Rule::Arabic => 2,
             Rule::Czech | Rule::Polish | Rule::EastSlavic => 3,
         }
     }
@@ -176,6 +179,7 @@ impl Head {
                         "czech" => Rule::Czech,
                         "polish" => Rule::Polish,
                         "east-slavic" => Rule::EastSlavic,
+                        "arabic" => Rule::Arabic,
                         _ => Rule::OneOther,
                     }
                 }
@@ -238,7 +242,7 @@ macro_rules! languages {
     };
 }
 // English first, then by name. A new language is added here and gets its file in `lang/`.
-languages!("en" "cs" "de" "es" "fr" "it" "hu" "pl" "pt" "vi" "tr" "ru" "ja" "zh-cn" "zh-tw" "ko");
+languages!("en" "ar" "cs" "de" "es" "fr" "it" "hu" "pl" "pt" "vi" "tr" "ru" "ja" "zh-cn" "zh-tw" "ko");
 
 pub fn locales() -> &'static [Locale] {
     &LOCALES
@@ -431,6 +435,8 @@ mod tests {
             ("es-MX", "es"),
             ("de-AT", "de"),
             ("ja-JP", "ja"),
+            ("ar-EG", "ar"),
+            ("ar-SA", "ar"),
             ("sv-SE", "en"),
         ];
         for (name, code) in some {
@@ -442,6 +448,7 @@ mod tests {
         let _g = alone();
         let d = crate::date::Date::new(2026, 12, 24);
         let all = [
+            ("ar", "الخميس، 24 ديسمبر", "ديسمبر 2026", "5 نوافذ"),
             ("cs", "čtvrtek 24. prosince", "Prosinec 2026", "5 oken"),
             ("de", "Donnerstag, 24. Dezember", "Dezember 2026", "5 Fenster"),
             ("es", "jueves, 24 de diciembre", "Diciembre de 2026", "5 ventanas"),
@@ -455,6 +462,11 @@ mod tests {
             set_language(code);
             assert_eq!([long_date(d), month_year(d), plural(5, "window", "windows")], [day, month, windows].map(String::from), "{code}");
         }
+        set_language("ar");
+        assert_eq!(
+            [plural(0, "window", "windows"), plural(1, "window", "windows"), plural(3, "window", "windows"), plural(11, "window", "windows")],
+            ["0 نوافذ", "1 نافذة", "3 نوافذ", "11 نافذة"].map(String::from)
+        );
         set_language("tr");
         assert_eq!((percent(50), exact(90)), ("%50".into(), "1dk 30sn".into()));
         set_language("fr");
