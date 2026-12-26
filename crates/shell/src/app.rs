@@ -214,6 +214,9 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
+    pub touchpad: smooth_core::touchpad::Detector,
+    pub touchpad_on: bool,
+    pub touchpad_switching: bool,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -319,6 +322,9 @@ impl App {
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
+            touchpad: smooth_core::touchpad::Detector::default(),
+            touchpad_on: false,
+            touchpad_switching: false,
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -1290,6 +1296,7 @@ impl App {
             if self.failed == GIVE_BACK && !self.run.trial {
                 // Nothing to show, so nobody should have to do without the real one.
                 keys::stop();
+                self.sync_touchpad(false);
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
             }
@@ -1306,7 +1313,26 @@ impl App {
             self.volume_shown();
         }
     }
-    fn take_keys(&self) {
+    fn sync_touchpad(&mut self, want: bool) {
+        if self.touchpad_on == want {
+            return;
+        }
+        if want {
+            self.touchpad_on = smooth_platform::touchpad::register(self.host, true);
+            self.st.touchpad_windows_fallback = self.touchpad_on && !smooth_platform::touchpad::suppress_windows_swipe();
+        } else {
+            let _ = smooth_platform::touchpad::register(self.host, false);
+            smooth_platform::touchpad::restore_windows_swipe();
+            self.touchpad_on = false;
+            self.st.touchpad_windows_fallback = false;
+            if self.touchpad_switching {
+                self.end_switch(true);
+            }
+        }
+        self.touchpad.reset();
+        self.dirty |= topic::VIEW;
+    }
+    fn take_keys(&mut self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
         let win_only = !self.run.trial && self.game && g.win_key;
@@ -1324,6 +1350,7 @@ impl App {
         } else {
             keys::stop();
         }
+        self.sync_touchpad(!self.run.trial && self.st.cfg.general.touchpad_switch);
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
@@ -2134,7 +2161,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.touchpad_switch, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -2219,6 +2246,7 @@ impl App {
         self.save();
         audio::stop_listening();
         keys::stop();
+        self.sync_touchpad(false);
         tray::stop();
         self.screens.clear();
         if !self.run.trial {

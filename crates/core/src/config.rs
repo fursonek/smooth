@@ -154,6 +154,7 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
+    pub touchpad_switch: bool,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
@@ -311,6 +312,7 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
+            touchpad_switch: false,
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
@@ -488,6 +490,15 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn touchpad_switch_defaults_to_false_and_round_trips() {
+        let mut c = Config::parse("[general]\nalt_tab = true");
+        assert!(!c.general.touchpad_switch);
+        c.general.touchpad_switch = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(saved.general.touchpad_switch);
     }
 
     #[test]
