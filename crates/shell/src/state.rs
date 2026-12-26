@@ -396,6 +396,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub media_until: Option<Instant>,
+    pub media_icon: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -482,6 +484,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            media_until: None,
+            media_icon: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -604,6 +608,8 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if self.media_until.is_some_and(|t| t > now) && self.track.is_some() {
+            Pill::Media
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {

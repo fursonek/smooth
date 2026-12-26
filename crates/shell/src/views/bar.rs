@@ -615,7 +615,13 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            if st.media_icon.is_some_and(|until| until > std::time::Instant::now()) {
+                let col = music_color(st);
+                let gl = if t.playing { g::PLAY } else { g::PAUSE };
+                f.add(26.0, |ui, r| ui.p.icon(gl, r.center(26.0, 20.0), 14.0, col));
+            } else {
+                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            }
             f.gap(16.0);
         }
         Pill::Timer => {

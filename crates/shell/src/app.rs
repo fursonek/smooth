@@ -521,7 +521,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.media_until, self.st.media_icon, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -586,6 +586,12 @@ impl App {
                     if self.soft && self.panel() == Some(&What::Code) {
                         self.close(false);
                     }
+                }
+                if self.st.media_until.is_some_and(|t| t <= now) {
+                    self.st.media_until = None;
+                }
+                if self.st.media_icon.is_some_and(|t| t <= now) {
+                    self.st.media_icon = None;
                 }
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
@@ -923,6 +929,7 @@ impl App {
                 self.dirty |= topic::PLAYERS;
             }
             Msg::Track(t) => {
+                let change = if st.cfg.home.media { media_change(st.track.as_ref(), t.as_ref()) } else { None };
                 let new = t.as_ref().and_then(|t| t.cover.clone());
                 match new {
                     Some(p) => {
@@ -935,6 +942,17 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                if let Some((d, show_icon)) = change {
+                    let until = Instant::now() + d;
+                    st.media_until = Some(until);
+                    st.media_icon = show_icon.then_some(until);
+                    self.dirty |= topic::PILL;
+                    for s in &self.screens {
+                        s.land(Island::Pill, self.motion);
+                    }
+                } else if st.track.is_none() && (st.media_until.take().is_some() || st.media_icon.take().is_some()) {
+                    self.dirty |= topic::PILL;
+                }
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -1543,7 +1561,8 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        let media = st.media_until.is_some_and(|t| t > now);
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || media || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2255,6 +2274,18 @@ pub fn start(run: Run) -> Result<()> {
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
     App::new(run)?.main_loop();
     Ok(())
+}
+
+/// How long the pill should pop out for a media update, and whether to flash the Play/Pause icon.
+fn media_change(prev: Option<&os::media::Track>, next: Option<&os::media::Track>) -> Option<(Duration, bool)> {
+    let (p, n) = (prev?, next?);
+    if (p.title.as_str(), p.artist.as_str(), p.app.as_str()) != (n.title.as_str(), n.artist.as_str(), n.app.as_str()) {
+        Some((Duration::from_millis(2200), false))
+    } else if p.playing != n.playing {
+        Some((Duration::from_millis(1200), true))
+    } else {
+        None
+    }
 }
 
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
