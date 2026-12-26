@@ -54,6 +54,12 @@ choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
+choice!(Calendar { Gregorian, Jalali, Dual });
+impl Calendar {
+    pub fn is_jalali(self) -> bool {
+        matches!(self, Calendar::Jalali | Calendar::Dual)
+    }
+}
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
@@ -158,6 +164,7 @@ pub struct General {
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
+    pub calendar: Calendar,
     pub week_starts_monday: bool,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
@@ -314,6 +321,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
+            calendar: Calendar::Gregorian,
             week_starts_monday: true,
             welcomed: false,
             updates: true,

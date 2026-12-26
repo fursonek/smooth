@@ -310,9 +310,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+            let cal = st.cfg.general.calendar;
+            let now = if cal == smooth_core::config::Calendar::Dual {
+                format!("{} · {}, {}", smooth_core::i18n::jalali_long_date(day), smooth_core::i18n::long_date(day), st.clock(minutes(st.now)))
+            } else if cal.is_jalali() {
+                smooth_core::i18n::jalali_long_date(day) + ", " + &st.clock(minutes(st.now))
+            } else {
+                smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now))
+            };
+            let date_label = if cal.is_jalali() { smooth_core::i18n::jalali_short_date(day) } else { format!("{} {}", weekday_short(day.weekday()), day.d) };
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                f.text(&date_label, 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });

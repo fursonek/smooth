@@ -347,6 +347,34 @@ pub fn long_date(d: crate::date::Date) -> String {
     current().head().long_date.replace("{weekday}", weekday(d.weekday())).replace("{day}", &d.d.to_string()).replace("{month}", month)
 }
 
+const MONTHS_FA: [&str; 12] = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"];
+const DAYS_FA: [&str; 7] = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه", "یکشنبه"];
+const SHORT_FA: [&str; 7] = ["د", "س", "چ", "پ", "ج", "ش", "ی"];
+
+pub fn jalali_month(m: u8) -> &'static str {
+    MONTHS_FA[(m.max(1) as usize - 1) % 12]
+}
+pub fn jalali_weekday(w: usize) -> &'static str {
+    DAYS_FA[w % 7]
+}
+pub fn jalali_weekday_short(w: usize) -> &'static str {
+    SHORT_FA[w % 7]
+}
+/// `جمعه ۴ دی`
+pub fn jalali_short_date(d: crate::date::Date) -> String {
+    let j = crate::date::JalaliDate::from_gregorian(d);
+    format!("{} {} {}", jalali_weekday(d.weekday()), crate::date::persian_digits(&j.d.to_string()), jalali_month(j.m))
+}
+/// `جمعه، ۴ دی ۱۴۰۵`
+pub fn jalali_long_date(d: crate::date::Date) -> String {
+    let j = crate::date::JalaliDate::from_gregorian(d);
+    format!("{}، {} {} {}", jalali_weekday(d.weekday()), crate::date::persian_digits(&j.d.to_string()), jalali_month(j.m), crate::date::persian_digits(&j.y.to_string()))
+}
+/// `دی ۱۴۰۵`
+pub fn jalali_month_title(j: crate::date::JalaliDate) -> String {
+    format!("{} {}", jalali_month(j.m), crate::date::persian_digits(&j.y.to_string()))
+}
+
 pub fn span(secs: i64) -> String {
     duration_units(crate::date::span(secs))
 }

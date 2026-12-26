@@ -3,8 +3,8 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
-use smooth_core::date::{clock, countdown, minutes};
-use smooth_core::i18n::{capital, long_date, tr, weekday_short};
+use smooth_core::date::{clock, countdown, minutes, persian_digits, JalaliDate};
+use smooth_core::i18n::{capital, jalali_long_date, jalali_month_title, jalali_weekday_short, long_date, month, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
@@ -24,6 +24,12 @@ fn tab(st: &State) -> Option<Tab> {
 fn weeks(st: &State) -> usize {
     if !st.month {
         return 1;
+    }
+    if st.cfg.general.calendar.is_jalali() {
+        let j = st.day.to_jalali();
+        let first = JalaliDate::new(j.y, j.m, 1).to_gregorian();
+        let start = first.week_start_day(5);
+        return ((first.days() - start.days()) as usize + j.month_len() as usize).div_ceil(7);
     }
     let first = smooth_core::date::Date::new(st.day.y, st.day.m, 1);
     let start = first.week_start(st.cfg.general.week_starts_monday);
@@ -76,7 +82,12 @@ pub fn draw(ui: &mut Ui) {
     ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
     head.cut_right(10.0);
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
-    ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+    let sub = match st.cfg.general.calendar {
+        smooth_core::config::Calendar::Dual => format!("{}  ·  {}", jalali_long_date(st.today()), capital(&long_date(st.today()))),
+        smooth_core::config::Calendar::Jalali => jalali_long_date(st.today()),
+        smooth_core::config::Calendar::Gregorian => capital(&long_date(st.today())),
+    };
+    ui.text(&sub, rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
         media(ui, a.cut_top(116.0));
@@ -353,30 +364,64 @@ pub fn body(ui: &mut Ui) {
 
 fn calendar(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let cal = st.cfg.general.calendar;
+    let jalali = cal.is_jalali();
+    let dual = cal == smooth_core::config::Calendar::Dual;
     let monday = st.cfg.general.week_starts_monday;
     let today = st.today();
+    let jday = st.day.to_jalali();
     let mut head = a.cut_top(34.0);
-    let step = |n: i64| Act::Day(if st.month { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
+    let step = |n: i64| {
+        Act::Day(if st.month {
+            if jalali {
+                jday.add_months(n as i32).to_gregorian()
+            } else {
+                st.day.add_months(n as i32)
+            }
+        } else {
+            st.day.add(n * 7)
+        })
+    };
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = smooth_core::i18n::month_year(st.day);
+    let title = if jalali { jalali_month_title(jday) } else { smooth_core::i18n::month_year(st.day) };
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
     ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
     ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
     ui.text(&title, t, 14.0, 600, c.text);
 
-    let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
+    let first = if jalali {
+        let anchor = if st.month { JalaliDate::new(jday.y, jday.m, 1).to_gregorian() } else { st.day };
+        anchor.week_start_day(5)
+    } else {
+        if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday)
+    };
+    if dual {
+        let span_first = if st.month { JalaliDate::new(jday.y, jday.m, 1).to_gregorian() } else { first };
+        let span_last = if st.month { JalaliDate::new(jday.y, jday.m, jday.month_len()).to_gregorian() } else { first.add(6) };
+        let gsub = if span_first.m == span_last.m {
+            format!("{} {}", month(span_first.m), span_first.y)
+        } else if span_first.y == span_last.y {
+            format!("{} / {} {}", month(span_first.m), month(span_last.m), span_first.y)
+        } else {
+            format!("{} {} / {} {}", month(span_first.m), span_first.y, month(span_last.m), span_last.y)
+        };
+        ui.text(&gsub, head, 11.5, 400, c.faint);
+    }
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
-        ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
+        let wday = first.add(i as i64).weekday();
+        let name = if jalali { jalali_weekday_short(wday) } else { weekday_short(wday).trim_end_matches('.') };
+        ui.center(name, r, 11.5, 400, c.faint);
     }
     for week in 0..weeks(st) {
         for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
+            let dj = jalali.then(|| d.to_jalali());
             let on = d == st.day;
             let q = r.center(36.0, 36.0);
             if on {
@@ -384,19 +429,43 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             } else if d == today {
                 ui.p.stroke(q, 12.0, 1.5, c.accent);
             }
+            let out_of_month = if let Some(j) = dj { st.month && j.m != jday.m } else { st.month && d.m != st.day.m };
             let col = if on {
                 c.on_accent
-            } else if st.month && d.m != st.day.m {
+            } else if out_of_month {
                 c.faint
             } else {
                 c.text
             };
-            ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
+            let label = match dj {
+                Some(j) => persian_digits(&j.d.to_string()),
+                None => d.d.to_string(),
+            };
+            if dual {
+                ui.center(&label, rect(q.x, q.y - 2.0, q.w, q.h - 6.0), 13.0, 600, col);
+                let gcol = if on {
+                    c.on_accent.alpha(0.75)
+                } else if out_of_month {
+                    c.faint.alpha(0.6)
+                } else {
+                    c.faint
+                };
+                ui.right(&d.d.to_string(), rect(q.x + 2.0, q.y + 1.0, q.w - 5.0, 11.0), 8.5, 500, gcol);
+            } else {
+                ui.center(&label, rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
+            }
             for k in 0..st.agenda(d).len().min(3) {
                 let n = st.agenda(d).len().min(3) as f32;
                 ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
             }
-            ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
+            let tip = if dual {
+                format!("{} · {}", jalali_long_date(d), long_date(d))
+            } else if jalali {
+                jalali_long_date(d)
+            } else {
+                long_date(d)
+            };
+            ui.spot(q, &tip, 12.0, Act::Day(d)).role = Role::Radio(on);
         }
     }
     a.cut_top(8.0);
