@@ -1,8 +1,9 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_glyph, net_glyph, net_name, percent, signal_glyph, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
+use smooth_core::mobile::Mobile;
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
 use std::rc::Rc;
@@ -51,19 +52,25 @@ fn brightness_never_controls_a_different_screen() {
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
 }
 
+/// wide tiles only some computers have
+fn extras(st: &State) -> usize {
+    st.net.mobile.is_some() as usize + st.input.matters() as usize
+}
+
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            let input = if st.input.matters() { 8.0 + 62.0 } else { 0.0 };
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + input + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            let extras = if extras(st) > 0 { 8.0 + 62.0 } else { 0.0 };
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + extras + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
         Quick::Input => (PAD * 2.0 + 48.0 + if st.input.modes().is_some() { 52.0 } else { 0.0 } + st.input.methods.len() as f32 * INPUT_H + 46.0).min(500.0),
+        Quick::Mobile => PAD * 2.0 + 48.0 + 78.0 + 46.0,
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -92,6 +99,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         }
         Quick::Power => power(ui, a),
         Quick::Input => input(ui, a),
+        Quick::Mobile => mobile(ui, a),
     }
 }
 
@@ -153,22 +161,35 @@ pub fn mode_name(m: Mode) -> &'static str {
     }
 }
 
+/// what the modem is doing, in a few words
+fn mobile_name(m: &Mobile) -> String {
+    let network: Vec<_> = [m.name.as_str(), m.kind].into_iter().filter(|s| !s.is_empty()).collect();
+    match m {
+        Mobile { on: false, .. } => tr("Off").into(),
+        Mobile { registered: false, .. } => tr("Not connected").into(),
+        _ if network.is_empty() => tr("On").into(),
+        _ => network.join(" · "),
+    }
+}
+
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let n = &st.net;
     let row = a.cut_top(62.0).columns(2, 8.0);
-    let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
+    // The modem has a tile of its own, so this one is about everything else
+    let connected = !n.name.is_empty() && !n.mobile.as_ref().is_some_and(|m| m.used);
+    let (name, glyph) = if connected { (net_name(st), net_glyph(st)) } else { (tr("Not connected"), g::OFFLINE) };
     match n.wifi {
-        Some(on) if n.wireless || n.name.is_empty() => {
-            wide(ui, row[0], if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
+        Some(on) if n.wireless || !connected => {
+            wide(ui, row[0], if on { glyph } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
         }
         w => wide(
             ui,
             row[0],
-            net_glyph(st),
+            glyph,
             tr("Network"),
             name,
-            n.online,
+            n.online && connected,
             if w.is_some() { Act::Open(What::Quick(Quick::Wifi)) } else { Act::Url("ms-settings:network".into()) },
             w.map(|_| Act::Open(What::Quick(Quick::Wifi))),
         ),
@@ -197,12 +218,19 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
     let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
-    if st.input.matters() {
+    let extras = extras(st);
+    if extras > 0 {
         a.cut_top(8.0);
-        let sign = st.input.signs().1.and_then(|s| s.chars().next());
-        let native = st.input.modes().is_some_and(|m| m[0].1);
-        let page = Act::Open(What::Quick(Quick::Input));
-        wide(ui, a.cut_top(62.0), sign.unwrap_or(g::KEYBOARD), tr("Input method"), st.input.method().map_or("", |m| &m.name), native, page.clone(), Some(page));
+        let mut row = a.cut_top(62.0).columns(extras, 8.0).into_iter();
+        if let Some((m, r)) = n.mobile.as_ref().and_then(|m| Some((m, row.next()?))) {
+            wide(ui, r, signal_glyph(m), tr("Mobile data"), &mobile_name(m), m.on, Act::Mobile(!m.on), Some(Act::Open(What::Quick(Quick::Mobile))));
+        }
+        if let Some(r) = row.next().filter(|_| st.input.matters()) {
+            let sign = st.input.signs().1.and_then(|s| s.chars().next());
+            let native = st.input.modes().is_some_and(|m| m[0].1);
+            let page = Act::Open(What::Quick(Quick::Input));
+            wide(ui, r, sign.unwrap_or(g::KEYBOARD), tr("Input method"), st.input.method().map_or("", |m| &m.name), native, page.clone(), Some(page));
+        }
     }
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
@@ -366,6 +394,24 @@ fn power(ui: &mut Ui, mut a: Rect) {
     }
     a.cut_top(8.0);
     ui.button(a.cut_top(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
+}
+
+fn mobile(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(m) = &st.net.mobile else { return head(ui, &mut a, tr("Mobile data"), None) };
+    head(ui, &mut a, tr("Mobile data"), Some((m.on, Act::Mobile(!m.on))));
+    ui.button(a.cut_bottom(36.0), None, tr("Network settings"), Kind::Normal, Act::Url("ms-settings:network-cellular".into()));
+    a.cut_bottom(10.0);
+    if !m.registered {
+        return ui.empty(a, signal_glyph(m), if m.on { tr("Not connected") } else { tr("Mobile data is off") }, "");
+    }
+    ui.card(a);
+    let mut r = a.inset(18.0, 0.0);
+    ui.p.icon(signal_glyph(m), r.cut_left(28.0), 24.0, if m.used { c.accent } else { c.text });
+    r.cut_left(16.0);
+    let state = [m.roaming.then(|| tr("Roaming")), Some(if m.connected { tr("Connected") } else { tr("Not connected") })];
+    ui.text(&mobile_name(m), rect(r.x, r.cy() - 21.0, r.w, 22.0), 15.0, 600, c.text);
+    ui.text(&state.into_iter().flatten().collect::<Vec<_>>().join(" · "), rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
 }
 
 fn input(ui: &mut Ui, mut a: Rect) {
@@ -545,5 +591,17 @@ mod tests {
         let plain = height(&st);
         st.input.methods = vec![Default::default(); 2];
         assert_eq!(height(&st), plain + 70.0, "a choice of input methods");
+        st.net.mobile = Some(Default::default());
+        assert_eq!(height(&st), plain + 70.0, "a modem beside it");
+        st.input = Default::default();
+        assert_eq!(height(&st), plain + 70.0, "a modem alone");
+    }
+    #[test]
+    fn a_modem_says_what_it_is_doing() {
+        let m = Mobile { on: true, name: "Telecom".into(), kind: "LTE", registered: true, ..Default::default() };
+        assert_eq!(mobile_name(&m), "Telecom · LTE");
+        assert_eq!(mobile_name(&Mobile { name: String::new(), ..m.clone() }), "LTE");
+        assert_eq!(mobile_name(&Mobile { registered: false, ..m.clone() }), "Not connected");
+        assert_eq!(mobile_name(&Mobile { on: false, ..m }), "Off");
     }
 }

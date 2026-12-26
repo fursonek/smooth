@@ -90,7 +90,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             top(ui, a, false);
         }
         Island::Network => {
-            title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
+            title(ui, &mut a, tr("Network"), super::bar::net_name(st));
             let r = a.cut_top(138.0);
             a.cut_top(12.0);
             ui.card(r);

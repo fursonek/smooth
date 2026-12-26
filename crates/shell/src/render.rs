@@ -205,6 +205,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "input" => What::Quick(Quick::Input),
+        "mobile" => What::Quick(Quick::Mobile),
+        "mobile-bar" | "mobile-quick" => {
+            // On the train: no Wi-Fi, and typing in another language
+            let mobile = st.net.mobile.as_mut()?;
+            mobile.used = true;
+            (st.net.name, st.net.wireless) = (mobile.name.clone(), false);
+            st.input.current = Some(1);
+            if name == "mobile-bar" {
+                return Some(vec![]);
+            }
+            What::Quick(Quick::Main)
+        }
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
@@ -605,6 +617,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         bluetooth: Some(true),
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
+        mobile: Some(smooth_core::mobile::Mobile { on: true, name: "Skyline".into(), kind: "5G", bars: 4, registered: true, connected: true, ..Default::default() }),
         failed: Some("Harbour Guest".into()),
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
     };

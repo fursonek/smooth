@@ -56,6 +56,7 @@ pub enum Quick {
     Sound,
     Power,
     Input,
+    Mobile,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -208,6 +209,7 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    Mobile(bool),
     Connect(String, bool),
     Disconnect,
     /// type with this input method

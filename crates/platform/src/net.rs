@@ -1,5 +1,6 @@
-//! Connection, Wi-Fi networks, Bluetooth.
+//! Connection, Wi-Fi networks, Bluetooth, mobile data.
 use crate::Post;
+use smooth_core::mobile::{sum_up, Line, Mobile};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,7 +32,7 @@ pub struct Bluetooth {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
     pub online: bool,
-    /// Name of the connection; the network's name on Wi-Fi.
+    /// Name of the connection; the network's name on Wi-Fi, the provider's on mobile data.
     pub name: String,
     pub wireless: bool,
     /// 0–4.
@@ -39,6 +40,8 @@ pub struct Net {
     /// `None`: this computer has no such radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
+    /// None: this computer has no modem
+    pub mobile: Option<Mobile>,
     pub networks: Vec<Wifi>,
     pub scanning: bool,
     /// Windows wants the location permission before it lists networks.
@@ -57,6 +60,7 @@ pub enum Cmd {
     Devices,
     WifiPower(bool),
     BluetoothPower(bool),
+    MobilePower(bool),
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
     Check(String, u8, bool),
@@ -78,8 +82,39 @@ fn status(n: &mut Net) {
     let Ok(p) = NetworkInformation::GetInternetConnectionProfile() else { return };
     n.online = p.GetNetworkConnectivityLevel().is_ok_and(|l| l == NetworkConnectivityLevel::InternetAccess);
     n.wireless = p.IsWlanConnectionProfile().unwrap_or(false);
-    n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
+    n.name = if p.IsWwanConnectionProfile().unwrap_or(false) {
+        // Windows may name such a connection after the number of the SIM, which is nobody's business
+        n.mobile.as_ref().map(|m| m.name.clone()).unwrap_or_default()
+    } else {
+        p.ProfileName().map(|s| s.to_string()).unwrap_or_default()
+    };
     n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
+}
+
+/// state of the modem (None: there is none)
+fn mobile() -> Option<Mobile> {
+    let on = radio(RadioKind::MobileBroadband)?.State().is_ok_and(|s| s == RadioState::On);
+    let used = NetworkInformation::GetInternetConnectionProfile().and_then(|p| p.IsWwanConnectionProfile()).unwrap_or(false);
+    let lines: Vec<_> = NetworkInformation::GetConnectionProfiles().map(|all| all.into_iter().filter_map(|p| line(&p)).collect()).unwrap_or_default();
+    Some(sum_up(on, used, &lines))
+}
+/// one of its connections (None: it goes through something else)
+fn line(p: &ConnectionProfile) -> Option<Line> {
+    use WwanNetworkRegistrationState as State;
+    if !p.IsWwanConnectionProfile().ok()? {
+        return None;
+    }
+    let d = p.WwanConnectionProfileDetails().ok()?;
+    let state = d.GetNetworkRegistrationState().unwrap_or_default();
+    Some(Line {
+        names: p.GetNetworkNames().map(|all| all.into_iter().map(|n| n.to_string()).collect()).unwrap_or_default(),
+        provider: d.HomeProviderId().map(|id| id.to_string()).unwrap_or_default(),
+        registered: matches!(state, State::Home | State::Roaming | State::Partner),
+        roaming: state == State::Roaming,
+        class: d.GetCurrentDataClass().map_or(0, |c| c.0),
+        bars: p.GetSignalBars().and_then(|b| b.Value()).ok(),
+        connected: p.GetNetworkConnectivityLevel().is_ok_and(|l| l != NetworkConnectivityLevel::None),
+    })
 }
 
 struct Entry {
@@ -338,7 +373,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             let _ = send.send(Cmd::Refresh);
             Ok(())
         }));
-        for kind in [RadioKind::WiFi, RadioKind::Bluetooth] {
+        for kind in [RadioKind::WiFi, RadioKind::Bluetooth, RadioKind::MobileBroadband] {
             if let Some(r) = radio(kind) {
                 let send = own.clone();
                 let _ = r.StateChanged(&windows::Foundation::TypedEventHandler::new(move |_, _| {
@@ -365,6 +400,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
+                Cmd::MobilePower(on) => power(RadioKind::MobileBroadband, on),
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
@@ -397,6 +433,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 },
                 _ => {}
             }
+            net.mobile = mobile();
             status(&mut net);
             let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
             (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));

@@ -9,6 +9,7 @@ use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::mobile::Mobile;
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -212,6 +213,23 @@ pub fn degrees(st: &State, t: f32) -> String {
     let t = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { t * 1.8 + 32.0 } else { t };
     format!("{}°", t.round() as i32)
 }
+/// name of the connection in use
+pub fn net_name(st: &State) -> &str {
+    match &st.net.mobile {
+        _ if !st.net.name.is_empty() => &st.net.name,
+        // Not every provider says who it is
+        Some(m) if m.used => tr("Mobile data"),
+        _ => tr("Not connected"),
+    }
+}
+pub fn signal_glyph(m: &Mobile) -> char {
+    g::SIGNAL[match m {
+        // The sign for no signal is hardly more than a dot
+        Mobile { on: false, .. } => 5,
+        Mobile { registered: true, .. } => m.bars.clamp(1, 5) as usize,
+        _ => 0,
+    }]
+}
 pub fn net_glyph(st: &State) -> char {
     let n = &st.net;
     if n.name.is_empty() {
@@ -315,7 +333,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     }
                 });
             }
-            let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
+            let now = format!("{}, {}", net_name(st), percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
                     f.icon(g::MIC, 13.0, c.warn);
@@ -325,8 +343,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.icon(g::CAMERA, 13.0, c.good);
                     f.gap(7.0);
                 }
-                f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
-                f.gap(8.0);
+                let online = if st.net.online { c.text } else { c.dim };
+                let mobile = st.net.mobile.as_ref().filter(|m| m.registered);
+                if let Some(m) = mobile {
+                    // Beside another connection it only stands by
+                    f.icon(signal_glyph(m), 15.0, if m.used { online } else { c.dim });
+                    if m.used && !m.kind.is_empty() {
+                        f.gap(3.0);
+                        f.text(m.kind, 11.0, 600, c.dim);
+                    }
+                    f.gap(8.0);
+                }
+                if !mobile.is_some_and(|m| m.used) {
+                    f.icon(net_glyph(st), 15.0, online);
+                    f.gap(8.0);
+                }
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
                 if let Some(b) = &st.battery {
                     f.gap(8.0);

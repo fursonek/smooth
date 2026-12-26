@@ -12,6 +12,7 @@ pub mod ics;
 pub mod ime;
 pub mod layout;
 pub mod looks;
+pub mod mobile;
 pub mod quickadd;
 pub mod release;
 pub mod removal;

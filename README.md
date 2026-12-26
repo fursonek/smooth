@@ -59,8 +59,8 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
-**Quick settings** hold Wi-Fi, Bluetooth, input methods, sound output, a volume for every app, brightness (external
-monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
+**Quick settings** hold Wi-Fi, Bluetooth, mobile data, input methods, sound output, a volume for every app, brightness
+(external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
@@ -102,6 +102,9 @@ Drag the group to move it. When space runs out, select the count to see the rest
 
 With more than one input method or keyboard layout, the bar shows the one you type with. For Japanese, Chinese and Korean it also shows
 whether you write signs of the language or letters, such as `あ` or `A`. Click it to change either.
+
+With a modem for mobile data, the bar shows its signal: dim while something else is in use, and with the kind of network, such as `LTE`,
+while you are online with it. *Mobile data* in quick settings switches it on and off.
 
 ## Your taskbar always comes back
 
@@ -195,7 +198,8 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
   Alt+Tab behave as usual there.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
-- The sign for the input method has been tried with Japanese and both ways of writing Chinese. Korean has only been tested with made-up data.
+- The sign for the input method has been tried with Japanese and both ways of writing Chinese, mobile data with one LTE modem. Korean and 5G
+  have only been tested with made-up data.
 - Not tried at all: touch screens, games in exclusive full screen, ARM64.
 
 ## The code

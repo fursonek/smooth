@@ -552,6 +552,10 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                // Windows does not tell when the signal of a modem changes
+                if self.visible && !self.game && self.st.net.mobile.as_ref().is_some_and(|m| m.on) {
+                    let _ = self.to.net.send(net::Cmd::Refresh);
+                }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -654,6 +658,7 @@ impl App {
                 let cmd = match self.panel() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
                     Some(What::Quick(Quick::Bluetooth)) => net::Cmd::Devices,
+                    Some(What::Quick(Quick::Mobile)) => net::Cmd::Refresh,
                     _ => return,
                 };
                 let _ = self.to.net.send(cmd);
@@ -1735,7 +1740,7 @@ impl App {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
-                    Quick::Wifi | Quick::Bluetooth => {
+                    Quick::Wifi | Quick::Bluetooth | Quick::Mobile => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);
                     }

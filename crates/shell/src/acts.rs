@@ -284,6 +284,12 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
+            Act::Mobile(on) => {
+                // The network comes back a few seconds after the radio
+                self.st.net.mobile = Some(smooth_core::mobile::Mobile { on, ..Default::default() });
+                let _ = self.to.net.send(net::Cmd::MobilePower(on));
+                self.dirty |= topic::NET;
+            }
             Act::Connect(ssid, ask) => {
                 if ask {
                     self.st.drafts.insert(Field::WifiPassword, TextBox::default());
