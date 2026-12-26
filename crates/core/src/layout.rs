@@ -27,6 +27,40 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// A row of islands with `anchor` pinned to the exact horizontal center of `width`,
+/// shifting only if either edge would cross `margin`.
+pub fn row_centered_on<K: Copy + PartialEq>(items: &[Item<K>], width: f32, gap: f32, margin: f32, anchor: Option<K>) -> Vec<Placed<K>> {
+    let Some(target) = anchor else { return row(items, width, gap) };
+    let Some(idx) = items.iter().position(|i| i.kind == target) else { return row(items, width, gap) };
+    let mut out = vec![Placed { kind: target, x: ((width - items[idx].w) / 2.0).round(), w: items[idx].w }];
+    let mut left_x = out[0].x;
+    for i in items[..idx].iter().rev() {
+        left_x -= gap + i.w;
+        out.insert(0, Placed { kind: i.kind, x: left_x, w: i.w });
+    }
+    let mut right_x = out.last().unwrap().x + out.last().unwrap().w;
+    for i in &items[idx + 1..] {
+        right_x += gap;
+        out.push(Placed { kind: i.kind, x: right_x, w: i.w });
+        right_x += i.w;
+    }
+    let min_x = out.first().map_or(margin, |p| p.x);
+    let max_r = out.last().map_or(width - margin, |p| p.x + p.w);
+    let shift = if min_x < margin {
+        (margin - min_x).min((width - margin - max_r).max(0.0))
+    } else if max_r > width - margin {
+        ((width - margin) - max_r).max((margin - min_x).min(0.0))
+    } else {
+        0.0
+    };
+    if shift != 0.0 {
+        for p in &mut out {
+            p.x = (p.x + shift).round();
+        }
+    }
+    out
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -151,5 +185,18 @@ mod tests {
         let mut v = vec![1, 2, 3, 4];
         move_item(&mut v, 0, 2);
         assert_eq!(v, [2, 3, 1, 4]);
+    }
+
+    #[test]
+    fn centers_on_chosen_anchor_and_clamps_to_margin() {
+        let items = [Item { kind: 1, w: 60.0 }, Item { kind: 2, w: 120.0 }, Item { kind: 3, w: 200.0 }];
+        let placed = row_centered_on(&items, 1000.0, 8.0, 8.0, Some(2));
+        let mid = placed.iter().find(|p| p.kind == 2).unwrap();
+        assert_eq!(mid.x, 440.0);
+        assert_eq!(mid.x + mid.w / 2.0, 500.0);
+
+        let tight = row_centered_on(&items, 420.0, 8.0, 8.0, Some(2));
+        assert!(tight.first().unwrap().x >= 8.0);
+        assert!(tight.last().unwrap().x + tight.last().unwrap().w <= 412.0);
     }
 }

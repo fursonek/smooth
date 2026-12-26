@@ -542,6 +542,10 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::BarHeight => self.set(|c| c.bar.height = (Bar::HEIGHT_MIN + (Bar::HEIGHT_MAX - Bar::HEIGHT_MIN) * v).round()),
+            Slide::SlotExtra => self.set(|c| c.bar.slot_extra = (Bar::SLOT_EXTRA_MIN + (Bar::SLOT_EXTRA_MAX - Bar::SLOT_EXTRA_MIN) * v).round()),
+            Slide::BarGap => self.set(|c| c.bar.gap = (Bar::GAP_MIN + (Bar::GAP_MAX - Bar::GAP_MIN) * v).round()),
+            Slide::BarMargin => self.set(|c| c.bar.margin = (Bar::MARGIN_MIN + (Bar::MARGIN_MAX - Bar::MARGIN_MIN) * v).round()),
         }
     }
     fn slide_end(&mut self, s: &Slide) {

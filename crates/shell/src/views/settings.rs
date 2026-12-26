@@ -226,6 +226,11 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.pick(
+                tr("Alignment"),
+                tr("Keep the whole bar, apps, or pill centered"),
+                picks!(cfg.bar.align, bar.align; tr("Whole bar") => BarAlign::CenterBar, tr("Apps") => BarAlign::CenterApps, tr("Pill") => BarAlign::CenterPill),
+            );
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
@@ -255,8 +260,15 @@ fn rows(l: &mut List, p: Page) {
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
-            l.section(tr("Apps"));
-            l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
+            l.section(tr("Size & spacing"));
+            if let Some(q) = l.row(tr("Bar height"), "", 250.0) {
+                let h = cfg.bar.height;
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                let range = Bar::HEIGHT_MAX - Bar::HEIGHT_MIN;
+                l.ui.slider(slider, (h - Bar::HEIGHT_MIN) / range, None, tr("Bar height"), Slide::BarHeight);
+                let color = l.ui.c.text;
+                l.ui.right(&format!("{} px", h as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
                 let size = cfg.bar.icon_size;
                 let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
@@ -265,6 +277,32 @@ fn rows(l: &mut List, p: Page) {
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
+            if let Some(q) = l.row(tr("App slot width"), tr("Makes the apps dock wider and more spacious"), 250.0) {
+                let extra = cfg.bar.slot_extra;
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                let range = Bar::SLOT_EXTRA_MAX - Bar::SLOT_EXTRA_MIN;
+                l.ui.slider(slider, (extra - Bar::SLOT_EXTRA_MIN) / range, None, tr("App slot width"), Slide::SlotExtra);
+                let color = l.ui.c.text;
+                l.ui.right(&format!("+{} px", extra as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
+            if let Some(q) = l.row(tr("Island gap"), "", 250.0) {
+                let gap = cfg.bar.gap;
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                let range = Bar::GAP_MAX - Bar::GAP_MIN;
+                l.ui.slider(slider, (gap - Bar::GAP_MIN) / range, None, tr("Island gap"), Slide::BarGap);
+                let color = l.ui.c.text;
+                l.ui.right(&format!("{} px", gap as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
+            if let Some(q) = l.row(tr("Edge margin"), "", 250.0) {
+                let margin = cfg.bar.margin;
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                let range = Bar::MARGIN_MAX - Bar::MARGIN_MIN;
+                l.ui.slider(slider, (margin - Bar::MARGIN_MIN) / range, None, tr("Edge margin"), Slide::BarMargin);
+                let color = l.ui.c.text;
+                l.ui.right(&format!("{} px", margin as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
+            l.section(tr("Apps"));
+            l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {

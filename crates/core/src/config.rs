@@ -17,6 +17,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Horizontal centering anchor for the bar.
+    BarAlign { CenterBar, CenterApps, CenterPill }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -181,6 +185,16 @@ pub struct Bar {
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    /// Height of standard bar islands in device-independent pixels.
+    pub height: f32,
+    /// Extra width per app slot in the Apps island.
+    pub slot_extra: f32,
+    /// Gap between islands.
+    pub gap: f32,
+    /// Distance from the screen edge.
+    pub margin: f32,
+    /// Horizontal centering target: whole bar, Apps island, or Pill.
+    pub align: BarAlign,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -210,7 +224,15 @@ impl Bar {
 
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
-    pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const ICON_SIZE_MAX: f32 = 48.0;
+    pub const HEIGHT_MIN: f32 = 34.0;
+    pub const HEIGHT_MAX: f32 = 64.0;
+    pub const SLOT_EXTRA_MIN: f32 = 0.0;
+    pub const SLOT_EXTRA_MAX: f32 = 28.0;
+    pub const GAP_MIN: f32 = 2.0;
+    pub const GAP_MAX: f32 = 24.0;
+    pub const MARGIN_MIN: f32 = 0.0;
+    pub const MARGIN_MAX: f32 = 24.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -331,6 +353,11 @@ impl Default for Bar {
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
+            height: 40.0,
+            slot_extra: 0.0,
+            gap: 8.0,
+            margin: 8.0,
+            align: BarAlign::CenterBar,
             magnify: true,
             middle_click_closes: false,
             labels: true,
@@ -433,6 +460,10 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.bar.height = if self.bar.height.is_finite() { self.bar.height.clamp(Bar::HEIGHT_MIN, Bar::HEIGHT_MAX).round() } else { 40.0 };
+        self.bar.slot_extra = if self.bar.slot_extra.is_finite() { self.bar.slot_extra.clamp(Bar::SLOT_EXTRA_MIN, Bar::SLOT_EXTRA_MAX).round() } else { 0.0 };
+        self.bar.gap = if self.bar.gap.is_finite() { self.bar.gap.clamp(Bar::GAP_MIN, Bar::GAP_MAX).round() } else { 8.0 };
+        self.bar.margin = if self.bar.margin.is_finite() { self.bar.margin.clamp(Bar::MARGIN_MIN, Bar::MARGIN_MAX).round() } else { 8.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
