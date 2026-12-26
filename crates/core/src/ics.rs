@@ -186,7 +186,8 @@ fn length(v: &str) -> Option<i64> {
 
 /// Whether this is a calendar with nothing missing at its end, as after a connection that broke off.
 pub fn whole(text: &str) -> bool {
-    text.contains("BEGIN:VCALENDAR") && text.trim_end().ends_with("END:VCALENDAR")
+    // Some servers put a note of their own behind it.
+    text.rfind("BEGIN:VCALENDAR").is_some_and(|at| text[at..].contains("\nEND:VCALENDAR"))
 }
 
 /// Everything touching `from..to` (days, `to` excluded). `to_local` turns UTC seconds into local ones.
@@ -382,6 +383,8 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
                 all[0].0.days() * DAY < hi && fitting(&all).into_iter().all(&mut emit)
             }
             "YEARLY" if !by.is_empty() && get("BYWEEKNO").or(get("BYYEARDAY")).is_none() => {
+                // As much work as twelve months.
+                *steps = steps.saturating_sub(11);
                 let first = Date { y: d0.y + k as i32, m: 1, d: 1 };
                 let len = Date { y: first.y + 1, ..first }.days() - first.days();
                 first.days() * DAY < hi && fitting(&[(first, len)]).into_iter().all(&mut emit)
@@ -508,6 +511,7 @@ mod tests {
         let t = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         assert!(whole(t));
         assert!(!whole(&t[..t.len() - 5]) && !whole("<html>") && !whole(""));
+        assert!(whole(&format!("{t}<!-- cached -->")) && !whole(&format!("{t}BEGIN:VCALENDAR\r\n")));
     }
     #[test]
     fn weeks_begin_where_the_rule_says() {
