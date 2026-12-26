@@ -19,8 +19,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
-    // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    // Keep the user's position in the order even when a dynamic island is inactive.
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Timer | Island::Media) || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -143,6 +143,54 @@ mod tests {
         }
         let width = bar::size(&st, &sh, ctx, Island::Tray).0;
         assert!(width > 42.0 && width <= ctx.w * 0.2);
+    }
+
+    #[test]
+    fn timer_and_media_islands_only_appear_when_active_or_paused() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let rest = islands(&st, &sh, &mut ctx, None);
+        assert!(!rest.iter().any(|(i, _)| matches!(i, Island::Timer | Island::Media)));
+
+        // Running focus timer pops out a separate Timer island without taking over the Pill.
+        st.timer = Some(crate::state::Timer { total: 1500, ends: std::time::Instant::now() + std::time::Duration::from_secs(1200), paused: None, focus: true });
+        let with_focus = islands(&st, &sh, &mut ctx, None);
+        assert!(with_focus.iter().any(|(i, r)| *i == Island::Timer && r.w > 0.0));
+        assert_eq!(st.pill(), crate::state::Pill::Idle);
+
+        // Paused focus timer keeps the Timer island visible.
+        st.timer.as_mut().unwrap().paused = Some(std::time::Duration::from_secs(1200));
+        let with_paused = islands(&st, &sh, &mut ctx, None);
+        assert!(with_paused.iter().any(|(i, r)| *i == Island::Timer && r.w > 0.0));
+
+        // Playing or paused music pops out a separate Media island simultaneously.
+        st.track = Some(smooth_platform::media::Track {
+            app: "music.exe".into(),
+            title: "Track".into(),
+            artist: "Artist".into(),
+            cover: None,
+            playing: true,
+            position: 10.0,
+            duration: 240.0,
+            at: std::time::Instant::now(),
+            can_next: true,
+            can_prev: true,
+            can_seek: true,
+            sources: 1,
+        });
+        let with_both = islands(&st, &sh, &mut ctx, None);
+        assert!(with_both.iter().any(|(i, r)| *i == Island::Timer && r.w > 0.0));
+        assert!(with_both.iter().any(|(i, r)| *i == Island::Media && r.w > 0.0));
+
+        // Paused music still keeps the Media island visible.
+        st.track.as_mut().unwrap().playing = false;
+        let with_paused_media = islands(&st, &sh, &mut ctx, None);
+        assert!(with_paused_media.iter().any(|(i, r)| *i == Island::Media && r.w > 0.0));
+
+        // Stopping both hides both islands again.
+        st.timer = None;
+        st.track = None;
+        assert_eq!(islands(&st, &sh, &mut ctx, None), rest);
     }
 
     #[test]

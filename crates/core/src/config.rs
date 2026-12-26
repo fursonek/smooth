@@ -94,6 +94,8 @@ impl Engine {
 pub enum Island {
     Status,
     Pill,
+    Timer,
+    Media,
     Apps,
     Memory,
     Cpu,
@@ -111,6 +113,8 @@ impl Island {
     pub const ALL: &'static [Island] = &[
         Island::Status,
         Island::Pill,
+        Island::Timer,
+        Island::Media,
         Island::Apps,
         Island::Memory,
         Island::Cpu,
@@ -340,7 +344,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Media, Pill, Timer, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -454,6 +458,14 @@ impl Config {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
+        }
+        if !self.bar.order.contains(&Island::Media) {
+            let at = self.bar.order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
+            self.bar.order.insert(at, Island::Media);
+        }
+        if !self.bar.order.contains(&Island::Timer) {
+            let at = self.bar.order.iter().position(|i| *i == Island::Pill).map_or(self.bar.order.len(), |p| p + 1);
+            self.bar.order.insert(at.min(self.bar.order.len()), Island::Timer);
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
