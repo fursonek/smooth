@@ -59,6 +59,8 @@ pub enum Tick {
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
+    /// The typeface list is still gliding: put the hover back under the pointer.
+    FontScroll,
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
@@ -175,6 +177,10 @@ pub struct App {
     pub turned: i32,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
+    /// The typeface dropdown just opened: scroll to the current choice.
+    pub reveal_font: bool,
+    /// It was opened from the keyboard: the current choice also takes the focus.
+    pub focus_font: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
     pub focus_name: String,
@@ -284,6 +290,8 @@ impl App {
             turned: 0,
             grab: crate::input::Grab::None,
             focus_tray: false,
+            reveal_font: false,
+            focus_font: false,
             focus: None,
             focus_name: String::new(),
             soft: false,
@@ -328,6 +336,7 @@ impl App {
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
+        jobs::fonts(&a.link);
         a.wallpaper();
         a.power();
         let now = Instant::now();
@@ -585,6 +594,7 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::FontScroll => self.font_scroll(),
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
@@ -1129,6 +1139,10 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
+            Msg::Fonts(v) => {
+                st.fonts = smooth_core::fonts::choices(v);
+                self.dirty |= topic::VIEW;
+            }
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
@@ -1672,7 +1686,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -1715,7 +1729,12 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
+            self.cancel(Tick::FontScroll);
+            self.reveal_font = false;
+            self.focus_font = false;
             self.focus = None;
+            // The typeface list taken for the dropdown is dropped with it.
+            self.st.font_choices.clear();
             self.dirty |= topic::VIEW;
         }
     }

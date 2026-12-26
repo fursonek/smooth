@@ -33,6 +33,21 @@ impl App {
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            // The typefaces open right under their button, or above it when the screen ends.
+            Act::Open(What::Menu(Menu::Fonts)) => {
+                // Taken once, here: while the dropdown is open the list does not change.
+                self.st.font_choices = smooth_core::fonts::with_current(&self.st.fonts, &self.st.cfg.look.font);
+                // Scrolled to the current choice on open; a keyboard opening
+                // (`press_focus`) also asks for the focus there, a click does not.
+                self.reveal_font = true;
+                let ctx = self.screen(at.monitor).map(|s| s.ctx);
+                let (_, h) = ctx.map_or((0.0, 0.0), |c| crate::views::size(&self.st, &self.gfx.shared, c, &What::Menu(Menu::Fonts)));
+                let y = match ctx {
+                    Some(c) if at.from.bottom() + 6.0 + h > c.h - 8.0 => (at.from.y - 6.0 - h).max(8.0),
+                    _ => at.from.bottom() + 6.0,
+                };
+                self.open_menu(What::Menu(Menu::Fonts), at.monitor, at.from.x, y)
+            }
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -238,6 +253,7 @@ impl App {
                 }
                 self.events_changed();
             }
+            Act::Font(name) => self.set(|c| c.look.font = name),
             Act::Field(f) => self.set_field(Some(f)),
             Act::Submit(f) => self.submit(f),
             Act::Result(i) => {
@@ -589,7 +605,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -598,7 +614,6 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
-            Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

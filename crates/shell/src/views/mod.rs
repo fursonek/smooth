@@ -231,6 +231,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
+        What::Menu(m) => menu::body(ui, m),
         _ => {}
     }
 }

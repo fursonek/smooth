@@ -614,6 +614,7 @@ impl App {
             }
             return;
         }
+        let fonts = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Menu(Menu::Fonts)));
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
             s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
@@ -621,6 +622,23 @@ impl App {
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
+        if fonts {
+            // The list is still gliding under a still pointer: follow it until it settles.
+            self.later(Tick::FontScroll, 16);
+        }
+    }
+    /// A frame of the typeface list gliding by: the row under the pointer where
+    /// it stands now takes the hover, until the list comes to rest.
+    pub fn font_scroll(&mut self) {
+        let Some(p) = self.shown.menu.as_ref().filter(|p| matches!(p.what, What::Menu(Menu::Fonts))) else { return };
+        let monitor = p.monitor;
+        let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) else { return };
+        if let Some((_, x, y)) = self.pointer.filter(|p| p.0 == self.screens[n].input) {
+            self.point(n, Some((x, y)));
+        }
+        if self.screens[n].fonts_scrolling() {
+            self.later(Tick::FontScroll, 16);
+        }
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {
@@ -917,6 +935,7 @@ impl App {
     }
     fn focus_on(&mut self, n: usize, slot: Slot, p: Place) {
         let act = self.screens[n].spot(slot, p).map(|s| s.0.act.clone());
+        let font = matches!(act, Some(Act::Font(_)));
         if let Some(Act::Field(f)) = act {
             // A field shows its own caret.
             self.show_focus(None);
@@ -927,6 +946,10 @@ impl App {
             self.set_field(None);
         }
         self.show_focus(Some((self.screens[n].input, slot, p)));
+        if font {
+            // Focusing scrolls the list: keep the hover under the pointer meanwhile.
+            self.later(Tick::FontScroll, 16);
+        }
     }
     pub fn show_focus(&mut self, f: Option<(isize, Slot, Place)>) {
         if f.is_none() && self.focus.is_none() {
@@ -952,6 +975,9 @@ impl App {
         let Some((s, r)) = self.screens[n].spot(slot, p).map(|(s, r)| (s.clone(), r)) else { return };
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
         let act = if menu { s.alt } else { s.act };
+        if matches!(act, Act::Open(What::Menu(Menu::Fonts))) {
+            self.focus_font = true;
+        }
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
     }
@@ -978,7 +1004,33 @@ impl App {
         if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
             self.hover = None;
         }
-        if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
+        if std::mem::take(&mut self.reveal_font) && matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(Menu::Fonts))) {
+            let keyboard = std::mem::take(&mut self.focus_font);
+            if let Some((n, slot)) = self.front() {
+                let cur = self.st.cfg.look.font.clone();
+                let is = |a: &Act| matches!(a, Act::Font(v) if v.to_lowercase() == cur.trim().to_lowercase());
+                let place = self.screens[n].surface(slot).and_then(|s| {
+                    let all = s.page.order();
+                    all.iter()
+                        .copied()
+                        .find(|p| s.page.spot(*p).is_some_and(|s| is(&s.act)))
+                        .or_else(|| all.iter().copied().find(|p| matches!(s.page.spot(*p).map(|s| &s.act), Some(Act::Font(v)) if v.is_empty())))
+                });
+                if let Some(p) = place {
+                    if keyboard {
+                        self.focus_on(n, slot, p);
+                    } else {
+                        // Opened by clicking: the current choice is scrolled to
+                        // and checked, but no outline is drawn around it.
+                        let shown = self.screens[n].surface(slot).map(|s| s.what.clone());
+                        if let Some(what) = shown {
+                            let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.show_place(cx, &what, p));
+                        }
+                        self.later(Tick::FontScroll, 16);
+                    }
+                }
+            }
+        } else if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
                 if let Some(p) = p {

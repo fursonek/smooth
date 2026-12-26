@@ -237,6 +237,12 @@ impl Motion {
     pub fn feedback(&self) -> Option<Spring> {
         self.spring(32.0, 1.0)
     }
+    /// The highlight in the typeface list, chased by the pointer: a few times
+    /// stiffer than ordinary feedback, so it is there in well under a tenth
+    /// of a second at normal speed and has no drift left to notice.
+    pub fn hover(&self) -> Option<Spring> {
+        self.spring(120.0, 1.0)
+    }
 }
 
 #[cfg(test)]
@@ -308,6 +314,18 @@ mod tests {
         assert!(m.emerge(1.0).unwrap().overshoot() > m.emerge(0.0).unwrap().overshoot());
     }
 
+    #[test]
+    fn the_typeface_hover_is_several_times_stiffer_than_feedback() {
+        let m = Motion::default();
+        let (hover, feedback) = (m.hover().unwrap(), m.feedback().unwrap());
+        assert!(hover.omega >= feedback.omega * 3.0, "{hover:?} vs {feedback:?}");
+        // Within a tenth of a percent of a 100-unit move, inside 90 ms.
+        assert!(hover.settle(0.001) < 0.09, "{}", hover.settle(0.001));
+        assert_eq!(hover.overshoot(), 0.0);
+        let relaxed = Motion { speed: Speed::Relaxed, ..Default::default() };
+        assert!(relaxed.hover().unwrap().settle(0.001) < 0.13);
+        assert!(Motion { reduced: true, ..Default::default() }.hover().is_none());
+    }
     #[test]
     fn calm_never_overshoots() {
         let m = Motion { style: Style::Calm, ..Default::default() };

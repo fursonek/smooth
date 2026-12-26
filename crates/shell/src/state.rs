@@ -69,6 +69,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// The typeface choices, open under their button in Settings.
+    Fonts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,7 +112,6 @@ pub enum Field {
     /// A file or address with limits.
     Limits,
     Name,
-    Font,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -190,6 +191,8 @@ pub enum Act {
     EventDelete(usize),
     Field(Field),
     Submit(Field),
+    /// Choose this typeface; empty is the system default.
+    Font(String),
     Slide(Slide),
     Result(usize),
     Session(Session),
@@ -423,6 +426,13 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// The installed typefaces (`smooth_core::fonts::choices`): `""` first.
+    /// Read once at startup; opening Settings then costs nothing.
+    pub fonts: Vec<String>,
+    /// The typefaces as listed while the dropdown is open, taken when it
+    /// opened. While it is open nothing rebuilds them, so the list's height
+    /// — and with it the scroll — cannot change under the pointer.
+    pub font_choices: Vec<String>,
 }
 
 impl State {
@@ -503,6 +513,8 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            fonts: vec![String::new()],
+            font_choices: vec![],
         }
     }
     pub fn today(&self) -> Date {
