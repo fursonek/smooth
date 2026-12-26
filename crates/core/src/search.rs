@@ -1,5 +1,33 @@
 //! Ranking for Start and Alt+Tab: accent-blind, forgiving, and fast enough to run on every key.
 
+/// Try the same physical keys on US QWERTY and Russian ЙЦУКЕН.
+pub fn other_layout(query: &str) -> Option<String> {
+    const EN: &str = "`qwertyuiop[]asdfghjkl;',.zxcvbnm~QWERTYUIOP{}ASDFGHJKL:\"<>ZXCVBNM";
+    const RU: &str = "ёйцукенгшщзхъфывапролджэбюячсмитьЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭБЮЯЧСМИТЬ";
+    let mut letters = query.chars().filter(|c| c.is_alphabetic());
+    let latin = letters.next()?.is_ascii();
+    if letters.next().is_none() || query.contains(['/', '\\', '@']) || as_url(query).is_some() {
+        return None;
+    }
+    let (from, to) = if latin { (EN, RU) } else { (RU, EN) };
+    query
+        .chars()
+        .map(|c| if c.is_whitespace() || c.is_ascii_digit() || "-_!%*()=+".contains(c) { Some(c) } else { from.chars().zip(to.chars()).find(|&(key, _)| key == c).map(|(_, mapped)| mapped) })
+        .collect()
+}
+
+#[test]
+fn keyboard_layouts() {
+    for (en, ru) in [("ghbdtn!", "привет!"), (",kjryjn", "блокнот"), ("Discord", "Вшысщкв"), ("Yo 42", "Нщ 42"), ("`;", "ёж")] {
+        assert_eq!(other_layout(ru).as_deref(), Some(en));
+    }
+    assert_eq!(other_layout("(ghbdtn!)").as_deref(), Some("(привет!)"));
+    assert_eq!(other_layout(",kjryjn").as_deref(), Some("блокнот"));
+    for q in ["x", "42", "app тест", "rust-lang.org", "https://example.com", "Łódź"] {
+        assert_eq!(other_layout(q), None);
+    }
+}
+
 pub fn fold(c: char) -> char {
     match c.to_lowercase().next().unwrap_or(c) {
         'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',

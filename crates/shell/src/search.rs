@@ -114,8 +114,13 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some((name, url)) = search::shortcut(q) {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
+    let alternate = search::other_layout(q);
+    let ranked = |name: &str| {
+        let corrected = alternate.as_deref().and_then(|alt| search::score(alt, name)).map(|s| s - 90);
+        search::score(q, name).max(corrected)
+    };
     for a in &st.apps {
-        if let Some(s) = search::score(q, &a.name) {
+        if let Some(s) = ranked(&a.name) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             v.push(app_hit(st, &a.id, s + known));
@@ -140,18 +145,19 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         if name == "Weather" && st.weather.is_none() {
             continue;
         }
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
+        let s = if matches!(act, Act::Session(_)) { search::score(q, tr(name)).max(search::score(q, name)) } else { ranked(tr(name)).max(ranked(name)) };
+        if let Some(s) = s {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
     for (name, url, glyph) in PAGES {
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
+        if let Some(s) = ranked(tr(name)).max(ranked(name)) {
             v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
         }
     }
     for w in &st.wins {
         if q.chars().count() >= 3 {
-            if let Some(s) = search::score(q, &w.title).filter(|s| *s > 100) {
+            if let Some(s) = ranked(&w.title).filter(|s| *s > 100) {
                 let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
                 v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));
             }
@@ -161,6 +167,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
     let e = st.cfg.search.engine;
+    if let Some(alt) = alternate.filter(|_| v.is_empty()) {
+        v.push(hit(&alt, &format!("{} {}", tr("Search with"), e.name()), IconRef::Glyph(g::KEYBOARD), tr("Web"), Act::Url(e.url(&alt)), 39));
+    }
     v.push(hit(q, &format!("{} {}", tr("Search with"), e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
     sort(&mut v);
     v
@@ -187,6 +196,22 @@ mod tests {
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
     }
+    #[test]
+    fn wrong_layout_search() {
+        let mut st = state();
+        st.apps[0].name = "Discord".into();
+        st.apps[1].name = "Блокнот".into();
+        assert_eq!(results(&st, "вшысщкв")[0].title, "Discord");
+        assert_eq!(results(&st, ",kjryjn")[0].title, "Блокнот");
+        assert_eq!(results(&st, "ыщгтв")[0].title, "Sound");
+        assert!(!results(&st, "ыдууз").iter().any(|h| matches!(h.act, Act::Session(_))));
+        let web = results(&st, "ghbdtn");
+        assert_eq!(web[0].title, "ghbdtn");
+        assert_eq!(web[1].title, "привет");
+        st.apps[2].name = "вшысщкв".into();
+        assert_eq!(results(&st, "вшысщкв")[0].title, "вшысщкв");
+    }
+
     #[test]
     fn the_obvious_answer_comes_first() {
         let st = state();
