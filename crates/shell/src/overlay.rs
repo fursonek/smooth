@@ -134,6 +134,7 @@ pub struct Overlay {
     pub ctx: Ctx,
     pub show: isize,
     pub input: isize,
+    pub input_bounds: (i32, i32, i32, i32),
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
     /// The islands, and what opens above them.
@@ -145,8 +146,9 @@ pub struct Overlay {
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
-    thumbs_shown: Vec<(isize, Rect)>,
+    thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
+    strip_at: Option<Instant>,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
@@ -202,6 +204,7 @@ impl Overlay {
             scale,
             show,
             input,
+            input_bounds: (0, 0, 1, 1),
             gfx: gfx.clone(),
             _target: target,
             bars,
@@ -212,8 +215,9 @@ impl Overlay {
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
-            thumbs_shown: vec![],
+            thumbs_for: vec![],
             strip: None,
+            strip_at: None,
             bar: vec![],
             carriers: vec![],
             pop: None,
@@ -248,6 +252,10 @@ impl Overlay {
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
     }
+    /// Pixels of the desktop as units of the interface on this screen.
+    pub fn desktop_point(&self, sx: i32, sy: i32) -> (f32, f32) {
+        self.point(sx - self.m.x, sy - self.m.y)
+    }
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
@@ -276,10 +284,23 @@ impl Overlay {
     pub fn reserve(&mut self, st: &State, on: bool) {
         if !on {
             self.strip = None;
+            self.strip_at = None;
             return;
         }
         let height = (layout::STRIP * self.scale).round() as i32;
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
+        self.strip_at = Some(Instant::now());
+    }
+    /// Re-apply the reserved strip if Explorer dropped it from this screen's work area.
+    pub fn check_strip(&mut self, st: &State) {
+        if self.strip.is_none() || self.strip_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        let height = (layout::STRIP * self.scale).round() as i32;
+        let top = st.cfg.bar.edge == Edge::Top;
+        if smooth_platform::taskbar::work_area(self.m.id).is_some_and(|w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height)) {
+            self.reserve(st, true);
+        }
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
@@ -291,6 +312,7 @@ impl Overlay {
     }
     pub fn forget_strip(&mut self) {
         self.strip = None;
+        self.strip_at = None;
     }
 
     /// Bring everything on this screen in line with the state.
@@ -402,7 +424,9 @@ impl Overlay {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| s.what == p.what).or(motion.panel()) })?;
+                    // From one app to the next the pointer is waiting for the pictures.
+                    let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
+                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
@@ -472,6 +496,7 @@ impl Overlay {
         }
         if self.cargo.is_some() {
             self.thumbs_at = None;
+            self.thumbs_for.clear();
             let list = self.wanted_pictures();
             self.thumbs.show(&list, 9.0 * self.scale);
         }
@@ -511,23 +536,49 @@ impl Overlay {
         let r = if st.cfg.bar.edge == Edge::Bottom { rect(r.x, r.y, r.w, self.ctx.h - r.y) } else { rect(r.x, 0.0, r.w, r.bottom()) };
         Some(px(r, self.scale).offset(self.m.x as f32, self.m.y as f32))
     }
-    /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand.
-     fn pictures(&mut self, motion: Motion) {
+    /// Drop the thumbnail composition device after a display or graphics reset and refresh any open preview.
+    pub fn recover_thumbs(&mut self) {
+        self.thumbs.recover();
+        self.thumbs_for.clear();
         let list = self.wanted_pictures();
         if list.is_empty() {
-            if !self.thumbs_shown.is_empty() || self.thumbs_at.is_some() {
+            self.thumbs_at = None;
+        } else {
+            self.thumbs_for = list;
+            self.thumbs_at = Some(Instant::now());
+        }
+    }
+    /// Rebuild thumbnails only when their composition device has been lost.
+    pub fn check_thumbs(&mut self) {
+        if !self.thumbs.healthy() {
+            self.recover_thumbs();
+        }
+    }
+    /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand. They
+    /// cannot travel with it: they go when it sets out, and come when it is there.
+    fn pictures(&mut self, motion: Motion) {
+        let list = self.wanted_pictures();
+        let now = Instant::now();
+        let there = self.pop.as_ref().map_or(Duration::ZERO, |s| s.glass.left(now));
+        let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
+        match plan_thumbs(&list, self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, now, delay) {
+            ThumbPlan::Clear => {
                 self.thumbs.clear();
-                self.thumbs_shown.clear();
                 self.thumbs_at = None;
+                self.thumbs_for.clear();
             }
-        } else if list != self.thumbs_shown {
-            let had = !self.thumbs_shown.is_empty();
-            self.thumbs_shown = list;
-            if had {
+            ThumbPlan::Shown => {
                 self.thumbs_at = None;
-                self.thumbs.show(&self.thumbs_shown, 9.0 * self.scale);
-            } else {
-                self.thumbs_at = Some(Instant::now() + if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() });
+                self.thumbs_for.clear();
+            }
+            ThumbPlan::Keep => {}
+            ThumbPlan::Wait(at) => {
+                if !self.thumbs.any(&list) {
+                    // The windows of another app, whose panel this was a moment ago.
+                    self.thumbs.clear();
+                }
+                self.thumbs_for = list;
+                self.thumbs_at = Some(at);
             }
         }
     }
@@ -556,7 +607,12 @@ impl Overlay {
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
         if v != self.region {
-            win::region(self.input, &v);
+            let bounds = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);
+            if bounds != self.input_bounds {
+                win::place(self.input, self.m.x + bounds.0, self.m.y + bounds.1, bounds.2, bounds.3);
+                self.input_bounds = bounds;
+            }
+            win::region(self.input, (bounds.0, bounds.1), &v);
             self.region = v;
         }
     }
@@ -838,7 +894,9 @@ impl Overlay {
         });
         if self.thumbs_at.is_some_and(|t| now >= t) {
             self.thumbs_at = None;
-            self.thumbs.show(&self.thumbs_shown, 9.0 * self.scale);
+            self.thumbs_for.clear();
+            let list = self.wanted_pictures();
+            self.thumbs.show(&list, 9.0 * self.scale);
         }
         soon(self.thumbs_at);
         let panels = &self.panels;
@@ -877,9 +935,50 @@ impl Drop for Overlay {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum ThumbPlan {
+    Clear,
+    Shown,
+    Keep,
+    Wait(Instant),
+}
+
+/// Decide whether live window previews need a new reveal timer. Repeated refreshes while a popover
+/// is still opening must keep the first deadline instead of pushing it forward indefinitely.
+fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>, pending_for: &[(isize, Rect)], now: Instant, delay: Duration) -> ThumbPlan {
+    if list.is_empty() {
+        return ThumbPlan::Clear;
+    }
+    if shown {
+        return ThumbPlan::Shown;
+    }
+    if pending_at.is_some() && pending_for == list {
+        return ThumbPlan::Keep;
+    }
+    ThumbPlan::Wait(now + delay)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refreshes_do_not_starve_pending_window_previews() {
+        let t0 = Instant::now();
+        let delay = Duration::from_millis(180);
+        let a = [(1, rect(10.0, 20.0, 160.0, 90.0))];
+        let b = [(2, rect(10.0, 20.0, 160.0, 90.0))];
+
+        assert_eq!(plan_thumbs(&a, false, None, &[], t0, delay), ThumbPlan::Wait(t0 + delay));
+        // Another refresh arrives before the reveal deadline: keep the original deadline.
+        assert_eq!(plan_thumbs(&a, false, Some(t0 + delay), &a, t0 + Duration::from_millis(80), delay), ThumbPlan::Keep);
+        // Once shown on a healthy device, no extra timer is armed.
+        assert_eq!(plan_thumbs(&a, true, None, &[], t0 + delay, delay), ThumbPlan::Shown);
+        // Switching to another app reschedules for the new target.
+        assert_eq!(plan_thumbs(&b, false, Some(t0 + delay), &a, t0 + Duration::from_millis(100), delay), ThumbPlan::Wait(t0 + Duration::from_millis(100) + delay));
+        // If the preview device is lost (`shown == false`), a refresh schedules recovery immediately.
+        assert_eq!(plan_thumbs(&a, false, None, &[], t0 + Duration::from_secs(5), delay), ThumbPlan::Wait(t0 + Duration::from_secs(5) + delay));
+        assert_eq!(plan_thumbs(&[], false, Some(t0 + delay), &a, t0, delay), ThumbPlan::Clear);
+    }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
