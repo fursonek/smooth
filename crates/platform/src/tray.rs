@@ -28,6 +28,10 @@ pub struct Icon {
 }
 
 impl Icon {
+    /// The identity `Shell_NotifyIconGetRect` asks for.
+    pub fn ident(&self) -> (isize, u32, u128) {
+        (self.hwnd, self.uid, self.guid)
+    }
     pub fn available(&self) -> bool {
         !self.hidden && !self.of_windows() && self.image.is_some()
     }
@@ -194,11 +198,73 @@ unsafe fn lend_tasks(h: HWND) {
 
 const RAISE: usize = 1;
 
+/// Where the bar last drew each icon, in physical screen pixels: `(x, y, w, h)`.
+/// `Shell_NotifyIconGetRect` asks this window for exactly that, and the answer
+/// has to be ready at once, so the shell publishes it on every frame it paints.
+static RECTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(isize, u32, u128), (i32, i32, i32, i32)>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Publish where an icon is drawn. Called by the shell as it paints.
+pub fn set_rect(ident: (isize, u32, u128), at: (i32, i32, i32, i32)) {
+    if let Ok(mut r) = RECTS.lock() {
+        r.insert(ident, at);
+    }
+}
+
+/// What `Shell_NotifyIconGetRect` puts on the wire: the magic, a question, a
+/// word whose value is always 0x20, then the icon's identity.
+struct Where {
+    what: u32,
+    hwnd: isize,
+    uid: u32,
+    guid: u128,
+}
+fn parse_where(b: &[u8]) -> Option<Where> {
+    let u = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
+    if b.len() != 40 || u(0)? != 0x3475_3423 {
+        return None;
+    }
+    Some(Where { what: u(4)?, hwnd: u(16)? as i32 as isize, uid: u(20)?, guid: b.get(24..40).map_or(0, |x| u128::from_le_bytes(x.try_into().unwrap())) })
+}
+
+/// The answer travels in the return value, one signed half per word.
+fn pack(a: i32, b: i32) -> LRESULT {
+    LRESULT(((a as u16 as usize) | ((b as u16 as usize) << 16)) as isize)
+}
+
+/// Answer a where-is-this-icon question from what the bar has drawn.
+fn answer(w: &Where) -> Option<LRESULT> {
+    let rects = RECTS.lock().ok()?;
+    let rect = HOST.with_borrow(|host| {
+        let host = host.as_ref()?;
+        let icon = if w.guid != 0 {
+            host.icons.iter().find(|i| i.guid == w.guid)
+        } else {
+            host.icons.iter().find(|i| i.hwnd == w.hwnd && i.uid == w.uid)
+        }?;
+        rects.get(&(icon.hwnd, icon.uid, icon.guid)).copied()
+    })?;
+    let (x, y, cw, ch) = rect;
+    match w.what {
+        // The size, then the position: two questions, each answered at once.
+        2 if cw > 0 && ch > 0 => Some(pack(cw, ch)),
+        1 => Some(pack(x, y)),
+        _ => None,
+    }
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
             WM_COPYDATA => {
                 let c = &*(l.0 as *const COPYDATASTRUCT);
+                // Where-is-the-icon questions come only to the tray that holds the
+                // icon: pass them to Explorer and they are answered with the spot
+                // in its hidden corner of the screen.
+                if c.dwData == 3 && !c.lpData.is_null() {
+                    let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
+                    return parse_where(bytes).and_then(|q| answer(&q)).unwrap_or(LRESULT(0));
+                }
                 let through = forward(m, w, l);
                 if c.dwData != 1 || c.lpData.is_null() {
                     return through;
