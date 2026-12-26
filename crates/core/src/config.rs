@@ -15,7 +15,23 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(Edge { Bottom, Top, Left, Right });
+
+impl Edge {
+    /// The bar stands upright on a side of the screen, its islands stacked.
+    pub fn vertical(self) -> bool {
+        matches!(self, Edge::Left | Edge::Right)
+    }
+    /// Which way is into the screen from this edge, as a unit step.
+    pub fn inward(self) -> (f32, f32) {
+        match self {
+            Edge::Bottom => (0.0, -1.0),
+            Edge::Top => (0.0, 1.0),
+            Edge::Left => (1.0, 0.0),
+            Edge::Right => (-1.0, 0.0),
+        }
+    }
+}
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -474,6 +490,10 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        c.bar.edge = Edge::Left;
+        assert_eq!(Config::parse("[bar]\nedge = \"left\"").bar.edge, Edge::Left);
+        assert_eq!(Config::parse("[bar]\nedge = \"right\"").bar.edge, Edge::Right);
+        assert!(Edge::Left.vertical() && Edge::Right.vertical() && !Edge::Bottom.vertical() && !Edge::Top.vertical());
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 

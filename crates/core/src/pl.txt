@@ -230,7 +230,7 @@ Start with Windows = Uruchamiaj razem z Windows
 Replace the taskbar = Zastąp pasek zadań
 The Windows taskbar hides while this runs = Pasek zadań Windows jest ukryty, gdy program działa
 Keep space for the bar = Zostaw miejsce na pasek
-Maximised windows end above it = Zmaksymalizowane okna kończą się nad nim
+Maximised windows leave room for it = Zmaksymalizowane okna zostawiają na niego miejsce
 Step aside for games = Ustępuj miejsca grom
 Hides everything and lets go of the keyboard while a game is full screen = Chowa wszystko i nie rusza klawiatury, gdy gra działa na pełnym ekranie
 Glass = Szkło
@@ -257,6 +257,8 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = Miejsce na ekranie
 Bottom = Dół
 Top = Góra
+Left = Lewo
+Right = Prawo
 On every screen = Na każdym ekranie
 Open apps = Otwarte aplikacje
 On the bar of each screen = Na pasku każdego ekranu
