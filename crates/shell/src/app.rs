@@ -37,6 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     LockKey(bool),
+    Osd(u8),
     RefreshBrightness,
     SampleBrightness,
     Workspace,
@@ -198,7 +199,7 @@ pub struct App {
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
-    visible: bool,
+    pub(crate) visible: bool,
     listening: bool,
     used: (String, i64),
     /// The last notification shown, and when.
@@ -570,6 +571,15 @@ impl App {
                     let _ = self.to.light.send(power::Cmd::SamplePanel(self.link.post(Msg::PanelBrightness)));
                 }
             }
+            Tick::Osd(n) => {
+                if n == 3 {
+                    self.sync_hardware_clip();
+                }
+                wins::sweep_osd();
+                if n < 3 {
+                    self.later(Tick::Osd(n + 1), 25 << n);
+                }
+            }
             Tick::LockKey(caps) => {
                 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL, VK_NUMLOCK};
                 if self.visible && !self.game && self.st.cfg.look.lock_popup {
@@ -613,7 +623,10 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover(),
+            Tick::Cover => {
+                taskbar::cover();
+                self.sync_hardware_clip();
+            }
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -763,6 +776,7 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                self.sync_hardware_clip();
                 if on {
                     self.after(Tick::SampleBrightness, 500);
                 }
@@ -1290,7 +1304,13 @@ impl App {
     }
 
     /// Hide the taskbar, take the keys: whatever the settings say.
+    pub fn sync_hardware_clip(&self) {
+        if !self.run.trial && !self.run.hands_off {
+            wins::hardware_clip(self.visible && !self.game && self.st.cfg.general.media_keys && self.st.cfg.look.brightness_popup, std::process::id());
+        }
+    }
     pub fn take_over(&mut self) {
+        self.sync_hardware_clip();
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
         keys::WIN.store(on && g.win_key, Relaxed);
@@ -1432,6 +1452,9 @@ impl App {
         };
         if game != self.game {
             self.game = game;
+            if game {
+                self.sync_hardware_clip();
+            }
             if !game {
                 self.after(Tick::SampleBrightness, 500);
             }
@@ -2070,6 +2093,9 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.look.brightness_popup != now.look.brightness_popup {
+            self.sync_hardware_clip();
+        }
         if !was.look.brightness_popup && now.look.brightness_popup {
             self.after(Tick::SampleBrightness, 0);
         }
@@ -2166,6 +2192,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        wins::hardware_clip(false, std::process::id());
         self.screen_time();
         self.save();
         audio::stop_listening();

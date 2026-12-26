@@ -445,6 +445,140 @@ thread_local! {
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
+// Only match the transient bottom-centred hardware overlays during a corresponding
+// Smooth notification. Never disable the shell or the vendor's hotkey service.
+static LOCK_OSD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LIGHT_OSD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn osd_time() -> u64 {
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
+}
+
+fn hardware_shape(lock: bool, width: i32, height: i32, center: i32, bottom: i32) -> bool {
+    center.abs() <= 16 && (0..=180).contains(&bottom) && if lock { (145..=350).contains(&width) && (38..=165).contains(&height) } else { (128..=300).contains(&width) && (36..=85).contains(&height) }
+}
+
+fn dismiss_osd(h: HWND, name: &str) {
+    let lock = name.starts_with("HwndWrapper[HPSystemEventUtilityHost.exe;");
+    if !lock && !matches!(name, "XamlExplorerHostIslandWindow" | "XamlExplorerHostIslandWindow_WASDK") {
+        return;
+    }
+    if osd_time() >= (if lock { &LOCK_OSD } else { &LIGHT_OSD }).load(Relaxed) {
+        return;
+    }
+    unsafe {
+        if IsWindowVisible(h).as_bool() && is_hardware_window(h, lock) {
+            let _ = ShowWindowAsync(h, SW_HIDE);
+        }
+    }
+}
+
+fn is_hardware_window(h: HWND, lock: bool) -> bool {
+    unsafe {
+        let mut r = RECT::default();
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetWindowRect(h, &mut r).is_err() || !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+            return false;
+        }
+        let m = info.rcMonitor;
+        let dip = |v: i32| v * 96 / (GetDpiForWindow(h) as i32).max(96);
+        if !hardware_shape(lock, dip(r.right - r.left), dip(r.bottom - r.top), dip((r.left + r.right - m.left - m.right) / 2), dip(m.bottom - r.bottom)) {
+            return false;
+        }
+        let Some(path) = process_path(pid(h)) else { return false };
+        let owner = file_stem(&path);
+        if lock {
+            owner.eq_ignore_ascii_case("HPSystemEventUtilityHost")
+        } else {
+            is_shell(pid(h)) && owner.eq_ignore_ascii_case("explorer")
+        }
+    }
+}
+
+// Explorer reuses one window for brightness and volume. Clip it before SHOW
+// only while Smooth handles both. The guard can undo our mark after a crash.
+pub fn hardware_clip(enable: bool, owner: u32) {
+    if owner == 0 {
+        return;
+    }
+    let mark = w!("Smooth.HardwareClip.Owner");
+    let token = HANDLE(owner as usize as *mut _);
+    unsafe {
+        for c in [w!("XamlExplorerHostIslandWindow"), w!("XamlExplorerHostIslandWindow_WASDK")] {
+            let mut after = None;
+            while let Ok(h) = FindWindowExW(None, after, c, None) {
+                after = Some(h);
+                let prior = GetPropW(h, mark);
+                if enable {
+                    if prior == token || !is_hardware_window(h, false) {
+                        continue;
+                    }
+                } else if prior != token {
+                    continue;
+                }
+                let region = CreateRectRgn(0, 0, 0, 0);
+                if region.is_invalid() {
+                    continue;
+                }
+                let kind = GetWindowRgn(h, region);
+                if !enable {
+                    if kind != NULLREGION || SetWindowRgn(h, None, true) != 0 {
+                        let _ = RemovePropW(h, mark);
+                    }
+                } else if prior.is_invalid() && kind.0 == 0 && SetPropW(h, mark, Some(token)).is_ok() {
+                    // Windows takes ownership only on success.
+                    if SetWindowRgn(h, Some(region), true) != 0 {
+                        continue;
+                    }
+                    let _ = RemovePropW(h, mark);
+                }
+                let _ = DeleteObject(region.into());
+            }
+        }
+    }
+}
+
+pub fn begin_osd(lock: bool) {
+    (if lock { &LOCK_OSD } else { &LIGHT_OSD }).store(osd_time() + 450, Relaxed);
+    sweep_osd();
+}
+
+// The display event may arrive after SHOW, and Explorer's immersive windows
+// are excluded from EnumWindows. Look for these specific classes as well.
+pub fn sweep_osd() {
+    let now = osd_time();
+    unsafe {
+        if now < LIGHT_OSD.load(Relaxed) {
+            for c in [w!("XamlExplorerHostIslandWindow"), w!("XamlExplorerHostIslandWindow_WASDK")] {
+                let mut after = None;
+                while let Ok(h) = FindWindowExW(None, after, c, None) {
+                    dismiss_osd(h, &class(h));
+                    after = Some(h);
+                }
+            }
+        }
+        if now < LOCK_OSD.load(Relaxed) {
+            unsafe extern "system" fn check(h: HWND, _: LPARAM) -> BOOL {
+                if unsafe { IsWindowVisible(h) }.as_bool() {
+                    dismiss_osd(h, &class(h));
+                }
+                TRUE
+            }
+            let _ = EnumWindows(Some(check), LPARAM(0));
+        }
+    }
+}
+
+#[test]
+fn osd_geometry_excludes_panels_and_off_center_windows() {
+    assert!(hardware_shape(true, 212, 145, 0, 58));
+    assert!(hardware_shape(false, 169, 61, 0, 58));
+    assert!(hardware_shape(false, 234, 62, 0, 58));
+    assert!(!hardware_shape(false, 234, 62, 340, 58));
+    assert!(!hardware_shape(false, 410, 520, 0, 58));
+    assert!(!hardware_shape(true, 212, 145, 0, 400));
+}
+
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
 pub fn watch(post: Post<Change>) {
     unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
@@ -467,7 +601,9 @@ pub fn watch(post: Post<Change>) {
                 Change::Moved
             }
             EVENT_OBJECT_SHOW => {
-                if !matches!(class(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                let name = class(h);
+                dismiss_osd(h, &name);
+                if !matches!(name.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
                     return;
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.

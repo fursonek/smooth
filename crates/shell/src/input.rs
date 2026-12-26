@@ -633,6 +633,12 @@ impl App {
         self.show_indicator(Indicator::Volume);
     }
     pub fn show_indicator(&mut self, kind: Indicator) {
+        if !self.run.trial && !matches!(kind, Indicator::Volume) {
+            if matches!(kind, Indicator::Brightness(_)) {
+                wins::begin_osd(false);
+            }
+            self.later(Tick::Osd(0), 16);
+        }
         self.st.indicator = Some((kind, Instant::now() + Duration::from_millis(1500)));
         self.dirty |= topic::SOUND | topic::PILL;
     }
@@ -1007,7 +1013,10 @@ impl App {
             }
             Key::CapsLock | Key::NumLock => {
                 // The hook runs before Windows updates the toggle bit.
-                if self.st.cfg.look.lock_popup {
+                if self.visible && !self.game && self.st.cfg.look.lock_popup {
+                    if !self.run.trial {
+                        wins::begin_osd(true);
+                    }
                     self.later(Tick::LockKey(k == Key::CapsLock), 35);
                 }
             }
