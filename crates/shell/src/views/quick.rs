@@ -10,9 +10,58 @@ use std::rc::Rc;
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+const POP_TRAY_COLS: usize = 4;
+const POP_TRAY_PAD: f32 = 14.0;
+const POP_TRAY_CELL: f32 = 42.0;
 
-fn tray(st: &State) -> Vec<usize> {
+pub(super) fn tray_icons(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
+}
+fn tray(st: &State) -> Vec<usize> {
+    tray_icons(st)
+}
+
+pub fn tray_size(st: &State) -> (f32, f32) {
+    let n = tray_icons(st).len();
+    let rows = n.div_ceil(POP_TRAY_COLS).max(1) as f32;
+    (POP_TRAY_PAD * 2.0 + POP_TRAY_COLS as f32 * POP_TRAY_CELL, POP_TRAY_PAD * 2.0 + 30.0 + if n == 0 { 36.0 } else { rows * POP_TRAY_CELL })
+}
+
+pub fn draw_tray(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(POP_TRAY_PAD, POP_TRAY_PAD);
+    let icons = tray_icons(st);
+    let mut head = a.cut_top(26.0);
+    let pin = ui.icon_button(head.cut_right(26.0), g::PIN, tr("Pin icons"), Act::Open(What::Quick(Quick::Tray)));
+    pin.tip = Some(tr("Pin icons").into());
+    ui.text(tr("In the background"), head.inset(4.0, 0.0), 12.5, 600, c.dim);
+    a.cut_top(4.0);
+    if icons.is_empty() {
+        ui.center(tr("No tray icons"), a, 12.5, 400, c.dim);
+        return;
+    }
+    for row in icons.chunks(POP_TRAY_COLS) {
+        for (i, r) in row.iter().zip(a.cut_top(POP_TRAY_CELL).columns(POP_TRAY_COLS, 0.0)) {
+            tray_icon(ui, *i, r.center(38.0, 38.0));
+        }
+    }
+}
+
+#[test]
+fn tray_popover_grows_with_rows_of_four() {
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let mut st = State::new(Default::default(), look);
+    let empty = tray_size(&st);
+    assert_eq!(empty.0, POP_TRAY_PAD * 2.0 + 4.0 * POP_TRAY_CELL);
+    let px = std::sync::Arc::new(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![0, 0, 0, 255] });
+    for i in 0..5 {
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.tip = format!("App {i}");
+        icon.image = Some(px.clone());
+        st.tray.push(icon);
+    }
+    let five = tray_size(&st);
+    assert_eq!(five.1, POP_TRAY_PAD * 2.0 + 30.0 + 2.0 * POP_TRAY_CELL);
 }
 
 fn tray_label(st: &State, i: usize) -> String {
