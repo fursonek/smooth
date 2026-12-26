@@ -721,7 +721,22 @@ fn pill(f: &mut Flow, st: &State) {
             let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
             f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
             f.gap(8.0);
-            f.text(&if min > 0 { format!("{} {min} min", tr("in")) } else { tr("now").to_string() }, 12.5, 400, c.dim);
+            f.text(
+                &if min > 0 {
+                    if smooth_core::i18n::chinese() {
+                        format!("{min} 分钟后")
+                    } else {
+                        format!("{} {min} min", tr("in"))
+                    }
+                } else if smooth_core::i18n::chinese() {
+                    "马上".to_string()
+                } else {
+                    tr("now").to_string()
+                },
+                12.5,
+                400,
+                c.dim,
+            );
             f.gap(18.0);
         }
     }

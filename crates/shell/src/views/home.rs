@@ -245,10 +245,23 @@ fn row_height(t: Tab) -> f32 {
 }
 pub fn ago(st: &State, utc: i64) -> String {
     let s = (super::bar::utc(st) - utc).max(0);
+    let zh = smooth_core::i18n::chinese();
     match s {
         0..=59 => tr("now").into(),
-        60..=3599 => format!("{} min", s / 60),
-        3600..=86399 => format!("{} h", s / 3600),
+        60..=3599 => {
+            if zh {
+                format!("{} 分钟", s / 60)
+            } else {
+                format!("{} min", s / 60)
+            }
+        }
+        3600..=86399 => {
+            if zh {
+                format!("{} 小时", s / 3600)
+            } else {
+                format!("{} h", s / 3600)
+            }
+        }
         _ => smooth_core::i18n::plural((s / 86400) as u64, "day", "days", ["dzień", "dni", "dni"]),
     }
 }
