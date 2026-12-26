@@ -235,11 +235,12 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
-            l.pick(
-                tr("Hide by itself"),
-                tr("Touch the edge of the screen to bring it back"),
-                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
-            );
+            let auto = cfg.bar.hide != Hide::Never;
+            let hint = if auto { tr("Touch the edge of the screen to bring it back") } else { tr("The bar stays visible outside full screen") };
+            l.toggle(tr("Automatically hide the taskbar"), hint, auto, |c| c.bar.toggle_auto_hide());
+            if auto {
+                l.pick(tr("When to hide"), "", picks!(cfg.bar.hide, bar.hide; tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always));
+            }
             match cfg.bar.hide {
                 Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),

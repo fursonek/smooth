@@ -59,6 +59,9 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
+        if name == "settings-bar" && has("auto-hide") {
+            st.cfg.bar.hide = smooth_core::config::Hide::Covered;
+        }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
