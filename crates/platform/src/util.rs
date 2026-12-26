@@ -135,6 +135,11 @@ pub fn short_path(p: &std::path::Path) -> String {
     }
 }
 
+/// Whether decimals are written with a comma, as the region settings of Windows have it.
+pub fn decimal_comma() -> bool {
+    reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sDecimal").is_some_and(|d| d == ",")
+}
+
 /// Choices the user made in Windows that the shell follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SystemLook {
