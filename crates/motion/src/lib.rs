@@ -147,6 +147,8 @@ pub struct Motion {
     pub speed: Speed,
     /// Windows' "Animation effects" is off: everything arrives at once.
     pub reduced: bool,
+    /// Icons stay where they are, however springy the rest is.
+    pub grounded: bool,
 }
 
 impl Motion {
@@ -213,9 +215,13 @@ impl Motion {
     pub fn swing(&self) -> Option<Spring> {
         self.spring(13.0, 0.5)
     }
+    /// An icon on the bar that was let go.
+    pub fn release(&self) -> Option<Spring> {
+        self.spring(25.0, if self.grounded { 1.0 } else { 0.42 })
+    }
     /// One hop of an icon, from the ground to the ground.
     pub fn hop(&self) -> Duration {
-        if self.style == Style::Calm {
+        if self.style == Style::Calm || self.grounded {
             Duration::ZERO
         } else {
             self.time(520.0)
@@ -314,5 +320,14 @@ mod tests {
         assert_eq!(m.panel().unwrap().overshoot(), 0.0);
         assert_eq!(m.emerge(1.0).unwrap().overshoot(), 0.0);
         assert!(m.hop().is_zero());
+    }
+
+    #[test]
+    fn icons_can_stay_on_the_ground_while_panels_spring() {
+        let m = Motion { grounded: true, ..Default::default() };
+        assert!(m.hop().is_zero() && !Motion::default().hop().is_zero());
+        assert_eq!(m.release().unwrap().overshoot(), 0.0);
+        assert_eq!(m.panel(), Motion::default().panel());
+        assert!(m.panel().unwrap().overshoot() > 0.0);
     }
 }
