@@ -102,6 +102,12 @@ impl Writer {
         }
     }
 }
+impl Drop for Writer {
+    /// Also after a panic nothing that was to be written is lost.
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
 
 /// A timer that outlives a restart of the program.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -190,6 +196,10 @@ mod tests {
         w.save(bad.clone(), &1).unwrap();
         w.finish();
         assert_eq!(failed.try_recv(), Ok(bad));
+        // Going away waits too.
+        w.save(dir.join("a.json"), &7).unwrap();
+        drop(w);
+        assert_eq!(load::<i32>(&dir.join("a.json")), 7);
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
