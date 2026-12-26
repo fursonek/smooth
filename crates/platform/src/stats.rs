@@ -6,6 +6,7 @@ use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Ioctl::*;
+use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
@@ -41,11 +42,80 @@ pub struct Process {
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
+    utility: Option<CpuUtility>,
+    utility_tried: bool,
     net: Option<(u64, u64, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: std::collections::HashMap<u32, (i64, i64)>,
     per_process: std::collections::HashMap<u32, u64>,
     process_total: u64,
+}
+
+#[repr(C)]
+struct PdhFmtCountervalue {
+    status: u32,
+    value: f64,
+}
+
+struct CpuUtility {
+    query: isize,
+    counter: isize,
+    collect: unsafe extern "system" fn(isize) -> i32,
+    formatted: unsafe extern "system" fn(isize, u32, *mut u32, *mut PdhFmtCountervalue) -> i32,
+    close: unsafe extern "system" fn(isize) -> i32,
+}
+
+impl Drop for CpuUtility {
+    fn drop(&mut self) {
+        unsafe {
+            (self.close)(self.query);
+        }
+    }
+}
+
+impl CpuUtility {
+    /// Open Windows' `% Processor Utility` counter, the same reading Task Manager shows.
+    fn open() -> Option<Self> {
+        unsafe {
+            let lib = LoadLibraryExW(w!("pdh.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+            let open: unsafe extern "system" fn(PCWSTR, usize, *mut isize) -> i32 = std::mem::transmute(GetProcAddress(lib, s!("PdhOpenQueryW"))?);
+            let add: unsafe extern "system" fn(isize, PCWSTR, usize, *mut isize) -> i32 = std::mem::transmute(GetProcAddress(lib, s!("PdhAddEnglishCounterW"))?);
+            let collect: unsafe extern "system" fn(isize) -> i32 = std::mem::transmute(GetProcAddress(lib, s!("PdhCollectQueryData"))?);
+            let formatted: unsafe extern "system" fn(isize, u32, *mut u32, *mut PdhFmtCountervalue) -> i32 = std::mem::transmute(GetProcAddress(lib, s!("PdhGetFormattedCounterValue"))?);
+            let close: unsafe extern "system" fn(isize) -> i32 = std::mem::transmute(GetProcAddress(lib, s!("PdhCloseQuery"))?);
+            let mut query = 0isize;
+            if open(PCWSTR::null(), 0, &mut query) != 0 {
+                return None;
+            }
+            let mut counter = 0isize;
+            if add(query, w!(r"\Processor Information(_Total)\% Processor Utility"), 0, &mut counter) != 0 || collect(query) != 0 {
+                close(query);
+                return None;
+            }
+            Some(Self { query, counter, collect, formatted, close })
+        }
+    }
+
+    fn read(&self) -> Option<f32> {
+        const PDH_FMT_DOUBLE: u32 = 0x0000_0200;
+        const PDH_CSTATUS_VALID_DATA: u32 = 0;
+        const PDH_CSTATUS_NEW_DATA: u32 = 1;
+        unsafe {
+            if (self.collect)(self.query) != 0 {
+                return None;
+            }
+            let mut v = PdhFmtCountervalue { status: 0, value: 0.0 };
+            if (self.formatted)(self.counter, PDH_FMT_DOUBLE, std::ptr::null_mut(), &mut v) != 0 {
+                return None;
+            }
+            matches!(v.status, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA).then_some(v.value).and_then(utility_load)
+        }
+    }
+}
+
+/// Turn a PDH percentage (0–100+) into a 0–1 load value capped like Task Manager.
+fn utility_load(percent: f64) -> Option<f32> {
+    percent.is_finite().then(|| (percent / 100.0).clamp(0.0, 1.0) as f32)
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -66,6 +136,15 @@ impl Sampler {
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
         self.cpu = (idle, total);
+        if !self.utility_tried {
+            self.utility_tried = true;
+            self.utility = CpuUtility::open();
+        }
+        let cpu = if first {
+            0.0
+        } else {
+            self.utility.as_ref().and_then(CpuUtility::read).unwrap_or_else(|| if dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 })
+        };
         let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
@@ -80,7 +159,7 @@ impl Sampler {
         self.net = Some((rx, tx, now));
         let mut disks = disks();
         self.activity(&mut disks);
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
+        Stats { cpu, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -218,5 +297,22 @@ mod tests {
         assert_eq!(busy((10, 100), (10, 100)), 0.0);
         // After a drive was taken out and another has its number.
         assert_eq!(busy((500, 900), (1, 2)), 0.0);
+    }
+
+    #[test]
+    fn utility_percent_clamps_like_task_manager() {
+        assert_eq!(utility_load(0.0), Some(0.0));
+        assert_eq!(utility_load(42.5), Some(0.425));
+        assert_eq!(utility_load(100.0), Some(1.0));
+        assert_eq!(utility_load(118.0), Some(1.0));
+        assert_eq!(utility_load(-2.0), Some(0.0));
+        assert_eq!(utility_load(f64::NAN), None);
+        assert_eq!(utility_load(f64::INFINITY), None);
+    }
+
+    #[test]
+    fn pdh_value_matches_win32_layout() {
+        assert_eq!(size_of::<PdhFmtCountervalue>(), 16);
+        assert_eq!(std::mem::offset_of!(PdhFmtCountervalue, value), 8);
     }
 }
