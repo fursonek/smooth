@@ -977,6 +977,14 @@ impl App {
             Key::Search => toggle(self, What::Start),
             Key::Clips => toggle(self, What::Clips),
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
+            Key::Notifications => {
+                if self.panel() == Some(&What::Home) && !self.soft && self.st.tab == Tab::Notes {
+                    self.close(true);
+                } else {
+                    self.st.tab = Tab::Notes;
+                    self.open(What::Home, Some(self.here()), None);
+                }
+            }
             Key::Tray => {
                 self.open(What::Quick(Quick::Main), Some(self.here()), None);
                 // The icons only have places once Quick settings has been painted.
