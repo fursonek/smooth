@@ -1012,6 +1012,10 @@ impl App {
                 self.dirty |= topic::GITHUB;
             }
             Msg::Limits(accounts, found) => {
+                if st.found.codex_since != found.codex_since {
+                    // A new account's lower usage is not a reset of the previous plan.
+                    self.used_up.retain(|(id, _, _), _| id != "codex");
+                }
                 if st.accounts != accounts || st.found != found {
                     (st.accounts, st.found) = (accounts, found);
                     self.dirty |= topic::LIMITS;

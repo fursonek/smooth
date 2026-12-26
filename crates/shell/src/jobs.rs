@@ -360,6 +360,8 @@ fn age(p: &std::path::Path) -> Option<i64> {
 /// What the search for limits came upon.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
+    /// A change to local sign-in state can mean a different account.
+    pub codex_since: Option<i64>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
     /// Accounts in each source of one's own.
@@ -386,15 +388,17 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     thread("limits", move || {
         let f = claude_file();
         let mut all: Vec<Plan> = std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)).into_iter().collect();
-        if cfg.codex {
-            all.extend(codex());
+        let home = cfg.codex.then(codex_home).flatten();
+        let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
+        if let Some(home) = &home {
+            all.extend(codex(home.join("sessions"), codex_since));
         }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -414,7 +418,10 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             "codex" => 1,
             _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
-        link.send(Msg::Limits(all, found));
+        // A slow custom source may have kept this worker alive across an account switch.
+        if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
+            link.send(Msg::Limits(all, found));
+        }
     });
 }
 /// A page, asked for at most every five minutes.
@@ -429,9 +436,11 @@ fn fetched(url: &str) -> String {
     kept.push((url.into(), Instant::now(), text.clone()));
     text
 }
-fn codex() -> Option<Plan> {
+fn codex_home() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
+}
+fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
-    let root = PathBuf::from(std::env::var_os("USERPROFILE")?).join(r".codex\sessions");
     // Year, month, day: the newest folders are the last ones by name.
     let newest = |p: &PathBuf| {
         let mut v: Vec<PathBuf> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect();
@@ -443,7 +452,7 @@ fn codex() -> Option<Plan> {
     let mut files: Vec<_> = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| Some((age(&f)?, f))).collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
     files.truncate(5);
-    usage::newest_codex(&files, |f| {
+    usage::newest_codex(&files, since, |f| {
         // The limits are repeated all the time, so the end of the file is enough.
         let mut f = std::fs::File::open(f).ok()?;
         let len = f.metadata().ok()?.len();

@@ -160,14 +160,19 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
 
 /// Session files arrive in descending modification order. A later write can be
 /// unrelated to limits, so compare the readings themselves until no newer one can fit.
-pub fn newest_codex<T>(files: &[(i64, T)], read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
+pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
     let mut best: Option<Plan> = None;
     for (at, file) in files {
-        if best.as_ref().is_some_and(|p| p.seen >= *at) {
+        if signed_in.is_some_and(|t| *at <= t) || best.as_ref().is_some_and(|p| p.seen >= *at) {
             break;
         }
         let Some(bytes) = read(file) else { continue };
-        let Some(plan) = codex(&String::from_utf8_lossy(&bytes), *at) else { continue };
+        // File timestamps alone cannot establish which side of a sign-in a reading belongs to.
+        let fallback = if signed_in.is_some() { 0 } else { *at };
+        let Some(plan) = codex(&String::from_utf8_lossy(&bytes), fallback) else { continue };
+        if signed_in.is_some_and(|t| plan.seen <= t) {
+            continue;
+        }
         if best.as_ref().is_none_or(|p| p.seen < plan.seen) {
             best = Some(plan);
         }
@@ -179,6 +184,9 @@ pub fn newest_codex<T>(files: &[(i64, T)], read: impl Fn(&T) -> Option<Vec<u8>>)
 pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     jsonl.lines().rev().filter(|l| l.contains("rate_limits")).find_map(|l| {
         let v: Value = serde_json::from_str(l).ok()?;
+        if v.get("type").is_some_and(|t| t != "event_msg") || v.pointer("/payload/type").is_some_and(|t| t != "token_count") {
+            return None;
+        }
         let limits = v.pointer("/payload/rate_limits").or_else(|| v.get("rate_limits"))?;
         // Extra limits (for example, a single model) can follow the plan in the same session.
         if limits.get("limit_id").and_then(Value::as_str).is_some_and(|id| !id.is_empty() && id != "codex") {
@@ -291,6 +299,29 @@ mod tests {
         assert_eq!(codex(f, 100).unwrap().windows, [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]);
     }
     #[test]
+    fn switching_accounts_waits_for_a_new_reading() {
+        let line = r#"{"timestamp":90,"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":99,"resets_at":700}}}}"#;
+        let files = [(130, line), (119, line)];
+        let read = |s: &&str| Some(s.as_bytes().to_vec());
+        assert_eq!(newest_codex(&files, None, read).unwrap().seen, 90);
+        assert_eq!(newest_codex(&files, Some(100), read), None);
+        assert_eq!(newest_codex(&files, Some(90), read), None);
+        let missing = line.replace(r#""timestamp":90,"#, "");
+        assert_eq!(newest_codex(&[(130, missing.as_str())], Some(100), read), None);
+        let fresh =
+            r#"{"timestamp":115,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":53,"resets_at":700},"secondary":{"used_percent":8,"resets_at":800}}}}"#;
+        let plan = newest_codex(&[(130, line), (119, fresh)], Some(100), read).unwrap();
+        assert_eq!(plan.seen, 115);
+        let ai = Ai::default();
+        let left = |which| (ai.shown(plan.main(which, 120).unwrap().used / 100.0) * 100.0).round() as i32;
+        assert_eq!((left(Number::Session), left(Number::Week)), (47, 92));
+    }
+    #[test]
+    fn unrelated_session_events_are_not_usage_readings() {
+        let quoted = r#"{"type":"response_item","payload":{"rate_limits":{"primary":{"used_percent":1,"resets_at":900}}}}"#;
+        assert_eq!(codex(quoted, 135), None);
+    }
+    #[test]
     fn a_separate_limit_is_not_the_codex_plan() {
         let plan = r#"{"payload":{"rate_limits":{"limit_id":"codex","primary":{"used_percent":46,"resets_at":600}}}}"#;
         let other = r#"{"payload":{"rate_limits":{"limit_id":"codex_other","primary":{"used_percent":98,"resets_at":700}}}}"#;
@@ -304,7 +335,7 @@ mod tests {
         assert_eq!(p.seen, 60);
         assert_eq!(p.windows, [win(80.0, 90, 18000)]);
         let files = [(120, Some(line.to_string())), (100, None), (80, Some(line.replace("01:00", "01:15"))), (70, None)];
-        let newest = newest_codex(&files, |file| Some(file.as_ref()?.as_bytes().to_vec())).unwrap();
+        let newest = newest_codex(&files, None, |file| Some(file.as_ref()?.as_bytes().to_vec())).unwrap();
         assert_eq!((newest.seen, newest.windows[0].resets_at), (75, 105));
     }
     const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
