@@ -177,6 +177,14 @@ pub struct Monitor {
     pub scale: f32,
     pub primary: bool,
 }
+impl Monitor {
+    /// Where the pointer does not stop at the lower edge (or the upper one), because another screen begins there:
+    /// from and to, from the left of this screen.
+    pub fn goes_on(&self, below: bool, all: &[Monitor]) -> Vec<(i32, i32)> {
+        let next = all.iter().filter(|o| o.id != self.id && if below { o.y == self.y + self.h } else { o.y + o.h == self.y });
+        next.map(|o| ((o.x - self.x).max(0), (o.x + o.w - self.x).min(self.w))).filter(|(a, b)| a < b).collect()
+    }
+}
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
         unsafe {
@@ -362,6 +370,15 @@ pub fn give_back() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_pointer_goes_on_where_screens_touch() {
+        let at = |id, x, y, w, h| super::Monitor { id, name: String::new(), x, y, w, h, scale: 1.0, primary: id == 1 };
+        let all = [at(1, 0, 0, 2560, 1440), at(2, 365, -1080, 1920, 1080), at(3, 2560, 0, 1920, 1080)];
+        let on = |i: usize, below| all[i].goes_on(below, &all);
+        assert_eq!(on(1, true), [(0, 1920)], "all of the smaller one");
+        assert_eq!(on(0, false), [(365, 2285)], "and only the middle of the wider one");
+        assert!([on(0, true), on(1, false), on(2, true), on(2, false)].concat().is_empty(), "the end of the desktop, or only a corner");
+    }
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");

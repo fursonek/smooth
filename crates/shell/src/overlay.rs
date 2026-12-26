@@ -171,6 +171,8 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    /// Where another screen begins at the edge the bar is at, from the left: the pointer does not stop there.
+    pub open_edge: Vec<(i32, i32)>,
     hide_at: Option<Instant>,
 }
 
@@ -229,6 +231,7 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: false,
+            open_edge: vec![],
             hide_at: None,
         };
         win::visible(show, true);
