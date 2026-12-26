@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- The bar can stand upright on the left or right side of the screen, its islands stacked. Choose under Settings → Bar →
+  Place on the screen.
+
 ## 0.5.0
 
 ### New
