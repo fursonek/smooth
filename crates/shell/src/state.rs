@@ -200,6 +200,8 @@ pub enum Act {
     Output(String),
     Mixer,
     Mute,
+    /// Mute all microphones, or none.
+    Mic(bool),
     MuteApp(String, bool),
     Mode(os::power::Mode),
     Plan(u128),
