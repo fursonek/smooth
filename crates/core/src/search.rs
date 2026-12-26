@@ -1,21 +1,29 @@
 //! Ranking for Start and Alt+Tab: accent-blind, forgiving, and fast enough to run on every key.
 
 pub fn fold(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
     match c.to_lowercase().next().unwrap_or(c) {
-        'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ă' => 'a',
+        'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ă' | 'ả' | 'ạ' => 'a',
+        'ằ' | 'ẳ' | 'ẵ' | 'ắ' | 'ặ' | 'ầ' | 'ẩ' | 'ẫ' | 'ấ' | 'ậ' => 'a',
         'ć' | 'ç' | 'č' => 'c',
         'ď' | 'đ' => 'd',
-        'ę' | 'é' | 'è' | 'ê' | 'ë' | 'ě' => 'e',
-        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ę' | 'é' | 'è' | 'ê' | 'ë' | 'ě' | 'ẻ' | 'ẽ' | 'ẹ' | 'ề' | 'ể' | 'ễ' | 'ế' | 'ệ' => 'e',
+        'ğ' => 'g',
+        'í' | 'ì' | 'î' | 'ï' | 'ı' | 'ỉ' | 'ĩ' | 'ị' => 'i',
         'ł' | 'ľ' | 'ĺ' => 'l',
         'ń' | 'ñ' | 'ň' => 'n',
-        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ő' => 'o',
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ő' | 'ỏ' | 'ọ' => 'o',
+        'ồ' | 'ổ' | 'ỗ' | 'ố' | 'ộ' | 'ơ' | 'ờ' | 'ở' | 'ỡ' | 'ớ' | 'ợ' => 'o',
         'ř' | 'ŕ' => 'r',
         'ś' | 'š' | 'ß' | 'ș' | 'ş' => 's',
         'ť' | 'ț' | 'ţ' => 't',
-        'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' => 'u',
+        'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' | 'ủ' | 'ũ' | 'ụ' => 'u',
+        'ư' | 'ừ' | 'ử' | 'ữ' | 'ứ' | 'ự' => 'u',
         'ź' | 'ż' | 'ž' => 'z',
-        'ý' | 'ÿ' => 'y',
+        'ý' | 'ÿ' | 'ỳ' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
+        'ё' => 'е',
         c => c,
     }
 }
@@ -146,6 +154,23 @@ mod tests {
         {
             assert!(score(typed, name).is_some(), "{typed}");
             assert_eq!(score(typed, name), score(name, name), "{typed}");
+        }
+    }
+    #[test]
+    fn every_language_can_be_typed_plainly() {
+        // Turkish, Vietnamese and Russian.
+        for (typed, name) in
+            [("dogrulama", "Doğrulama"), ("isik", "Işık"), ("istanbul", "İstanbul"), ("cai dat", "Cài đặt"), ("trinh duyet", "Trình duyệt"), ("dieu khien", "Điều khiển"), ("елка", "Ёлка")]
+        {
+            assert!(score(typed, name).is_some(), "{typed}");
+            assert_eq!(score(typed, name), score(name, name), "{typed}");
+        }
+        // All the vowels of Vietnamese, with every tone.
+        for (plain, marked) in [('a', "àảãáạăằẳẵắặâầẩẫấậ"), ('e', "èẻẽéẹêềểễếệ"), ('i', "ìỉĩíị"), ('o', "òỏõóọôồổỗốộơờởỡớợ"), ('u', "ùủũúụưừửữứự"), ('y', "ỳỷỹýỵ")]
+        {
+            for c in marked.chars().chain(marked.to_uppercase().chars()) {
+                assert_eq!(fold(c), plain, "{c}");
+            }
         }
     }
     #[test]
