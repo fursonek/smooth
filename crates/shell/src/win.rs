@@ -13,6 +13,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::Pointer::GetPointerType;
+use windows::Win32::UI::Shell::{FrameworkInputPane, IFrameworkInputPane, IFrameworkInputPaneHandler, IFrameworkInputPaneHandler_Impl};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +54,8 @@ pub enum Ev {
     Wheel(isize, i32, i32, i32),
     /// The first finger on a touch screen.
     Touch(isize, Touch, i32, i32),
+    /// The keyboard on the screen came up over this part of the desktop (`left, top, right, bottom`), or went away.
+    Keyboard(isize, Option<(i32, i32, i32, i32)>),
     Key(u16),
     Char(char),
     Ime(Ime),
@@ -94,6 +97,8 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    /// Who tells us about the keyboard on the screen, for each window that has asked for it.
+    static PANES: RefCell<Vec<(isize, IFrameworkInputPane, u32)>> = const { RefCell::new(Vec::new()) };
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -412,7 +417,11 @@ pub fn raise(h: isize) {
     }
 }
 pub fn destroy(h: isize) {
+    let gone: Vec<_> = PANES.with_borrow_mut(|all| all.extract_if(.., |p| p.0 == h).collect());
     unsafe {
+        for (_, pane, cookie) in gone {
+            let _ = pane.Unadvise(cookie);
+        }
         let _ = DestroyWindow(hwnd(h));
     }
 }
@@ -459,10 +468,42 @@ pub fn focus(h: isize) {
         let _ = SetFocus(Some(hwnd(h)));
     }
 }
+#[implement(IFrameworkInputPaneHandler)]
+struct Pane(isize);
+impl IFrameworkInputPaneHandler_Impl for Pane_Impl {
+    fn Showing(&self, r: *const RECT, _: BOOL) -> Result<()> {
+        let at = unsafe { r.as_ref() }.map(|r| (r.left, r.top, r.right, r.bottom));
+        push(Ev::Keyboard(self.0, at));
+        Ok(())
+    }
+    fn Hiding(&self, _: BOOL) -> Result<()> {
+        push(Ev::Keyboard(self.0, None));
+        Ok(())
+    }
+}
+fn listen(h: isize) -> Result<()> {
+    use windows::Win32::System::Com::*;
+    PANES.with_borrow_mut(|all| {
+        if all.iter().any(|p| p.0 == h) {
+            return Ok(());
+        }
+        unsafe {
+            let pane: IFrameworkInputPane = CoCreateInstance(&FrameworkInputPane, None, CLSCTX_INPROC_SERVER)?;
+            let who: IFrameworkInputPaneHandler = Pane(h).into();
+            let cookie = pane.AdviseWithHWND(hwnd(h), &who)?;
+            all.push((h, pane, cookie));
+        }
+        Ok(())
+    })
+}
 /// Show or hide the keyboard on the screen. Windows only shows it when there is no other.
 pub fn keyboard(h: isize, on: bool) -> Result<bool> {
     use windows::Win32::System::WinRT::IInputPaneInterop;
     use windows::UI::ViewManagement::InputPane;
+    if on {
+        // Without this it still comes, but we do not get out of its way.
+        let _ = listen(h);
+    }
     let pane: InputPane = unsafe { factory::<InputPane, IInputPaneInterop>()?.GetForWindow(hwnd(h))? };
     if on {
         pane.TryShow()

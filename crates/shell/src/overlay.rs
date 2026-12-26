@@ -252,6 +252,12 @@ impl Overlay {
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
     }
+    /// The keyboard on the screen covers this part of the desktop: everything moves above it.
+    pub fn make_room(&mut self, keyboard: Option<(i32, i32, i32, i32)>) {
+        let (top, bottom) = (self.m.y, self.m.y + self.m.h);
+        let free = keyboard.map_or(self.m.h, |r| smooth_core::layout::above_keyboard((self.m.x, top, self.m.x + self.m.w, bottom), r));
+        self.ctx.h = free as f32 / self.scale;
+    }
     /// Pixels of the desktop as units of the interface on this screen.
     pub fn desktop_point(&self, sx: i32, sy: i32) -> (f32, f32) {
         self.point(sx - self.m.x, sy - self.m.y)

@@ -86,6 +86,12 @@ impl App {
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
             Ev::Touch(h, t, x, y) => self.touch(h, t, x, y),
+            Ev::Keyboard(h, at) => {
+                if let Some(n) = self.index(h) {
+                    self.screens[n].make_room(at);
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
