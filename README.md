@@ -17,7 +17,7 @@ activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons g
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
 screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
-sides.
+sides. Apps pinned on the Windows taskbar appear here too, including custom shortcuts.
 
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*

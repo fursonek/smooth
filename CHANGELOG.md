@@ -60,6 +60,7 @@ Most of this was made by people who joined in since the last version. Thank you 
 - Icons of programs in the background stay in the list. Some of them, Proton VPN for one, were gone after a moment.
 - Windows of programs that run as administrator come back when you click them on the bar.
 - Pins keep the order they have on the Windows taskbar, also when some of the programs are open already.
+- Custom taskbar shortcuts keep their own place in the bar, and changes to Windows taskbar pins appear without restarting Smooth.
 - Smooth no longer closes right after its start on some versions of Windows when there are a few notifications.
 - The bar no longer waits for the Windows taskbar to answer. That could make it hang, most of all on older versions of Windows 11.
 - Events that repeat every month show all their dates, and "the second Tuesday" or "the last working day" are understood.
