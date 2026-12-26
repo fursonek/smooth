@@ -145,6 +145,7 @@ pub struct Overlay {
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
+    thumbs_shown: Vec<(isize, Rect)>,
     strip: Option<Strip>,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
@@ -211,6 +212,7 @@ impl Overlay {
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
+            thumbs_shown: vec![],
             strip: None,
             bar: vec![],
             carriers: vec![],
@@ -464,6 +466,7 @@ impl Overlay {
                 s.glass.pop_out(motion.popover())?;
                 self.leaving.push((s, None));
                 self.thumbs.clear();
+                self.thumbs_shown.clear();
             }
             (None, None) => {}
         }
@@ -509,13 +512,23 @@ impl Overlay {
         Some(px(r, self.scale).offset(self.m.x as f32, self.m.y as f32))
     }
     /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand.
-    fn pictures(&mut self, motion: Motion) {
+     fn pictures(&mut self, motion: Motion) {
         let list = self.wanted_pictures();
         if list.is_empty() {
-            self.thumbs.clear();
-            self.thumbs_at = None;
-        } else {
-            self.thumbs_at = Some(Instant::now() + if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() });
+            if !self.thumbs_shown.is_empty() || self.thumbs_at.is_some() {
+                self.thumbs.clear();
+                self.thumbs_shown.clear();
+                self.thumbs_at = None;
+            }
+        } else if list != self.thumbs_shown {
+            let had = !self.thumbs_shown.is_empty();
+            self.thumbs_shown = list;
+            if had {
+                self.thumbs_at = None;
+                self.thumbs.show(&self.thumbs_shown, 9.0 * self.scale);
+            } else {
+                self.thumbs_at = Some(Instant::now() + if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() });
+            }
         }
     }
     fn wanted_pictures(&self) -> Vec<(isize, Rect)> {
@@ -825,8 +838,7 @@ impl Overlay {
         });
         if self.thumbs_at.is_some_and(|t| now >= t) {
             self.thumbs_at = None;
-            let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&self.thumbs_shown, 9.0 * self.scale);
         }
         soon(self.thumbs_at);
         let panels = &self.panels;
