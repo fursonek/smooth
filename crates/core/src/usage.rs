@@ -201,7 +201,7 @@ pub fn claude_report(jsonl: &str, seen: i64) -> Report {
     if windows.is_empty() {
         let spend = lines.iter().rev().find_map(|v| v.pointer("/usage_report/rate_limits/extra_usage"));
         let used = spend.filter(|s| s.get("is_enabled").and_then(Value::as_bool) == Some(true)).and_then(|s| num(s, &["utilization"]));
-        windows.extend(used.map(|u| Window { label: String::new(), used: u.clamp(0.0, 100.0) as f32, resets_at: 0, length: 30 * DAY }));
+        windows.extend(used.map(|u| Window { label: "Enterprise".into(), used: u.clamp(0.0, 100.0) as f32, resets_at: 0, length: 30 * DAY }));
     }
     match windows.is_empty() {
         true => Report::Nothing,
@@ -348,7 +348,7 @@ mod tests {
         let spend = |limits: &str, extra: &str| claude_report(&format!(r#"{{"usage_report":{{"rate_limits":{{"limits":[{limits}],"extra_usage":{extra}}}}}}}"#), 0);
         let on = r#"{"is_enabled":true,"monthly_limit":100000,"used_credits":25000,"utilization":25.0,"currency":"USD"}"#;
         let Report::Limits(p) = spend("", on) else { panic!() };
-        assert_eq!(p.windows, [win(25.0, 0, 30 * DAY)]);
+        assert_eq!(p.windows, [Window { label: "Enterprise".into(), ..win(25.0, 0, 30 * DAY) }]);
         let Report::Limits(p) = spend("", r#"{"is_enabled":true,"utilization":104.2}"#) else { panic!() };
         assert_eq!(p.windows[0].used, 100.0);
         // Off, or without a ceiling: there is nothing to show.
