@@ -34,6 +34,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Batteries => (360.0, (PAD * 2.0 + 34.0 + st.cells.len().max(1) as f32 * 52.0).min(max).min(560.0)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -42,6 +43,47 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         },
         _ => (300.0, 200.0),
     }
+}
+
+pub fn kind_glyph(k: smooth_core::cells::Kind) -> char {
+    use smooth_core::cells::Kind::*;
+    match k {
+        Mouse => g::MOUSE,
+        Keyboard => g::KEYBOARD,
+        Headset => g::HEADPHONES,
+        Gamepad => g::GAMEPAD,
+        Phone => g::PERSON,
+        Other => g::BATTERY[6],
+    }
+}
+
+pub fn kind_name(k: smooth_core::cells::Kind) -> &'static str {
+    use smooth_core::cells::Kind::*;
+    match k {
+        Mouse => tr("Mouse"),
+        Keyboard => tr("Keyboard"),
+        Headset => tr("Headphones"),
+        Gamepad => tr("Controller"),
+        Phone => tr("Phone"),
+        Other => tr("Wireless device"),
+    }
+}
+
+pub fn cell_text(c: &smooth_core::cells::Cell) -> String {
+    if c.coarse {
+        tr("~{}%").replace("{}", &c.percent.to_string())
+    } else {
+        smooth_core::i18n::percent(c.percent)
+    }
+}
+
+fn batteries(ui: &mut Ui, mut a: Rect) {
+    title(ui, &mut a, tr("Batteries"), "");
+    if ui.st.cells.is_empty() {
+        ui.center(tr("No devices with a battery"), a, 13.0, 400, ui.c.dim);
+        return;
+    }
+    ui.out.body = Some((a, ui.st.cells.len() as f32 * 52.0));
 }
 
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
@@ -131,6 +173,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
+        Island::Batteries => batteries(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
@@ -518,6 +561,20 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Batteries) {
+        let (st, c) = (ui.st, ui.c);
+        for cell in &st.cells {
+            let r = a.cut_top(52.0).inset(0.0, 3.0);
+            ui.card(r);
+            let mut q = r.inset(12.0, 0.0);
+            ui.p.icon(kind_glyph(cell.kind), q.cut_left(22.0), 16.0, c.text);
+            q.cut_left(10.0);
+            ui.right(&cell_text(cell), q.cut_right(56.0), 13.0, 600, if cell.percent <= 20 && !cell.charging { c.bad } else { c.text });
+            ui.text(&cell.name, rect(q.x, q.y + 8.0, q.w, 18.0), 13.0, 600, c.text);
+            ui.text(if cell.charging { tr("Charging") } else { kind_name(cell.kind) }, rect(q.x, q.y + 26.0, q.w, 16.0), 11.5, 400, c.dim);
+        }
+        return;
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
