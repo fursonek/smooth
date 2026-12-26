@@ -111,6 +111,12 @@ Four things learned the hard way:
 
 Slow work (files, network, icons, sound, media) lives on other threads and answers with messages.
 
+## Fingers
+
+A finger arrives as pointer messages and never becomes a mouse: a mouse would stay where the finger was lifted, light things up and open
+previews there. What it wants is decided once, in `core/finger.rs`: a tap is a click, resting is the right button, sideways on the bar or on a
+slider drags, anything else scrolls. Pens still arrive as the mouse. The edge that calls a hidden bar only knows the pointer.
+
 ## Keys
 
 The low-level keyboard hook has a thread to itself and only runs a small state machine (`platform/keys.rs`, tested key by key). If the hook did

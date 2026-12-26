@@ -57,6 +57,8 @@ pub enum Tick {
     /// What is being dragged hangs straight again.
     Level,
     Reveal,
+    /// A finger has rested long enough to mean the right button.
+    Hold,
     /// Is the window on the pointer still wanted there?
     Haul,
     /// Icons of what is being started hop again.
@@ -179,6 +181,10 @@ pub struct App {
     pub last: (i32, i32),
     /// Cursor position when the switcher opened; hover selection waits until it moves.
     pub switch_cursor: Option<(i32, i32)>,
+    /// The finger on a touch screen.
+    pub finger: Option<crate::input::Touching>,
+    /// The window for which the keyboard on the screen was called.
+    pub keyboard: Option<isize>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
@@ -296,6 +302,8 @@ impl App {
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
+            finger: None,
+            keyboard: None,
             key_used: false,
             turned: 0,
             grab: crate::input::Grab::None,
@@ -623,6 +631,7 @@ impl App {
                     self.look_around();
                 }
             }
+            Tick::Hold => self.finger_held(),
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
