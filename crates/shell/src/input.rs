@@ -8,7 +8,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::Island;
+use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -88,13 +88,17 @@ impl App {
         if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
+        // While the bar is away, a panel in the middle of the screen hears the pointer too.
+        if !self.at_edge(&self.screens[n]) {
+            return;
+        }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
         self.screens[n].touched(&self.st, self.motion, x);
         self.after(Tick::Reveal, 30);
     }
-    fn moved(&mut self, h: isize, x: i32, y: i32) {
+    fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        let pos = (self.screens[n].m.x + x, self.screens[n].m.y + y);
+        let pos = (sx, sy);
         self.last = pos;
         if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
             // Re-evaluate hover if a synthetic move already cached the spot under the still cursor.
@@ -104,7 +108,7 @@ impl App {
             return self.haul();
         }
         self.at_the_edge(n);
-        let (x, y) = self.screens[n].point(x, y);
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
             Grab::None => {
                 self.point(n, Some((x, y)));
@@ -219,7 +223,7 @@ impl App {
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
-        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).map(|(s, p)| (win, s, p));
+        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
@@ -275,7 +279,7 @@ impl App {
             _ => None,
         };
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.shown.panel.as_ref().is_some_and(|p| crate::overlay::grows_from(&p.what) == Some(i))));
+            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
@@ -331,14 +335,14 @@ impl App {
         }
     }
 
-    fn press(&mut self, h: isize, button: Button, x: i32, y: i32) {
+    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         if matches!(self.grab, Grab::Window) {
             // Any other button means "never mind".
             win::capture(None);
             return self.let_go();
         }
-        let (x, y) = self.screens[n].point(x, y);
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
         self.point(n, Some((x, y)));
         self.hide_tip();
         self.show_focus(None);
@@ -412,12 +416,12 @@ impl App {
         }
     }
 
-    fn release(&mut self, h: isize, button: Button, x: i32, y: i32) {
+    fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         if matches!(self.grab, Grab::Window) {
-            self.moved(h, x, y);
+            self.moved(h, sx, sy);
         }
-        let (x, y) = self.screens[n].point(x, y);
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
@@ -442,15 +446,18 @@ impl App {
                         }
                         let act = match (&spot.alt, slot) {
                             (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
-                            (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => match self.st.tray.get(*i).map(smooth_platform::tray::owner_pid) {
-                                Some(p) if !smooth_platform::wins::is_shell(p) => Act::Open(What::Menu(Menu::Tray(p))),
-                                _ => spot.alt,
-                            },
+                            (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
+                                let Some(icon) = self.st.tray.get(*i) else { return };
+                                let pid = smooth_platform::tray::owner_pid(icon);
+                                let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
+                                Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
+                            }
                             _ => spot.alt,
                         };
                         self.act(act, at);
                     }
                     Button::Middle => match spot.act {
+                        Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::App(id) => self.act(Act::NewWindow(id), at),
                         Act::Window(w) => self.act(Act::CloseWindow(w), at),
                         _ => {}
@@ -538,6 +545,7 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -590,9 +598,9 @@ impl App {
         }
     }
 
-    fn wheel(&mut self, h: isize, delta: i32, x: i32, y: i32) {
+    fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        let (x, y) = self.screens[n].point(x, y);
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
@@ -622,7 +630,7 @@ impl App {
         }
         self.volume_shown();
     }
-    fn volume_shown(&mut self) {
+    pub fn volume_shown(&mut self) {
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
     }
@@ -806,7 +814,7 @@ impl App {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
-        Some((n, slot.or_else(|| crate::overlay::grows_from(&p.what).map(Slot::Bar))?))
+        Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
     }
     /// Move the focus along the reading order.
     fn step(&mut self, by: isize) {
@@ -945,7 +953,7 @@ impl App {
                 let s = &self.screens[n];
                 if let Some(r) = s.surface(slot).and_then(|f| Some(f.page.caret()?.offset(f.rect.x, f.rect.y))) {
                     let r = crate::surface::px(r, s.scale);
-                    win::caret(s.input, r.x as i32, r.y as i32, r.h as i32);
+                    win::caret(s.input, r.x as i32 - s.input_bounds.0, r.y as i32 - s.input_bounds.1, r.h as i32);
                 }
             }
         }
@@ -979,8 +987,10 @@ impl App {
                 self.focus_tray = true;
             }
             Key::App(n, new) => {
-                if let Some(id) = self.st.tasks.get(n).map(|t| t.id.clone()) {
-                    self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, self.keyboard());
+                // Counted along the bar of the main screen, whatever the others show.
+                let at = At { monitor: self.st.main, ..self.keyboard() };
+                if let Some(id) = self.st.tasks_on(at.monitor).get(n).map(|t| t.id.clone()) {
+                    self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
                 }
             }
             Key::VolumeUp => self.volume(2),
@@ -1113,9 +1123,10 @@ impl App {
     pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
         let Some(n) = self.index(h) else { return };
         match at {
-            Some((x, y)) => {
+            Some((sx, sy)) => {
+                self.last = (sx, sy);
                 self.at_the_edge(n);
-                let (x, y) = self.screens[n].point(x, y);
+                let (x, y) = self.screens[n].desktop_point(sx, sy);
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
