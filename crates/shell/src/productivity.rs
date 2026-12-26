@@ -196,7 +196,7 @@ impl App {
                     files.push((m.modified().ok(), name, m.len(), f.path()));
                 }
             }
-            files.sort_by(|a, b| b.0.cmp(&a.0));
+            files.sort_by_key(|entry| std::cmp::Reverse(entry.0));
             let recent = files
                 .into_iter()
                 .take(12)

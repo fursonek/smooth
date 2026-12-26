@@ -50,11 +50,7 @@ pub struct Preload(std::thread::JoinHandle<Result<ID3D11Device>>);
 
 impl Gfx {
     pub fn preload() -> Option<Preload> {
-        std::thread::Builder::new()
-            .name("graphics device".into())
-            .spawn(d3d_device)
-            .ok()
-            .map(Preload)
+        std::thread::Builder::new().name("graphics device".into()).spawn(d3d_device).ok().map(Preload)
     }
     /// The calling thread needs a dispatcher queue.
     pub fn new() -> Result<Rc<Gfx>> {

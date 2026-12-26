@@ -217,9 +217,9 @@ fn rows(l: &mut List, p: Page) {
             l.pick("Gap", "Pixels between windows", picks!(cfg.bar.gap,bar.gap;"None"=>0,"6"=>6,"12"=>12,"20"=>20));
             l.section("Smart folders");
             l.note("Right-click an app in Start or on the dock and select Smart folders to add or remove it. Each folder holds up to ten apps.");
-            for n in 0..3 {
+            for (n, folder) in cfg.bar.folders.iter().enumerate() {
                 l.field(&format!("Folder {}", n + 1), "", Field::FolderName(n), "Name");
-                for id in &cfg.bar.folders[n] {
+                for id in folder {
                     l.button(&st.app_name(id), "", "Remove", Act::Tool(Action::Assign(id.clone(), n)));
                 }
             }

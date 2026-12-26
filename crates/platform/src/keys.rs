@@ -353,6 +353,13 @@ pub fn stop() {
     }
 }
 
+/// Invoke Task View through the normal Windows shortcut.
+pub fn task_view() {
+    unsafe {
+        SendInput(&[press(VK_LWIN, false), press(VK_TAB, false), press(VK_TAB, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,12 +476,5 @@ mod tests {
         let off = On { win: false, alt_tab: false, volume: false, brightness: 0, clips: false, switching: false };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
-    }
-}
-
-/// Invoke Task View through the normal Windows shortcut.
-pub fn task_view() {
-    unsafe {
-        SendInput(&[press(VK_LWIN, false), press(VK_TAB, false), press(VK_TAB, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
     }
 }
