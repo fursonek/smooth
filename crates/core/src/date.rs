@@ -120,9 +120,12 @@ pub fn span(secs: i64) -> String {
 
 /// The same without rounding, for what somebody has asked for: `1m 30s`.
 pub fn exact(secs: i64) -> String {
-    match secs {
-        61..3600 if secs % 60 != 0 => format!("{}m {}s", secs / 60, secs % 60),
-        _ => span(secs),
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    match (h, m) {
+        _ if secs <= 60 || s == 0 => span(secs),
+        (0, _) => format!("{m}m {s}s"),
+        (_, 0) => format!("{h}h {s}s"),
+        _ => format!("{h}h {m}m {s}s"),
     }
 }
 
@@ -149,6 +152,7 @@ mod tests {
         assert_eq!(countdown(3723), "1:02:03");
         assert_eq!(span(4 * 3600 + 13 * 60), "4h 13m");
         assert_eq!((span(0), span(4), span(59), span(61), exact(90)), ("0m".into(), "4s".into(), "59s".into(), "1m".into(), "1m 30s".into()));
+        assert_eq!([45, 3600, 3630, 5400, 5445].map(exact), ["45s", "1h 0m", "1h 30s", "1h 30m", "1h 30m 45s"]);
         assert!(Date::parse("2026-02-30").is_none());
     }
 }
