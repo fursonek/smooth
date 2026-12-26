@@ -227,7 +227,9 @@ pub fn claude_setup() -> Result<(), String> {
     m.insert("statusLine".into(), line.into());
     write_settings(m)
 }
-fn claude_undo() -> Result<(), String> {
+/// Give the user their own status line back, and forget what Claude Code told.
+pub fn claude_undo() -> Result<(), String> {
+    let _ = std::fs::remove_file(crate::jobs::claude_file());
     let mut m = read_settings()?;
     if !line_of(&m).is_some_and(|c| c.contains(FLAG)) {
         return Ok(());
