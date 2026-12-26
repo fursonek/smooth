@@ -100,6 +100,7 @@ pub enum Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Search,
+    Folder,
     Todo,
     Agenda,
     Timer,
@@ -153,6 +154,9 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    StatusPin(String, bool),
+    StartPage(smooth_core::start::Page),
+    MovePin(String, String),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -411,6 +415,8 @@ pub struct State {
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
+    pub start_page: smooth_core::start::Page,
+    pub start_drag: Option<smooth_core::start::Drag>,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
@@ -493,6 +499,8 @@ impl State {
             results: vec![],
             clips: vec![],
             sort: Sort::All,
+            start_page: Default::default(),
+            start_drag: None,
             selected: 0,
             screen_day: 0,
             wifi_ask: None,

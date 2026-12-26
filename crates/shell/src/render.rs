@@ -83,6 +83,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-shortcuts" => {
+            st.cfg.bar.on_screen_keyboard = true;
+            st.cfg.bar.status_apps = st.taskbar_pins.iter().take(2).cloned().collect();
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -94,6 +99,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-folders" | "start-folder" | "start-drop" => {
+            use smooth_core::start::{Drag, Page, Target};
+            for id in st.taskbar_pins.iter().take(2) {
+                st.cfg.bar.move_start_pin(&st.taskbar_pins, id, "Work");
+            }
+            if name == "start-folder" {
+                st.start_page = Page::Folder("Work".into());
+            } else if name == "start-drop" {
+                st.start_drag = Some(Drag { from: 1, to: Some(Target::Into(0)) });
+            }
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

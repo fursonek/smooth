@@ -19,6 +19,9 @@ screen, at the bottom or at the top, and always in the middle, whatever is on it
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
 
+Right-click an app in Start and choose *Pin to status* to keep it beside the clock. Up to three apps fit there.
+Remove them or add the Windows on-screen keyboard under *Settings → Bar → Clock and status*.
+
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.
@@ -45,6 +48,13 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it.
+
+In Start, drop a pinned app onto another to make a folder, or onto a folder to add it. Drop at the left or right edge
+of a tile to rearrange apps and folders. Inside a folder, drag an app to the top of the panel to take it out.
+Press Esc to cancel a drag. Open a folder and choose the pencil to rename it.
+
+You can also right-click a pin and choose *Move to folder…* or *Remove from folder*. An app you take out stays
+pinned. The folder disappears when its last app leaves.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 

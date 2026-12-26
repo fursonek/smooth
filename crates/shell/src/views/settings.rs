@@ -255,6 +255,12 @@ fn rows(l: &mut List, p: Page) {
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
+            l.section(tr("Clock and status"));
+            l.toggle(tr("On-screen keyboard"), "", cfg.bar.on_screen_keyboard, |c| c.bar.on_screen_keyboard ^= true);
+            l.note(tr("Right-click an app in Start to pin it next to the clock. There is room for three."));
+            for id in &cfg.bar.status_apps {
+                l.button(&st.app_name(id), "", tr("Unpin"), Act::StatusPin(id.clone(), false));
+            }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {

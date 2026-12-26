@@ -264,6 +264,22 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Status => {
             f.gap(6.0);
+            if st.cfg.bar.on_screen_keyboard {
+                f.add(34.0, |ui, r| {
+                    let label = tr("On-screen keyboard");
+                    ui.icon_button(r.center(32.0, 32.0), g::KEYBOARD, label, Act::Url("osk.exe".into())).tip = Some(label.into());
+                });
+            }
+            for id in st.cfg.bar.status_apps.iter().take(smooth_core::config::Bar::STATUS_SLOTS) {
+                f.add(34.0, |ui, r| {
+                    let name = st.app_name(id);
+                    let s = ui.spot(r.center(32.0, 32.0), &name, 16.0, Act::Launch(id.clone()));
+                    s.alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
+                    s.tip = Some(name);
+                    let key = st.cfg.bar.icons.get(id).unwrap_or(id);
+                    ui.picture(&IconRef::App(key.clone()), r.center(20.0, 20.0));
+                });
+            }
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.

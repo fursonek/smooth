@@ -190,6 +190,10 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    pub status_apps: Vec<String>,
+    pub on_screen_keyboard: bool,
+    /// Pinned app id to folder name.
+    pub start_folders: BTreeMap<String, String>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
 }
@@ -319,6 +323,18 @@ impl Default for Look {
         }
     }
 }
+impl Bar {
+    /// Leave room for the clock, the pill and the main app strip.
+    pub const STATUS_SLOTS: usize = 3;
+
+    pub fn pin_status(&mut self, id: String, on: bool) {
+        if !on {
+            self.status_apps.retain(|p| *p != id);
+        } else if self.status_apps.len() < Self::STATUS_SLOTS && !id.is_empty() && !self.status_apps.contains(&id) {
+            self.status_apps.push(id);
+        }
+    }
+}
 impl Default for Bar {
     fn default() -> Self {
         use Island::*;
@@ -339,6 +355,9 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            status_apps: vec![],
+            on_screen_keyboard: false,
+            start_folders: BTreeMap::new(),
             tray_pins: vec![],
         }
     }
@@ -426,6 +445,9 @@ impl Config {
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        if let Some(pins) = &self.bar.start_pins {
+            self.bar.start_folders.retain(|id, name| pins.contains(id) && !name.trim().is_empty());
+        }
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -493,6 +515,20 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn status_shortcuts_are_independent_of_start_and_bar_pins() {
+        let mut c = Config::default();
+        for id in ["a", "b", "a", "c", "d"] {
+            c.bar.pin_status(id.into(), true);
+        }
+        assert_eq!(c.bar.status_apps, ["a", "b", "c"]);
+        c.bar.pin_status("b".into(), false);
+        c.bar.pin_status("d".into(), true);
+        c.bar.on_screen_keyboard = true;
+        assert_eq!(c.bar.status_apps, ["a", "c", "d"]);
+        assert!(c.bar.pins.is_none() && c.bar.start_pins.is_none());
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
     }
     #[test]
     fn one_bad_value_costs_one_value() {
