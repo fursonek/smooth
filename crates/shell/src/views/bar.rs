@@ -710,6 +710,14 @@ fn pill(f: &mut Flow, st: &State) {
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
         }
+        Pill::Keyboard => {
+            let code = st.kbd_lang.as_deref().unwrap_or("");
+            f.gap(16.0);
+            f.icon(g::KEYBOARD, 15.0, c.accent);
+            f.gap(9.0);
+            f.text(code, 14.0, 600, c.text);
+            f.gap(16.0);
+        }
         Pill::Volume => {
             let v = if st.sound.muted { 0.0 } else { st.sound.volume };
             f.gap(16.0);

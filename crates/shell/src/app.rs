@@ -521,7 +521,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.kbd_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -590,6 +590,9 @@ impl App {
                     if self.soft && self.panel() == Some(&What::Code) {
                         self.close(false);
                     }
+                }
+                if self.st.kbd_until.is_some_and(|t| t <= now) {
+                    self.st.kbd_until = None;
                 }
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
@@ -987,6 +990,7 @@ impl App {
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
+                self.refresh_kbd();
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);
@@ -1006,6 +1010,15 @@ impl App {
                 }
             }
             Msg::Stats(s, top) => {
+                let kbd = smooth_platform::keys::keyboard_lang();
+                if st.kbd_lang != kbd {
+                    let changed = st.kbd_lang.is_some() && kbd.is_some();
+                    st.kbd_lang = kbd;
+                    if changed && st.cfg.alerts.kbd_pill {
+                        st.kbd_until = Some(Instant::now() + Duration::from_millis(1200));
+                        self.dirty |= topic::PILL;
+                    }
+                }
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
@@ -1547,7 +1560,8 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        let kbd = st.kbd_until.is_some_and(|t| t > now);
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || kbd || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1912,6 +1926,17 @@ impl App {
         self.cancel(Tick::TrayMenu);
     }
 
+    fn refresh_kbd(&mut self) {
+        let now = smooth_platform::keys::keyboard_lang();
+        if self.st.kbd_lang != now {
+            let changed = self.st.kbd_lang.is_some() && now.is_some();
+            self.st.kbd_lang = now;
+            if changed && self.st.cfg.alerts.kbd_pill {
+                self.st.kbd_until = Some(Instant::now() + Duration::from_millis(1200));
+                self.dirty |= topic::PILL;
+            }
+        }
+    }
     fn tray_foreground(&mut self, settled: bool) {
         let Some(menu) = &mut self.tray_menu else { return };
         let front = wins::foreground();
