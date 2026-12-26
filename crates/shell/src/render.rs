@@ -39,6 +39,10 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        // `edge=left` and so on: where the bar is.
+        if let Some(e) = val("edge").and_then(|e| smooth_core::config::Edge::ALL.iter().find(|x| format!("{x:?}").to_lowercase() == e)) {
+            st.cfg.bar.edge = *e;
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -349,7 +353,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&what, r.w.min(r.h)), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -443,7 +447,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let side = st.cfg.bar.edge.side();
     let (w, h) = match list.first() {
+        None if side => (150.0, 1080.0),
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -460,9 +466,14 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    // Only the strip along the edge the bar is at is in the picture.
+                    let r = match st.cfg.bar.edge {
+                        smooth_core::config::Edge::Bottom => r.offset(0.0, h - ctx.h),
+                        smooth_core::config::Edge::Right => r.offset(w - ctx.w, 0.0),
+                        _ => r,
+                    };
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    glass(p, st, r, views::radius(&what, r.w.min(r.h)));
                     view(p, st, ctx, &what, r);
                 }
             }

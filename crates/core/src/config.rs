@@ -15,7 +15,13 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(Edge { Bottom, Top, Left, Right });
+impl Edge {
+    /// The bar stands along the left or right edge, its islands one below another.
+    pub fn side(self) -> bool {
+        matches!(self, Edge::Left | Edge::Right)
+    }
+}
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -179,6 +185,8 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// Only while the bar hides: a thin line stays at its edge, and maximised windows end beside it.
+    pub thin: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -209,6 +217,14 @@ impl Bar {
 }
 
 impl Bar {
+    /// A bar at the side has no room to grow into a panel, so its panels always float.
+    pub fn floating(&self) -> bool {
+        self.floating_panels || self.edge.side()
+    }
+    // shortcut: no magnifying on a side bar; the lens only knows the horizontal axis. Give it one if anyone misses it.
+    pub fn magnifies(&self) -> bool {
+        self.magnify && !self.edge.side()
+    }
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -330,6 +346,7 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
+            thin: false,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
