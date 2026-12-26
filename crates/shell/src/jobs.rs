@@ -193,18 +193,25 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
     })
 }
 
-/// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
-pub fn stats(link: &Link) -> Sender<Option<bool>> {
-    let (tx, rx) = channel::<Option<bool>>();
+/// Request sent to the background stats sampler thread.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StatsReq {
+    pub top: Option<bool>,
+    pub include_gpu: bool,
+}
+
+/// Measures the computer when asked: `top = Some(true)` also lists what takes the most memory, `Some(false)` processor.
+pub fn stats(link: &Link) -> Sender<StatsReq> {
+    let (tx, rx) = channel::<StatsReq>();
     let link = link.clone();
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
-        while let Ok(mut top) = rx.recv() {
-            while let Ok(t) = rx.try_recv() {
-                top = t;
+        while let Ok(mut req) = rx.recv() {
+            while let Ok(r) = rx.try_recv() {
+                req = StatsReq { top: r.top.or(req.top), include_gpu: r.include_gpu || req.include_gpu };
             }
-            let now = s.sample();
-            link.send(Msg::Stats(now, top.map(|m| s.top(6, m))));
+            let now = s.sample_with_gpu(req.include_gpu);
+            link.send(Msg::Stats(now, req.top.map(|m| s.top(6, m))));
         }
     });
     tx

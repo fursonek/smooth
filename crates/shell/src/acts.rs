@@ -388,6 +388,18 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::PerfToggle => {
+                self.st.perf_open ^= true;
+                self.dirty |= topic::STATS | topic::VIEW;
+                self.demand();
+            }
+            Act::PerfMode(mode) => {
+                self.set(move |c| c.perf.mode = mode);
+                if mode == smooth_core::config::PerfMode::Off {
+                    self.st.perf_open = false;
+                }
+                self.look_around();
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();

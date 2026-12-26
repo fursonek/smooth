@@ -45,6 +45,10 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+    /// Floating top-center Performance Island (compact pill).
+    Perf,
+    /// Expanded Performance Island card.
+    PerfDetail,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +222,8 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    PerfToggle,
+    PerfMode(smooth_core::config::PerfMode),
     Quit,
     RestartExplorer,
 }
@@ -372,6 +378,11 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    pub gpu: VecDeque<f32>,
+    pub fps_history: VecDeque<f32>,
+    pub perf_fps: Option<f32>,
+    pub perf_status: smooth_core::perf::FpsStatus,
+    pub perf_open: bool,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
@@ -461,6 +472,11 @@ impl State {
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
+            fps_history: Default::default(),
+            perf_fps: None,
+            perf_status: smooth_core::perf::FpsStatus::Off,
+            perf_open: false,
             traffic: Default::default(),
             top: vec![],
             notes: vec![],

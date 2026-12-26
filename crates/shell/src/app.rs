@@ -126,7 +126,7 @@ pub struct Services {
     pub net: Sender<net::Cmd>,
     pub notes: Sender<notify::Cmd>,
     pub light: Sender<power::Cmd>,
-    pub stats: Sender<Option<bool>>,
+    pub stats: Sender<jobs::StatsReq>,
     pub clips: Sender<()>,
     pub loader: Loader,
 }
@@ -219,6 +219,8 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Non-invasive ETW FPS monitor, active only while the Performance Island is shown.
+    fps_monitor: Option<os::fps::Monitor>,
     quit: bool,
 }
 
@@ -309,6 +311,7 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            fps_monitor: None,
             quit: false,
         };
         a.tidy();
@@ -457,26 +460,41 @@ impl App {
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        let perf = self.visible && self.shown.perf_monitor.is_some();
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let stats = perf || widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
                 Tick::Stats,
                 if self.st.cpu.len() < 2 {
                     250
-                } else if widget.is_some() {
+                } else if widget.is_some() || (perf && self.st.perf_open) {
                     1000
+                } else if perf {
+                    1500
                 } else {
                     2000
                 },
             );
         } else if !stats {
             self.cancel(Tick::Stats);
+        }
+        // Start or stop non-invasive ETW FPS telemetry strictly with Performance Island visibility.
+        if perf {
+            let fg_pid = wins::pid(util::hwnd(wins::foreground()));
+            match &self.fps_monitor {
+                Some(m) => m.set_pid(fg_pid),
+                None => self.fps_monitor = Some(os::fps::Monitor::start(fg_pid)),
+            }
+        } else if self.fps_monitor.take().is_some() {
+            self.st.perf_fps = None;
+            self.st.perf_status = smooth_core::perf::FpsStatus::Off;
+            self.st.fps_history.clear();
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -530,7 +548,19 @@ impl App {
                     Some(What::Widget(Island::Cpu)) => Some(false),
                     _ => None,
                 };
-                let _ = self.to.stats.send(top);
+                let include_gpu = self.shown.perf_monitor.is_some();
+                if let Some(m) = &self.fps_monitor {
+                    let (fps, status) = m.snapshot();
+                    self.st.perf_fps = fps;
+                    self.st.perf_status = status;
+                    if let Some(v) = fps {
+                        self.st.fps_history.push_back(v);
+                        while self.st.fps_history.len() > 60 {
+                            self.st.fps_history.pop_front();
+                        }
+                    }
+                }
+                let _ = self.to.stats.send(jobs::StatsReq { top, include_gpu });
             }
             Tick::Pill => {
                 let now = Instant::now();
@@ -834,6 +864,9 @@ impl App {
             self.st.active = h;
             self.st.attention.remove(&h);
             self.dirty |= topic::APPS;
+            if let Some(m) = &self.fps_monitor {
+                m.set_pid(wins::pid(util::hwnd(h)));
+            }
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
     }
@@ -903,6 +936,12 @@ impl App {
             }
             Msg::Stats(s, top) => {
                 st.cpu.push_back(s.cpu);
+                if let Some(g) = s.gpu {
+                    st.gpu.push_back(g);
+                    while st.gpu.len() > 60 {
+                        st.gpu.pop_front();
+                    }
+                }
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
                     st.cpu.pop_front();
@@ -1348,7 +1387,15 @@ impl App {
             }
         }
         self.covered = covered;
+        let active_mon = self.st.wins.iter().find(|w| w.hwnd == front).map_or(self.st.main, |w| w.monitor);
+        let mon_ids: Vec<isize> = self.screens.iter().map(|s| s.m.id).collect();
+        let next_perf = smooth_core::perf::target_monitor(self.st.cfg.perf.mode, self.st.main, active_mon, &self.covered, &mon_ids);
+        if self.shown.perf_monitor != next_perf {
+            self.shown.perf_monitor = next_perf;
+            self.dirty |= topic::STATS | topic::VIEW;
+        }
         self.aside();
+        self.demand();
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -1986,6 +2033,9 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
+        if was.perf != now.perf {
+            self.look_around();
+        }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
@@ -2024,6 +2074,7 @@ impl App {
     fn leave(&mut self) {
         self.screen_time();
         self.save();
+        self.fps_monitor = None;
         audio::stop_listening();
         keys::stop();
         tray::stop();

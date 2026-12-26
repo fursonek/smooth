@@ -255,6 +255,14 @@ fn rows(l: &mut List, p: Page) {
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
+            l.section(tr("Performance island"));
+            l.pick(
+                tr("Performance island"),
+                tr("Floating glass overlay at the top center of the screen"),
+                picks!(cfg.perf.mode, perf.mode; tr("Off") => PerfMode::Off, tr("Everywhere") => PerfMode::Everywhere, tr("Full-screen") => PerfMode::Fullscreen),
+            );
+            l.note(tr("Shows FPS, CPU, GPU, RAM and network speeds without hooking or injection."));
+            l.note(tr("Works over desktop and borderless full-screen apps; legacy exclusive full-screen bypasses DWM overlays."));
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {

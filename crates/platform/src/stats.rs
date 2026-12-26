@@ -3,9 +3,11 @@ use std::time::Instant;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Ioctl::*;
+use windows::Win32::System::Performance::*;
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
@@ -20,10 +22,20 @@ pub struct Disk {
     /// How much of the time the drive it is on was at work, 0–1.
     pub busy: f32,
 }
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuAdapter {
+    pub luid: u64,
+    /// 0–1 utilization of the adapter's busiest engine type.
+    pub usage: f32,
+}
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
+    /// 0–1, or `None` when GPU telemetry is unavailable or not yet sampled.
+    pub gpu: Option<f32>,
+    /// Per-adapter GPU readings for multi-GPU setups.
+    pub gpus: Vec<GpuAdapter>,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -46,6 +58,7 @@ pub struct Sampler {
     drives: std::collections::HashMap<u32, (i64, i64)>,
     per_process: std::collections::HashMap<u32, u64>,
     process_total: u64,
+    gpu: Option<GpuMonitor>,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -62,6 +75,12 @@ fn cpu_times() -> (u64, u64) {
 
 impl Sampler {
     pub fn sample(&mut self) -> Stats {
+        self.sample_with_gpu(false)
+    }
+
+    /// Sample system metrics. Pass `include_gpu = true` only when GPU usage is displayed
+    /// so PDH stays idle when nothing needs it.
+    pub fn sample_with_gpu(&mut self, include_gpu: bool) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -78,9 +97,16 @@ impl Sampler {
             (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
         }
         self.net = Some((rx, tx, now));
+        let (gpu, gpus) = if include_gpu {
+            self.gpu.get_or_insert_with(GpuMonitor::new).sample()
+        } else {
+            // Release PDH query when Performance Island stops requesting GPU metrics.
+            self.gpu = None;
+            (None, vec![])
+        };
         let mut disks = disks();
         self.activity(&mut disks);
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
+        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, gpu, gpus, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -144,9 +170,14 @@ impl Sampler {
     }
 }
 
+/// Aggregate bytes across active physical hardware interfaces without double-counting
+/// virtual/filter/loopback adapters. Falls back to the default route interface if needed.
 fn traffic() -> (u64, u64) {
+    if let Some(total) = physical_traffic() {
+        return total;
+    }
     unsafe {
-        // Only the interface that leads to the internet; virtual ones would count twice.
+        // Fallback: only the interface that leads to the internet.
         let mut i = 0u32;
         if GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut i) != 0 {
             return (0, 0);
@@ -156,6 +187,113 @@ fn traffic() -> (u64, u64) {
             return (0, 0);
         }
         (row.InOctets, row.OutOctets)
+    }
+}
+
+fn physical_traffic() -> Option<(u64, u64)> {
+    const HARDWARE: u8 = 0x01;
+    const FILTER: u8 = 0x02;
+    const NOT_MEDIA_CONNECTED: u8 = 0x10;
+    unsafe {
+        let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+        if GetIfTable2(&mut table).is_err() || table.is_null() {
+            return None;
+        }
+        let count = (*table).NumEntries as usize;
+        let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), count);
+        let (mut rx, mut tx, mut any) = (0u64, 0u64, false);
+        for row in rows {
+            let flags = row.InterfaceAndOperStatusFlags._bitfield;
+            let active = row.OperStatus == IfOperStatusUp && flags & HARDWARE != 0 && flags & FILTER == 0 && flags & NOT_MEDIA_CONNECTED == 0;
+            let non_virtual = row.Type != IF_TYPE_SOFTWARE_LOOPBACK && row.Type != IF_TYPE_TUNNEL;
+            if active && non_virtual {
+                rx = rx.saturating_add(row.InOctets);
+                tx = tx.saturating_add(row.OutOctets);
+                any = true;
+            }
+        }
+        FreeMibTable(table as *const _);
+        any.then_some((rx, tx))
+    }
+}
+
+/// PDH-based GPU utilization reader supporting multi-GPU systems without admin rights.
+struct GpuMonitor {
+    query: PDH_HQUERY,
+    counter: PDH_HCOUNTER,
+    primed: bool,
+}
+
+impl GpuMonitor {
+    fn new() -> Self {
+        let mut query = PDH_HQUERY(std::ptr::null_mut());
+        let mut counter = PDH_HCOUNTER(std::ptr::null_mut());
+        unsafe {
+            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
+                return Self { query: PDH_HQUERY(std::ptr::null_mut()), counter: PDH_HCOUNTER(std::ptr::null_mut()), primed: false };
+            }
+            let path = w!(r"\GPU Engine(*)\Utilization Percentage");
+            if PdhAddEnglishCounterW(query, path, 0, &mut counter) != 0 {
+                let _ = PdhCloseQuery(query);
+                return Self { query: PDH_HQUERY(std::ptr::null_mut()), counter: PDH_HCOUNTER(std::ptr::null_mut()), primed: false };
+            }
+            // Prime rate counters so the next collection yields a real delta.
+            let _ = PdhCollectQueryData(query);
+        }
+        Self { query, counter, primed: true }
+    }
+
+    fn sample(&mut self) -> (Option<f32>, Vec<GpuAdapter>) {
+        if self.query.0.is_null() || self.counter.0.is_null() {
+            return (None, vec![]);
+        }
+        unsafe {
+            if PdhCollectQueryData(self.query) != 0 {
+                return (None, vec![]);
+            }
+            if !self.primed {
+                self.primed = true;
+                return (None, vec![]);
+            }
+            let (mut bytes, mut count) = (0u32, 0u32);
+            let status = PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None);
+            if status != PDH_MORE_DATA || bytes == 0 || count == 0 {
+                return (None, vec![]);
+            }
+            let item_size = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+            let mut buf = vec![0u8; bytes as usize];
+            let ptr = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+            if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, Some(ptr)) != 0 {
+                return (None, vec![]);
+            }
+            let cap = buf.len() / item_size.max(1);
+            let n = (count as usize).min(cap);
+            let items = std::slice::from_raw_parts(ptr, n);
+            let mut named: Vec<(String, f64)> = Vec::with_capacity(n);
+            for item in items {
+                let st = item.FmtValue.CStatus;
+                if st != PDH_CSTATUS_VALID_DATA && st != PDH_CSTATUS_NEW_DATA {
+                    continue;
+                }
+                let name = if item.szName.is_null() { String::new() } else { item.szName.to_string().unwrap_or_default() };
+                let val = item.FmtValue.Anonymous.doubleValue;
+                if !name.is_empty() && val.is_finite() {
+                    named.push((name, val));
+                }
+            }
+            let (overall, adapters) = smooth_core::perf::aggregate_gpu_samples(named.iter().map(|(k, v)| (k.as_str(), *v)));
+            (overall, adapters.into_iter().map(|(luid, usage)| GpuAdapter { luid, usage }).collect())
+        }
+    }
+}
+
+impl Drop for GpuMonitor {
+    fn drop(&mut self) {
+        if !self.query.0.is_null() {
+            unsafe {
+                let _ = PdhCloseQuery(self.query);
+            }
+        }
     }
 }
 

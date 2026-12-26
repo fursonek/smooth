@@ -49,6 +49,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// Where the floating top-center Performance Island is shown.
+    PerfMode { Off, Everywhere, Fullscreen }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -129,6 +133,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub perf: Perf,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -286,6 +291,12 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Perf {
+    pub mode: PerfMode,
+}
+
 impl Default for General {
     fn default() -> Self {
         Self {
@@ -419,6 +430,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            perf: section(&t, "perf"),
         };
         c.repair();
         c
@@ -522,5 +534,15 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn perf_mode_defaults_off_and_persists() {
+        assert_eq!(Config::default().perf.mode, PerfMode::Off);
+        assert_eq!(Config::parse("[perf]\nmode = \"invalid\"").perf.mode, PerfMode::Off);
+        let mut c = Config::default();
+        c.perf.mode = PerfMode::Fullscreen;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).perf.mode, PerfMode::Fullscreen);
+        c.perf.mode = PerfMode::Everywhere;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).perf.mode, PerfMode::Everywhere);
     }
 }
