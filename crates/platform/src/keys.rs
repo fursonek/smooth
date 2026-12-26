@@ -4,6 +4,7 @@ use crate::Post;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -233,6 +234,40 @@ fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
 pub fn paste() {
     unsafe {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
+    }
+}
+/// Press Win+D for the user to show or hide the desktop.
+pub fn show_desktop() {
+    unsafe {
+        SendInput(&[press(VK_LWIN, false), press(VK_D, false), press(VK_D, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
+    }
+}
+/// Two-letter code of the foreground window's keyboard layout when more than one layout is installed.
+pub fn keyboard_lang() -> Option<String> {
+    unsafe {
+        if GetKeyboardLayoutList(None) <= 1 {
+            return None;
+        }
+        let fg = GetForegroundWindow();
+        let tid = if fg.0.is_null() { 0 } else { GetWindowThreadProcessId(fg, None) };
+        let hkl = GetKeyboardLayout(tid);
+        let lcid = (hkl.0 as usize & 0xFFFF) as u32;
+        let mut buf = [0u16; 16];
+        let n = GetLocaleInfoW(lcid, LOCALE_SISO639LANGNAME, Some(&mut buf));
+        if n <= 1 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buf[..n as usize - 1]).to_uppercase())
+    }
+}
+/// Ask the foreground window to switch to the next installed keyboard layout.
+pub fn next_keyboard_lang() {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            const INPUTLANGCHANGE_FORWARD: usize = 0x0002;
+            let _ = PostMessageW(Some(fg), WM_INPUTLANGCHANGEREQUEST, WPARAM(INPUTLANGCHANGE_FORWARD), LPARAM(0));
+        }
     }
 }
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
