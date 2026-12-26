@@ -59,6 +59,13 @@ impl App {
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
+            Act::Jump(exe, args) => {
+                self.expect();
+                self.close(false);
+                util::thread("launch", move || {
+                    util::run(&exe, &args, false);
+                });
+            }
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();

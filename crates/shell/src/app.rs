@@ -1617,6 +1617,9 @@ impl App {
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
+        if let What::Menu(Menu::App(id)) = &what {
+            self.st.jumps = smooth_platform::jumps::read(id);
+        }
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
