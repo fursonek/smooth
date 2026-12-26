@@ -13,6 +13,11 @@ pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
+/// Whether the optional Show desktop island owns the right corner, including its margin.
+pub fn desktop_in_corner(ctx: Ctx, r: Rect) -> bool {
+    r.right() > ctx.w - MARGIN - 1.0
+}
+
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
@@ -208,6 +213,7 @@ mod tests {
         let (i, r) = after.pop().unwrap();
         assert_eq!((i, r.w, r.h), (Island::ShowDesktop, bar::H, bar::H));
         assert!((ctx.w - MARGIN - 1.0..=ctx.w - MARGIN).contains(&r.right()));
+        assert!(desktop_in_corner(ctx, r));
         assert_eq!(after, before, "the others do not make room for it");
         // It gives way to a panel that needs its place.
         for (w, stays) in [(300.0, true), (1500.0, false)] {
@@ -218,6 +224,7 @@ mod tests {
         st.cfg.bar.order.rotate_right(1);
         let v = islands(&st, &sh, &mut ctx, None);
         assert_eq!((v[0].0, v[0].1.right() + GAP), (Island::ShowDesktop, v[1].1.x));
+        assert!(!desktop_in_corner(ctx, v[0].1));
         st.cfg.bar.order.rotate_left(1);
         let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
         let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);

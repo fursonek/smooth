@@ -468,11 +468,17 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         match list.first() {
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
+                let corner_island = all.iter().any(|(i, r)| *i == Island::ShowDesktop && layout::desktop_in_corner(ctx, *r));
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
                     glass(p, st, r, views::radius(&what, r.h));
                     view(p, st, ctx, &what, r);
+                }
+                if !corner_island {
+                    let r = smooth_core::layout::desktop_corner(ctx.w, ctx.h, false, layout::STRIP).offset(0.0, h - ctx.h);
+                    glass(p, st, r, 0.0);
+                    view(p, st, ctx, &What::Desktop, r);
                 }
             }
             Some(x) => {

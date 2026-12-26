@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    Desktop,
     Home,
     Start,
     Code,

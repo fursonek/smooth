@@ -2,6 +2,13 @@
 
 use crate::{rect, Rect};
 
+/// A narrow target flush with the right corner of the bar's screen edge.
+pub fn desktop_corner(width: f32, height: f32, top: bool, strip: f32) -> Rect {
+    let w = 8.0_f32.min(width);
+    let h = strip.min(height);
+    rect(width - w, if top { 0.0 } else { height - h }, w, h)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item<K> {
     pub kind: K,
@@ -115,6 +122,19 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_target_reaches_the_corner_at_either_edge() {
+        for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (853.3333, 480.0)] {
+            for top in [false, true] {
+                let r = desktop_corner(w, h, top, 60.0);
+                assert_eq!(r.right(), w);
+                assert_eq!(r.w, 8.0);
+                assert!(r.contains(w - 0.1, if top { 0.1 } else { h - 0.1 }));
+                assert!(!r.contains(w - 8.1, if top { 0.1 } else { h - 0.1 }));
+                assert_eq!(if top { r.y } else { r.bottom() }, if top { 0.0 } else { h });
+            }
+        }
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);
