@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Gregorian = 西曆
+Jalali = 波斯曆
+Dual = 雙曆

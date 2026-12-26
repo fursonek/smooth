@@ -57,6 +57,14 @@ impl Date {
     pub fn week_start(&self, monday: bool) -> Self {
         self.add(-(if monday { self.weekday() } else { (self.weekday() + 1) % 7 } as i64))
     }
+    /// First day of the week containing `self`, where `start` is 0 = Monday … 5 = Saturday, 6 = Sunday.
+    pub fn week_start_day(&self, start: usize) -> Self {
+        let offset = (self.weekday() + 7 - (start % 7)) % 7;
+        self.add(-(offset as i64))
+    }
+    pub fn to_jalali(&self) -> JalaliDate {
+        JalaliDate::from_gregorian(*self)
+    }
     pub fn at(&self, minutes: i64) -> i64 {
         self.days() * DAY + minutes * 60
     }
@@ -126,6 +134,108 @@ pub fn exact(secs: i64) -> String {
     }
 }
 
+/// Solar Hijri (Jalali / Persian) civil date.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct JalaliDate {
+    pub y: i32,
+    pub m: u8,
+    pub d: u8,
+}
+
+/// Breaks table for the standard Iranian Solar Hijri calendar (Kazimierz M. Borkowski).
+const JALALI_BREAKS: [i32; 20] = [-61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 2060, 2097, 2192, 2262, 2324, 2394, 2456, 3178];
+
+/// Returns `(leap, gy, march)` where `leap == 0` means `jy` is a leap year, `gy` is the Gregorian
+/// year in which Farvardin 1 falls, and `march` is the day of March when Farvardin 1 occurs.
+fn jalali_cal(jy: i32) -> (i32, i32, i32) {
+    let gy = jy + 621;
+    let mut leap_j = -14;
+    let mut jp = JALALI_BREAKS[0];
+    let mut jump = 0;
+    for &jm in &JALALI_BREAKS[1..] {
+        jump = jm - jp;
+        if jy < jm {
+            break;
+        }
+        leap_j += (jump / 33) * 8 + (jump % 33) / 4;
+        jp = jm;
+    }
+    let mut n = jy - jp;
+    leap_j += (n / 33) * 8 + (n % 33 + 3) / 4;
+    if jump % 33 == 4 && jump - n == 4 {
+        leap_j += 1;
+    }
+    let leap_g = gy / 4 - ((gy / 100 + 1) * 3) / 4 - 150;
+    let march = 20 + leap_j - leap_g;
+    if jump - n < 6 {
+        n = n - jump + ((jump + 4) / 33) * 33;
+    }
+    let mut leap = ((n + 1).rem_euclid(33) - 1).rem_euclid(4);
+    if leap == -1 {
+        leap = 4;
+    }
+    (leap, gy, march)
+}
+
+impl JalaliDate {
+    pub fn new(y: i32, m: u8, d: u8) -> Self {
+        Self { y, m, d }
+    }
+    pub fn is_leap(y: i32) -> bool {
+        jalali_cal(y).0 == 0
+    }
+    pub fn month_len(&self) -> u8 {
+        match self.m {
+            1..=6 => 31,
+            7..=11 => 30,
+            12 => 29 + Self::is_leap(self.y) as u8,
+            _ => 30,
+        }
+    }
+    pub fn to_gregorian(&self) -> Date {
+        let (_, gy, march) = jalali_cal(self.y);
+        let farvardin1 = Date::new(gy, 3, march as u8).days();
+        let doy = if self.m <= 6 { (self.m as i64 - 1) * 31 + (self.d as i64 - 1) } else { 186 + (self.m as i64 - 7) * 30 + (self.d as i64 - 1) };
+        Date::from_days(farvardin1 + doy)
+    }
+    pub fn from_gregorian(g: Date) -> Self {
+        let days = g.days();
+        let mut jy = g.y - 621;
+        let (_, gy, march) = jalali_cal(jy);
+        let mut farvardin1 = Date::new(gy, 3, march as u8).days();
+        let mut k = days - farvardin1;
+        if k < 0 {
+            jy -= 1;
+            let (_, prev_gy, prev_march) = jalali_cal(jy);
+            farvardin1 = Date::new(prev_gy, 3, prev_march as u8).days();
+            k = days - farvardin1;
+        }
+        let (m, d) = if k < 186 {
+            ((k / 31 + 1) as u8, (k % 31 + 1) as u8)
+        } else {
+            let r = k - 186;
+            ((r / 30 + 7) as u8, (r % 30 + 1) as u8)
+        };
+        Self { y: jy, m, d }
+    }
+    pub fn add_months(&self, n: i32) -> Self {
+        let t = self.y * 12 + self.m as i32 - 1 + n;
+        let mut r = Self { y: t.div_euclid(12), m: (t.rem_euclid(12) + 1) as u8, d: 1 };
+        r.d = self.d.min(r.month_len());
+        r
+    }
+}
+
+/// Replace ASCII digits `0`–`9` with Persian digits `۰`–`۹`.
+pub fn persian_digits(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '0'..='9' => char::from_u32(0x06F0 + (c as u32 - '0' as u32)).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,8 +247,40 @@ mod tests {
         assert_eq!(Date::new(2026, 12, 24).weekday(), 3); // Thursday
         assert_eq!(Date::new(2026, 12, 24).week_start(true), Date::new(2026, 12, 21));
         assert_eq!(Date::new(2026, 12, 24).week_start(false), Date::new(2026, 12, 20));
+        assert_eq!(Date::new(2026, 12, 25).week_start_day(5), Date::new(2026, 12, 19)); // Saturday
         assert_eq!(Date::new(2026, 1, 31).add_months(1), Date::new(2026, 2, 28));
         assert_eq!(Date::new(2026, 1, 15).add_months(-1), Date::new(2025, 12, 15));
+    }
+    #[test]
+    fn jalali_conversion_and_round_trip() {
+        let known = [
+            (Date::new(2026, 12, 25), JalaliDate::new(1405, 10, 4)),
+            (Date::new(2026, 3, 21), JalaliDate::new(1405, 1, 1)),
+            (Date::new(2026, 3, 20), JalaliDate::new(1404, 12, 29)),
+            (Date::new(2025, 3, 21), JalaliDate::new(1404, 1, 1)),
+            (Date::new(2025, 3, 20), JalaliDate::new(1403, 12, 30)),
+            (Date::new(2024, 3, 20), JalaliDate::new(1403, 1, 1)),
+            (Date::new(2000, 3, 20), JalaliDate::new(1379, 1, 1)),
+            (Date::new(1979, 2, 11), JalaliDate::new(1357, 11, 22)),
+        ];
+        for (g, j) in known {
+            assert_eq!(JalaliDate::from_gregorian(g), j, "g->j {g:?}");
+            assert_eq!(j.to_gregorian(), g, "j->g {j:?}");
+        }
+        assert!(JalaliDate::is_leap(1403));
+        assert!(!JalaliDate::is_leap(1404));
+        assert!(!JalaliDate::is_leap(1405));
+        assert!(JalaliDate::is_leap(1408));
+        assert_eq!(JalaliDate::new(1405, 1, 31).add_months(6), JalaliDate::new(1405, 7, 30));
+        assert_eq!(JalaliDate::new(1405, 1, 15).add_months(-1), JalaliDate::new(1404, 12, 15));
+        assert_eq!(persian_digits("1405-10-04"), "۱۴۰۵-۱۰-۰۴");
+        let start = Date::new(1900, 1, 1).days();
+        let end = Date::new(2150, 12, 31).days();
+        for z in start..=end {
+            let g = Date::from_days(z);
+            let j = JalaliDate::from_gregorian(g);
+            assert_eq!(j.to_gregorian(), g);
+        }
     }
     #[test]
     fn formats() {
