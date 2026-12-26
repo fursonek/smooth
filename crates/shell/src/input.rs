@@ -598,7 +598,7 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].point(x, y);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
+        let bar = wheel_adjusts_volume(self.screens[n].surface(slot).map(|s| &s.what), &self.st.pill(), self.st.track.is_some());
         if bar {
             // Fine wheels send many small steps.
             self.turned += delta;
@@ -1179,6 +1179,10 @@ fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<P
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
 
+fn wheel_adjusts_volume(what: Option<&What>, pill: &Pill, has_track: bool) -> bool {
+    matches!(what, Some(What::Island(Island::Pill))) && has_track && matches!(pill, Pill::Media | Pill::Volume)
+}
+
 fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     match *origin {
         Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
@@ -1211,5 +1215,18 @@ mod tests {
         assert!(pointer_moved(&mut origin, (505, 300)));
         assert_eq!(origin, None);
         assert!(pointer_moved(&mut origin, (500, 300)));
+    }
+
+    #[test]
+    fn wheel_changes_volume_only_on_media_pill() {
+        let pill = What::Island(Island::Pill);
+        let status = What::Island(Island::Status);
+        assert!(wheel_adjusts_volume(Some(&pill), &Pill::Media, true));
+        assert!(wheel_adjusts_volume(Some(&pill), &Pill::Volume, true));
+        assert!(!wheel_adjusts_volume(Some(&pill), &Pill::Volume, false));
+        assert!(!wheel_adjusts_volume(Some(&pill), &Pill::Idle, false));
+        assert!(!wheel_adjusts_volume(Some(&pill), &Pill::Timer, true));
+        assert!(!wheel_adjusts_volume(Some(&status), &Pill::Media, true));
+        assert!(!wheel_adjusts_volume(Some(&status), &Pill::Idle, false));
     }
 }
