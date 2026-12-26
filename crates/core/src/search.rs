@@ -13,6 +13,7 @@ pub fn fold(c: char) -> char {
         'ú' | 'ù' | 'û' | 'ü' | 'ů' => 'u',
         'ź' | 'ż' | 'ž' => 'z',
         'ý' | 'ÿ' => 'y',
+        'ё' => 'е',
         c => c,
     }
 }
@@ -125,6 +126,7 @@ mod tests {
     #[test]
     fn ranks() {
         let apps = ["Visual Studio Code", "Discord", "Disk Cleanup", "Microsoft Edge", "Settings", "Źródło", "Paint 3D", "Notepad++", "Steam"];
+        assert!(score("учетные", "Учётные записи").is_some());
         assert_eq!(best("disc", &apps), Some("Discord"));
         assert_eq!(best("vsc", &apps), Some("Visual Studio Code"));
         assert_eq!(best("code", &apps), Some("Visual Studio Code"));

@@ -61,8 +61,11 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
-Colours follow the wallpaper. There is a dark and a light theme, English and Polish, keyboard control everywhere, names
-and values for screen readers, and no movement when Windows is told to show no animations.
+Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values
+for screen readers, and no movement when Windows is told to show no animations.
+
+Smooth follows the Windows language and region by default. Choose English, Polish or Russian under *Settings → General → Language*.
+Try `таймер 10` in search or `Обед завтра в 13:00` in the calendar.
 
 | Keys | |
 |---|---|
@@ -77,6 +80,10 @@ and values for screen readers, and no movement when Windows is told to show no a
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 
 Each of these can be handed back to Windows in the settings.
+
+In *Settings → General*, turn on *Start with Windows* to open Smooth when you sign in.
+*Hide my profile* removes the name and avatar from Start and leaves your name out of greetings.
+To show a nickname in both places, enter it under *What to call you* with the profile visible.
 
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
