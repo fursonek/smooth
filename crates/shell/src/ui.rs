@@ -138,6 +138,8 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    /// Show a download arrow on the front card during a transfer.
+    Productivity(bool),
     /// The mark of Start.
     Mark,
 }
@@ -147,6 +149,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Productivity(a), Drawn::Productivity(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
             _ => false,
         }
@@ -392,6 +395,16 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Productivity(downloading) => {
+            let unit = r.h / 24.0;
+            let card = |x: f32, y: f32| rect(r.x + x * unit, r.y + y * unit, 17.0 * unit, 17.0 * unit);
+            let radius = 4.5 * unit;
+            p.fill(card(1.0, 1.0), radius, c.accent.mix(c.text, 0.55));
+            let face = card(6.0, 6.0);
+            p.fill(face.inset(-unit, -unit), radius + unit, c.solid);
+            p.fill_gradient(face, radius, &[(0.0, c.accent.mix(c.text, 0.18)), (1.0, c.accent)], false);
+            p.icon(if *downloading { g::DOWNLOAD } else { g::CHECK }, face, 12.0 * unit, c.on_accent);
+        }
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

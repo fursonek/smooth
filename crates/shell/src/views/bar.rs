@@ -16,6 +16,7 @@ pub const PILL_H: f32 = 46.0;
 
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
+const TOOLS: &str = "productivity:";
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -465,8 +466,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     });
     if st.cfg.bar.tools {
         f.add(st.cfg.bar.slot as f32, |ui, r| {
-            ui.p.icon(if st.tools.cancel.is_some() { g::DOWNLOAD } else { g::FOLDER }, r, icon * 0.82, c.accent);
+            ui.out.sprites.push(Sprite { key: TOOLS.into(), r: r.center(icon, icon).offset(0.0, -1.0), draw: Drawn::Productivity(st.tools.cancel.is_some()), magnify: true });
             let s = ui.spot(r.center(38., 34.), "Productivity", 11., Act::Open(What::Menu(Menu::Tools)));
+            s.pic = Some(TOOLS.into());
             s.alt = Act::Open(What::Settings(Page::Productivity));
             s.tip = Some("Folders, workspaces and downloads".into());
         });
