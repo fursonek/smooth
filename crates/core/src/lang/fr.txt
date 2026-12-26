@@ -552,3 +552,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Small changes = Petits changements
+Caps Lock and another sound output show for a moment = Verr. Maj et une autre sortie audio s’affichent un instant

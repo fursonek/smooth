@@ -551,3 +551,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Small changes = Мелкие изменения
+Caps Lock and another sound output show for a moment = Caps Lock и другой аудиовыход показываются на мгновение

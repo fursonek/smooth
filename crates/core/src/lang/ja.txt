@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Small changes = 小さな変更
+Caps Lock and another sound output show for a moment = Caps Lock と音声出力の切り替えを少しの間表示します
