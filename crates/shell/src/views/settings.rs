@@ -260,7 +260,18 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
+            l.toggle(tr("Manual island positions"), tr("Keep apps centered and place other islands anywhere on the bar"), cfg.bar.free_layout, |c| c.bar.free_layout ^= true);
+            l.toggle(tr("Lock island positions"), tr("Prevent islands from being dragged"), cfg.bar.locked, |c| c.bar.locked ^= true);
+            if cfg.bar.free_layout && !cfg.bar.positions.is_empty() {
+                l.button(tr("Reset island positions"), "", tr("Reset"), Act::Set(Rc::new(|c| c.bar.positions.clear())));
+            }
+            l.note(if cfg.bar.locked {
+                tr("Islands are locked. Unlock them above to move them.")
+            } else if cfg.bar.free_layout {
+                tr("Drag any island anywhere along the bar. Apps stay centered.")
+            } else {
+                tr("Drag islands along the bar to arrange them.")
+            });
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);

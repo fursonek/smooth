@@ -83,6 +83,96 @@ pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize) {
     }
 }
 
+/// Convert a normalized position `t` in `0.0..=1.0` to a left `x` coordinate within `[margin, width - margin - w]`.
+pub fn pos_to_x(t: f32, w: f32, width: f32, margin: f32) -> f32 {
+    let min_x = margin;
+    let max_x = (width - margin - w).max(margin);
+    (min_x + t.clamp(0.0, 1.0) * (max_x - min_x)).round()
+}
+
+/// Convert a left `x` coordinate within `[margin, width - margin - w]` to a normalized position in `0.0..=1.0`.
+pub fn x_to_pos(x: f32, w: f32, width: f32, margin: f32) -> f32 {
+    let min_x = margin;
+    let max_x = (width - margin - w).max(margin);
+    if max_x > min_x {
+        ((x - min_x) / (max_x - min_x)).clamp(0.0, 1.0)
+    } else {
+        0.5
+    }
+}
+
+/// Place items within `[min_x, max_x]` keeping their desired `x` whenever they do not overlap.
+/// Expects `items` sorted left-to-right by desired `x`. Each entry is `(kind, desired_x, w)`.
+pub fn settle_segment<K: Copy>(items: &[(K, f32, f32)], min_x: f32, max_x: f32, gap: f32) -> Vec<Placed<K>> {
+    if items.is_empty() {
+        return vec![];
+    }
+    let mut out = Vec::with_capacity(items.len());
+    let mut floor = min_x;
+    for &(kind, desired_x, w) in items {
+        let x = desired_x.max(floor).round();
+        out.push(Placed { kind, x, w });
+        floor = x + w + gap;
+    }
+    if let Some(last) = out.last_mut() {
+        if last.x + last.w > max_x {
+            last.x = (max_x - last.w).round();
+            for i in (0..out.len().saturating_sub(1)).rev() {
+                let next_x = out[i + 1].x;
+                let max_prev = (next_x - gap - out[i].w).round();
+                if out[i].x > max_prev {
+                    out[i].x = max_prev;
+                }
+            }
+        }
+    }
+    if out[0].x < min_x {
+        let mut cursor = min_x;
+        for p in &mut out {
+            p.x = cursor.round();
+            cursor = p.x + p.w + gap;
+        }
+    }
+    out
+}
+
+/// Grow one island in a freely positioned row. Neighbours stay at their custom positions unless they collide.
+pub fn grow_free<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
+    let old = row[at];
+    let last = (width - margin - w).max(margin);
+    let new = Placed { x: (old.x + (old.w - w) * 0.5).round().clamp(margin, last), w, ..old };
+
+    let mut left = Vec::new();
+    let mut limit = new.x;
+    for p in row[..at].iter().rev() {
+        let x = if p.x + p.w + gap > limit { (limit - gap - p.w).round() } else { p.x };
+        if x < margin {
+            break;
+        }
+        left.push(Placed { x, ..*p });
+        limit = x;
+    }
+    left.reverse();
+
+    let mut right = Vec::new();
+    let mut limit = new.x + new.w + gap;
+    for p in &row[at + 1..] {
+        let x = if p.x < limit { limit.round() } else { p.x };
+        if x + p.w > width - margin {
+            break;
+        }
+        right.push(Placed { x, ..*p });
+        limit = x + p.w + gap;
+    }
+
+    let mut out = Vec::with_capacity(left.len() + 1 + right.len());
+    out.extend(left);
+    out.push(new);
+    out.extend(right);
+    out
+}
+
 /// Where a window of that size goes when it is dropped at a point: around it, but never over the
 /// edges of `work`, and no larger than that.
 pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
@@ -182,5 +272,45 @@ mod tests {
         assert_eq!(b, (400, 420, 1120, 660));
         assert!(b.2 < 1920 && b.3 < 1080);
         assert_eq!(input_bounds(&[(-40, 1030, 2000, 1120, 18)], 1920, 1080), (0, 1030, 1920, 50));
+    }
+    #[test]
+    fn pos_and_x_round_trip() {
+        let x = pos_to_x(0.0, 100.0, 1000.0, 8.0);
+        assert_eq!(x, 8.0);
+        assert_eq!(x_to_pos(x, 100.0, 1000.0, 8.0), 0.0);
+        let x = pos_to_x(1.0, 100.0, 1000.0, 8.0);
+        assert_eq!(x, 892.0);
+        assert_eq!(x_to_pos(x, 100.0, 1000.0, 8.0), 1.0);
+        let mid = pos_to_x(0.5, 100.0, 1000.0, 8.0);
+        assert_eq!(mid, 450.0);
+        assert!((x_to_pos(mid, 100.0, 1000.0, 8.0) - 0.5).abs() < 1e-3);
+        assert_eq!(x_to_pos(50.0, 100.0, 100.0, 8.0), 0.5);
+    }
+    #[test]
+    fn settle_segment_keeps_gaps_and_resolves_collisions() {
+        let items = [('a', 20.0, 50.0), ('b', 200.0, 60.0)];
+        let placed = settle_segment(&items, 8.0, 500.0, 8.0);
+        assert_eq!(placed, [Placed { kind: 'a', x: 20.0, w: 50.0 }, Placed { kind: 'b', x: 200.0, w: 60.0 }]);
+
+        let colliding = [('a', 100.0, 50.0), ('b', 120.0, 60.0)];
+        let placed = settle_segment(&colliding, 8.0, 500.0, 8.0);
+        assert_eq!(placed, [Placed { kind: 'a', x: 100.0, w: 50.0 }, Placed { kind: 'b', x: 158.0, w: 60.0 }]);
+
+        let edge = [('a', 430.0, 50.0), ('b', 460.0, 60.0)];
+        let placed = settle_segment(&edge, 8.0, 500.0, 8.0);
+        assert_eq!(placed[1], Placed { kind: 'b', x: 440.0, w: 60.0 });
+        assert_eq!(placed[0], Placed { kind: 'a', x: 382.0, w: 50.0 });
+    }
+    #[test]
+    fn grow_free_only_moves_colliding_neighbours() {
+        let row = [Placed { kind: 'l', x: 20.0, w: 80.0 }, Placed { kind: 'n', x: 360.0, w: 80.0 }, Placed { kind: 'p', x: 460.0, w: 120.0 }, Placed { kind: 'r', x: 860.0, w: 80.0 }];
+        let grown = grow_free(&row, 'p', 320.0, 1000.0, 8.0, 8.0);
+        assert_eq!(grown[0], Placed { kind: 'l', x: 20.0, w: 80.0 });
+        assert_eq!(grown[2], Placed { kind: 'p', x: 360.0, w: 320.0 });
+        assert_eq!(grown[1], Placed { kind: 'n', x: 272.0, w: 80.0 });
+        assert_eq!(grown[3], Placed { kind: 'r', x: 860.0, w: 80.0 });
+
+        let tiny = grow_free(&row, 'p', 900.0, 1000.0, 8.0, 8.0);
+        assert_eq!(tiny, [Placed { kind: 'p', x: 70.0, w: 900.0 }]);
     }
 }
