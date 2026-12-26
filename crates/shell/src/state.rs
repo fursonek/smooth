@@ -65,6 +65,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    Island(Island),
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
