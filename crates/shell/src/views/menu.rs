@@ -103,6 +103,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
+            i(g::CLOCK, tr("Hibernate"), Act::Session(Session::Hibernate)),
             i(g::SIGN_OUT, tr("Sign out"), Act::Session(Session::SignOut)),
             None,
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
