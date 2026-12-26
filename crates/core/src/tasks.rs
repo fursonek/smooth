@@ -120,6 +120,27 @@ pub struct Shortcut {
 /// goes by its path, and if there is more to it than the program, by the shortcut. A pin that nobody recognises
 /// stays as it is.
 pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> Vec<String> {
+    mend_with(pins, shortcuts, apps, |_, _| {})
+}
+
+/// Keep folder assignments when Windows supplies better ids. Two shortcuts can resolve to the
+/// same app, so carry over the first folder in pin order before removing duplicate pins.
+pub fn mend_bar(bar: &mut crate::config::Bar, shortcuts: &[Shortcut], apps: &[(&str, &str)]) {
+    if let Some(pins) = &mut bar.pins {
+        *pins = mend(pins, shortcuts, apps);
+    }
+    bar.status_apps = mend(&bar.status_apps, shortcuts, apps);
+    if let Some(pins) = &mut bar.start_pins {
+        let mut folders = std::mem::take(&mut bar.start_folders);
+        *pins = mend_with(pins, shortcuts, apps, |old, new| {
+            if let Some(name) = folders.remove(old) {
+                bar.start_folders.entry(new.to_owned()).or_insert(name);
+            }
+        });
+    }
+}
+
+fn mend_with(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)], mut resolved: impl FnMut(&str, &str)) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in pins {
         let known = apps.iter().any(|a| a.0 == p);
@@ -132,6 +153,7 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> V
             None if exe.is_empty() => shortcut.map_or(p, |s| &s.file),
             None => exe,
         };
+        resolved(p, id);
         let id = id.to_string();
         if !out.contains(&id) {
             out.push(id);
@@ -206,6 +228,42 @@ mod tests {
         assert_eq!(good, s(&["Edge", "Steam", "Vpn", "Gone", r"C:\other.exe", r"D:\only.exe"]));
         assert_eq!(mend(&good, &shortcuts, &apps), good);
         assert_eq!(mend(&pins, &shortcuts, &[]), pins, "before the apps are known");
+    }
+    #[test]
+    fn folders_and_status_follow_the_app_when_its_id_becomes_known() {
+        use crate::config::Config;
+        let apps = [("Steam", r"C:\Steam\steam.exe"), ("Vpn", r"C:\P\Vpn\Vpn.Launcher.exe")];
+        let shortcuts = [Shortcut { id: "Vpn.Taskbar".into(), program: apps[1].1.into(), ..Default::default() }];
+        let helper = r"C:\Steam\bin\cef\steamwebhelper.exe";
+        let pins = s(&[helper, "Steam", "Vpn.Taskbar", "Other"]);
+        let mut c = Config::default();
+        c.bar.move_start_pin(&pins, helper, "Games");
+        c.bar.move_start_pin(&pins, "Steam", "Duplicate");
+        c.bar.move_start_pin(&pins, "Vpn.Taskbar", "Work");
+        c.bar.status_apps = s(&["Vpn.Taskbar", helper, "Steam"]);
+        let original = c.clone();
+        mend_bar(&mut c.bar, &shortcuts, &[]);
+        assert_eq!(c, original);
+        mend_bar(&mut c.bar, &shortcuts, &apps);
+        c.repair();
+        assert_eq!(c.bar.start_pins, Some(s(&["Steam", "Vpn", "Other"])));
+        assert_eq!(c.bar.start_folders.len(), 2);
+        assert_eq!(c.bar.start_folders["Steam"], "Games");
+        assert_eq!(c.bar.start_folders["Vpn"], "Work");
+        assert_eq!(c.bar.status_apps, ["Vpn", "Steam"]);
+        assert!(c.bar.pins.is_none());
+        let mut restored = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        mend_bar(&mut restored.bar, &shortcuts, &apps);
+        assert_eq!(restored, c);
+    }
+    #[test]
+    fn mending_status_alone_keeps_start_following_the_bar() {
+        let apps = [("Steam", r"C:\Steam\steam.exe")];
+        let mut bar = crate::config::Bar::default();
+        bar.pin_status(r"C:\Steam\bin\cef\steamwebhelper.exe".into(), true);
+        mend_bar(&mut bar, &[], &apps);
+        assert_eq!(bar.status_apps, ["Steam"]);
+        assert!(bar.pins.is_none() && bar.start_pins.is_none());
     }
     #[test]
     fn profiles_of_a_browser_stay_apart() {

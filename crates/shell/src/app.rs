@@ -1252,10 +1252,10 @@ impl App {
     fn mend_pins(&mut self) {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
-        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
-        st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        let mut bar = st.cfg.bar.clone();
+        smooth_core::tasks::mend_bar(&mut bar, &st.shortcuts, &apps);
+        st.taskbar_pins = smooth_core::tasks::mend(&st.taskbar_pins, &st.shortcuts, &apps);
+        self.set(|c| c.bar = bar);
     }
 
     /// Read the list of windows and match them with apps.
