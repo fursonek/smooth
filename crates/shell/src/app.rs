@@ -784,7 +784,9 @@ impl App {
                 self.to.notes(notify::Cmd::Seen(on));
                 if on {
                     self.after(Tick::Look, 0);
-                    self.after(Tick::Agents, 0);
+                    if self.st.cfg.alerts.agents != Agents::Off {
+                        self.after(Tick::Agents, 0);
+                    }
                 }
             }
             Ev::Power => {
