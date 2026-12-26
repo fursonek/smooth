@@ -106,7 +106,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
-    if words.len() > 1 && ["timer", "minutnik"].contains(&words[0].to_lowercase().as_str()) {
+    if words.len() > 1 && ["timer", "minutnik", "таймер"].contains(&words[0].to_lowercase().as_str()) {
         if let Some(s) = quickadd::duration(&words[1..].join(" ")) {
             v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
         }
@@ -182,7 +182,7 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
 mod tests {
     use super::*;
     fn state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, lang: smooth_core::i18n::Locale::En, accent: None };
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
@@ -235,15 +235,32 @@ mod tests {
                 } else if f.path().extension().is_some_and(|e| e == "rs") {
                     let s = std::fs::read_to_string(f.path()).unwrap();
                     out.extend(s.split("tr(\"").skip(1).filter_map(|t| Some(t[..t.find("\")")?].to_string())));
+                    for rest in s.split("plural(").skip(1) {
+                        let Some(end) = rest.find(')') else { continue };
+                        let args = &rest[..end];
+                        let qs: Vec<&str> = args.split('"').skip(1).step_by(2).collect();
+                        if qs.len() >= 2 {
+                            out.push(format!("{}|{}", qs[0], qs[1]));
+                        }
+                    }
                 }
             }
         }
         let mut all: Vec<String> = PAGES.iter().map(|p| p.0.to_string()).collect();
-        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
-        all.retain(|t| !t.contains("\").skip"));
+        let shell_src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let core_src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/src");
+        walk(&shell_src, &mut all);
+        walk(&core_src, &mut all);
+        all.retain(|t| !t.contains("\").skip") && !t.contains("one|many"));
         assert!(all.len() > 300);
-        let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
-        assert!(missing.is_empty(), "{missing:?}");
+        for &loc in smooth_core::i18n::Locale::TRANSLATED {
+            let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known_in(loc, t)).collect();
+            assert!(missing.is_empty(), "missing in {}: {missing:?}", loc.code());
+        }
+    }
+    #[test]
+    fn russian_timer_command() {
+        assert!(results(&state(), "таймер 10").iter().any(|h| matches!(h.act, Act::Timer(600))));
     }
     #[test]
     fn the_web_is_always_an_option() {

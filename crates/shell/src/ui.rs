@@ -405,13 +405,14 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
 
 /// `1,5 GB` style, short.
 pub fn bytes(n: u64) -> String {
+    use smooth_core::i18n::tr;
     let n = n as f64;
     let (v, u) = match n {
-        n if n >= 1e12 => (n / 1099511627776.0, "TB"),
-        n if n >= 1e9 => (n / 1073741824.0, "GB"),
-        n if n >= 1e6 => (n / 1048576.0, "MB"),
-        _ => (n / 1024.0, "KB"),
+        n if n >= 1e12 => (n / 1099511627776.0, tr("TB")),
+        n if n >= 1e9 => (n / 1073741824.0, tr("GB")),
+        n if n >= 1e6 => (n / 1048576.0, tr("MB")),
+        _ => (n / 1024.0, tr("KB")),
     };
-    let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {u}", if smooth_core::i18n::polish() { s.replace('.', ",") } else { s })
+    let s = if v >= 100.0 || n < 1e6 { format!("{v:.0}") } else { format!("{v:.1}") };
+    format!("{} {u}", if smooth_core::i18n::locale().decimal_comma() { s.replace('.', ",") } else { s })
 }

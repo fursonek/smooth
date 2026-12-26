@@ -129,7 +129,7 @@ impl StashItem {
             t += &format!("\nscreenshot\n{}", tr("Screenshot"));
         }
         if self.link().is_some() {
-            t += "\nlink";
+            t += &format!("\nlink\n{}", tr("Link"));
         }
         t.chars().map(fold).collect()
     }

@@ -62,7 +62,7 @@ fn plain(name: &str) -> String {
     let extra = |w: &&str| {
         let v = w.trim_start_matches('v');
         let number = v.contains('.') && v.chars().all(|c| c.is_ascii_digit() || c == '.');
-        !number && !["x64", "x86", "64-bit", "32-bit", "version", "wersja", "-"].contains(w)
+        !number && !["x64", "x86", "64-bit", "32-bit", "version", "wersja", "версия", "-"].contains(w)
     };
     let s = s.split_whitespace().filter(extra).collect::<Vec<_>>().join(" ");
     s.strip_prefix("microsoft ").map(String::from).unwrap_or(s)
