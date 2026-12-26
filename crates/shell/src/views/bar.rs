@@ -129,6 +129,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Next(_, _, title, _) => (title, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -718,18 +719,59 @@ fn pill(f: &mut Flow, st: &State) {
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }
-        Pill::Next(start, title) => {
-            let min = (start - st.now + 59) / 60;
+        Pill::Next(start, _, title, kind) => {
+            f.gap(14.0);
+            match kind {
+                PillEventKind::Ongoing => {
+                    f.add(16.0, |ui, r| {
+                        ui.p.circle(r.cx(), r.cy(), 7.0, c.accent.alpha(0.26));
+                        ui.p.circle(r.cx(), r.cy(), 3.8, c.accent);
+                    });
+                    f.gap(8.0);
+                    let w = f.sh.measure(&title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
+                    f.gap(8.0);
+                    f.text(tr("now"), 12.0, 600, c.accent);
+                }
+                PillEventKind::NextToday => {
+                    draw_mini_calendar(f, st, c.accent);
+                    f.gap(9.0);
+                    let w = f.sh.measure(&title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
+                    f.gap(8.0);
+                    let left = (start - st.now).max(60);
+                    f.text(&tr("in {}").replace("{}", &smooth_core::i18n::span(left)), 12.0, 600, c.accent);
+                }
+                PillEventKind::AllDayToday => {
+                    draw_mini_calendar(f, st, c.accent);
+                    f.gap(9.0);
+                    let w = f.sh.measure(&title, 13.0, 600, None).0.min(200.0).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
+                    f.gap(8.0);
+                    f.text(tr("Today"), 12.0, 500, c.accent);
+                }
+            }
             f.gap(16.0);
-            f.icon(g::CALENDAR, 15.0, c.accent);
-            f.gap(10.0);
-            let w = f.sh.measure(&title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
-            f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
-            f.gap(8.0);
-            f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 12.5, 400, c.dim);
-            f.gap(18.0);
         }
     }
+}
+
+/// Crisp live calendar squircle badge showing today's day number.
+fn draw_mini_calendar(f: &mut Flow, st: &State, col: Color) {
+    let num = st.today().d.to_string();
+    f.add(24.0, |ui, r| {
+        let b = r.center(22.0, 22.0);
+        let sheet = smooth_core::color::rgb(0xF3F5F9);
+        let ink = smooth_core::color::rgb(0x14161D);
+        ui.p.fill(b, 6.5, sheet);
+        ui.p.clip(rect(b.x, b.y, b.w, 6.5));
+        ui.p.fill(b, 6.5, col);
+        ui.p.unclip();
+        let ring = Color::WHITE.alpha(0.55);
+        ui.p.circle(b.x + 6.0, b.y + 3.2, 1.05, ring);
+        ui.p.circle(b.right() - 6.0, b.y + 3.2, 1.05, ring);
+        ui.center(&num, rect(b.x, b.y + 6.0, b.w, b.h - 6.5), 11.5, 700, ink);
+    });
 }
 
 /// `482913` → `482 913`.

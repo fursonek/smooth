@@ -329,6 +329,13 @@ pub struct Shot {
     pub away: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PillEventKind {
+    Ongoing,
+    NextToday,
+    AllDayToday,
+}
+
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
@@ -340,8 +347,8 @@ pub enum Pill {
     Code,
     Timer,
     Media,
-    /// When it starts, and its title.
-    Next(i64, String),
+    /// Start, end, title, and priority kind.
+    Next(i64, i64, String, PillEventKind),
     Idle,
 }
 
@@ -608,8 +615,8 @@ impl State {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
-        } else if let Some((start, title)) = self.next_event() {
-            Pill::Next(start, title.into())
+        } else if let Some((start, end, title, kind)) = self.next_event() {
+            Pill::Next(start, end, title, kind)
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.track.is_some() {
@@ -636,12 +643,20 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
-    /// The first event starting within the hour, own ones included.
-    fn next_event(&self) -> Option<(i64, &str)> {
-        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
-        // Without a time they are kept at midnight.
-        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
-        events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
+    /// Event to feature in the Pill when idle, by priority:
+    /// 1. Ongoing timed event right now
+    /// 2. Next upcoming timed event today
+    /// 3. Today's all-day event
+    fn next_event(&self) -> Option<(i64, i64, String, PillEventKind)> {
+        let list = self.agenda(self.today());
+        let is_all_day = |start: i64, end: i64, own: Option<usize>| end - start >= 86400 || minutes(start) == 0 && (own.is_some() || end > start && minutes(end) == 0);
+        if let Some((s, e, t, _, _)) = list.iter().find(|(s, e, _, _, o)| !is_all_day(*s, *e, *o) && *s <= self.now && (*e).max(*s + 60) > self.now) {
+            return Some((*s, *e, t.clone(), PillEventKind::Ongoing));
+        }
+        if let Some((s, e, t, _, _)) = list.iter().find(|(s, e, _, _, o)| !is_all_day(*s, *e, *o) && *s > self.now) {
+            return Some((*s, *e, t.clone(), PillEventKind::NextToday));
+        }
+        list.into_iter().find(|(s, e, _, _, o)| is_all_day(*s, *e, *o)).map(|(s, e, t, _, _)| (s, e, t, PillEventKind::AllDayToday))
     }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
@@ -705,12 +720,19 @@ mod tests {
         let own = |title: &str, start| OwnEvent { title: title.into(), start };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
-        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
+        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), d.at(15 * 60), "Dentist".into(), PillEventKind::NextToday));
         st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
-        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
-        // One without a time is kept at midnight, and does not start then.
+        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), d.at(15 * 60), "Call".into(), PillEventKind::NextToday));
+        // Ongoing event takes priority over upcoming events.
+        st.events.push(Event { title: "Standup".into(), place: String::new(), start: d.at(14 * 60), end: d.at(14 * 60 + 45), all_day: false });
+        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60), d.at(14 * 60 + 45), "Standup".into(), PillEventKind::Ongoing));
+        // Tomorrow's all-day event is not shown today.
+        st.events.clear();
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+        // Today's all-day event shows when no timed events remain today.
+        st.own = vec![own("Holiday", d.at(0))];
+        assert_eq!(st.pill(), Pill::Next(d.at(0), d.at(0), "Holiday".into(), PillEventKind::AllDayToday));
     }
 }
