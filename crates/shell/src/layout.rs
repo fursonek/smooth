@@ -19,8 +19,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
-    // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    // Keep the user's position in the order even when all favourite apps are closed, or a plugin is missing.
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Plugin(_)) || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -131,6 +131,26 @@ mod tests {
         }
         let width = bar::size(&st, &sh, ctx, Island::Tray).0;
         assert!(width > 42.0 && width <= ctx.w * 0.2);
+    }
+
+    #[test]
+    fn a_plugin_takes_space_only_while_it_is_there() {
+        use smooth_core::plugins::{face, manifest, Id};
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let original = islands(&st, &sh, &mut ctx, None);
+        let id = Id::new("layout").unwrap();
+        let mine = Island::Plugin(id);
+        st.cfg.bar.order.push(mine);
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+        // Before it has said anything it shows its name.
+        st.plugins.push((id, manifest(id, "command = [\"x\"]")));
+        let name = bar::size(&st, &sh, ctx, mine).0;
+        assert!(name > 0.0 && islands(&st, &sh, &mut ctx, None).iter().any(|i| i.0 == mine));
+        st.faces.insert(id, Ok(face("{\"icon\":\"🔨\",\"text\":\"a good deal more than its name\"}").unwrap()));
+        assert!(bar::size(&st, &sh, ctx, mine).0 > name);
+        st.faces.insert(id, Err("broken".into()));
+        assert_eq!(bar::size(&st, &sh, ctx, mine).0, name);
     }
 
     #[test]

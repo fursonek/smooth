@@ -217,6 +217,21 @@ is shown instead.
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
+## Plugins
+
+A plugin is a process that prints lines; the README has the format. `core/plugins.rs` reads the lines, `platform/plugins.rs` runs the process,
+`shell/plugins.rs` decides which ones run. Nothing of a plugin is ever loaded into Smooth, so a bad one can end only itself. It is not a sandbox: the
+process has the rights of the user, which is why none is on by default and the settings say so.
+
+It speaks when something changes, and Smooth sleeps until then. Between two lines Smooth waits 100 ms, and whatever comes faster stays in the pipe and
+slows the plugin down, not the bar. What it says is cut to size, and an address is opened only if it is a web page, because titles and links tend to come
+from strangers even when the plugin does not.
+
+Each runs in a job that ends all its processes when the last handle to it is closed. Windows closes ours even after `taskkill /F`, so nothing is left behind.
+
+An island is still a small number: `plugins::Id` is a place in a list of names. In `config.toml` it is `plugin:name`, in the order of the bar like any
+other. If its folder is gone it takes no space, and its place is kept. A version from before plugins cannot read such an order and falls back to the default one.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its
@@ -259,6 +274,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `config.toml` | settings; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `stash` | the pictures that were copied |
+| `plugins` | a folder for each plugin, with its `plugin.toml` and the `errors.txt` of its last run |
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
@@ -271,7 +287,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-plugin`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

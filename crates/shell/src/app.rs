@@ -219,6 +219,10 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// The plugins that run, and the number of the start of each; see `plugins`.
+    pub running: HashMap<smooth_core::plugins::Id, (u32, os::plugins::Plugin)>,
+    /// How many times one was started.
+    pub runs: u32,
     quit: bool,
 }
 
@@ -309,6 +313,8 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            running: HashMap::new(),
+            runs: 0,
             quit: false,
         };
         a.tidy();
@@ -323,6 +329,7 @@ impl App {
         a.refresh_apps();
         a.wallpaper();
         a.power();
+        a.plugins();
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
@@ -1068,6 +1075,7 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::Plugin(id, run, e) => self.plugin_said(id, run, e),
         }
     }
 
@@ -1585,6 +1593,9 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+                // There has to be a folder to put them in.
+                let _ = std::fs::create_dir_all(crate::plugins::dir());
+                self.plugins();
             }
             _ => {}
         }
@@ -1988,6 +1999,9 @@ impl App {
             self.st.github.clear();
             self.later(Tick::Github, 0);
         }
+        if crate::plugins::on(&was) != crate::plugins::on(&now) {
+            self.plugins();
+        }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();
         }
@@ -2035,6 +2049,7 @@ impl App {
         audio::stop_listening();
         keys::stop();
         tray::stop();
+        self.running.clear();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));

@@ -79,6 +79,7 @@ fn surface_no(s: Slot) -> usize {
         Slot::Menu => 1,
         Slot::Sheet => 2,
         Slot::Pop => 3,
+        Slot::Bar(Island::Plugin(id)) => 4 + Island::ALL.len() + id.number(),
         Slot::Bar(i) => 4 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
@@ -94,7 +95,13 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         1 => Slot::Menu,
         2 => Slot::Sheet,
         3 => Slot::Pop,
-        n => Slot::Bar(*Island::ALL.get(n.checked_sub(4)?)?),
+        n => {
+            let n = n.checked_sub(4)?;
+            Slot::Bar(match Island::ALL.get(n) {
+                Some(i) => *i,
+                None => Island::Plugin(smooth_core::plugins::Id::at(n - Island::ALL.len())?),
+            })
+        }
     };
     let n = id & 0x3ffff;
     Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))
@@ -462,7 +469,8 @@ mod tests {
     use super::*;
     #[test]
     fn numbers_lead_back_to_places() {
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
+        let plugins = ["one", "two"].map(|n| Island::Plugin(smooth_core::plugins::Id::new(n).unwrap()));
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().chain(&plugins).map(|i| Slot::Bar(*i)));
         for s in slots {
             for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900)] {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));
