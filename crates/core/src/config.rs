@@ -276,6 +276,12 @@ pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
     pub codex: bool,
+    /// Read the limits of the Antigravity CLI (`agy usage --json`).
+    pub antigravity: bool,
+    /// Read the balance of a DeepSeek account from its API.
+    pub deepseek: bool,
+    /// The DeepSeek API key; empty falls back to `DEEPSEEK_API_KEY`.
+    pub deepseek_key: String,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -376,7 +382,19 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            codex: true,
+            antigravity: true,
+            deepseek: true,
+            deepseek_key: String::new(),
+            sources: vec![],
+            number: Number::Fullest,
+            count: Count::Left,
+            detail: Detail::Rings,
+            warn: true,
+            accounts: BTreeMap::new(),
+        }
     }
 }
 impl Ai {

@@ -93,7 +93,9 @@ fn detail(st: &State, i: Island) -> String {
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
+            let all: Vec<_> = on_bar(st)
+                .map(|(p, w)| format!("{} {}", p.name, if w.note.is_empty() { percent(st.cfg.ai.shown(w.used / 100.0)) } else { w.note }))
+                .collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
@@ -369,7 +371,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Ai => {
             let mut any = false;
             let cfg = &st.cfg.ai;
-            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
+            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() && on_bar(st).all(|(_, w)| w.note.is_empty()) {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
@@ -382,10 +384,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 return;
             }
             for (p, w) in on_bar(st) {
-                let v = w.used / 100.0;
-                let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
+                if !w.note.is_empty() {
+                    if cfg.detail == Detail::Names {
+                        f.text(&p.name, 12.5, 400, c.dim);
+                        f.gap(5.0);
+                    }
+                    f.sized(&w.note, "¥888.88", 13.0, 600, c.text);
+                    continue;
+                }
+                let v = w.used / 100.0;
+                let shown = cfg.shown(v);
                 f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {

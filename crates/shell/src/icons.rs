@@ -9,11 +9,24 @@ pub static SIZE: AtomicI32 = AtomicI32::new(64);
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
 
+/// Logos of services that came with the program: `brand:deepseek`.
+pub const BRAND: &str = "brand:";
+/// Their pictures, by the name of the service.
+const BRANDS: &[(&str, &[u8])] = &[("deepseek", include_bytes!("../res/deepseek.png"))];
+/// Whether the program has a logo of its own for this service.
+pub fn has_brand(name: &str) -> bool {
+    BRANDS.iter().any(|(n, _)| n.eq_ignore_ascii_case(name))
+}
+
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
 /// Slow; runs on a worker thread.
 pub fn load(key: &str) -> Option<Pixels> {
+    if let Some(b) = key.strip_prefix(BRAND) {
+        let (_, bytes) = BRANDS.iter().find(|(n, _)| n.eq_ignore_ascii_case(b))?;
+        return image::decode(bytes, SIZE.load(Relaxed).max(1) as u32).ok();
+    }
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);
     }

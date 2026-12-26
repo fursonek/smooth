@@ -369,6 +369,9 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            l.toggle("Antigravity", tr("Reads the limits from the Antigravity CLI"), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+            l.toggle("DeepSeek", tr("Reads your balance with the API key you keep here"), cfg.ai.deepseek, |c| c.ai.deepseek ^= true);
+            l.field(tr("DeepSeek API key"), tr("Kept in the settings file, or set DEEPSEEK_API_KEY"), Field::DeepSeekKey, "sk-…");
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
@@ -384,7 +387,7 @@ fn rows(l: &mut List, p: Page) {
             if !st.accounts.is_empty() {
                 l.section(tr("Accounts"));
                 for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
-                    let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| limit(&cfg.ai, w.used));
+                    let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| if w.note.is_empty() { limit(&cfg.ai, w.used) } else { w.note });
                     let sub = if p.maker == p.name { used } else { format!("{}, {used}", p.maker) };
                     let to = |s: Seat| -> Change {
                         let id = p.id.clone();
