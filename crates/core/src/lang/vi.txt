@@ -70,6 +70,7 @@ Code from {} = Mã từ {}
 Stash = Mục đã lưu
 To do = Việc cần làm
 Notifications = Thông báo
+Add = Thêm
 Add a to-do = Thêm việc cần làm
 Nothing here yet = Chưa có gì ở đây
 What you copy waits here for you = Những gì bạn sao chép sẽ nằm ở đây

@@ -69,6 +69,7 @@ Code from {} = 驗證碼來自 {}
 Stash = 剪貼簿
 To do = 待辦事項
 Notifications = 通知
+Add = 新增
 Add a to-do = 新增待辦事項
 Nothing here yet = 這裡還沒有內容
 What you copy waits here for you = 你複製的內容會放在這裡

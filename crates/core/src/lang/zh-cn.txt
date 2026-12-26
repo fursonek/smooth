@@ -69,6 +69,7 @@ Code from {} = 验证码来源 {}
 Stash = 暂存区
 To do = 待办
 Notifications = 通知
+Add = 添加
 Add a to-do = 添加待办事项
 Nothing here yet = 暂无内容
 What you copy waits here for you = 复制的内容会显示在这里

@@ -69,6 +69,7 @@ Code from {} = {} からのコード
 Stash = 一時保管
 To do = やること
 Notifications = 通知
+Add = 追加
 Add a to-do = やることを追加
 Nothing here yet = まだ何もありません
 What you copy waits here for you = コピーしたものがここに残ります

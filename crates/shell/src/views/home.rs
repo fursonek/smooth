@@ -240,13 +240,19 @@ fn timer(ui: &mut Ui, r: Rect) {
         ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
         return;
     }
-    let focus = a.cut_right(118.0);
-    let m = st.cfg.home.focus_minutes;
-    ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
-    a.cut_right(8.0);
-    for n in [15, 5] {
-        ui.button(a.cut_right(if n > 9 { 62.0 } else { 55.0 }), None, &format!("{n} {}", tr("min")), Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} {}", tr("Timer"), tr("min"));
-        a.cut_right(6.0);
+    // A typed time gets a button of its own, so that Enter is not the only way to start it.
+    if st.drafts.get(&Field::Timer).is_some_and(|d| smooth_core::quickadd::duration(&d.text).is_some()) {
+        ui.button(a.cut_right(90.0), Some(g::PLAY), tr("Start"), Kind::Primary, Act::Submit(Field::Timer));
+        a.cut_right(8.0);
+    } else {
+        let focus = a.cut_right(118.0);
+        let m = st.cfg.home.focus_minutes;
+        ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
+        a.cut_right(8.0);
+        for n in [15, 5] {
+            ui.button(a.cut_right(if n > 9 { 62.0 } else { 55.0 }), None, &format!("{n} {}", tr("min")), Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} {}", tr("Timer"), tr("min"));
+            a.cut_right(6.0);
+        }
     }
     ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
     ui.p.icon(g::TIMER, a.cut_left(20.0), 15.0, c.dim);

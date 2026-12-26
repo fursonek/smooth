@@ -69,6 +69,7 @@ Code from {} = Código de {}
 Stash = Recortes
 To do = Pendientes
 Notifications = Notificaciones
+Add = Añadir
 Add a to-do = Añadir una tarea
 Nothing here yet = Todavía no hay nada aquí
 What you copy waits here for you = Lo que copies te espera aquí

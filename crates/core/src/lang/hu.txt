@@ -67,6 +67,7 @@ Code from {} = Kód innen {}
 Stash = Gyűjtő
 To do = Teendők
 Notifications = Értesítések
+Add = Hozzáadás
 Add a to-do = Teendő hozzáadása
 Nothing here yet = Még nincs itt semmi
 What you copy waits here for you = Amit másolsz, itt vár rád
