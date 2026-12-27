@@ -332,7 +332,7 @@ impl App {
             }
 
             Act::Clasp => {
-                // Icon order may have changed since the Bluetooth panel was drawn.
+                // Icon order may have changed since the panel was drawn.
                 if let Some(index) = self.st.tray.iter().position(tray::is_clasp) {
                     self.close(false);
                     self.tray_icon(index, at, tray::Click::Left);
