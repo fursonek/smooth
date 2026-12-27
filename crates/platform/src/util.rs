@@ -196,6 +196,19 @@ pub struct Monitor {
     pub scale: f32,
     pub primary: bool,
 }
+impl Monitor {
+    /// DISPLAY numbers can change after a reboot. Prefer the monitor interface path.
+    pub fn layout_key(&self) -> String {
+        let mut device = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+        if unsafe { EnumDisplayDevicesW(&HSTRING::from(&self.name), 0, &mut device, EDD_GET_DEVICE_INTERFACE_NAME) }.as_bool() {
+            let path = text(&device.DeviceID);
+            if !path.is_empty() {
+                return path;
+            }
+        }
+        self.name.clone()
+    }
+}
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
         unsafe {

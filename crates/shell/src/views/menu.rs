@@ -102,6 +102,34 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::IslandDisplay => {
+            let line = |key: Option<String>, label: &str| i(if st.layout_display == key { g::CHECK } else { NONE }, label, Act::SelectDisplay(key));
+            let mut rows = vec![line(None, tr("All screens"))];
+            rows.extend(st.displays.iter().map(|d| line(Some(d.key.clone()), &d.label())));
+            rows
+        }
+        Menu::CopyLayout(target) => {
+            let dest = target.clone();
+            let mut rows = vec![i(
+                NONE,
+                tr("Use default layout"),
+                Act::Set(std::rc::Rc::new(move |c| {
+                    c.bar.screen_orders.remove(&dest);
+                })),
+            )];
+            for screen in st.displays.iter().filter(|s| s.key != *target) {
+                let (from, to) = (screen.key.clone(), target.clone());
+                rows.push(i(
+                    NONE,
+                    &screen.label(),
+                    Act::Set(std::rc::Rc::new(move |c| {
+                        let order = c.bar.islands(Some(&from)).to_vec();
+                        c.bar.screen_orders.insert(to.clone(), order);
+                    })),
+                ));
+            }
+            rows
+        }
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {
@@ -157,6 +185,28 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v
         }
     }
+}
+
+#[test]
+fn copying_a_layout_is_a_snapshot_and_can_be_undone() {
+    use smooth_core::config::Island;
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let mut st = State::new(Default::default(), look);
+    for id in 1..=2 {
+        st.displays.push(BarDisplay { id, key: id.to_string(), number: id as usize, primary: id == 1 });
+    }
+    st.cfg.bar.set_island(Some("2"), Island::Disk, false);
+    let menu = items(&st, 1, &Menu::CopyLayout("1".to_string()));
+    assert_eq!(menu.len(), 2);
+    let apply = |idx: usize, st: &mut State| {
+        let Act::Set(f) = &menu[idx].as_ref().unwrap().act else { panic!() };
+        f(&mut st.cfg);
+    };
+    apply(1, &mut st);
+    st.cfg.bar.set_island(Some("2"), Island::Disk, true);
+    assert!(!st.islands_on(1).contains(&Island::Disk));
+    apply(0, &mut st);
+    assert_eq!(st.islands_on(1), st.cfg.bar.order);
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {

@@ -68,6 +68,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    IslandDisplay,
+    CopyLayout(String),
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -224,6 +226,7 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    SelectDisplay(Option<String>),
     Autostart(bool),
     Claude(Claude),
     /// Ask for a new version now.
@@ -345,6 +348,24 @@ pub enum Pill {
     Idle,
 }
 
+pub struct BarDisplay {
+    pub id: isize,
+    pub key: String,
+    pub number: usize,
+    pub primary: bool,
+}
+impl BarDisplay {
+    pub fn label(&self) -> String {
+        use smooth_core::i18n::tr;
+        let label = format!("{} {}", tr("Display"), self.number);
+        if self.primary {
+            format!("{label} · {}", tr("Primary"))
+        } else {
+            label
+        }
+    }
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -432,6 +453,8 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    pub displays: Vec<BarDisplay>,
+    pub layout_display: Option<String>,
     pub claude_ready: bool,
     pub autostart: bool,
 }
@@ -512,6 +535,8 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            displays: vec![],
+            layout_display: None,
             claude_ready: false,
             autostart: false,
         }
@@ -570,6 +595,13 @@ impl State {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
     /// Whether the bar of a screen leaves out what is on the others.
+    pub fn display_key(&self, monitor: isize) -> Option<&str> {
+        self.displays.iter().find(|d| d.id == monitor).map(|d| d.key.as_str())
+    }
+    pub fn islands_on(&self, monitor: isize) -> &[Island] {
+        self.cfg.bar.islands(self.display_key(monitor))
+    }
+
     fn own_only(&self, monitor: isize) -> bool {
         let b = &self.cfg.bar;
         b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)

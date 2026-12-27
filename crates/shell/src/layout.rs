@@ -16,7 +16,7 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let order = &st.cfg.bar.order;
+    let order = st.islands_on(ctx.monitor);
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
@@ -143,6 +143,40 @@ mod tests {
         }
         let width = bar::size(&st, &sh, ctx, Island::Tray).0;
         assert!(width > 42.0 && width <= ctx.w * 0.2);
+    }
+
+    #[test]
+    fn each_screen_centres_its_own_islands() {
+        use Island::*;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        for id in 1..=2 {
+            st.displays.push(crate::state::BarDisplay { id, key: id.to_string(), number: id as usize, primary: id == 1 });
+        }
+        let visible = |ctx: &mut Ctx, st: &State, id| {
+            ctx.monitor = id;
+            let row = islands(st, &sh, ctx, None);
+            assert!((row[0].1.x + row.last().unwrap().1.right() - ctx.w).abs() <= 1.0);
+            assert!(row.windows(2).all(|p| p[0].1.right() <= p[1].1.x));
+            row
+        };
+        let original = visible(&mut ctx, &st, 1);
+        assert_eq!(original, visible(&mut ctx, &st, 2));
+        for i in [Network, Disk, Memory] {
+            st.cfg.bar.set_island(Some("1"), i, false);
+            st.cfg.bar.set_island(Some("2"), i, true);
+        }
+        let first = visible(&mut ctx, &st, 1);
+        let second = visible(&mut ctx, &st, 2);
+        for i in [Network, Disk, Memory] {
+            assert!(!first.iter().any(|v| v.0 == i));
+            assert!(second.iter().any(|v| v.0 == i));
+        }
+        st.cfg.bar.screen_orders.get_mut("2").unwrap().rotate_right(1);
+        assert_eq!(visible(&mut ctx, &st, 2)[0].0, Network);
+        assert_eq!(first, visible(&mut ctx, &st, 1));
+        st.displays[1].id = 20;
+        assert_eq!(visible(&mut ctx, &st, 20)[0].0, Network);
     }
 
     #[test]

@@ -185,6 +185,9 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// Independent island orders keyed by monitor device path. New screens inherit order.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub screen_orders: BTreeMap<String, Vec<Island>>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -209,14 +212,37 @@ pub struct Bar {
 }
 
 impl Bar {
+    pub fn islands(&self, key: Option<&str>) -> &[Island] {
+        key.and_then(|k| self.screen_orders.get(k)).unwrap_or(&self.order)
+    }
+
+    pub fn set_island(&mut self, key: Option<&str>, island: Island, visible: bool) {
+        if island.fixed() {
+            return;
+        }
+        let change = |order: &mut Vec<Island>| {
+            if !visible {
+                order.retain(|i| *i != island);
+            } else if !order.contains(&island) {
+                let at = if island == Island::Tray { order.iter().position(|i| *i == Island::Status).unwrap_or(0) } else { order.len() - usize::from(order.last() == Some(&Island::ShowDesktop)) };
+                order.insert(at, island);
+            }
+        };
+        if let Some(k) = key {
+            change(self.screen_orders.entry(k.to_owned()).or_insert_with(|| self.order.clone()));
+        } else {
+            change(&mut self.order);
+            self.screen_orders.values_mut().for_each(change);
+        }
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
         } else {
             self.tray_pins.push(key.to_owned());
-            if !self.order.contains(&Island::Tray) {
-                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
-                self.order.insert(at, Island::Tray);
+            if !self.order.contains(&Island::Tray) && !self.screen_orders.values().any(|o| o.contains(&Island::Tray)) {
+                self.set_island(None, Island::Tray, true);
             }
         }
     }
@@ -341,6 +367,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            screen_orders: BTreeMap::new(),
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -448,11 +475,13 @@ impl Config {
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
         }
-        let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
-        for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
-            if !self.bar.order.contains(&must) {
-                self.bar.order.insert(at.min(self.bar.order.len()), must);
+        for order in std::iter::once(&mut self.bar.order).chain(self.bar.screen_orders.values_mut()) {
+            let mut seen = std::collections::HashSet::new();
+            order.retain(|i| seen.insert(*i));
+            for (must, at) in [(Island::Pill, order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
+                if !order.contains(&must) {
+                    order.insert(at.min(order.len()), must);
+                }
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
@@ -503,6 +532,35 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
+    #[test]
+    fn island_orders_inherit_and_survive_reconnection() {
+        use Island::*;
+        let mut c = Config::default();
+        let other = r"\\?\DISPLAY#panel#02";
+        let original = c.bar.order.clone();
+        assert_eq!(c.bar.islands(Some(other)), original);
+        c.bar.set_island(Some(other), Network, true);
+        c.bar.set_island(Some("main"), Disk, false);
+        assert!(c.bar.islands(Some(other)).contains(&Disk));
+        assert!(!c.bar.islands(Some("main")).contains(&Network));
+        assert_eq!(c.bar.islands(Some("new")), original);
+        c.bar.screen_orders.get_mut(other).unwrap().rotate_right(1);
+        let mut restored = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(c, restored);
+        assert_eq!(restored.bar.islands(Some(other))[0], Network);
+        restored.bar.set_island(None, Memory, false);
+        for key in ["main", other, "new"] {
+            assert!(!restored.bar.islands(Some(key)).contains(&Memory));
+        }
+        restored.bar.toggle_tray_pin("app:test:1");
+        restored.bar.set_island(Some(other), Tray, false);
+        restored.bar.toggle_tray_pin("app:test:2");
+        assert!(restored.bar.islands(Some("main")).contains(&Tray));
+        assert!(!restored.bar.islands(Some(other)).contains(&Tray));
+        restored.bar.screen_orders.insert(other.into(), vec![Network, Network]);
+        restored.repair();
+        assert_eq!(restored.bar.islands(Some(other)), [Status, Pill, Network, Apps]);
+    }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
