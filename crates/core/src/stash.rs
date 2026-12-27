@@ -159,8 +159,9 @@ pub fn is_picture(path: &str) -> bool {
 /// through helpers; for those `keys` counts, the seconds since the keys for a screenshot were pressed.
 pub fn is_shot(program: &str, keys: Option<u64>) -> bool {
     let p = program.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
-    let p = p.strip_suffix(".exe").unwrap_or(&p);
-    const TAKERS: [&str; 16] = [
+    // `snow_shot` in one version, `snowshot` in another.
+    let p = p.strip_suffix(".exe").unwrap_or(&p).replace(['-', '_', ' '], "");
+    const TAKERS: [&str; 18] = [
         "snippingtool",
         "screenclippinghost",
         "screensketch",
@@ -172,6 +173,8 @@ pub fn is_shot(program: &str, keys: Option<u64>) -> bool {
         "snagit",
         "snipaste",
         "pixpin",
+        "snowshot",
+        "sniplite",
         "ksnip",
         "gyazo",
         "monosnap",
@@ -179,7 +182,7 @@ pub fn is_shot(program: &str, keys: Option<u64>) -> bool {
         "winsnap",
     ];
     const HELPERS: [&str; 7] = ["", "explorer", "csrss", "svchost", "dllhost", "shellexperiencehost", "applicationframehost"];
-    TAKERS.iter().any(|t| p.starts_with(t)) || HELPERS.contains(&p) && keys.is_some_and(|s| s <= 60)
+    TAKERS.iter().any(|t| p.starts_with(t)) || HELPERS.contains(&p.as_str()) && keys.is_some_and(|s| s <= 60)
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -382,6 +385,12 @@ mod tests {
         for (program, keys, is) in [
             (r"C:\Program Files\WindowsApps\Microsoft.ScreenSketch\SnippingTool\SnippingTool.exe", None, true),
             ("ShareX.exe", None, true),
+            // It has changed its name from one version to the next.
+            (r"C:\Program Files\Snow Shot\snowshot.exe", None, true),
+            (r"C:\Program Files\Snow Shot\bin\snow_shot.exe", None, true),
+            ("snow_shot_mini.exe", None, true),
+            ("SnipLite.exe", None, true),
+            ("sniplite_2.0_full.exe", None, true),
             (r"C:\Windows\explorer.exe", Some(3), true),
             ("", Some(60), true),
             ("", Some(61), false),
