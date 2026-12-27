@@ -1,0 +1,89 @@
+//! Plugins: which there are, which of them run, and what they say.
+use crate::app::{file, App};
+use crate::jobs::Msg;
+use crate::views::topic;
+use smooth_core::config::{Config, Island};
+use smooth_core::plugins::{self, Face, Id, Manifest};
+use smooth_platform::plugins::{start, Event};
+use std::path::PathBuf;
+
+pub fn dir() -> PathBuf {
+    file("plugins")
+}
+
+/// The plugins in the folder, or what is wrong with them.
+fn found() -> Vec<(Id, Result<Manifest, String>)> {
+    let all = std::fs::read_dir(dir()).into_iter().flatten().flatten();
+    let mut v: Vec<_> = all
+        .filter_map(|f| {
+            let id = Id::new(&f.file_name().to_string_lossy())?;
+            Some((id, plugins::manifest(id, &std::fs::read_to_string(f.path().join("plugin.toml")).ok()?)))
+        })
+        .collect();
+    v.sort_by_key(|p| p.0.name());
+    v
+}
+
+/// Those that are switched on, whatever their order.
+pub fn on(c: &Config) -> Vec<Id> {
+    let mut v: Vec<_> = c.bar.order.iter().filter_map(|i| if let Island::Plugin(id) = i { Some(*id) } else { None }).collect();
+    v.sort();
+    v
+}
+
+impl App {
+    /// Look what is there, start what is on the bar and end the rest.
+    pub fn plugins(&mut self) {
+        self.st.plugins = found();
+        let wanted: Vec<_> = on(&self.st.cfg).into_iter().filter_map(|id| Some((id, self.st.plugin(id)?.command.clone()))).collect();
+        self.running.retain(|id, _| wanted.iter().any(|w| w.0 == *id));
+        self.st.faces.retain(|id, _| wanted.iter().any(|w| w.0 == *id));
+        for (id, command) in wanted {
+            // One that has ended stays that way until it is asked for again.
+            if self.st.faces.contains_key(&id) {
+                continue;
+            }
+            self.runs += 1;
+            let (run, link) = (self.runs, self.link.clone());
+            let face = match start(dir().join(id.name()), command, move |e| link.send(Msg::Plugin(id, run, e))) {
+                Ok(p) => {
+                    self.running.insert(id, (run, p));
+                    Ok(Face::default())
+                }
+                Err(e) => Err(e.to_string()),
+            };
+            self.st.faces.insert(id, face);
+        }
+        self.dirty |= topic::PLUGINS | topic::VIEW;
+    }
+    pub fn plugin_said(&mut self, id: Id, run: u32, e: Event) {
+        // The last words of a copy that was switched off already.
+        if self.running.get(&id).is_none_or(|p| p.0 != run) {
+            return;
+        }
+        let face = match e {
+            Event::Line(l) => match plugins::face(&l) {
+                Some(f) => Ok(f),
+                None => return,
+            },
+            Event::End(why) => {
+                self.running.remove(&id);
+                Err(why)
+            }
+        };
+        if self.st.faces.get(&id) != Some(&face) {
+            self.st.faces.insert(id, face);
+            self.dirty |= topic::PLUGINS;
+        }
+    }
+    pub fn click_plugin(&self, id: Id, what: &str) {
+        if let Some(p) = self.running.get(&id) {
+            p.1.send(plugins::click(what));
+        }
+    }
+    pub fn restart_plugin(&mut self, id: Id) {
+        self.running.remove(&id);
+        self.st.faces.remove(&id);
+        self.plugins();
+    }
+}

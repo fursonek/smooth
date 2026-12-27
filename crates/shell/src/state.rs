@@ -7,6 +7,7 @@ use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
+use smooth_core::plugins::{Face, Id, Manifest};
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -229,6 +230,9 @@ pub enum Act {
     /// Ask for a new version now.
     LookForUpdate,
     Update,
+    /// Tell a plugin what was clicked.
+    Plugin(Id, String),
+    PluginRestart(Id),
     ColorPicker,
     Quit,
     RestartExplorer,
@@ -408,6 +412,10 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    /// The plugins in the folder, or what is wrong with them.
+    pub plugins: Vec<(Id, Result<Manifest, String>)>,
+    /// What those that are switched on say, or why they ended.
+    pub faces: HashMap<Id, Result<Face, String>>,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
@@ -493,6 +501,8 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            plugins: vec![],
+            faces: Default::default(),
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
@@ -529,6 +539,10 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    /// A plugin that could run.
+    pub fn plugin(&self, id: Id) -> Option<&Manifest> {
+        self.plugins.iter().find(|p| p.0 == id)?.1.as_ref().ok()
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
