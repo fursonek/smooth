@@ -11,6 +11,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Key {
+    /// Observe Alt+F4 without consuming the keystroke.
+    Closing(isize),
+    CloseButton(isize, bool),
+    MinimiseButton(isize, bool),
     /// The Windows key on its own.
     Win,
     /// Win+1…9, counted from 0; with Shift: a new window.
@@ -362,6 +366,11 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
+                    if down && v == VK_F4 && held(VK_MENU) && !on.switching && crate::wins::CLOSING.load(Relaxed) {
+                        if let Some(p) = post.as_ref() {
+                            p(Key::Closing(crate::wins::foreground()));
+                        }
+                    }
                     m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) }, k.time);
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
@@ -395,9 +404,54 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
+// Some client-drawn caption buttons never take mouse capture. Observe the
+// down/up pair as well, without waiting on the app or eating any input.
+thread_local! {
+    static CAPTION_PRESS: std::cell::Cell<Option<(isize,crate::wins::CaptionButton)>> = const {std::cell::Cell::new(None)};
+}
+const REFRESH_MOUSE: u32 = WM_APP + 34;
+
+fn watch_captions() -> bool {
+    crate::wins::CLOSING.load(Relaxed) || crate::wins::CAPTIONS.load(Relaxed)
+}
+
+unsafe extern "system" fn caption_button(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    use crate::wins::{self, CaptionButton};
+    unsafe {
+        if code == HC_ACTION as i32 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_LBUTTONUP) && watch_captions() {
+            let down = w.0 as u32 == WM_LBUTTONDOWN;
+            let click = if down {
+                let h = wins::foreground();
+                let point = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
+                let kind = wins::pointer_caption(h, point);
+                let target = (kind != CaptionButton::Other).then_some((h, kind));
+                CAPTION_PRESS.set(target);
+                target
+            } else {
+                CAPTION_PRESS.take()
+            };
+            let key = match click {
+                Some((h, CaptionButton::Close)) if wins::CLOSING.load(Relaxed) => Some(Key::CloseButton(h, down)),
+                Some((h, CaptionButton::Minimise)) if wins::CAPTIONS.load(Relaxed) => Some(Key::MinimiseButton(h, down)),
+                _ => None,
+            };
+            if let Some(key) = key {
+                STATE.with_borrow(|(_, post)| {
+                    if let Some(p) = post.as_ref() {
+                        p(key)
+                    }
+                });
+            }
+        }
+        CallNextHookEx(None, code, w, l)
+    }
+}
+
 /// Install the hook. Does nothing if it is already there.
 pub fn start(post: Post<Key>) {
-    if THREAD.load(Relaxed) != 0 {
+    let thread = THREAD.load(Relaxed);
+    if thread != 0 {
+        let _ = unsafe { PostThreadMessageW(thread, REFRESH_MOUSE, WPARAM(0), LPARAM(0)) };
         return;
     }
     let (tx, rx) = std::sync::mpsc::channel();
@@ -408,7 +462,23 @@ pub fn start(post: Post<Key>) {
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
         let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+        let mut mouse = None;
+        loop {
+            if watch_captions() {
+                if mouse.is_none() {
+                    mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(caption_button), None, 0).ok();
+                }
+            } else if let Some(h) = mouse.take() {
+                let _ = UnhookWindowsHookEx(h);
+                CAPTION_PRESS.set(None);
+            }
+            if !GetMessageW(&mut m, None, 0, 0).as_bool() {
+                break;
+            }
+        }
+        if let Some(h) = mouse {
+            let _ = UnhookWindowsHookEx(h);
+        }
         if let Ok(h) = h {
             let _ = UnhookWindowsHookEx(h);
         }

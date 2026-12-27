@@ -60,6 +60,9 @@ impl Gfx {
     pub fn fonts() -> Result<Shared> {
         unsafe { Shared::new(&D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?) }
     }
+    pub(crate) fn drawing_device(&self) -> ID2D1Device {
+        self.device.borrow().clone()
+    }
     pub fn generation(&self) -> u64 {
         self.generation.get()
     }

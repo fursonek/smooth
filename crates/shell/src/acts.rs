@@ -107,7 +107,7 @@ impl App {
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
-                    wins::close(h);
+                    self.request_close(h);
                 }
             }
             Act::EndTask(id) => {
@@ -126,11 +126,11 @@ impl App {
             }
             Act::Window(h) => {
                 self.close(false);
-                wins::activate(h);
+                self.dock_window(h, false);
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
-                wins::close(h);
+                self.request_close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
                 self.st.switch.retain(|x| *x != h);
                 self.switch_all.retain(|x| *x != h);
@@ -433,26 +433,25 @@ impl App {
     fn app(&mut self, id: &str, monitor: isize) {
         let w = self.windows_of(id, monitor);
         let front = w.iter().position(|h| *h == self.st.active);
-        let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         let Some(first) = w.first().copied() else {
             return self.launch(id.to_string(), false);
         };
-        match front.filter(|_| !away) {
-            Some(i) if w.len() == 1 => {
+        match front.filter(|i| !wins::minimized(w[*i])) {
+            _ if w.len() == 1 && self.dock_toggle(first, front.is_some()) => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
-                wins::minimize(w[i]);
+                self.dock_window(first, true);
             }
-            Some(_) => {
+            Some(_) if w.len() > 1 => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                self.dock_window(*w.last().unwrap(), false);
             }
-            None => {
+            _ => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(first);
+                self.dock_window(first, false);
             }
         }
     }
@@ -465,7 +464,7 @@ impl App {
         };
         self.close(false);
         self.poke(id, Poke::Hop(STEP));
-        wins::activate(w);
+        self.dock_window(w, false);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();

@@ -21,6 +21,30 @@ pub enum Button {
     Middle,
 }
 
+/// A transparent, click-through animation window below Smooth's own UI.
+pub fn motion_plane(x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
+    unsafe {
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let hi = GetModuleHandleW(None)?;
+        let plane = CreateWindowExW(ex, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let configure = || -> Result<()> {
+            use windows::Win32::Graphics::Dwm::*;
+            SetLayeredWindowAttributes(plane, COLORREF(0), 255, LWA_ALPHA)?;
+            let on = BOOL(1);
+            for attr in [DWMWA_EXCLUDED_FROM_PEEK, DWMWA_TRANSITIONS_FORCEDISABLED] {
+                DwmSetWindowAttribute(plane, attr, &on as *const _ as _, 4)?;
+            }
+            Ok(())
+        };
+        configure().inspect_err(|_| destroy(id(plane)))?;
+        Ok(id(plane))
+    }
+}
+
+pub fn show_below(plane: isize, overlay: isize) -> Result<()> {
+    unsafe { SetWindowPos(hwnd(plane), Some(hwnd(overlay)), 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOOWNERZORDER) }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ime {
     /// Text being composed inline, with the caret offset in characters.

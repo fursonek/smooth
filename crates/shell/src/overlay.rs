@@ -8,13 +8,15 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
+use smooth_compose::thumbs::DockPicture;
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{CloseMotion, Edge, Island, Look, MotionSpeed, MotionStyle};
+use smooth_core::window_motion::{Arrival, Dismiss, Path, Travel, Zoom};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
 use smooth_platform::util::Monitor;
-use smooth_platform::wins::Landing;
+use smooth_platform::wins::{Landing, WindowFrame};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -128,6 +130,33 @@ pub enum Slot {
     Bar(Island),
 }
 
+/// The application picture occupies the top DirectComposition layer of
+/// its own window. Keeping this window below the shell lets the real dock,
+/// including its magnified icons and indicators, occlude both picture and rim.
+struct DockPlane {
+    thumbs: Thumbs,
+    playing: bool,
+    hwnd: isize,
+}
+
+impl Drop for DockPlane {
+    fn drop(&mut self) {
+        self.thumbs.stop_animation();
+        win::destroy(self.hwnd);
+    }
+}
+
+pub struct ZoomPlane {
+    hwnd: isize,
+    scene: smooth_compose::thumbs::ZoomScene,
+}
+
+impl Drop for ZoomPlane {
+    fn drop(&mut self) {
+        win::destroy(self.hwnd);
+    }
+}
+
 pub struct Overlay {
     pub m: Monitor,
     pub scale: f32,
@@ -138,9 +167,15 @@ pub struct Overlay {
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
     /// The islands, and what opens above them.
+    zoom_layer: ContainerVisual,
+    dock_plane: Option<DockPlane>,
+    close_layer: ContainerVisual,
+    closing: bool,
+    zoom_plane: Option<ZoomPlane>,
     bars: ContainerVisual,
     panels: ContainerVisual,
     touch: Touch,
+    dock_light: Touch,
     style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
@@ -195,7 +230,14 @@ impl Overlay {
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
+        let zoom_layer = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&zoom_layer)?;
+        let close_layer = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&close_layer)?;
         root.Children()?.InsertAtTop(&touch.visual)?;
+        // Let the glow illuminate the glass without tinting the icon.
+        let dock_light = Touch::new(gfx, (145.0 * scale, 92.0 * scale), glow.alpha(0.68))?;
+        root.Children()?.InsertAtTop(&dock_light.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
@@ -207,9 +249,15 @@ impl Overlay {
             input_bounds: (0, 0, 1, 1),
             gfx: gfx.clone(),
             _target: target,
+            zoom_layer,
+            dock_plane: None,
+            close_layer,
+            closing: false,
+            zoom_plane: None,
             bars,
             panels,
             touch,
+            dock_light,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
@@ -242,10 +290,14 @@ impl Overlay {
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
-            1.0
-        } else {
-            0.55
+        st.cfg.look.shadow * if st.pal.dark { 1.0 } else { 0.55 }
+    }
+
+    pub fn shadow_changed(&mut self, st: &State) {
+        self.style.shadow_strength = Self::shadow(st);
+        let live = self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten());
+        for s in live.chain(self.leaving.iter().map(|(s, _)| s)) {
+            let _ = s.glass.shadow_strength(self.style.shadow_strength);
         }
     }
     /// Pixels of the window as units of the interface.
@@ -361,6 +413,7 @@ impl Overlay {
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen => None,
+                        None if *i == Island::Apps && matches!(s.what, What::Island(Island::Apps)) && r.h == s.rect.h && r.w != s.rect.w => motion.tasks(),
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -692,6 +745,230 @@ impl Overlay {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
 
+    /// If the icon has overflowed, use the button containing it. For a hidden bar
+    /// follow the icon's actual X coordinate to the screen edge.
+    pub fn dock_target(&self, app: &str, edge: Edge) -> Option<Rect> {
+        if self.kept_off {
+            return None;
+        }
+        let s = self.surface(Slot::Bar(Island::Apps))?;
+        let out = &s.page.out;
+        let r = out
+            .sprites
+            .iter()
+            .find(|sprite| sprite.key == app)
+            .map(|sprite| sprite.r)
+            .or_else(|| out.spots.iter().find(|spot| matches!(spot.act, Act::Toggle(What::Widget(Island::Apps)))).map(|spot| spot.r))
+            .unwrap_or_else(|| rect(s.rect.w * 0.5, s.rect.h * 0.5, 0.0, 0.0).center(22.0, 22.0));
+        // The glass and its icons snap independently to physical pixels.
+        let origin = px(s.rect, self.scale);
+        let mut icon = px(r, self.scale).offset(origin.x, origin.y);
+        if !self.side.shows(Island::Apps) {
+            icon.y = if edge == Edge::Bottom { self.m.h as f32 - icon.h * 0.5 } else { -icon.h * 0.5 };
+        }
+        Some(icon)
+    }
+
+    fn new_dock_plane(&self) -> Result<DockPlane> {
+        let hwnd = win::motion_plane(self.m.x, self.m.y, self.m.w, self.m.h)?;
+        Ok(DockPlane { thumbs: Thumbs::new(hwnd), playing: false, hwnd })
+    }
+
+    fn dock_animating(&self) -> bool {
+        self.dock_plane.as_ref().is_some_and(|plane| plane.playing)
+    }
+
+    fn dock_picture(&self, source: isize, path: Path, frame: WindowFrame) -> DockPicture {
+        let scale = self.m.scale;
+        let radius = if frame.maximized { 0.0 } else { 8.0 * scale };
+        DockPicture { source, crop: frame.crop, radius, bands: path.bands(frame.crop.h), scale }
+    }
+
+    pub fn prepare_window_effect(&mut self, hwnd: isize, path: Path, frame: WindowFrame, isolate: bool) -> bool {
+        if self.kept_off {
+            return false;
+        }
+        let Ok(mut plane) = self.new_dock_plane() else { return false };
+        let picture = self.dock_picture(hwnd, path, frame);
+        // An isolated source may reject relative z-order operations. Prepare
+        // offscreen until the press is confirmed, then order only our own HWNDs.
+        if plane.thumbs.prime(&self.gfx, picture, path.window).is_err() || (!isolate && win::show_below(plane.hwnd, hwnd).is_err()) {
+            return false;
+        }
+        self.dock_plane = Some(plane);
+        true
+    }
+
+    pub fn window_effect(&mut self, hwnd: isize, path: Path, travel: Travel, frame: WindowFrame, isolate: bool) -> bool {
+        if self.kept_off {
+            return false;
+        }
+        // Dock clicks have no advance notice. Submit the still image before
+        // requesting SW_MINIMIZE, without delaying reversals or native tails.
+        let direct = self.dock_plane.is_none() && travel.minimise && travel.start == 0.0 && !smooth_platform::wins::minimized(hwnd);
+        if direct && !self.prepare_window_effect(hwnd, path, frame, isolate) {
+            return false;
+        }
+        let Some(mut plane) = self.dock_plane.take().or_else(|| self.new_dock_plane().ok()) else { return false };
+        if direct && plane.thumbs.wait_for_frame().is_err() {
+            return false;
+        }
+        let picture = self.dock_picture(hwnd, path, frame);
+        if isolate {
+            let mut work = rect(0.0, 0.0, self.m.w as f32, self.m.h as f32);
+            if let Some(bar) = self.surface(Slot::Bar(Island::Apps)).filter(|_| self.side.shows(Island::Apps)) {
+                let r = px(bar.rect, self.scale);
+                if path.edge == Edge::Bottom {
+                    work.h = r.y;
+                } else {
+                    work.y = r.bottom();
+                    work.h -= work.y;
+                }
+            }
+            if self.m.x != 0 || self.m.y != 0 || !smooth_platform::util::win11() || plane.thumbs.isolate(hwnd, (self.m.w, self.m.h), work).is_err() {
+                return false;
+            }
+        }
+        if !plane.thumbs.animate(&self.gfx, picture, travel.time, |t, a, b| travel.section(path, t, a, b), |t| travel.rim(path.edge, t)) {
+            return false;
+        }
+        plane.playing = true;
+        if self.side == Side::Gone {
+            win::visible(self.show, true);
+        }
+        if win::show_below(plane.hwnd, self.show).is_err() {
+            self.finish_window_effect();
+            return false;
+        }
+        self.dock_plane = Some(plane);
+        if path.effect.curved() {
+            let _ = self.dock_light.dock(path.icon, travel.minimise, travel.time);
+        }
+        true
+    }
+
+    pub fn close_picture(&mut self, bounds: Rect, maximized: bool, pixels: Vec<u8>) -> Result<Layer> {
+        if self.kept_off {
+            return Err(windows::Win32::Foundation::E_ABORT.into());
+        }
+        let layer = self.gfx.layer()?;
+        let bitmap = Bitmap::new(bounds.w as u32, bounds.h as u32, pixels);
+        let radius = if maximized { 0.0 } else { 8.0 * self.m.scale };
+        layer.paint(bounds.w, bounds.h, 1.0, |p| p.image(&bitmap, p.area(), radius, 1.0))?;
+        // Hold a pixel-aligned first frame across the native close. We
+        // animate the very same visual, without a detach/reattach gap.
+        layer.stretch()?;
+        layer.visual.SetOffset(windows_numerics::Vector3 { X: bounds.x, Y: bounds.y, Z: 0.0 })?;
+        self.close_layer.Children()?.InsertAtTop(&layer.visual)?;
+        self.closing = true;
+        if self.side == Side::Gone {
+            win::visible(self.show, true);
+        }
+        Ok(layer)
+    }
+
+    pub fn play_close(&self, picture: &Layer, motion: Dismiss) -> Result<()> {
+        if self.kept_off || !self.closing {
+            return Err(windows::Win32::Foundation::E_ABORT.into());
+        }
+        let scene = smooth_compose::window_fx::close_scene(&self.gfx, picture, motion.effect == CloseMotion::Wave, self.m.scale, motion.time, |t| motion.sample(t))?;
+        self.close_layer.Children()?.InsertAtTop(&scene)
+    }
+
+    pub fn stop_close(&mut self) {
+        let _ = self.close_layer.Children().and_then(|l| l.RemoveAll());
+        self.closing = false;
+        if self.side == Side::Gone && self.hide_at.is_none() && !self.dock_animating() {
+            win::visible(self.show, false);
+        }
+    }
+
+    pub fn prepare_zoom(&self, hwnd: isize) -> Option<ZoomPlane> {
+        if self.kept_off || self.side == Side::Gone || self.m.x != 0 || self.m.y != 0 {
+            return None;
+        }
+        let plane = win::motion_plane(self.m.x, self.m.y, self.m.w, self.m.h).ok()?;
+        let scene = smooth_compose::thumbs::ZoomScene::prepare(plane, hwnd, (self.m.w, self.m.h)).inspect_err(|_| win::destroy(plane)).ok()?;
+        Some(ZoomPlane { hwnd: plane, scene })
+    }
+
+    pub fn arrive(&mut self, hwnd: isize, frame: WindowFrame, motion: Arrival, edge: Edge) -> bool {
+        let Some(mut plane) = self.prepare_zoom(hwnd) else { return false };
+        let scale = self.m.scale;
+        if plane.scene.arrive(frame.crop, &self.gfx, scale, edge == Edge::Bottom, motion.time, |t| motion.sample(t, scale)).is_err()
+            || smooth_platform::wins::foreground() != hwnd
+            || win::show_below(plane.hwnd, self.show).is_err()
+        {
+            return false;
+        }
+        self.zoom_plane = Some(plane);
+        true
+    }
+
+    pub fn zoom_window(&mut self, prepared: Option<(ZoomPlane, Rect)>, zoom: Zoom, elapsed: Duration) -> bool {
+        if self.kept_off || self.side == Side::Gone || elapsed >= zoom.time {
+            return false;
+        }
+        let size = (self.m.w as f32, self.m.h as f32);
+        let start = elapsed.as_secs_f32() / zoom.time.as_secs_f32();
+        let remaining = zoom.time - elapsed;
+        self.zoom_plane = prepared.and_then(|(mut plane, crop)| {
+            plane.scene.play(crop, zoom.work(), remaining, |t| zoom.unfold(start + t * (1.0 - start), self.m.scale)).ok()?;
+            win::show_below(plane.hwnd, self.show).ok()?;
+            Some(plane)
+        });
+        let scene = self.zoom_plane.is_some();
+        let draw = || -> Result<()> {
+            let light = smooth_compose::parts::zoom_light(&self.gfx, size, self.m.scale, zoom.expanding, remaining, |t| zoom.light(start + t * (1.0 - start), self.m.scale, scene))?;
+            self.zoom_layer.Children()?.InsertAtTop(&light)
+        };
+        draw().is_ok() || scene
+    }
+
+    pub fn unfolding(&self) -> bool {
+        self.zoom_plane.is_some()
+    }
+
+    pub fn stop_zoom(&mut self) {
+        self.zoom_plane = None;
+        let _ = self.zoom_layer.Children().and_then(|layer| layer.RemoveAll());
+    }
+
+    pub fn dock_impact(&self, app: &str, edge: Edge, look: &Look) {
+        if self.kept_off || !self.side.shows(Island::Apps) || !look.dock_ripple {
+            return;
+        }
+        if let Some(s) = self.surface(Slot::Bar(Island::Apps)) {
+            let up = if edge == Edge::Bottom { self.scale } else { -self.scale };
+            let strength = if look.style == MotionStyle::Calm { 0.45 } else { 1.0 };
+            let ms = match look.speed {
+                MotionSpeed::Relaxed => 390,
+                MotionSpeed::Normal => 320,
+                MotionSpeed::Snappy => 250,
+            };
+            s.page.ripple(app, up * strength, Duration::from_millis(ms));
+        }
+    }
+
+    pub fn native_dock_light(&self, app: &str, edge: Edge, minimise: bool) {
+        if self.side.shows(Island::Apps) {
+            if let Some(icon) = self.dock_target(app, edge) {
+                let _ = self.dock_light.dock(icon, minimise, Duration::from_millis(170));
+            }
+        }
+    }
+
+    pub fn dissolve_window_effect(&self, time: Duration) -> bool {
+        self.dock_plane.as_ref().is_some_and(|plane| plane.thumbs.dissolve(time))
+    }
+
+    pub fn finish_window_effect(&mut self) {
+        self.dock_plane = None;
+        if self.side == Side::Gone && self.hide_at.is_none() && !self.closing {
+            win::visible(self.show, false);
+        }
+    }
+
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
     pub fn magnify(&self, x: Option<f32>, motion: Motion) {
         let _ = match x {
@@ -915,7 +1192,9 @@ impl Overlay {
         soon(self.fading_drags.iter().map(|f| f.1).min());
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
-            win::visible(self.show, false);
+            if !self.dock_animating() && !self.closing {
+                win::visible(self.show, false);
+            }
         }
         soon(self.hide_at);
         next
@@ -923,6 +1202,9 @@ impl Overlay {
     pub fn raise(&self) {
         if self.side != Side::Gone {
             win::raise(self.show);
+            if let Some(plane) = self.dock_plane.as_ref().filter(|p| p.playing) {
+                let _ = win::show_below(plane.hwnd, self.show);
+            }
             win::raise(self.input);
         } else if !self.kept_off {
             win::raise(self.input);
@@ -932,6 +1214,8 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
+        self.stop_zoom();
+        self.dock_plane = None;
         self.thumbs.clear();
         self.strip = None;
         crate::uia::forget(self.input);

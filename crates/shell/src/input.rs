@@ -60,12 +60,10 @@ impl App {
     pub fn input(&mut self, e: Ev) {
         match e {
             Ev::Move(h, x, y) => self.moved(h, x, y),
-            Ev::Leave(h) => {
-                // Automatic checks only pretend to have a pointer, so Windows says it is not here.
-                if matches!(self.grab, Grab::None) && !self.run.hands_off {
-                    if let Some(n) = self.index(h) {
-                        self.point(n, None);
-                    }
+            // Automatic checks only pretend to have a pointer, so Windows says it is not here.
+            Ev::Leave(h) if matches!(self.grab, Grab::None) && !self.run.hands_off => {
+                if let Some(n) = self.index(h) {
+                    self.point(n, None);
                 }
             }
             Ev::Press(h, b, x, y) => self.press(h, b, x, y),
@@ -550,6 +548,7 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Shadow => self.set(|c| c.look.shadow = (100.0 * v).round() / 100.0),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -1041,6 +1040,10 @@ impl App {
             }
         };
         match k {
+            Key::Closing(h) => self.prepare_close(h, false),
+            Key::MinimiseButton(h, down) => self.caption_minimise(h, down),
+            Key::CloseButton(h, true) => self.prepare_close(h, true),
+            Key::CloseButton(h, false) => self.release_close(h),
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
@@ -1093,7 +1096,7 @@ impl App {
                 let to = self.st.switch.get(self.st.selected).copied();
                 self.end_switch(to.is_none());
                 if let Some(h) = to {
-                    wins::activate(h);
+                    self.dock_window(h, false);
                 }
             }
         }
@@ -1156,7 +1159,7 @@ impl App {
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
-                    wins::close(h);
+                    self.request_close(h);
                     self.st.wins.retain(|x| x.hwnd != h);
                     self.st.switch.retain(|x| *x != h);
                     self.switch_all.retain(|x| *x != h);

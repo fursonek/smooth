@@ -72,3 +72,47 @@ impl Rect {
         rect(self.cx() - w / 2.0, self.cy() - h / 2.0, w, h)
     }
 }
+
+/// Project the two horizontal edges of one picture. A single perspective transform keeps
+/// the text continuous, even when the edge nearest the dock narrows ahead of the other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Projection {
+    pub top: [f32; 3],
+    pub bottom: [f32; 3],
+    pub opacity: f32,
+    /// Signed reflected light across a moving fold. Zero leaves pixels intact.
+    pub light: f32,
+}
+
+impl Projection {
+    /// Non-trivial coefficients of a row-vector projective matrix, followed by opacity.
+    /// After dividing by W, both ends of each scan line land on their respective edges.
+    pub fn matrix(self, width: f32, height: f32) -> [f32; 8] {
+        let [x, y, w] = self.top;
+        let [u, v, b] = self.bottom;
+        let span = w.max(b);
+        let (a, z) = (span / w, span / b);
+        [span / width, (u * z - x * a) / height, (v * z - y * a) / height, (z - a) / height, x * a, y * a, a, self.opacity]
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+
+    #[test]
+    fn maps_all_four_corners_even_when_the_dock_is_above() {
+        for (a, b) in [(230.0, 70.0), (70.0, 230.0), (150.0, 150.0)] {
+            let f = Projection { top: [48.0, 17.0, a], bottom: [540.0, 222.0, b], opacity: 0.5, light: 0.0 };
+            let [xx, yx, yy, yw, tx, ty, tw, _] = f.matrix(768.0, 400.0);
+            for (y, [left, top, width]) in [(0.0, f.top), (400.0, f.bottom)] {
+                let w = tw + y * yw;
+                assert!(w > 0.0);
+                assert!(((ty + y * yy) / w - top).abs() < 0.001);
+                for (x, dest) in [(0.0, left), (768.0, left + width)] {
+                    assert!(((tx + y * yx + x * xx) / w - dest).abs() < 0.001);
+                }
+            }
+        }
+    }
+}
