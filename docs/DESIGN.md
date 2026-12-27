@@ -76,7 +76,9 @@ If Windows is set to show no animations, values jump and only short fades remain
 
 ### Window transitions
 
-[Window animation recording, 50 fps](images/window-motion.gif) · [Dark preview](images/window-motion-dark.png) · [Light preview](images/window-motion-light.png) · [German preview](images/window-motion-de.png) · [Polish preview](images/window-motion-pl.png)
+[Maximise and restore, 50 fps](images/window-maximise.gif) · [Minimise, restore and close, 50 fps](images/window-motion.gif)
+
+[Dark preview](images/window-motion-dark.png) · [Light preview](images/window-motion-light.png) · [German preview](images/window-motion-de.png) · [Polish preview](images/window-motion-pl.png)
 
 The **Shadow** slider changes the opacity of the shared shadow on existing surfaces. The nine-grid brush is built once. The light theme keeps its lighter shadow.
 
