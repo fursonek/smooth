@@ -1,6 +1,7 @@
 //! What a notification says and shows, taken from its original text (XML).
 
-/// The words in it, one entry for each piece of text that is not empty.
+/// The words in it, one entry for each piece of text that is not empty. The line that only names the source, such as
+/// the address of a website, is not part of the message.
 pub fn lines(xml: &str) -> Vec<String> {
     let mut out = vec![];
     // Buttons and fields come after the visible part.
@@ -19,7 +20,8 @@ pub fn lines(xml: &str) -> Vec<String> {
             None => plain(&after[..n]).trim().to_string(),
         };
         rest = &after[n..];
-        if !words.is_empty() {
+        let source = attr(tag, "placement").is_some_and(|p| p.eq_ignore_ascii_case("attribution"));
+        if !words.is_empty() && !source {
             // However a file ends its lines, XML has only one way.
             out.push(words.replace("\r\n", "\n"));
         }
@@ -156,6 +158,14 @@ mod tests {
         for x in ["", "<text", "<text>", "<text>ą", "<texts>a</texts>", "<text a=\"", "<toast><visual/></toast>", "&", "<text>&</text"] {
             assert!(lines(x).iter().all(|l| l == "&"), "{x}");
         }
+    }
+    #[test]
+    fn leaves_out_where_it_came_from() {
+        // A website, the way a browser passes it on.
+        let xml = r#"<toast><visual><binding template="ToastGeneric"><text>Ola</text><text>See you at 8</text><text placement="attribution">www.example.com</text></binding></visual></toast>"#;
+        assert_eq!(lines(xml), ["Ola", "See you at 8"]);
+        assert_eq!(lines("<text placement = 'Attribution'>Via SMS</text><text>a</text>"), ["a"]);
+        assert_eq!(lines(r#"<text hint-placement="attribution">a</text><text placement="">b</text>"#), ["a", "b"]);
     }
     #[test]
     fn finds_who_wrote() {
