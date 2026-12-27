@@ -500,6 +500,29 @@ pub fn thin(v: &[f32], n: usize) -> Vec<f32> {
     }
     (0..n).map(|i| &v[i * v.len() / n..(i + 1) * v.len() / n]).map(|p| p.iter().sum::<f32>() / p.len().max(1) as f32).collect()
 }
+/// `n` values for each step from one value to the next, along a line that bends softly and never leaves the values.
+pub fn fine(v: &[f32], n: usize) -> Vec<f32> {
+    let step = |i: usize| v[i + 1] - v[i];
+    // How steep it is at each value: level at a peak, between its neighbours elsewhere.
+    let steep = |i: usize| {
+        if i == 0 || i + 1 == v.len() {
+            return step(i.min(v.len() - 2));
+        }
+        let (a, b) = (step(i - 1), step(i));
+        if a * b > 0.0 {
+            2.0 * a * b / (a + b)
+        } else {
+            0.0
+        }
+    };
+    let part = |i: usize, t: f32| {
+        let (a, b) = (steep(i), steep(i + 1));
+        let d = step(i);
+        v[i] + t * (a + t * (3.0 * d - 2.0 * a - b + t * (a + b - 2.0 * d)))
+    };
+    let steps = v.len().saturating_sub(1);
+    (0..steps).flat_map(|i| (0..n).map(move |k| (i, k as f32 / n as f32))).map(|(i, t)| part(i, t)).chain(v.last().copied()).collect()
+}
 
 // The moon. Good to a few minutes, by the short formulas of the Astronomical Almanac.
 
@@ -660,6 +683,10 @@ mod tests {
         assert_eq!((g.len(), g[0].mean, most(&g, |d| d.rain)), (2, 3.0, Some((Date::new(2026, 12, 21), 2.5))));
         assert_eq!((most(&g, |d| Some(-d.low)).unwrap().0.d, most(&g, |d| d.sun)), (21, None));
         assert_eq!((thin(&[1.0, 3.0, 5.0, 7.0], 2), thin(&[1.0], 5), thin(&[], 3)), (vec![2.0, 6.0], vec![1.0], vec![]));
+        assert_eq!((fine(&[], 4), fine(&[2.0], 4), fine(&[0.0, 1.0, 2.0], 2)), (vec![], vec![2.0], vec![0.0, 0.5, 1.0, 1.5, 2.0]));
+        let bent = fine(&[0.0, 1.0, 5.0, 5.0, 2.0], 8);
+        assert_eq!((bent.len(), bent[8], bent[16]), (33, 1.0, 5.0));
+        assert!(bent[..17].windows(2).all(|w| w[0] <= w[1]) && bent.iter().all(|v| (0.0..=5.0).contains(v)));
     }
     #[test]
     fn the_moon() {

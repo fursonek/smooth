@@ -263,7 +263,8 @@ fn hours(ui: &mut Ui, r: Rect, all: &[Hour]) {
     let (lo, hi) = line.iter().fold((f32::MAX, f32::MIN), |m, h| (m.0.min(h.temp), m.1.max(h.temp)));
     let at = |t: f32| if hi - lo < 0.5 { 0.5 } else { (t - lo) / (hi - lo) };
     let zone = rect(cols[0].cx(), r.y + 76.0, cols[last].cx() - cols[0].cx(), 28.0);
-    ui.p.chart(zone, &line.iter().map(|h| at(h.temp)).collect::<Vec<_>>(), 2.0, c.accent, true);
+    // A chart is level at each of its values, which shows as steps on a slope as slow as this one.
+    ui.p.chart(zone, &fine(&line.iter().map(|h| at(h.temp)).collect::<Vec<_>>(), 8), 2.0, c.accent, true);
     for (q, h) in cols.into_iter().zip(all.iter().step_by(3)) {
         ui.center(&st.clock(minutes(h.at)), rect(q.x - 3.0, q.y, q.w + 6.0, 15.0), 10.5, 400, c.faint);
         ui.p.text(sky_glyph(h.sky, h.day), rect(q.x, q.y + 16.0, q.w, 24.0), Ui::style(16.0, 400, c.text, Align::Center));
