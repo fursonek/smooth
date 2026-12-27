@@ -114,6 +114,7 @@ Hide from the bar = 바에서 숨기기
 Close all windows = 모든 창 닫기
 All windows = 모든 창
 End task = 작업 끝내기
+Take out of the folder = 폴더에서 꺼내기
 Unpin from Start = 시작 화면에서 고정 해제
 What is on the bar = 바에 표시할 항목
 Task Manager = 작업 관리자

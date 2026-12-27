@@ -113,6 +113,7 @@ Hide from the bar = Masquer de la barre
 Close all windows = Fermer toutes les fenêtres
 All windows = Toutes les fenêtres
 End task = Fin de tâche
+Take out of the folder = Sortir du dossier
 Unpin from Start = Désépingler de Démarrer
 What is on the bar = Contenu de la barre
 Task Manager = Gestionnaire des tâches

@@ -113,6 +113,7 @@ Hide from the bar = Elrejtés a sávról
 Close all windows = Minden ablak bezárása
 All windows = Minden ablak
 End task = Feladat befejezése
+Take out of the folder = Kivétel a mappából
 Unpin from Start = Leválasztás a Start menüről
 What is on the bar = Mi van a sávon
 Task Manager = Feladatkezelő

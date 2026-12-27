@@ -72,6 +72,15 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            let folders = &st.cfg.bar.start_folders;
+            if !folders.is_empty() {
+                v.push(None);
+                let inside = folders.iter().position(|f| f.apps.contains(id));
+                if inside.is_some() {
+                    v.push(i(g::BACK, tr("Take out of the folder"), Act::ToFolder(id.clone(), None)));
+                }
+                v.extend(folders.iter().enumerate().filter(|(n, _)| Some(*n) != inside).map(|(n, f)| i(g::FOLDER, &f.name, Act::ToFolder(id.clone(), Some(n)))));
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));

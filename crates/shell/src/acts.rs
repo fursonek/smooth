@@ -87,6 +87,23 @@ impl App {
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
             }
+            Act::Folder(f) => {
+                self.st.folder = f;
+                self.focus = None;
+                self.dirty |= topic::VIEW;
+            }
+            Act::ToFolder(id, f) => {
+                // Taken out, it stays in Start as a pin of its own.
+                let mut v = crate::views::start::pinned(&self.st);
+                v.retain(|p| *p != id);
+                if f.is_none() {
+                    v.push(id.clone());
+                }
+                self.set(|c| {
+                    c.bar.start_pins = Some(v);
+                    c.bar.move_to_folder(&id, f);
+                });
+            }
             Act::Uninstall(id) => {
                 self.expect();
                 self.close(false);

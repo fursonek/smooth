@@ -163,6 +163,10 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    /// Show a folder of Start, or go back.
+    Folder(Option<usize>),
+    /// Put an app into a folder of Start, or take it out.
+    ToFolder(String, Option<usize>),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -416,6 +420,8 @@ pub struct State {
 
     // The interface itself.
     pub tab: Tab,
+    /// The folder of Start that is open.
+    pub folder: Option<usize>,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -499,6 +505,7 @@ impl State {
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
+            folder: None,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),

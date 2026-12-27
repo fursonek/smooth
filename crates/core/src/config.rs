@@ -206,6 +206,7 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    pub start_folders: Vec<StartFolder>,
 }
 
 impl Bar {
@@ -225,6 +226,26 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+}
+
+/// Apps kept together behind one tile in Start.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StartFolder {
+    pub name: String,
+    pub apps: Vec<String>,
+}
+
+impl Bar {
+    /// Put an app into a folder of Start, or with `None` take it out of the one it is in.
+    pub fn move_to_folder(&mut self, id: &str, folder: Option<usize>) {
+        for f in &mut self.start_folders {
+            f.apps.retain(|a| a != id);
+        }
+        if let Some(f) = folder.and_then(|n| self.start_folders.get_mut(n)) {
+            f.apps.push(id.to_owned());
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -356,6 +377,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            start_folders: vec![],
         }
     }
 }
@@ -519,6 +541,16 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn start_folders_round_trip_and_hold_an_app_once() {
+        let mut c = Config::parse("[bar]\nstart_pins = []\n[[bar.start_folders]]\nname = \"A\"\napps = [\"x\", \"y\"]\n[[bar.start_folders]]\nname = \"B\"\n");
+        assert_eq!(c.bar.start_folders.len(), 2);
+        c.bar.move_to_folder("x", Some(1));
+        assert_eq!((c.bar.start_folders[0].apps.join(","), c.bar.start_folders[1].apps.join(",")), ("y".into(), "x".into()));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.move_to_folder("x", None);
+        assert!(c.bar.start_folders[1].apps.is_empty());
     }
     #[test]
     fn languages_round_trip() {

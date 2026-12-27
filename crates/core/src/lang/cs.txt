@@ -113,6 +113,7 @@ Hide from the bar = Skrýt z lišty
 Close all windows = Zavřít všechna okna
 All windows = Všechna okna
 End task = Ukončit úlohu
+Take out of the folder = Vyjmout ze složky
 Unpin from Start = Odepnout ze Startu
 What is on the bar = Co je na liště
 Task Manager = Správce úloh

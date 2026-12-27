@@ -115,6 +115,7 @@ Hide from the bar = Çubukta gizle
 Close all windows = Tüm pencereleri kapat
 All windows = Tüm pencereler
 End task = Görevi sonlandır
+Take out of the folder = Klasörden çıkar
 Unpin from Start = Başlat’tan kaldır
 What is on the bar = Çubuktakiler
 Task Manager = Görev Yöneticisi

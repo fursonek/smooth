@@ -113,6 +113,7 @@ Hide from the bar = Aus der Leiste ausblenden
 Close all windows = Alle Fenster schließen
 All windows = Alle Fenster
 End task = Task beenden
+Take out of the folder = Aus dem Ordner nehmen
 Unpin from Start = Von Start lösen
 What is on the bar = Inhalt der Leiste
 Task Manager = Task-Manager

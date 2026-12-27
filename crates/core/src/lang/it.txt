@@ -112,6 +112,7 @@ Hide from the bar = Nascondi dalla barra
 Close all windows = Chiudi tutte le finestre
 All windows = Tutte le finestre
 End task = Termina attività
+Take out of the folder = Togli dalla cartella
 Unpin from Start = Rimuovi da Start
 What is on the bar = Contenuto della barra
 Task Manager = Gestione attività

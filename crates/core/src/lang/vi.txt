@@ -116,6 +116,7 @@ Hide from the bar = Ẩn khỏi thanh
 Close all windows = Đóng tất cả các cửa sổ
 All windows = Tất cả cửa sổ
 End task = Kết thúc nhiệm vụ
+Take out of the folder = Đưa ra khỏi thư mục
 Unpin from Start = Bỏ ghim khỏi Start
 What is on the bar = Có gì trên thanh
 Task Manager = Trình quản lý tác vụ

@@ -112,6 +112,7 @@ Hide from the bar = Скрыть с панели
 Close all windows = Закрыть все окна
 All windows = Все окна
 End task = Снять задачу
+Take out of the folder = Убрать из папки
 Unpin from Start = Открепить от меню «Пуск»
 What is on the bar = Состав панели
 Task Manager = Диспетчер задач

@@ -112,6 +112,7 @@ Hide from the bar = Ukryj na pasku
 Close all windows = Zamknij wszystkie okna
 All windows = Wszystkie okna
 End task = Zakończ zadanie
+Take out of the folder = Wyjmij z folderu
 Unpin from Start = Odepnij od Startu
 What is on the bar = Co jest na pasku
 Task Manager = Menedżer zadań

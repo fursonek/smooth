@@ -115,6 +115,7 @@ Hide from the bar = 從工具列隱藏
 Close all windows = 關閉所有視窗
 All windows = 所有視窗
 End task = 結束工作
+Take out of the folder = 移出資料夾
 Unpin from Start = 從「開始」取消釘選
 What is on the bar = 工具列上的項目
 Task Manager = 工作管理員

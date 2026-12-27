@@ -115,6 +115,7 @@ Hide from the bar = バーに表示しない
 Close all windows = すべてのウィンドウを閉じる
 All windows = すべてのウィンドウ
 End task = タスクの終了
+Take out of the folder = フォルダーから出す
 Unpin from Start = スタートからピン留めを外す
 What is on the bar = バーに表示するもの
 Task Manager = タスク マネージャー
