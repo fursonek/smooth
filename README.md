@@ -62,10 +62,10 @@ permission, and a click opens that thread. Off until you switch it on under *Not
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
 
-**Clasp** is an optional Windows app for AirPods. It shows battery levels for the earbuds and case when available,
-and helps you connect your AirPods and choose an audio output. If Clasp is running from its standard per-user
-installation, open **Quick settings → Bluetooth** to see its tray status and open the app. Smooth does not
-install Clasp. The row stays hidden if Clasp is absent.
+[**Clasp**](https://github.com/yirock7/Clasp-releases) is an open-source Windows 11 tray app for AirPods and Beats.
+It shows battery estimates, reconnects headphones and lets you switch audio outputs. If you
+[install Clasp](https://github.com/yirock7/Clasp-releases/releases/latest) in its default location and run it,
+**Quick settings → Bluetooth** shows its tray status and a button to open it. Clasp is optional and installed separately.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
