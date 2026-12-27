@@ -122,6 +122,62 @@ pub fn contributions(html: &str) -> Vec<(Date, u8, u32)> {
     out
 }
 
+/// Counts public contributions on a local `day` from a GitHub user's Atom feed (`https://github.com/{user}.atom`).
+/// Used when local midnight has passed before GitHub's UTC contributions calendar rolls over.
+pub fn atom_contributions(xml: &str, to_local: impl Fn(i64) -> i64, day: Date) -> u32 {
+    let tag_val = |s: &str, tag: &str| -> Option<&str> {
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        let start = s.find(&open)? + open.len();
+        let end = s[start..].find(&close)?;
+        Some(s[start..start + end].trim())
+    };
+    let mut count = 0u32;
+    for entry in xml.split("<entry>").skip(1) {
+        let Some(id) = tag_val(entry, "id") else { continue };
+        let is_contrib =
+            id.contains("pr_created/") || id.contains("issue_created/") || id.contains("push/") || id.contains("PullRequestEvent/") || id.contains("IssuesEvent/") || id.contains("PushEvent/");
+        if !is_contrib {
+            continue;
+        }
+        let Some(pub_str) = tag_val(entry, "published") else { continue };
+        if let Some(utc) = parse_atom_time(pub_str) {
+            let local_day = Date::from_days(to_local(utc).div_euclid(crate::date::DAY));
+            if local_day == day {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+fn parse_atom_time(s: &str) -> Option<i64> {
+    // Handles "YYYY-MM-DD HH:MM:SS UTC", "YYYY-MM-DD HH:MM:SS -0800", and "YYYY-MM-DDTHH:MM:SSZ"
+    if s.len() < 19 {
+        return None;
+    }
+    let date = Date::parse(&s[..10])?;
+    let h: i64 = s[11..13].parse().ok()?;
+    let m: i64 = s[14..16].parse().ok()?;
+    let sec: i64 = s[17..19].parse().ok()?;
+    let mut secs = date.days() * crate::date::DAY + h * 3600 + m * 60 + sec;
+    let rest = s[19..].trim();
+    if let Some(sign) = rest.chars().next().filter(|&c| c == '+' || c == '-') {
+        let digits: String = rest[1..].chars().filter(|c| c.is_ascii_digit()).collect();
+        if digits.len() >= 4 {
+            let oh: i64 = digits[0..2].parse().ok()?;
+            let om: i64 = digits[2..4].parse().ok()?;
+            let off = (oh * 60 + om) * 60;
+            if sign == '+' {
+                secs -= off;
+            } else {
+                secs += off;
+            }
+        }
+    }
+    Some(secs)
+}
+
 /// `"key" "value"` pairs anywhere in a Valve KeyValues file.
 pub fn vdf<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
     text.lines()
@@ -163,6 +219,17 @@ mod tests {
         let h = r#"<td data-date="2026-12-24" id="d-0-1" data-level="3" role="x"></td><td data-date="2026-12-23" id="d-0-0" data-level="0"></td>
           <tool-tip id="t1" for="d-0-1" x>13 contributions on December 24th.</tool-tip><tool-tip for="d-0-0">No contributions on December 23rd.</tool-tip>"#;
         assert_eq!(contributions(h), [(Date::new(2026, 12, 23), 0, 0), (Date::new(2026, 12, 24), 3, 13)]);
+    }
+    #[test]
+    fn reads_atom_contributions() {
+        let xml = r#"<feed>
+            <entry><id>tag:github.com,2008:pr_created/1</id><published>2026-12-27 08:41:05 -0800</published></entry>
+            <entry><id>tag:github.com,2008:pr_created/2</id><published>2026-12-27 08:32:01 -0800</published></entry>
+            <entry><id>tag:github.com,2008:ForkEvent/3</id><published>2026-12-27 08:30:00 -0800</published></entry>
+            <entry><id>tag:github.com,2008:push/4</id><published>2026-12-27 15:59:59 UTC</published></entry>
+        </feed>"#;
+        // UTC+8: 08:41 -0800 = 16:41 UTC = 00:41+08 on 2026-12-28 (counts); 15:59 UTC = 23:59+08 on 2026-12-27 (previous day)
+        assert_eq!(atom_contributions(xml, |u| u + 8 * 3600, Date::new(2026, 12, 28)), 2);
     }
     #[test]
     fn reads_steam() {

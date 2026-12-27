@@ -362,10 +362,27 @@ pub fn github(link: &Link, user: &str) {
         return;
     }
     let url = format!("https://github.com/users/{user}/contributions");
+    let atom_url = format!("https://github.com/{user}.atom");
     let link = link.clone();
     thread("github", move || {
         if let Ok(t) = os::web::get(&url) {
-            link.send(Msg::Github(feeds::contributions(&t)));
+            let mut cal = feeds::contributions(&t);
+            let today = Date::from_days(os::util::local_now().div_euclid(smooth_core::date::DAY));
+            if !cal.iter().any(|d| d.0 == today) {
+                if let Ok(atom) = os::web::get(&atom_url) {
+                    let n = feeds::atom_contributions(&atom, os::util::to_local, today);
+                    if n > 0 {
+                        let level = match n {
+                            1..=2 => 1,
+                            3..=5 => 2,
+                            6..=9 => 3,
+                            _ => 4,
+                        };
+                        cal.push((today, level, n));
+                    }
+                }
+            }
+            link.send(Msg::Github(cal));
         }
     });
 }
