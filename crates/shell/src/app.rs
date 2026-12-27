@@ -234,16 +234,7 @@ pub struct App {
     /// The flight of a minimising or restoring window, from the event hook to the end of the way.
     /// `None` when nothing flies. `dir`: into the app's cell, or out of it.
     pub flighting: Option<Flighting>,
-    /// Monitors currently expanded out of Peek (showing the full bar).
-    pub peek_expanded: Vec<isize>,
-    /// (monitor, when) the pointer entered the bottom edge, for the hover delay.
-    pub peek_hover_since: Option<(isize, Instant)>,
-    /// When the expanded bar started waiting to collapse, for the exit delay.
-    pub peek_exit_since: Option<Instant>,
-    /// Whether Auto mode has idled into Peek.
-    pub peek_auto_idle: bool,
-    /// When the last interaction happened, for the idle delay.
-    pub peek_idle_since: Option<Instant>,
+    peek: HashMap<isize, smooth_core::peek::PeekState>,
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
@@ -338,11 +329,7 @@ impl App {
             taking: None,
             reveal: false,
             flighting: None,
-            peek_expanded: vec![],
-            peek_hover_since: None,
-            peek_exit_since: None,
-            peek_auto_idle: false,
-            peek_idle_since: None,
+            peek: HashMap::new(),
             apps_at: None,
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
@@ -441,8 +428,8 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        self.aside();
         if self.dirty != 0 {
-            self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
         }
@@ -494,7 +481,7 @@ impl App {
 
     /// Whether any bar of Smooth is really on screen now.
     fn bar_visible(&self) -> bool {
-        self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here)
+        self.visible && self.screens.iter().any(|s| matches!(s.side, Side::Here | Side::Pill))
     }
     /// Whether the keyboard layout is on show anywhere: in the status island, or in Windows settings.
     fn wants_layout(&self) -> bool {
@@ -562,7 +549,7 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
+        let dance = self.visible && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
         if dance != self.listening {
             self.listening = dance;
             if dance {
@@ -642,12 +629,7 @@ impl App {
                     self.close(false);
                 }
             }
-            Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
-                    self.revealed = Some(s.m.id);
-                    self.look_around();
-                }
-            }
+            Tick::Reveal => self.aside(),
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
@@ -904,18 +886,23 @@ impl App {
     /// A window is going into the taskbar or coming back out of it. `towards_icon`: into its app's cell
     /// on the bar of the monitor the window is on. Only when the setting asks for the icon and the app
     /// has a cell there; otherwise nothing flies and the window does whatever the system does.
-    fn window_flight(&mut self, h: isize, towards_icon: bool) {
+    fn window_flight(&mut self, h: isize, towards_icon: bool, initial: Option<Rect>) {
+        if self.flighting.as_ref().is_some_and(|f| f.hwnd == h) {
+            // An interrupted flight hands the window back immediately, even if its cell disappeared.
+            self.stop_window_flight();
+            return;
+        }
         if self.st.cfg.general.minimize_anim != smooth_core::config::MinimizeAnim::Icon || self.run.trial || self.run.hands_off {
             return;
         }
-        let Some(app) = self.st.owner.get(&h).cloned().or_else(|| self.st.wins.iter().find(|w| w.hwnd == h).and_then(|w| self.st.owner.get(&w.hwnd).cloned())) else { return };
+        let Some(app) = self.st.owner.get(&h).cloned() else { return };
         // A full-screen window is its own case: no flight, the system does what it does.
         if wins::fullscreen(h).is_some() {
             return;
         }
         // The monitor the window is on, not the one with the keyboard.
         let monitor = wins::monitor_of(h);
-        if monitor == 0 {
+        if monitor == 0 || self.covered.contains(&monitor) {
             return;
         }
         let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) else { return };
@@ -925,7 +912,7 @@ impl App {
             return;
         }
         // Where the window is now, or where it will stand when it is back.
-        let rect = if towards_icon { wins::frame(h).or_else(|| wins::min_frame(h)).or_else(|| wins::rest_frame(h)) } else { wins::rest_frame(h).or_else(|| wins::frame(h)) };
+        let rect = initial.or_else(|| wins::frame(h)).or_else(|| wins::rest_frame(h));
         let Some(rect) = rect else { return };
         if self.screens[n].cell(&self.st, &app).is_none() {
             return;
@@ -943,8 +930,10 @@ impl App {
             let shot = os::image::capture_window(h, rect.w.min(1280.0) as i32, rect.h.min(800.0) as i32).map(|p| Bitmap::new(p.w, p.h, p.bgra));
             let Some(_) = shot else { return };
             // Hide the real window for the short flight; it appears where the growing picture lands.
-            wins::cloak(h, true);
-            cloak = true;
+            cloak = wins::cloak(h, true);
+            if !cloak {
+                return;
+            }
             shot
         };
         let start = crate::overlay::FlightStart { id: &app, hwnd: h, dir, still: still.as_ref(), from: rect, dur };
@@ -955,9 +944,9 @@ impl App {
             wins::cloak(h, false);
         }
     }
-    fn minimize_started(&mut self, h: isize) {
+    fn minimize_started(&mut self, h: isize, initial: Option<Rect>) {
         if self.st.wins.iter().any(|w| w.hwnd == h) || self.st.owner.contains_key(&h) {
-            self.window_flight(h, true);
+            self.window_flight(h, true, initial);
         }
     }
     fn minimize_ended(&mut self, h: isize) {
@@ -969,18 +958,23 @@ impl App {
         if !self.st.wins.iter().any(|w| w.hwnd == h) {
             return;
         }
-        self.window_flight(h, false);
+        self.window_flight(h, false, None);
     }
     /// One frame of a flight: follow the icon if the bar moved under it, and end it on time.
     fn tick_flight(&mut self) {
         let Some(f) = self.flighting.clone() else { return };
+        if self.motion.reduced || wins::monitor_of(f.hwnd) != f.monitor || self.covered.contains(&f.monitor) {
+            self.stop_window_flight();
+            return;
+        }
         if f.started.elapsed() >= f.dur {
             // The window has landed in its cell: the icon gives a little hop, nothing else moves.
             let arrived = f.dir == smooth_core::flight::Dir::ToIcon && self.screens.iter().any(|s| s.m.id == f.monitor && s.cell(&self.st, &f.app).is_some());
-            let app = f.app.clone();
             self.stop_window_flight();
             if arrived {
-                self.poke(&app, Poke::Dip);
+                if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == f.monitor) {
+                    let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, &f.app, Poke::Dip));
+                }
             }
             return;
         }
@@ -988,7 +982,7 @@ impl App {
         if running {
             self.after(Tick::Flight, 16);
         } else {
-            self.flighting = None;
+            self.stop_window_flight();
         }
     }
     pub fn stop_window_flight(&mut self) {
@@ -1109,7 +1103,8 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
-            Msg::Windows(wins::Change::MinimizeStart(h)) => self.minimize_started(h),
+            Msg::Windows(wins::Change::MinimizeStart(h, initial)) => self.minimize_started(h, initial),
+            Msg::Windows(wins::Change::Edge(edge)) => self.update_bars(edge),
             Msg::Windows(wins::Change::MinimizeEnd(h)) => self.minimize_ended(h),
             Msg::Stats(s, top) => {
                 st.cpu.push_back(s.cpu);
@@ -1372,6 +1367,8 @@ impl App {
         }
     }
     fn build(&mut self) -> Result<()> {
+        self.stop_window_flight();
+        self.peek.clear();
         self.screens.clear();
         for m in self.monitors() {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
@@ -1457,7 +1454,21 @@ impl App {
     }
     /// Keep an eye on whether windows reach the bar. Smooth reserves no band of the screen: a maximised
     /// window keeps every pixel down to the physical lower edge of its monitor.
+    fn watch_edges(&self) {
+        let mut bands = vec![];
+        if self.st.cfg.bar.peek != PeekMode::Normal && !self.run.hands_off {
+            for s in &self.screens {
+                let m = &s.m;
+                let top = if self.st.cfg.bar.edge == Edge::Bottom { m.y + m.h - 2 } else { m.y };
+                let bounds = windows::Win32::Foundation::RECT { left: m.x, right: m.x + m.w, top, bottom: top + 2 };
+                bands.push(wins::Band { monitor: m.id, bounds });
+            }
+        }
+        wins::watch_edges(bands);
+    }
+
     fn reserve(&mut self) {
+        self.watch_edges();
         let c = &self.st.cfg;
         // `BarLayer::Floating` (the default): Smooth reserves nothing, a maximised window keeps the
         // whole monitor. `BarLayer::Reserved`: the earlier behaviour, an ordinary app bar.
@@ -1579,192 +1590,77 @@ impl App {
         if game != self.game {
             self.game = game;
             if game {
-                self.close(false);
+                if matches!(self.grab, crate::input::Grab::None) && self.shown.menu.is_none() {
+                    self.close(false);
+                }
                 keys::stop();
             } else {
                 self.take_over();
             }
-            for s in &self.screens {
-                s.vanish(game);
-            }
             self.dirty |= topic::CLOCK;
         }
-        if let Some(m) = self.revealed {
-            // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
-            if !near && !busy {
-                self.revealed = None;
-            } else {
-                self.after(Tick::Look, 400);
-            }
-        }
         self.covered = covered;
-        self.peek_tick();
-        if self.st.cfg.bar.peek != smooth_core::config::PeekMode::Normal {
-            self.after(Tick::Look, 150);
-        }
         self.aside();
-    }
-    /// Drive the Peek state machine: hover delays, exit delays, auto-idle. Runs as part of `look_around`.
-    fn peek_tick(&mut self) {
-        use smooth_core::config::PeekMode;
-        let mode = self.st.cfg.bar.peek;
-        if mode == PeekMode::Normal {
-            self.peek_expanded.clear();
-            self.peek_hover_since = None;
-            self.peek_exit_since = None;
-            self.peek_auto_idle = false;
-            self.peek_idle_since = None;
-            return;
-        }
-        let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
-        // Auto idle tracking.
-        if mode == PeekMode::Auto {
-            if busy || self.hover.is_some() {
-                self.peek_auto_idle = false;
-                self.peek_idle_since = None;
-            } else {
-                if self.peek_idle_since.is_none() {
-                    self.peek_idle_since = Some(std::time::Instant::now());
-                } else if let Some(t) = self.peek_idle_since {
-                    if t.elapsed().as_millis() >= 1200 {
-                        self.peek_auto_idle = true;
-                    }
-                }
-            }
-        } else {
-            self.peek_auto_idle = false;
-            self.peek_idle_since = None;
-        }
-        let peek_active = mode == PeekMode::Peek || (mode == PeekMode::Auto && self.peek_auto_idle);
-        if !peek_active {
-            self.peek_expanded.clear();
-            self.peek_hover_since = None;
-            self.peek_exit_since = None;
-            return;
-        }
-        let hover_delay: u128 = if self.motion.reduced { 0 } else { 150 };
-        let exit_delay: u128 = if self.motion.reduced { 0 } else { 800 };
-        // Collect transitions without borrowing self mutably across the loop.
-        let mut to_expand: Vec<isize> = Vec::new();
-        let mut to_collapse: Vec<isize> = Vec::new();
-        for s in &self.screens {
-            let id = s.m.id;
-            let near = self.near(s);
-            let mon_busy = self.shown.panel.as_ref().map(|p| p.monitor == id).unwrap_or(false)
-                || self.shown.menu.as_ref().map(|p| p.monitor == id).unwrap_or(false)
-                || !matches!(self.grab, crate::input::Grab::None);
-            if near && !mon_busy {
-                if !self.peek_expanded.contains(&id) {
-                    match self.peek_hover_since {
-                        Some((m, t)) if m == id => {
-                            if t.elapsed().as_millis() >= hover_delay {
-                                to_expand.push(id);
-                            }
-                        }
-                        _ => {
-                            self.peek_hover_since = Some((id, std::time::Instant::now()));
-                        }
-                    }
-                }
-            } else if let Some((m, _)) = self.peek_hover_since {
-                if m == id {
-                    self.peek_hover_since = None;
-                }
-            }
-            if self.peek_expanded.contains(&id) {
-                if mon_busy || near {
-                    self.peek_exit_since = None;
-                } else {
-                    match self.peek_exit_since {
-                        None => self.peek_exit_since = Some(std::time::Instant::now()),
-                        Some(t) => {
-                            if t.elapsed().as_millis() >= exit_delay {
-                                to_collapse.push(id);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        for id in to_expand {
-            if !self.peek_expanded.contains(&id) {
-                self.peek_expanded.push(id);
-            }
-            self.peek_exit_since = None;
-            self.peek_hover_since = None;
-        }
-        for id in to_collapse {
-            self.peek_expanded.retain(|x| *x != id);
-            self.peek_exit_since = None;
-        }
     }
 
     pub fn aside(&mut self) {
+        let edge = self.screens.iter().find(|s| self.at_edge(s)).map(|s| s.m.id);
+        self.update_bars(edge);
+    }
+
+    fn update_bars(&mut self, edge: Option<isize>) {
+        use crate::input::Grab;
+        use smooth_core::peek::{Input, Phase};
+        let now = Instant::now();
+        let pointer = self.pointer();
+        self.cancel(Tick::Reveal);
+        self.revealed = None;
         for n in 0..self.screens.len() {
-            let id = self.screens[n].m.id;
-            let full = self.covered.contains(&id);
-            self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            // Only a full-screen window on this screen sends the bar away.
-            let away = full;
+            let id = s.m.id;
+            let full = self.covered.contains(&id);
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
-            let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
-            // A screenshot preview can float above the pill while the other islands stay hidden.
-            let shot = panel.is_some() && self.panel() == Some(&What::Shot);
-            // Nor does the pill, while it is pointed at.
-            let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
-            let base_side = Side::of(Scene {
-                away,
-                revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
-            });
-            // Peek mode: hide the bar down to the pill unless it is expanded or in use.
-            let peek_mode = self.st.cfg.bar.peek;
-            let fullscreen_hide = self.st.cfg.bar.hide_in_fullscreen && full;
-            let side = if fullscreen_hide {
-                Side::Gone
-            } else if peek_mode == PeekMode::Normal {
-                base_side
-            } else {
-                let peek_active = peek_mode == PeekMode::Peek || (peek_mode == PeekMode::Auto && self.peek_auto_idle);
-                let expanded = self.peek_expanded.contains(&id);
-                let busy = panel.is_some() || menu;
-                if away {
-                    base_side
-                } else if peek_active {
-                    if expanded || busy || pointed {
-                        Side::Here
-                    } else {
-                        Side::Pill
-                    }
-                } else {
-                    base_side
-                }
+            let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
+            let picker = self.shown.picker.as_ref().is_some_and(|p| p.monitor == id);
+            let grabbing = match &self.grab {
+                Grab::None => false,
+                Grab::Press { win, .. } | Grab::App(_, win) => *win == s.input,
+                _ => panel.is_some() || util::monitor_at(pointer.0, pointer.1) == id,
             };
-            if s.side != side {
-                let from = self.along(&self.screens[n]);
+            let busy = menu || panel.is_some() || grabbing || cargo || picker;
+            let over = self.hover.is_some_and(|(win, slot, _)| win == s.input && !matches!(slot, Slot::Bar(i) if !s.side.shows(i)));
+            let input = Input { mode: self.st.cfg.bar.peek, edge: edge == Some(id), over, busy, full, hide: self.st.cfg.bar.hide_in_fullscreen };
+            let (phase, deadline) = self.peek.entry(id).or_default().update(now, input);
+            if phase == Phase::Expanded && input.edge {
+                self.revealed = Some(id);
+            }
+            let side = Side::of(Scene {
+                away: matches!(phase, Phase::Peek | Phase::Hidden),
+                revealed: phase == Phase::Expanded,
+                used: busy && phase != Phase::Hidden,
+                middle: panel == Some(true) || cargo || picker,
+                news: phase == Phase::Peek,
+            });
+            let changed = s.side != side;
+            let from = self.along(s);
+            self.screens[n].keep_off(&self.st, full);
+            if changed {
+                if phase == Phase::Expanded {
+                    if let Some(x) = from {
+                        self.screens[n].touched(&self.st, self.motion, x);
+                    }
+                }
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
+                self.screens[n].vanish(side == Side::Gone);
                 self.dirty |= topic::CLOCK;
             }
-            if pointed {
-                self.after(Tick::Look, 400);
+            if let Some(t) = deadline {
+                self.at(Tick::Reveal, t);
             }
         }
     }
-    /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
-    fn news(&self, full: bool) -> bool {
-        let (st, now) = (&self.st, Instant::now());
-        let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
-        // A code is offered for longer than anyone wants the pill in the way.
-        let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
-    }
+
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
         if self.run.hands_off {
@@ -1784,10 +1680,7 @@ impl App {
         (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
-    }
-    fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
+        self.depth(s).is_some_and(|d| if self.st.cfg.bar.edge == Edge::Bottom { (1..=2).contains(&d) } else { (0..2).contains(&d) })
     }
 
     fn power(&mut self) {
@@ -2354,11 +2247,15 @@ impl App {
             let g = &c.general;
             (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.layer, g.minimize_anim)
         };
+        if was.general.minimize_anim != now.general.minimize_anim || self.motion.reduced {
+            self.stop_window_flight();
+        }
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
         }
         if was.bar.peek != now.bar.peek || was.bar.hide_in_fullscreen != now.bar.hide_in_fullscreen {
+            self.watch_edges();
             self.look_around();
         }
         if !now.alerts.shots || !now.feeds.clipboard {

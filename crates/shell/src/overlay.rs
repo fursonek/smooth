@@ -358,11 +358,6 @@ impl Overlay {
                 });
             }
         }
-        if self.alone {
-            if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
-                p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
-            }
-        }
         if let Some((i, x)) = shown.held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
                 p.1.x = x - p.1.w / 2.0;
@@ -489,8 +484,8 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let size = (self.m.w as f32, self.m.h as f32);
         // The bar counts only where it is really on this screen: in the corner, beside a lone pill, or not at all.
-        let bar_top = if self.side.shows(Island::Pill) { layout::bar_top(st, places, !self.kept_off) } else { None };
-        let sizes: Vec<(f32, f32)> = st.notices.iter().map(|n| views::size(st, sh, self.ctx, &What::Notice(n.key))).collect();
+        let bar_top = if self.side == Side::Here { layout::bar_top(st, places, true) } else { None };
+        let sizes: Vec<(f32, f32)> = st.notices.iter().filter(|_| self.side != Side::Gone).map(|n| views::size(st, sh, self.ctx, &What::Notice(n.key))).collect();
         let rects = match st.cfg.alerts.place {
             // The earlier behaviour: above the Windows taskbar, at the bottom of the work area.
             smooth_core::config::NoticePlace::WorkArea => {
@@ -624,20 +619,9 @@ impl Overlay {
     }
 
     /// Take clicks exactly where there is glass.
-    fn mask(&mut self, st: &State) {
+    fn mask(&mut self, _st: &State) {
         let k = self.scale;
         let mut v: Vec<_> = vec![];
-        if self.side != Side::Here && !self.kept_off {
-            // A thread at the edge brings the bar back.
-            let strip = (2.0 * k).round().max(2.0) as i32;
-            let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
-            v.push((0, y, self.m.w, y + strip, 0));
-        }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
-        for r in resting {
-            let r = px(self.to_the_edge(st, r), k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
-        }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()).chain(self.notices.iter().map(|n| &n.1)) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
@@ -645,15 +629,6 @@ impl Overlay {
         if v != self.region {
             win::region(self.input, &v);
             self.region = v;
-        }
-    }
-
-    /// The part between the middle of an island and the edge of the screen. It belongs to the island
-    /// too: the edge is easy to hit, and the pointer is there when it has called the bar.
-    fn to_the_edge(&self, st: &State, r: Rect) -> Rect {
-        match st.cfg.bar.edge {
-            Edge::Bottom => rect(r.x, r.cy(), r.w, self.ctx.h - r.cy()),
-            Edge::Top => rect(r.x, 0.0, r.w, r.cy()),
         }
     }
 
@@ -699,7 +674,7 @@ impl Overlay {
         Some(f(&cx, surface))
     }
     /// What is at a point, from the top layer down.
-    pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
+    pub fn hit(&self, _st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
         // The corner stack is above the bar but under the floating panels.
         slots.extend(self.notices.iter().map(|n| Slot::Notice(n.0)));
@@ -708,8 +683,7 @@ impl Overlay {
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
-            let below = || matches!(f.what, What::Island(_)).then(|| self.to_the_edge(st, f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
-            let (lx, ly) = f.local(x, y).or_else(below)?;
+            let (lx, ly) = f.local(x, y)?;
             Some((s, f.page.hit(lx, ly)))
         })
     }
@@ -735,7 +709,11 @@ impl Overlay {
         }
         // Sprites are in the page's own coordinates; the surface sits at `s.rect`.
         let sprite = s.page.sprite(id)?;
-        let r = sprite.r.offset(s.rect.x, s.rect.y);
+        let mut r = sprite.r.offset(s.rect.x, s.rect.y);
+        if s.page.held.as_deref() == Some(id) {
+            let (x, _) = smooth_platform::util::cursor();
+            r.x = ((x - self.m.x) as f32 - r.w * self.scale / 2.0).round() / self.scale;
+        }
         Some(r)
     }
 
@@ -998,8 +976,7 @@ impl Overlay {
         f.at = Some((r, o));
         if f.live {
             let hwnd = f.hwnd;
-            self.thumbs.fly(Some((hwnd, r, o, 0.0)));
-            return true;
+            return self.thumbs.fly(Some((hwnd, r, o, 0.0)));
         }
         let (Some(root), Some(body), Some(clip)) = (&f.root, &f.body, &f.clip) else { return false };
         let _ = root.SetOffset(windows_numerics::Vector3 { X: r.x, Y: r.y, Z: 0.0 });
@@ -1031,7 +1008,10 @@ impl Overlay {
         }
         let f = self.win_flight.as_mut().unwrap();
         if let Some(c) = cell {
-            f.flight.retarget(c);
+            if c != f.flight.to {
+                let elapsed = f.started.elapsed().as_secs_f32() / f.dur.as_secs_f32();
+                f.flight.redirect(c, elapsed);
+            }
         }
         if !self.place_flight() {
             self.end_window_flight();
@@ -1060,7 +1040,7 @@ impl Overlay {
             let _ = s.glass.press(true, None).and_then(|_| s.glass.press(false, motion.bounce()));
         }
     }
-    /// For games: not even the thread at the edge stays.
+    /// An invisible bar cannot accept input.
     pub fn vanish(&self, gone: bool) {
         win::visible(self.input, !gone);
     }

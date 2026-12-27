@@ -680,6 +680,8 @@ mod tests {
         c.bar.layer = BarLayer::Floating;
         c.alerts.place = NoticePlace::Corner;
         c.general.minimize_anim = MinimizeAnim::Icon;
+        c.bar.peek = PeekMode::Auto;
+        c.bar.hide_in_fullscreen = true;
         c.bar.pins = Some(vec!["steam:1".into()]);
         c.alerts.muted = vec!["app:x".into()];
         let before = c.clone();
@@ -689,6 +691,8 @@ mod tests {
         let mut back = before;
         back.general.minimize_anim = MinimizeAnim::Center;
         back.bar.layer = BarLayer::Reserved;
+        back.bar.peek = PeekMode::Normal;
+        back.bar.hide_in_fullscreen = false;
         back.alerts.place = NoticePlace::WorkArea;
         assert_eq!(c, back, "nothing but the two groups moved");
         // And the round trip through the file keeps it.

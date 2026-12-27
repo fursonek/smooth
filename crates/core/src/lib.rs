@@ -11,6 +11,7 @@ pub mod flight;
 pub mod i18n;
 pub mod ics;
 pub mod layout;
+pub mod peek;
 pub mod quickadd;
 pub mod release;
 pub mod removal;

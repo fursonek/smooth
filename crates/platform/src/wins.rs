@@ -337,21 +337,22 @@ pub fn transitions_all(off: bool) {
 }
 /// Hide (or show again) a window from the composition without changing its state, so a restoring
 /// window can grow out of its icon without its final frame already standing on the desktop.
-pub fn cloak(h: isize, on: bool) {
-    if h == 0 {
-        return;
+pub fn cloak(h: isize, on: bool) -> bool {
+    if h == 0 || !on && OWN_CLOAK.load(Relaxed) != h {
+        return false;
     }
     if on {
         let v = BOOL(1);
         if unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_CLOAK, &v as *const _ as _, 4) }.is_ok() {
             OWN_CLOAK.store(h, Relaxed);
+            return true;
         }
+        false
     } else {
         let v = BOOL(0);
-        let _ = unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_CLOAK, &v as *const _ as _, 4) };
-        if OWN_CLOAK.load(Relaxed) == h {
-            OWN_CLOAK.store(0, Relaxed);
-        }
+        let ok = unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_CLOAK, &v as *const _ as _, 4) }.is_ok();
+        OWN_CLOAK.store(0, Relaxed);
+        ok
     }
 }
 /// Whether the window is minimised right now.
@@ -543,7 +544,8 @@ pub enum Change {
     /// The window in front moved or changed size; only with `FOLLOW`.
     Moved,
     /// A window is going into the taskbar: its handle.
-    MinimizeStart(isize),
+    MinimizeStart(isize, Option<Rect>),
+    Edge(Option<isize>),
     /// The minimize or restore animation of a window has ended.
     MinimizeEnd(isize),
     /// A taskbar window of Explorer was shown.
@@ -553,20 +555,48 @@ pub enum Change {
 /// Report `Change::MinimizeStart` and `Change::MinimizeEnd`: a window is going into the taskbar or
 /// coming back out of it. `true` while Smooth's own animation is wanted.
 pub static ANIMATE_MIN: AtomicBool = AtomicBool::new(false);
-/// Where a window stood just as it began to minimize. With the system transition off the window is
-/// already iconic by the time the program hears of it, so the rectangle is taken in the hook itself.
-static MIN_FRAME: Mutex<Option<(isize, Rect)>> = Mutex::new(None);
-/// The rectangle a window had when it began to minimize, if it was recorded, once.
-pub fn min_frame(h: isize) -> Option<Rect> {
-    let mut f = MIN_FRAME.lock().ok()?;
-    match *f {
-        Some((one, r)) if one == h => {
-            *f = None;
-            Some(r)
-        }
-        _ => None,
+/// Physical screen bounds of the narrow reveal bands. Mouse movement never consumes a click.
+#[derive(Clone, Copy)]
+pub struct Band {
+    pub monitor: isize,
+    pub bounds: RECT,
+}
+
+static BANDS: Mutex<Vec<Band>> = Mutex::new(Vec::new());
+
+pub fn watch_edges(bands: Vec<Band>) {
+    if let Ok(mut current) = BANDS.lock() {
+        *current = bands;
     }
 }
+
+unsafe extern "system" fn edge_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    thread_local! {
+        static LAST: Cell<Option<isize>> = const { Cell::new(None) };
+    }
+    unsafe {
+        if code == HC_ACTION as i32 && w.0 as u32 == WM_MOUSEMOVE {
+            let p = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
+            if let Ok(bands) = BANDS.try_lock() {
+                let inside = |b: &&Band| {
+                    let r = b.bounds;
+                    (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y)
+                };
+                let edge = bands.iter().find(inside).map(|b| b.monitor);
+                drop(bands);
+                if LAST.replace(edge) != edge {
+                    POST.with_borrow(|post| {
+                        if let Some(send) = post {
+                            send(Change::Edge(edge));
+                        }
+                    });
+                }
+            }
+        }
+        CallNextHookEx(None, code, w, l)
+    }
+}
+
 /// Report `Change::Moved` as well.
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
 /// While a window is dragged it moves with every step of the mouse; this often is enough.
@@ -612,14 +642,7 @@ pub fn watch(post: Post<Change>) {
                 SHOWN.set(Some(now));
                 Change::Taskbar
             }
-            EVENT_SYSTEM_MINIMIZESTART if ANIMATE_MIN.load(Relaxed) => {
-                if let Some(r) = frame(id(h)) {
-                    if let Ok(mut f) = MIN_FRAME.lock() {
-                        *f = Some((id(h), r));
-                    }
-                }
-                Change::MinimizeStart(id(h))
-            }
+            EVENT_SYSTEM_MINIMIZESTART if ANIMATE_MIN.load(Relaxed) => Change::MinimizeStart(id(h), frame(id(h))),
             EVENT_SYSTEM_MINIMIZEEND if ANIMATE_MIN.load(Relaxed) => Change::MinimizeEnd(id(h)),
             _ => Change::List,
         };
@@ -646,6 +669,7 @@ pub fn watch(post: Post<Change>) {
     }
     crate::util::thread("windows", move || unsafe {
         POST.set(Some(post));
+        let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(edge_hook), None, 0);
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
@@ -659,6 +683,9 @@ pub fn watch(post: Post<Change>) {
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
+        }
+        if let Ok(hook) = mouse {
+            let _ = UnhookWindowsHookEx(hook);
         }
     });
 }

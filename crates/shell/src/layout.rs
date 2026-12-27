@@ -39,6 +39,20 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
     let mut placed = row(&items, ctx.w, GAP);
+    // Use the same anchor in Peek and Expanded. On narrow screens shift the whole row
+    // only as far as the outer islands allow, keeping every app reachable.
+    if st.cfg.bar.peek != smooth_core::config::PeekMode::Normal {
+        if let (Some(first), Some(last), Some(pill)) = (placed.first(), placed.last(), placed.iter().find(|p| p.kind == Island::Pill)) {
+            let left = MARGIN - first.x;
+            let right = ctx.w - MARGIN - last.x - last.w;
+            if left <= right {
+                let dx = ((ctx.w - pill.w) / 2.0 - pill.x).round().clamp(left, right);
+                for p in &mut placed {
+                    p.x += dx;
+                }
+            }
+        }
+    }
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);

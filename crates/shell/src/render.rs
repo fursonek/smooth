@@ -76,6 +76,17 @@ pub fn run(args: &[String]) -> Result<()> {
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
             return Ok(());
         }
+        if name == "peek" {
+            let out = args.get(1).map_or("peek.png", String::as_str);
+            st.cfg.bar.peek = smooth_core::config::PeekMode::Peek;
+            let _ = pick(&mut st, &format!("pill-{}", val("pill").unwrap_or("music")));
+            if has("notice") {
+                demo_notices(&mut st, 1, false, false);
+            }
+            let bar = if has("expanded") { "bottom" } else { "peek" };
+            let (w, h, bgra) = notice_scene(&gfx, &st, scale, bar, false)?;
+            return os::image::save_png(std::path::Path::new(out), &Pixels { w, h, bgra });
+        }
         if name == "notices" {
             // `notices out.png [light] [ru] [bar=bottom|top|hidden] [count=1|2] [long] [update] [maximized]`
             let out = args.get(1).cloned().unwrap_or("out.png".into());
@@ -114,26 +125,27 @@ fn flight_scene(gfx: &Rc<Gfx>, st: &mut State, scale: f32, t: f32, from_icon: bo
     let sh = &gfx.shared;
     let row = layout::islands(st, sh, &mut ctx, None);
     // The app cell's centre on the bar, from the same layout the bar uses: the middle of its icon.
-    let fallback_y = if st.cfg.bar.edge == smooth_core::config::Edge::Bottom { h - 48.0 } else { 8.0 };
-    let apps = row.iter().find(|(i, _)| *i == Island::Apps).map(|(_, r)| *r).unwrap_or(rect(w / 2.0 - 150.0, fallback_y, 300.0, 40.0));
-    let slot = views::bar::SLOT;
-    let cell = rect(apps.x + 5.0 + slot * (app as f32 + 0.5) - 13.0, apps.y + apps.h / 2.0 - 14.0, 26.0, 26.0);
     // A browser-like window: the picture starts at this rectangle, or ends in it.
     let win = rect(180.0, 90.0, 760.0, 470.0);
-    let (a, b) = if from_icon { (cell, win) } else { (win, cell) };
-    let f = smooth_core::flight::Flight { from: a, to: b, dir: if from_icon { smooth_core::flight::Dir::FromIcon } else { smooth_core::flight::Dir::ToIcon } };
-    let (r, o) = f.at(t);
     let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
     let px = gfx.offscreen(pw, ph, scale, |p| {
         p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x2b3558)), (0.55, rgb(0x4a4a72)), (1.0, rgb(0x8a5a7c))], true);
         // The window the picture came from, or goes to, faint: where it is and where it is heading.
         p.fill(win, 12.0, Color::WHITE.alpha(0.05));
         p.stroke(win, 12.0, 1.0, Color::WHITE.alpha(0.16));
+        let mut cell = None;
         for (island, r_) in &row {
             let what = What::Island(*island);
             glass(p, st, *r_, views::radius(&what, r_.h));
-            view(p, st, ctx, &what, *r_);
+            let out = view(p, st, ctx, &what, *r_);
+            if *island == Island::Apps && app > 0 {
+                cell = out.sprites.iter().filter(|s| s.magnify).nth(app).map(|s| s.r.offset(r_.x, r_.y));
+            }
         }
+        let Some(cell) = cell else { return };
+        let (a, b) = if from_icon { (cell, win) } else { (win, cell) };
+        let f = smooth_core::flight::Flight { from: a, to: b, dir: if from_icon { smooth_core::flight::Dir::FromIcon } else { smooth_core::flight::Dir::ToIcon } };
+        let (r, o) = f.at(t);
         // The moving picture: a still of the window, shrinking (or growing) and fading as the model says.
         p.inner(r, |p| {
             let a = p.area();
@@ -162,7 +174,6 @@ fn flight_scene(gfx: &Rc<Gfx>, st: &mut State, scale: f32, t: f32, from_icon: bo
 /// the brief is about: the Windows taskbar is never part of the corner, and a maximised window reaches the
 /// physical lower edge. This is a still image: it proves composition, not Windows runtime behaviour.
 fn notice_scene(gfx: &Rc<Gfx>, st: &State, scale: f32, bar: &str, maximized: bool) -> Result<(u32, u32, Vec<u8>)> {
-    let _ = bar;
     let (w, h) = (1280.0f32, 720.0f32);
     let ctx = Ctx { apps: 6, monitor: 1, w, h };
     let sh = &gfx.shared;
@@ -192,6 +203,9 @@ fn notice_scene(gfx: &Rc<Gfx>, st: &State, scale: f32, bar: &str, maximized: boo
             let mut c = ctx;
             let row = layout::islands(st, sh, &mut c, None);
             for (i, r) in &row {
+                if bar == "peek" && *i != Island::Pill {
+                    continue;
+                }
                 let what = What::Island(*i);
                 glass(p, st, *r, views::radius(&what, r.h));
                 view(p, st, ctx, &what, *r);
@@ -218,7 +232,7 @@ fn demo_notices(st: &mut State, count: usize, long: bool, update: bool) {
     st.notices.clear();
     if update {
         // Newest: a notification about a new version of Smooth itself.
-        st.notice(9, note(0, smooth_core::APP, "", "Smooth 0.6.5 is here", "Click to see what is new"), until, To::Update);
+        st.notice(9, note(0, smooth_core::APP, "", "Smooth 0.6.7 is here", "Click to see what is new"), until, To::Update);
     }
     if count >= 2 && !update {
         st.notice(2, note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room"), until, To::Sender);

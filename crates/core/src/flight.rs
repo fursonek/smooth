@@ -73,6 +73,18 @@ impl Flight {
         self.to = to;
     }
 
+    /// Preserve the displayed centre when a cell changes position. The correction decays
+    /// with the remaining distance, leaving the endpoint and the original deadline intact.
+    pub fn redirect(&mut self, to: Rect, t: f32) {
+        let before = self.at(t).0;
+        self.retarget(to);
+        let remaining = 1.0 - t * t;
+        if self.dir == Dir::ToIcon && remaining > 0.05 {
+            let after = self.at(t).0;
+            self.from = self.from.offset((before.cx() - after.cx()) / remaining, (before.cy() - after.cy()) / remaining);
+        }
+    }
+
     pub fn done(&self, elapsed_ms: f32) -> bool {
         elapsed_ms >= FLIGHT_MS
     }
@@ -154,6 +166,17 @@ mod tests {
         f.retarget(moved);
         let (end, _) = f.at(1.0);
         assert_eq!((end.cx(), end.cy()), (moved.cx(), moved.cy()), "it goes to where the icon is now");
+    }
+
+    #[test]
+    fn moving_cell_preserves_position_and_deadline() {
+        let mut f = Flight { from: window(), to: icon(), dir: Dir::ToIcon };
+        let before = f.at(0.7).0;
+        let target = icon().offset(90.0, 0.0);
+        f.redirect(target, 0.7);
+        let after = f.at(0.7).0;
+        assert!((before.cx() - after.cx()).hypot(before.cy() - after.cy()) < 4.0);
+        assert!((f.at(1.0).0.cx() - target.cx()).abs() < 0.01);
     }
 
     #[test]

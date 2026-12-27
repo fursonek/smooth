@@ -1,0 +1,56 @@
+name: Publish Smooth 0.6.7
+on:
+  push:
+    branches: [release-0.6.7]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == '21hasselhoff-dev/smooth_ru'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test and build Windows x64
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -qx 'version = "0.6.7"' Cargo.toml
+          rustup default stable
+          cargo test --workspace --locked
+          cargo build --release --locked -p smooth-shell
+          test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth 0.6.7"
+          sha256sum target/release/smooth.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smooth-x64
+          path: target/release/smooth.exe
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: smooth-x64
+      - name: Publish verified executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'END'
+          Сборка для Windows 11 x64 из форка 21hasselhoff-dev/smooth_ru.
+
+          - Peek работает отдельно на каждом мониторе. Для раскрытия наведи курсор на край панели на 150 мс.
+          - При сворачивании окно следует за значком приложения. Если значок скрыт, Smooth пропускает перелёт.
+          - В режиме капсулы уведомления остаются в правом нижнем углу.
+
+          Для пробного запуска рядом с панелью задач Windows используй `smooth.exe --try`. Файл без цифровой подписи. Автообновления по-прежнему проверяют оригинальный репозиторий mlotov/smooth_ru.
+          END
+          echo >> notes.md
+          printf 'SHA-256: `%s`\n' "$(sha256sum smooth.exe | cut -d' ' -f1)" >> notes.md
+          gh release create v0.6.7 smooth.exe --target "$GITHUB_SHA" --title "Smooth 0.6.7" --notes-file notes.md
