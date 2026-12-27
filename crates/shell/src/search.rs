@@ -294,6 +294,10 @@ mod tests {
         assert_eq!(results(&st, "vendor utility")[0].title, "Utilitaire");
         st.control_panel.push(ControlPanelItem { name: "Polices".into(), target: r"shell:::{control}\0\Fonts".into(), ..Default::default() });
         assert_eq!(results(&st, "fonts")[0].title, "Polices");
+        let fonts = st.control_panel.last_mut().unwrap();
+        fonts.target = r"shell:::{control}\0\Polices".into();
+        fonts.canonical = "Fonts".into();
+        assert_eq!(results(&st, "fonts")[0].title, "Polices");
     }
 
     #[test]
@@ -307,8 +311,9 @@ mod tests {
         st.control_panel = smooth_platform::apps::control_panel().unwrap();
         assert!(st.control_panel.iter().any(|item| item.canonical == "Microsoft.DeviceManager"));
         assert!(st.control_panel.iter().any(|item| item.canonical == "Microsoft.PowerOptions"));
+        assert!(st.control_panel.iter().any(|item| item.canonical == "Fonts"));
         let identified = st.control_panel.iter().filter(|item| !item.canonical.is_empty()).count();
-        println!("{identified} Control Panel items expose a canonical name");
+        println!("{identified} Control Panel items have a canonical or known-folder name");
         for item in st.control_panel.iter().filter(|item| item.canonical.is_empty()) {
             println!("{} ({}) uses registered name {:?}", item.name, item.target, item.registered_name);
         }
