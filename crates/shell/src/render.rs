@@ -99,6 +99,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-middle" => {
+            st.cfg.search.start_in_middle = true;
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

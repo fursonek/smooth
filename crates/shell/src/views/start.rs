@@ -1,17 +1,31 @@
 //! Start and search are one panel: typing turns the first into the second.
+use crate::layout::STRIP;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
-const COLS: usize = 6;
-const TILE: f32 = 92.0;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
+
+/// How the apps stand: a tile is as high as `tile`, and as wide as its share of the row.
+struct Grid {
+    cols: usize,
+    tile: f32,
+    icon: f32,
+    text: f32,
+}
+fn grid(st: &State) -> Grid {
+    if st.cfg.search.start_in_middle {
+        Grid { cols: 8, tile: 118.0, icon: 56.0, text: 13.0 }
+    } else {
+        Grid { cols: 6, tile: 92.0, icon: 40.0, text: 12.0 }
+    }
+}
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
@@ -37,14 +51,21 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        let w = if st.cfg.search.start_in_middle { 960.0f32 } else { 800.0 };
+        return (w.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
-    let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
+    let g = grid(st);
+    let pins = pinned(st).len().div_ceil(g.cols).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
-    let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
-    let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
-    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+    let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * g.tile };
+    let list = 30.0 + pins * g.tile + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
+    let h = PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD;
+    if st.cfg.search.start_in_middle {
+        // The bar stays in sight, at whichever edge it is.
+        return (1080.0f32.min(ctx.w - 24.0), h.min(ctx.h - 2.0 * (STRIP + 20.0)));
+    }
+    (640.0, h.min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -58,10 +79,11 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
+    let g = grid(st);
     let list = 30.0
-        + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
+        + pinned(st).len().div_ceil(g.cols).max(1) as f32 * g.tile
         + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
-        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
+        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(g.cols) as f32 * g.tile };
     ui.out.body = Some((a, list));
 
     let me = foot.cut_left(260.0);
@@ -90,26 +112,27 @@ fn recent(st: &State) -> usize {
     }
 }
 
-fn tile(ui: &mut Ui, r: Rect, id: &str) {
+fn tile(ui: &mut Ui, r: Rect, id: &str, g: &Grid) {
     let name = ui.st.app_name(id);
     let q = r.inset(4.0, 3.0);
     ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
-    ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
-    ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+    ui.picture(&IconRef::App(key.into()), rect(q.cx() - g.icon / 2.0, q.y + 12.0, g.icon, g.icon));
+    ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), g.text, 400, ui.c.text);
 }
 
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
+    let g = grid(st);
     let mut a = ui.p.area();
     ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     let pins = pinned(st);
     if pins.is_empty() {
-        ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
+        ui.text(tr("Right-click an app to pin it here"), a.cut_top(g.tile).inset(6.0, 0.0), 13.0, 400, c.faint);
     }
-    for row in pins.chunks(COLS) {
-        for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, id);
+    for row in pins.chunks(g.cols) {
+        for (id, r) in row.iter().zip(a.cut_top(g.tile).columns(g.cols, 0.0)) {
+            tile(ui, r, id, &g);
         }
     }
     if recent(st) > 0 {
@@ -129,9 +152,9 @@ pub fn body(ui: &mut Ui) {
     if !listed(st).is_empty() {
         ui.text(tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     }
-    for row in listed(st).chunks(COLS) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, &app.id);
+    for row in listed(st).chunks(g.cols) {
+        for (app, r) in row.iter().zip(a.cut_top(g.tile).columns(g.cols, 0.0)) {
+            tile(ui, r, &app.id, &g);
         }
     }
 }
@@ -207,5 +230,32 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.p.icon(*gl, r.cut_left(18.0), 14.0, if bad { c.bad } else { c.dim });
         r.cut_left(10.0);
         ui.text(l, r, 13.0, 400, if bad { c.bad } else { c.text });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::middle;
+    #[test]
+    fn in_the_middle_it_is_larger_and_leaves_the_bar_alone() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        // More than any screen has room for.
+        st.cfg.bar.start_pins = Some(vec!["a".into(); 40]);
+        for i in 0..6 {
+            st.recent.push((format!("{i}"), String::new()));
+        }
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 600.0), (1080.0, 1920.0)] {
+            let ctx = Ctx { apps: 0, monitor: 0, w, h };
+            st.cfg.search.start_in_middle = false;
+            let before = size(&st, ctx);
+            assert_eq!(before.0, 640.0);
+            st.cfg.search.start_in_middle = true;
+            let r = middle(ctx, size(&st, ctx));
+            assert!(r.w > before.0 && r.x >= 0.0 && r.right() <= w, "{r:?} on {w}x{h}");
+            // The bar can be at either edge.
+            assert!(r.y >= STRIP && r.bottom() <= h - STRIP, "{r:?} on {w}x{h}");
+        }
     }
 }

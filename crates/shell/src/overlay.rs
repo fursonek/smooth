@@ -46,7 +46,7 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
+    if st.cfg.bar.floating_panels || in_the_middle(st, w) {
         None
     } else {
         panel_owner(w)
@@ -61,8 +61,8 @@ pub fn panel_owner(w: &What) -> Option<Island> {
         _ => None,
     }
 }
-pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+pub fn in_the_middle(st: &State, w: &What) -> bool {
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher) || *w == What::Start && st.cfg.search.start_in_middle
 }
 
 /// How much of the bar a screen shows.
@@ -405,12 +405,12 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
-        let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
+        let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(st, &p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
-                w if in_the_middle(w) => layout::middle(cx.ctx, s),
+                w if in_the_middle(st, w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
@@ -996,6 +996,19 @@ mod tests {
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
+        }
+    }
+    #[test]
+    fn start_in_the_middle_belongs_to_no_island() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        assert!(!in_the_middle(&st, &What::Start));
+        st.cfg.search.start_in_middle = true;
+        for floating in [false, true] {
+            st.cfg.bar.floating_panels = floating;
+            assert!(in_the_middle(&st, &What::Start) && !in_the_middle(&st, &What::Home));
+            assert_eq!(grows_from(&st, &What::Start), None);
+            assert_eq!(grows_from(&st, &What::Home), (!floating).then_some(Island::Pill));
         }
     }
     #[test]

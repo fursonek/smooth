@@ -35,6 +35,7 @@ Each monitor has a pair of windows covering all of it:
 One pair per screen, however many islands there are, is what makes a pill able to grow into a panel without any window being
 resized. With *Floating panels* enabled, the same pair draws the panel separately and leaves the islands in place.
 Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
+Start can also open in the middle of the screen, like the settings; unlike them it leaves when the keyboard goes elsewhere.
 
 Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`).
 
