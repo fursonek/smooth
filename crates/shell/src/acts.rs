@@ -107,15 +107,16 @@ impl App {
                 c.bar.icons.remove(&id);
             }),
             Act::CloseApp(id) => {
-                let windows = self.windows_of(&id, at.monitor);
                 // A program without a window is ended by its file, for there is nothing to close.
-                if windows.is_empty() && !self.st.tasks.iter().any(|t| t.id == *id) {
-                    for p in self.pids_by_file(&id) {
-                        wins::end_task(p);
+                // A window on another desktop or of another profile is not seen here, so its file asks first.
+                if let Some(pids) = self.windowless(&id) {
+                    let failed = pids.iter().filter(|p| !wins::end_task(**p)).count();
+                    if failed > 0 {
+                        self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
                     }
                     return;
                 }
-                for h in windows {
+                for h in self.windows_of(&id, at.monitor) {
                     wins::close(h);
                 }
             }
@@ -123,7 +124,9 @@ impl App {
                 let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
                 // A program without a window (only its tray icon) is ended by its file.
                 if pids.is_empty() {
-                    pids = self.pids_by_file(&id);
+                    if let Some(by_file) = self.windowless(&id) {
+                        pids = by_file;
+                    }
                 }
                 pids.sort_unstable();
                 pids.dedup();
@@ -444,15 +447,28 @@ impl App {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
     /// The live processes of this program, by the file that runs them, for one without a window.
+    /// `None` when a window of the system belongs to one of them, for then it is not tray-only.
+    fn windowless(&self, id: &str) -> Option<Vec<u32>> {
+        let pids = self.pids_by_file(id);
+        if pids.is_empty() || self.st.wins.iter().any(|w| pids.contains(&w.pid)) {
+            return None;
+        }
+        Some(pids)
+    }
+    /// The live processes of this program, by the file that runs them, for one without a window.
     fn pids_by_file(&self, id: &str) -> Vec<u32> {
         let mut files = vec![id.to_string()];
         if let Some(a) = self.st.app(id) {
             files.push(a.target.clone());
         }
         let mut out = vec![];
-        for f in files {
-            if f.contains(":\\") {
-                out.extend(wins::pids_of(&f));
+        for f in &files {
+            // One file of the desktop is behind many shortcuts; its windows are not this app's.
+            if f.to_lowercase().ends_with("\\windows\\explorer.exe") {
+                continue;
+            }
+            if f.contains(":\\") && !files.iter().any(|o| o != f && o.eq_ignore_ascii_case(f)) {
+                out.extend(wins::pids_of(f));
             }
         }
         out.sort_unstable();
