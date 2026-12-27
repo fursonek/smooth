@@ -362,10 +362,12 @@ pub mod session {
         let _ = allow();
         std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
     }
-    pub fn restart() {
+    /// With `recovery`, Windows shows its recovery options before it starts again.
+    pub fn restart(recovery: bool) {
         let _ = allow();
+        let how = EWX_REBOOT | EWX_RESTARTAPPS;
         unsafe {
-            let _ = ExitWindowsEx(EWX_REBOOT | EWX_RESTARTAPPS, SHTDN_REASON_FLAG_PLANNED);
+            let _ = ExitWindowsEx(if recovery { how | EWX_BOOTOPTIONS } else { how }, SHTDN_REASON_FLAG_PLANNED);
         }
     }
     pub fn shut_down() {
