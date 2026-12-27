@@ -85,7 +85,7 @@ pub fn islands_on_screen(
                     positions
                         .get(&item.kind)
                         .copied()
-                        .unwrap_or_else(|| {
+                        .unwrap_or({
                             if ctx.w > 0.0 {
                                 (default.x + default.w / 2.0) / ctx.w
                             } else {
