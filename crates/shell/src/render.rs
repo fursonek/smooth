@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, AppsColumns, Config, Island, LetterPicker};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -98,7 +98,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
-        "start" => What::Start,
+        "start" | "start-two" | "start-custom" | "start-right" => {
+            alpha_demo(st);
+            if name == "start-two" {
+                st.cfg.search.apps_columns = AppsColumns::Two;
+            }
+            if name == "start-custom" {
+                st.cfg.search.letter_bg = "#1e3a8a".into();
+            }
+            if name == "start-right" {
+                st.cfg.search.letter_picker = LetterPicker::Right;
+            }
+            What::Start
+        }
+        "menu-start-letters" => {
+            alpha_demo(st);
+            What::Menu(Menu::StartLetters('A'))
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -486,6 +502,69 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 }
 
 /// A made-up day, so that every view has something to show.
+fn alpha_demo(st: &mut State) {
+    let names = [
+        "7-Zip",
+        "360压缩",
+        "微信",
+        "钉钉",
+        "Adobe Acrobat",
+        "Antigravity",
+        "Apex Legends",
+        "Argus",
+        "Bandizip",
+        "Blender",
+        "BrowserOS neo",
+        "ChatGPT",
+        "Clash Verge",
+        "Claude",
+        "Discord",
+        "Docker Desktop",
+        "Excel",
+        "Everything",
+        "Firefox",
+        "Figma",
+        "GitHub Desktop",
+        "GIMP",
+        "HyperFrames",
+        "IntelliJ IDEA",
+        "Inkscape",
+        "Java",
+        "KeePassXC",
+        "LM Studio",
+        "Microsoft Teams",
+        "MusicBee",
+        "Notion",
+        "Obsidian",
+        "Ollama",
+        "Photoshop",
+        "PowerShell",
+        "QQ音乐",
+        "RustRover",
+        "Steam",
+        "Spotify",
+        "Slack",
+        "Telegram",
+        "Typora",
+        "UltraEdit",
+        "Visual Studio Code",
+        "VLC media player",
+        "Windows Terminal",
+        "Wireshark",
+        "Xbox",
+        "Xmind",
+        "YouTube Music",
+        "Zoom Workplace",
+        "ZBrush",
+    ];
+    for (i, name) in names.into_iter().enumerate() {
+        if !st.apps.iter().any(|a| a.name == name) {
+            st.apps.push(os::apps::App { id: format!("demo:{i}:{name}"), name: name.into(), ..Default::default() });
+        }
+    }
+    st.apps.sort_by_key(|a| a.name.chars().flat_map(|c| smooth_core::search::fold(c).to_lowercase()).collect::<String>());
+}
+
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();

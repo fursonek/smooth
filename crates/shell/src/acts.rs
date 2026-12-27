@@ -87,6 +87,10 @@ impl App {
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
             }
+            Act::StartJump(letter) => {
+                self.st.start_scroll = Some(crate::views::start::letter_y(&self.st, letter));
+                self.dirty |= topic::APPS | topic::VIEW;
+            }
             Act::Uninstall(id) => {
                 self.expect();
                 self.close(false);
@@ -607,7 +611,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::LetterBg => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -621,6 +625,10 @@ impl App {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::LetterBg => {
+                let hex = smooth_core::color::Color::parse(&t).map(|c| c.hex()).unwrap_or_default();
+                self.set(|c| c.search.letter_bg = hex)
             }
             _ => {}
         }

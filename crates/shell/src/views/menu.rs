@@ -2,7 +2,9 @@
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
+use crate::views::start;
 use smooth_compose::painter::Shared;
+use smooth_core::applist;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -16,6 +18,14 @@ struct Item {
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
+/// The letter picker of All apps: six columns of `#` followed by `A`–`Z`, five rows.
+const PICK_W: f32 = 380.0;
+const PICK_PAD: f32 = 14.0;
+const PICK_GAP: f32 = 4.0;
+const PICK_CELL: f32 = 44.0;
+const PICK_COLS: usize = 6;
+const PICK_ROWS: usize = 5;
+const PICK_H: f32 = PICK_PAD * 2.0 + PICK_ROWS as f32 * PICK_CELL + (PICK_ROWS - 1) as f32 * PICK_GAP;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
 /// Leaves the place of the icon empty.
@@ -66,6 +76,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::StartLetters(_) => vec![],
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
@@ -160,13 +171,42 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
+    if matches!(m, Menu::StartLetters(_)) {
+        return (PICK_W, PICK_H);
+    }
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
 }
 
+fn draw_letters(ui: &mut Ui, active: char) {
+    let c = ui.c;
+    let mut a = ui.p.area().inset(PICK_PAD, PICK_PAD);
+    let present = start::present_letters(ui.st);
+    for row in 0..PICK_ROWS {
+        let cells = a.cut_top(PICK_CELL).columns(PICK_COLS, PICK_GAP);
+        for (col, cell) in cells.into_iter().enumerate() {
+            let i = row * PICK_COLS + col;
+            let Some(&letter) = applist::LETTERS.get(i) else { continue };
+            let label = letter.to_string();
+            if present[i] {
+                let s = ui.spot(cell, &label, 10.0, Act::StartJump(letter));
+                s.role = Role::Button;
+                let color = if letter == active { c.accent } else { c.text };
+                ui.center(&label, cell, 16.0, if letter == active { 700 } else { 600 }, color);
+            } else {
+                ui.center(&label, cell, 16.0, 400, c.faint);
+            }
+        }
+    }
+}
+
 pub fn draw(ui: &mut Ui, m: &Menu) {
+    if let Menu::StartLetters(active) = m {
+        draw_letters(ui, *active);
+        return;
+    }
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
     for i in items(ui.st, ui.ctx.monitor, m) {

@@ -308,6 +308,11 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.section(tr("All apps"));
+            l.pick(tr("Columns"), "", picks!(cfg.search.apps_columns, search.apps_columns; tr("One column") => AppsColumns::One, tr("Two columns") => AppsColumns::Two));
+            letter_bg(l);
+            l.field(tr("Custom colour"), "", Field::LetterBg, "#rrggbb");
+            l.pick(tr("Letter picker position"), "", picks!(cfg.search.letter_picker, search.letter_picker; tr("Centered") => LetterPicker::Center, tr("Right") => LetterPicker::Right));
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
@@ -520,6 +525,30 @@ fn accent(l: &mut List) {
             _ => hex,
         };
         l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+    }
+}
+
+fn letter_bg(l: &mut List) {
+    let st = l.ui.st;
+    let cur = st.cfg.search.letter_bg.clone();
+    let Some(q) = l.row(tr("Letter heading background"), "", 288.0) else { return };
+    let c = l.ui.c;
+    let choices = ["", "#dbe7fb", "#ffd166", "#f8c8dc", "#c7f0db", "#e5d4ff", "#fb923c", "#1e3a8a", "#334155"];
+    let mut x = q.right();
+    for hex in choices.iter().rev() {
+        let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
+        x -= 31.0;
+        let col = if hex.is_empty() { c.card } else { smooth_core::color::Color::parse(hex).unwrap_or(c.card) };
+        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        if hex.is_empty() {
+            l.ui.p.icon(g::APPS, rect(r.x + 6.0, r.y + 6.0, 14.0, 14.0), 13.0, c.dim);
+        }
+        if cur == *hex {
+            l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+        }
+        let v = hex.to_string();
+        let name = if hex.is_empty() { tr("Follows the panel") } else { *hex };
+        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.search.letter_bg = v.clone()))).role = Role::Radio(cur == *hex);
     }
 }
 

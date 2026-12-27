@@ -68,6 +68,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// The `#` and `A`–`Z` picker of All apps, opened from this letter's heading.
+    StartLetters(char),
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -116,6 +118,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// A `#rrggbb` colour for the letter headings of All apps.
+    LetterBg,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -163,6 +167,8 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    /// Scroll All apps to the heading of this letter.
+    StartJump(char),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -426,6 +432,8 @@ pub struct State {
     pub sort: Sort,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
+    /// Scroll target for All apps, applied after the next repaint.
+    pub start_scroll: Option<f32>,
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
@@ -507,6 +515,7 @@ impl State {
             clips: vec![],
             sort: Sort::All,
             selected: 0,
+            start_scroll: None,
             screen_day: 0,
             wifi_ask: None,
             switch: vec![],

@@ -57,6 +57,17 @@ choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+choice!(AppsColumns { One, Two });
+choice!(LetterPicker { Center, Right });
+
+impl AppsColumns {
+    pub fn count(self) -> usize {
+        match self {
+            AppsColumns::One => 1,
+            AppsColumns::Two => 2,
+        }
+    }
+}
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -254,6 +265,12 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// How the letters of All apps are laid out: one column or two.
+    pub apps_columns: AppsColumns,
+    /// Background of the letter headings; empty follows the panel, otherwise `#rrggbb`.
+    pub letter_bg: String,
+    /// Where the letter picker appears: in the middle of Start or on the right.
+    pub letter_picker: LetterPicker,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -371,7 +388,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, apps_columns: AppsColumns::One, letter_bg: String::new(), letter_picker: LetterPicker::Center }
     }
 }
 impl Default for Alerts {
@@ -459,6 +476,10 @@ impl Config {
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
+        }
+        match Color::parse(&self.search.letter_bg) {
+            Some(c) => self.search.letter_bg = c.hex(),
+            None => self.search.letter_bg.clear(),
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
@@ -551,6 +572,16 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn all_apps_settings_default_and_validate() {
+        let d = Config::default().search;
+        assert_eq!((d.apps_columns, d.letter_bg.as_str(), d.letter_picker), (AppsColumns::One, "", LetterPicker::Center));
+        let c = Config::parse("[search]\napps_columns = \"two\"\nletter_bg = \"#DBE7FB\"\nletter_picker = \"right\"\n");
+        assert_eq!((c.search.apps_columns, c.search.letter_bg.as_str(), c.search.letter_picker), (AppsColumns::Two, "#dbe7fb", LetterPicker::Right));
+        assert_eq!(Config::parse("[search]\nletter_bg = \"not-a-colour\"\n").search.letter_bg, "");
+        let bad = Config::parse("[search]\napps_columns = \"three\"\nletter_picker = \"left\"\n");
+        assert_eq!((bad.search.apps_columns, bad.search.letter_picker), (AppsColumns::One, LetterPicker::Center));
     }
     #[test]
     fn values_are_clamped() {

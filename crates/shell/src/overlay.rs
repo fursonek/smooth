@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Edge, Island, LetterPicker};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -407,10 +407,28 @@ impl Overlay {
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+        // Where the open Start panel is, so the letter picker can sit in the middle or on its right.
+        let start_rect = panel.as_ref().filter(|p| p.what == What::Start).map(|p| {
+            let s = views::size(st, &sh, cx.ctx, &What::Start);
+            match grows_from(st, &p.what) {
+                Some(owner) => places.iter().find(|(i, _)| *i == owner).map_or_else(|| layout::above(st, cx.ctx, p.from, s, 10.0), |(_, r)| *r),
+                None => layout::popover(st, cx.ctx, p.from, s),
+            }
+        });
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
+                What::Menu(Menu::StartLetters(_)) if start_rect.is_some() => {
+                    let pr = start_rect.unwrap();
+                    let x = if st.cfg.search.letter_picker == LetterPicker::Right { pr.right() - s.0 - 16.0 } else { pr.cx() - s.0 / 2.0 };
+                    let y = pr.cy() - s.1 / 2.0;
+                    let min_x = layout::MARGIN;
+                    let max_x = (cx.ctx.w - s.0 - layout::MARGIN).max(min_x);
+                    let min_y = layout::MARGIN;
+                    let max_y = (cx.ctx.h - s.1 - layout::MARGIN).max(min_y);
+                    rect(x.clamp(min_x, max_x), y.clamp(min_y, max_y), s.0, s.1)
+                }
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),

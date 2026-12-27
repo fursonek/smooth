@@ -470,6 +470,14 @@ impl App {
                 });
             }
         }
+        if let Some(y) = self.st.start_scroll.take() {
+            if let Some((n, slot)) = self.front() {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                    let what = s.what.clone();
+                    s.page.scroll_to(cx, &what, y)
+                });
+            }
+        }
         if !wanted.is_empty() {
             self.thin_out();
         }
@@ -1736,7 +1744,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::LetterBg, &c.search.letter_bg)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
