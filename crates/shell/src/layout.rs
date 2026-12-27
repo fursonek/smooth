@@ -107,6 +107,20 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
 
+/// Settings has no anchor on the bar. Preserve its top-left corner when the
+/// user changes pages or display scale, keeping the title and Close reachable.
+pub fn settings(ctx: Ctx, edge: Edge, from: Rect, size: (f32, f32)) -> Rect {
+    // Reserve the bar and the space magnified icons can reach.
+    let strip = 2.0 * MARGIN + bar::H + 16.0;
+    let (top, bottom) = if edge == Edge::Top { (strip, MARGIN) } else { (MARGIN, strip) };
+    let w = size.0.clamp(1.0, (ctx.w - 2.0 * MARGIN).max(1.0));
+    let h = size.1.clamp(1.0, (ctx.h - top - bottom).max(1.0));
+    let pos = if from == Rect::default() { middle(ctx, (w, h)) } else { from };
+    let x = pos.x.clamp(MARGIN, (ctx.w - MARGIN - w).max(MARGIN));
+    let y = pos.y.clamp(top, (ctx.h - bottom - h).max(top));
+    rect(x, y, w, h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

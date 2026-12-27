@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 pub const W: f32 = 880.0;
 pub const H: f32 = 620.0;
+/// The blank space above the navigation and page controls is the drag handle.
+pub const HEADER: f32 = 60.0;
 const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
@@ -36,6 +38,8 @@ fn page(p: Page) -> (char, &'static str) {
 pub fn draw(ui: &mut Ui, p: Page) {
     let c = ui.c;
     let mut a = ui.p.area();
+    let grip = rect(a.cx() - 17.0, 9.0, 34.0, 3.0);
+    ui.p.fill(grip, 1.5, c.dim.alpha(0.50));
     let mut nav = a.cut_left(NAV).inset(12.0, 14.0);
     let mut top = nav.cut_top(46.0);
     top.cut_left(8.0);

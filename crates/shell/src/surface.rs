@@ -790,6 +790,17 @@ pub struct Surface {
 }
 
 impl Surface {
+    /// Logical scroll position survives a move to a display with a different scale.
+    pub fn scroll_offset(&self) -> f32 {
+        self.page.body.as_ref().map_or(0.0, |body| body.scroll)
+    }
+    pub fn resume_scroll(&mut self, cx: &Cx, offset: f32) -> Result<()> {
+        if let Some(body) = self.page.body.as_mut().filter(|body| body.scroll != offset) {
+            body.resume(cx, &self.what, offset)?;
+        }
+        Ok(())
+    }
+
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
