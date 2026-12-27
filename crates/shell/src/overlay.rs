@@ -380,6 +380,9 @@ impl Overlay {
                 }
                 None => {
                     let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    if *i == Island::ShowDesktop {
+                        s.glass.bare()?;
+                    }
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
