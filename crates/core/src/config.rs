@@ -16,6 +16,17 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(ItemSize { Normal, Compact, Wide });
+
+impl ItemSize {
+    pub fn pick<T>(self, compact: T, normal: T, wide: T) -> T {
+        match self {
+            Self::Compact => compact,
+            Self::Normal => normal,
+            Self::Wide => wide,
+        }
+    }
+}
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -185,6 +196,9 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// Only overrides are saved. Hiding an island keeps its size.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sizes: BTreeMap<Island, ItemSize>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -209,6 +223,18 @@ pub struct Bar {
 }
 
 impl Bar {
+    pub fn size(&self, island: Island) -> ItemSize {
+        self.sizes.get(&island).copied().unwrap_or_default()
+    }
+
+    pub fn set_size(&mut self, island: Island, size: ItemSize) {
+        if size == ItemSize::Normal {
+            self.sizes.remove(&island);
+        } else {
+            self.sizes.insert(island, size);
+        }
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -340,6 +366,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            sizes: BTreeMap::new(),
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
@@ -488,6 +515,23 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn island_sizes_survive_hiding_and_do_not_change_the_order() {
+        let mut cfg = Config::parse("[bar]");
+        let order = cfg.bar.order.clone();
+        for &i in Island::ALL {
+            assert_eq!(cfg.bar.size(i), ItemSize::Normal);
+            cfg.bar.set_size(i, ItemSize::Compact);
+        }
+        cfg.bar.set_size(Island::ShowDesktop, ItemSize::Wide);
+        cfg.bar.set_size(Island::Apps, ItemSize::Normal);
+        let saved = Config::parse(&toml::to_string_pretty(&cfg).unwrap());
+        assert_eq!(saved.bar.order, order);
+        assert_eq!(saved.bar.size(Island::ShowDesktop), ItemSize::Wide);
+        assert_eq!(saved.bar.size(Island::Network), ItemSize::Compact);
+        assert!(!saved.bar.sizes.contains_key(&Island::Apps));
     }
 
     #[test]

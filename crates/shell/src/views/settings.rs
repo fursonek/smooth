@@ -22,6 +22,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
+        Page::Sizes => (g::APPS, tr("Item sizes")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -237,6 +238,25 @@ fn rows(l: &mut List, p: Page) {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }
         }
+        Page::Sizes => {
+            let bar = &cfg.bar;
+            for visible in [true, false] {
+                if !visible && bar.order.len() == Island::ALL.len() {
+                    break;
+                }
+                l.section(if visible { tr("On this bar") } else { tr("Available when enabled") });
+                let items = if visible { bar.order.as_slice() } else { Island::ALL };
+                for &island in items {
+                    if !visible && bar.order.contains(&island) {
+                        continue;
+                    }
+                    let size = bar.size(island);
+                    let option = |label, value| -> Pick<'static> { (label, size == value, Rc::new(move |cfg| cfg.bar.set_size(island, value))) };
+                    l.pick(island_name(island), "", &[option(tr("Compact"), ItemSize::Compact), option(tr("Normal"), ItemSize::Normal), option(tr("Wide"), ItemSize::Wide)]);
+                }
+            }
+            l.button(tr("Restore normal widths"), "", tr("Reset"), Act::Set(Rc::new(|c| c.bar.sizes.clear())));
+        }
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
@@ -260,6 +280,7 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
+            l.button(tr("Item sizes"), "", tr("Choose"), Act::Open(What::Settings(Page::Sizes)));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
