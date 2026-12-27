@@ -301,6 +301,29 @@ mod tests {
     }
 
     #[test]
+    fn localized_tools_stay_above_browser_titles_and_files_after_refresh() {
+        use smooth_platform::{apps::ControlPanelItem, files, wins::Win};
+        let mut st = state();
+        for (canonical, name, queries) in [
+            ("Microsoft.DeviceManager", "Geräte-Manager", &["  DEVICE MANAGER  ", "Gerate-Manager", "Microsoft.DeviceManager"][..]),
+            ("Microsoft.PowerOptions", "Opciones de energía", &["power options", "opciones de energia"]),
+            ("Microsoft.FileHistory", "Historique des fichiers", &["file history", "historique des fichiers"]),
+            ("Fonts", "Polices", &["fonts", "polices"]),
+        ] {
+            let target = format!(r"shell:::{{control}}\0\{name}");
+            st.control_panel.push(ControlPanelItem { name: name.into(), target: target.clone(), canonical: canonical.into(), ..Default::default() });
+            for q in queries {
+                st.wins = vec![Win { hwnd: 2, title: format!("{} - Search - Browser", q.trim()), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 1 }];
+                let previous = vec![file_hit(&files::Hit { name: q.trim().into(), path: r"C:\Temp\same-name.txt".into(), folder: false })];
+                let hits = refresh(&st, q, &previous);
+                assert_eq!(hits[0].title, name, "{q}");
+                assert!(matches!(&hits[0].act, Act::Url(u) if u == &target), "{q}");
+                assert_eq!(hits.iter().filter(|h| matches!(&h.icon, IconRef::File(_))).count(), 1, "{q}");
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "requires the Windows desktop app catalog and Credential Manager"]
     fn local_windows_catalog() {
         use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
@@ -317,11 +340,25 @@ mod tests {
         for item in st.control_panel.iter().filter(|item| item.canonical.is_empty()) {
             println!("{} ({}) uses registered name {:?}", item.name, item.target, item.registered_name);
         }
-        // Verify that Windows can resolve the exact launch target without opening it.
-        let hits = results(&st, "credentials manager");
-        if let Act::Url(url) = &hits[0].act {
-            use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
-            let _: IShellItem = unsafe { SHCreateItemFromParsingName(&windows::core::HSTRING::from(url), None) }.unwrap();
+        // Resolve the exact target without opening anything or mutating Windows settings.
+        use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
+        for (query, canonical) in [
+            ("credentials manager", "Microsoft.CredentialManager"),
+            ("device manager", "Microsoft.DeviceManager"),
+            ("power options", "Microsoft.PowerOptions"),
+            ("fonts", "Fonts"),
+            ("file history", "Microsoft.FileHistory"),
+            ("network and sharing center", "Microsoft.NetworkAndSharingCenter"),
+        ] {
+            let hits = results(&st, query);
+            let Act::Url(target) = &hits[0].act else { panic!("{query}: unexpected top hit {}", hits[0].title) };
+            assert!(st.control_panel.iter().any(|item| item.target == *target && item.canonical == canonical), "{query}: {target}");
+            let item: windows::core::Result<IShellItem> = unsafe { SHCreateItemFromParsingName(&windows::core::HSTRING::from(target), None) };
+            assert!(item.is_ok(), "{query}: {target} could not be resolved");
+        }
+        for item in &st.control_panel {
+            let hits = results(&st, &item.name);
+            assert!(hits.iter().any(|hit| matches!(&hit.act, Act::Url(u) if u == &item.target)), "{} missing from its own name results", item.name);
         }
         unsafe { CoUninitialize() };
         println!("{} apps, {} controls", st.apps.len(), st.control_panel.len());

@@ -83,6 +83,7 @@ pub fn control_panel() -> Result<Vec<ControlPanelItem>> {
         let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_ControlPanelFolder, KF_FLAG_DEFAULT, None)?;
         let fonts: Option<IShellItem> = SHGetKnownFolderItem(&FOLDERID_Fonts, KF_FLAG_DEFAULT, None).ok();
         let fonts_name = fonts.as_ref().and_then(|item| item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()).map(take);
+        let fonts_target = fonts.as_ref().and_then(|item| item.GetDisplayName(SIGDN_FILESYSPATH).ok()).map(take);
         let list: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
         let mut out = vec![];
         loop {
@@ -98,15 +99,19 @@ pub fn control_panel() -> Result<Vec<ControlPanelItem>> {
                 let class = control_panel_class(&path);
                 let read = |key| class.as_ref().and_then(|class| reg_text(HKEY_CLASSES_ROOT, class, key)).unwrap_or_default();
                 let mut canonical = read("System.ApplicationName");
+                let mut target = format!("shell:{path}");
                 if canonical.is_empty()
                     && (fonts.as_ref().is_some_and(|fonts| item.Compare(fonts, SICHINT_CANONICAL.0 as u32).is_ok_and(|order| order == 0)) || fonts_name.as_deref() == Some(name.as_str()))
                 {
                     // This legacy applet can expose only a translated path, such as Polices.
                     canonical = "Fonts".into();
+                    if let Some(path) = fonts_target.as_ref().filter(|path| !path.is_empty()) {
+                        target.clone_from(path);
+                    }
                 }
                 let registered_name = read("");
                 let registered_name = if registered_name.trim_start().starts_with('@') { String::new() } else { registered_name };
-                out.push(ControlPanelItem { name, target: format!("shell:{path}"), canonical, registered_name });
+                out.push(ControlPanelItem { name, target, canonical, registered_name });
             }
         }
         Ok(out)
