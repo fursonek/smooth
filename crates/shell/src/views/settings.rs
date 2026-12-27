@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 pub const W: f32 = 880.0;
 pub const H: f32 = 620.0;
+/// The part at the top by which the window can be moved.
+pub const HEAD: f32 = 60.0;
 const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
@@ -63,6 +65,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.icon_button(head.cut_right(38.0).center(32.0, 32.0), g::MINIMIZE, tr("Minimise"), Act::Minimize);
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.

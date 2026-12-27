@@ -45,6 +45,10 @@ pub enum Ev {
     Char(char),
     Ime(Ime),
     Active(isize, bool),
+    /// The window of the settings is somewhere else now, by its top left corner.
+    Moved(isize, i32, i32),
+    /// It is asked to close: Alt+F4, or the bar.
+    Shut(isize),
     /// The shell hook: code and window.
     Shell(u32, isize),
     Clipboard,
@@ -80,6 +84,8 @@ thread_local! {
     static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
+    /// The one window that is like those of other programs: the settings.
+    static FRAME: Cell<isize> = const { Cell::new(0) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
 }
@@ -137,6 +143,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             (p.x, p.y)
         };
         let [shell, explorer, call] = IDS.get();
+        let frame = FRAME.get() == me;
         match m {
             WM_MOUSEMOVE => {
                 if WATCHED.replace(me) != me {
@@ -185,7 +192,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 return LRESULT(1);
             }
-            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            WM_MOUSEACTIVATE => return LRESULT(if frame { MA_ACTIVATE } else { MA_NOACTIVATE } as isize),
+            WM_SYSKEYDOWN if frame && w.0 as u16 == VK_F4.0 => push(Ev::Shut(me)),
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
                 if w.0 as u16 != VK_PROCESSKEY.0 {
@@ -194,6 +202,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 // Alt+F4 must reach nobody, F10 must not open a menu.
                 if m == WM_KEYDOWN {
                     return LRESULT(0);
+                }
+            }
+            WM_CLOSE if frame => push(Ev::Shut(me)),
+            // The low bits are for Windows itself. It is moved by its header, and has one size.
+            WM_SYSCOMMAND if frame && matches!(w.0 as u32 & 0xfff0, SC_MINIMIZE | SC_RESTORE | SC_CLOSE) => return DefWindowProcW(h, m, w, l),
+            WM_MOVE if frame => {
+                // A minimized one is put far away from every screen.
+                if !IsIconic(h).as_bool() {
+                    push(Ev::Moved(me, x, y));
                 }
             }
             WM_SYSCOMMAND | WM_CLOSE => return LRESULT(0),
@@ -343,6 +360,34 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         Ok((id(show), id(input)))
     }
 }
+/// The window of the settings: one like those of other programs, among them and not above them, on the taskbar and in Alt+Tab.
+pub fn frame(title: &str, x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let win = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, CLASS, &HSTRING::from(title), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, x, y, w, h, None, None, Some(hi.into()), None)?;
+        // The resource compiler gives the first icon this number.
+        if let Ok(icon) = LoadIconW(Some(hi.into()), PCWSTR(1 as _)) {
+            for kind in [ICON_BIG, ICON_SMALL] {
+                SendMessageW(win, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(icon.0 as isize)));
+            }
+        }
+        FRAME.set(id(win));
+        Ok(id(win))
+    }
+}
+pub fn rename(h: isize, title: &str) {
+    unsafe {
+        let _ = SetWindowTextW(hwnd(h), &HSTRING::from(title));
+    }
+}
+/// Bring a minimized window back.
+pub fn restore(h: isize) {
+    unsafe {
+        if IsIconic(hwnd(h)).as_bool() {
+            let _ = ShowWindow(hwnd(h), SW_RESTORE);
+        }
+    }
+}
 /// Move and resize a window without activating or redrawing it.
 pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
     unsafe {
@@ -373,6 +418,9 @@ pub fn raise(h: isize) {
     }
 }
 pub fn destroy(h: isize) {
+    if FRAME.get() == h {
+        FRAME.set(0);
+    }
     unsafe {
         let _ = DestroyWindow(hwnd(h));
     }
