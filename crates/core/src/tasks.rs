@@ -49,6 +49,25 @@ pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Tas
     own.filter(|t| !t.windows.is_empty() || pins && t.pinned).collect()
 }
 
+/// What a click on an app does when the user chose previews over cycling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click {
+    /// Bring forward, put away or go to the next window, as before.
+    Windows,
+    /// Show the pictures of the windows to pick one.
+    Previews,
+}
+
+/// With `previews` on, an app with several windows shows them instead of going to its next window.
+/// One window, or none, behaves as it always did: there is nothing to choose from.
+pub fn click(previews: bool, windows: usize) -> Click {
+    if previews && windows > 1 {
+        Click::Previews
+    } else {
+        Click::Windows
+    }
+}
+
 /// Pins first and in their order, then the rest as it was. For when the pins become known after the open windows.
 pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
@@ -176,6 +195,16 @@ mod tests {
         let id = "steam://rungameid/10";
         assert!(same_steam_game(id, "Game", id, "Game "));
         assert!(same_steam_game(id, "Game Edition", id, "Game: Edition"));
+    }
+    #[test]
+    fn a_click_shows_previews_only_when_there_is_a_choice() {
+        for windows in [0, 1, 2, 5] {
+            assert_eq!(click(false, windows), Click::Windows, "{windows} windows");
+        }
+        assert_eq!(click(true, 0), Click::Windows);
+        assert_eq!(click(true, 1), Click::Windows);
+        assert_eq!(click(true, 2), Click::Previews);
+        assert_eq!(click(true, 5), Click::Previews);
     }
     #[test]
     fn steam_games_can_share_a_title() {

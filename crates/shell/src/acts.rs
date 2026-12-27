@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -62,7 +63,10 @@ impl App {
             }
             Act::Close => self.close(true),
 
-            Act::App(id) => self.app(&id, at.monitor),
+            Act::App(id) => match smooth_core::tasks::click(matches!(at.slot, Slot::Bar(Island::Apps)) && self.st.cfg.bar.click_previews, self.windows_of(&id, at.monitor).len()) {
+                smooth_core::tasks::Click::Windows => self.app(&id, at.monitor),
+                smooth_core::tasks::Click::Previews => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
+            },
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
