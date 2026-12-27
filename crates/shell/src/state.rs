@@ -151,6 +151,7 @@ pub enum Claude {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    RefreshHeadset,
     None,
     Open(What),
     Toggle(What),
@@ -378,6 +379,8 @@ pub struct State {
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    pub blackshark: Option<smooth_core::blackshark::Battery>,
+    pub reading_headset: bool,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
@@ -468,6 +471,8 @@ impl State {
             mixer: false,
             net: Default::default(),
             battery: None,
+            blackshark: None,
+            reading_headset: false,
             screens: vec![],
             mode: None,
             plans: vec![],
