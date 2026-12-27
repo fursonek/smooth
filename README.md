@@ -64,9 +64,9 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 **Quick settings → Power** shows batteries for connected Bluetooth devices that report a level to Windows. For 2.4 GHz
 receivers, controllers, and earbuds with device-specific protocols, Smooth can also use
-[BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor). Run BatteryHub to share its status snapshot with
-Smooth, or place its portable `BatteryHub.exe` beside `smooth.exe` so Smooth can request readings directly. Set
-`SMOOTH_BATTERYHUB` to the absolute path to the executable if you keep it elsewhere. Smooth refreshes the readings every
+[BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor). Smooth reads BatteryHub's status file when available
+or requests readings from the Windows installer copy or `BatteryHub.exe` on `PATH`. For a portable copy, set
+`SMOOTH_BATTERYHUB` to its absolute path. Smooth refreshes the readings every
 30 seconds while the Power panel or the **Device batteries** island is visible. Enable the island under **Settings → Bar → Islands**.
 It shows each device with an icon and its battery level. Click the island for device names and charging details.
 

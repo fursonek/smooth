@@ -1,6 +1,7 @@
 //! Wireless device batteries. BatteryHub handles the vendor protocols when available.
-use crate::{net, Post};
+use crate::{net, util, Post};
 use smooth_core::battery::{self, Peripheral};
+use std::env;
 use std::fs::File;
 use std::io::Read;
 use std::os::windows::{io::AsRawHandle, process::CommandExt};
@@ -9,11 +10,26 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{ERROR_BROKEN_PIPE, HANDLE};
-use windows::Win32::System::{Pipes::PeekNamedPipe, Threading::CREATE_NO_WINDOW};
+use windows::Win32::System::{Pipes::PeekNamedPipe, Registry::*, Threading::CREATE_NO_WINDOW};
 
 const MAX_BYTES: usize = 1024 * 1024;
 const SNAPSHOT_MAX_AGE: Duration = Duration::from_secs(5 * 60);
 const POLL_TIMEOUT: Duration = Duration::from_secs(20);
+const EXE: &str = "BatteryHub.exe";
+// BatteryHub's Inno Setup AppId, including the suffix used for its uninstall entry.
+const INSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7E0B5C2A-3F4D-4C8E-9B61-2D5A8F1C4E93}_is1";
+const INSTALL_32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{7E0B5C2A-3F4D-4C8E-9B61-2D5A8F1C4E93}_is1";
+
+fn batteryhub_exe() -> Option<PathBuf> {
+    let explicit = env::var_os("SMOOTH_BATTERYHUB").map(PathBuf::from);
+    let installed = [(HKEY_CURRENT_USER, INSTALL), (HKEY_LOCAL_MACHINE, INSTALL), (HKEY_LOCAL_MACHINE, INSTALL_32)]
+        .into_iter()
+        .filter_map(|(root, key)| util::reg_text(root, key, "InstallLocation"))
+        .map(|dir| PathBuf::from(dir).join(EXE));
+    let path = env::var_os("PATH");
+    let on_path = path.iter().flat_map(|dirs| env::split_paths(dirs)).map(|dir| dir.join(EXE));
+    explicit.into_iter().chain(installed).chain(on_path).find(|exe| exe.is_absolute() && exe.is_file())
+}
 
 fn snapshot(path: &Path) -> Option<Vec<Peripheral>> {
     let file = File::open(path).ok()?;
@@ -70,13 +86,12 @@ fn poll(exe: &Path) -> Option<Vec<Peripheral>> {
 }
 
 pub fn read() -> Vec<Peripheral> {
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let local = env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(env::temp_dir);
     let snapshot_path = local.join(r"WirelessBattery\status.json");
     if let Some(devices) = snapshot(&snapshot_path) {
         return devices;
     }
-    let exe = std::env::var_os("SMOOTH_BATTERYHUB").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::current_exe().ok().map(|p| p.with_file_name("BatteryHub.exe")));
-    if let Some(devices) = exe.as_deref().and_then(poll) {
+    if let Some(devices) = batteryhub_exe().as_deref().and_then(poll) {
         return devices;
     }
     if !net::bluetooth_on() {
