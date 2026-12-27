@@ -201,8 +201,8 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
   Alt+Tab behave as usual there.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
-- The sign for the input method has been tried with Japanese and both ways of writing Chinese, mobile data with one LTE modem. Korean and 5G
-  have only been tested with made-up data.
+- The sign for the input method has been tried with Japanese and both ways of writing Chinese, mobile data with one LTE modem. Korean, 5G and
+  the switch for airplane mode have only been tested with made-up data.
 - Not tried at all: touch screens, games in exclusive full screen, ARM64.
 
 ## The code

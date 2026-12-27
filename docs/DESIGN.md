@@ -19,7 +19,7 @@ motion   springs; no dependencies            ┐
 shapes   colours, palettes, rectangles       ├ MIT or Apache-2.0, usable on their own
 compose  glass, text, small moving parts     ┘
 core     settings, dates, search, parsers, which button belongs to which window
-platform windows, keys, sound, media, network, notifications, taskbar, tray
+platform windows, keys, input methods, sound, media, network, notifications, taskbar, tray
 shell    state, views, input, and the loop that ties them together
 ```
 
@@ -123,9 +123,34 @@ run, even minimised, Windows takes no keys from other programs. That is tried ou
 that Win is down, and what it would have done with Win+E and the like is done by the shell (`Key::Native`). In a game only Win on its own and Alt+Tab
 are taken, everything else stays with Windows.
 
-Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
-appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
-somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
+Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. The keys for the
+brightness never reach a program either. So the pill speaks instead of that window, which is hidden (`platform/bubble.rs`).
+
+Hiding it is not enough. Explorer has one window for all its bubbles and shows it again at every key. The first time it takes 30 ms to come up, but
+from the second one on it is on the screen before anybody hears of it. So it is see-through as well (alpha 0), until Explorer has been done with it
+for a while. What it is about can be read the way a screen reader does, from its slider, but only while it is shown. If it is about something else,
+such as the camera, it is given back, 10 to 20 ms late. After a crash the watcher of the taskbar gives it back, or the next start.
+
+A window that cannot be read is judged by the time (`core/bubble.rs`): it is about what changes at the moment it appears. One without the other is
+somebody else's business, such as a program that sets the volume by itself. Windows tells every new brightness as a power setting. The light sensor
+and the charger change it without that window, and the pill says nothing. At the end of the scale a key changes nothing any more. Then only the
+message for the key itself can tell (55 for shell windows, not documented, and maybe not sent by every version of Windows).
+
+## Input methods
+
+Windows tells only those programs about a switch that load every input method into themselves, and none about the mode in another program. So
+`platform/ime.rs` looks: after a key that may have switched something (`Key::Typing`), when another window comes to the front, and every two seconds
+while somebody is at the computer. It asks the window with the keyboard for its language, and the input method of that window for its mode. A window
+that does not answer within a tenth of a second has none. With one plain keyboard there is nothing to tell apart, so nothing is asked.
+
+The method and the mode chosen in the panel are meant for the program below. So the panel closes, and the switch waits until that program has had the
+keyboard back for a moment. Without the wait, its text field kept the mode of the method before.
+
+Win+Space marks a method in a list, and letting go of Win switches. This list never takes the keyboard, so nothing has to wait, and as long as a
+method is marked the hook passes on the arrows and Esc (`Key::Method`). Win can also be let go of where the hook does not see it, such as on the lock
+screen. So the list looks whether Win is still down before it closes, and switches by itself if it is not.
+
+`core/ime.rs` knows the signs. The bar is as wide as the widest of them, or everything beside it would move with every switch.
 
 ## Handing on the keyboard
 
@@ -208,6 +233,16 @@ passes it on unchanged, so Explorer stays up to date and takes over without a ga
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 
+## Mobile data and airplane mode
+
+Windows lists several connections for one modem, and the one in use is often the one without a name. `core/mobile.rs` sums them up. The name is that of
+the provider: Windows may name the connection after the number of the SIM, which should not be on a bar that others see. Nothing announces a
+change of the signal, so it is read once a minute while the bar is on screen, and whenever quick settings open.
+
+Airplane mode is a value in the registry, which is watched. It only changes when somebody wants it to, so the pill speaks without waiting for a window
+of Windows. There is no public switch. `platform/net.rs` uses the one behind the quick settings of Windows, which is not documented. If a
+version of Windows should not have it, the tile goes back to what the registry says.
+
 ## Limits and faces
 
 Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
@@ -283,7 +318,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `outputs`, `mixer`, `wifi`, `mobile`, `airplane`, `input`, `methods`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

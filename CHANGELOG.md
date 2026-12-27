@@ -3,6 +3,28 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- The bar shows the input method you type with, and whether it writes signs of the language or letters, such as あ or A. Click it to
+  change either. It is there if you have more than one input method or keyboard layout, or write Japanese, Chinese or Korean.
+- Win+Space goes through your input methods in a list of its own. Shift goes back, letting go of Win switches, and Esc keeps the one you had.
+  To leave these keys to Windows, turn them off under Settings → Shortcuts.
+- Mobile data: the bar shows the signal of a modem. Quick settings have a switch for it, and a page that says which network it is in and
+  whether it is roaming.
+- The pill shows the brightness when you press its keys, as it does for the volume, and the bubble of Windows stays away. To have that one
+  back, turn off "Brightness and airplane mode" under Settings → Shortcuts.
+- Quick settings have a switch for airplane mode, and the pill says when a key has turned it on or off. "Accessibility", which was in that
+  place, is now one of the buttons at the lower edge.
+- Quick settings have a button beside the volume that changes where the sound goes. It shows the headphones or speakers in use, and a click
+  lists the others.
+
+### Fixed
+
+- The islands can be dragged again while the settings are open.
+- The bubble of Windows no longer flashes up for a moment when the volume changes several times in a row.
+
 ## 0.6.0
 
 ### New
