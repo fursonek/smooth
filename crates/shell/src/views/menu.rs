@@ -4,6 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::i18n::tr;
+use smooth_core::pad;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
@@ -18,6 +19,7 @@ const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
+const CUT: char = '\u{E8C6}';
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
 
@@ -66,18 +68,39 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
-        Menu::StartApp(id) => {
+        Menu::StartApp(id) | Menu::PadApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            if matches!(m, Menu::PadApp(_)) {
+                let folder = pad::folder_of(&super::pad::items(st), id);
+                v.push(match folder {
+                    Some(_) => i(g::UP, tr("Take out of the folder"), Act::PadOut(id.clone())),
+                    None => i(g::FOLDER, tr("Put in a new folder"), Act::PadGroup(id.clone())),
+                });
+                v.push(None);
+                v.push(i(g::ADD, if folder.is_some() { tr("Add apps to the folder…") } else { tr("Add apps…") }, Act::Open(What::Menu(Menu::PadAdd(folder)))));
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
             }
             v
         }
+        Menu::PadFolder(at) => vec![
+            i(g::FOLDER, tr("Open"), Act::Open(What::Menu(Menu::Folder(*at)))),
+            i(g::EDIT, tr("Rename"), Act::PadRename(*at)),
+            i(g::APPS, tr("Ungroup"), Act::PadUngroup(*at)),
+            None,
+            i(g::ADD, tr("Add apps to the folder…"), Act::Open(What::Menu(Menu::PadAdd(Some(*at))))),
+            None,
+            bad(g::UNPIN, tr("Remove from Launchpad"), Act::PadDrop(*at)),
+        ],
+        Menu::Pad => vec![i(g::ADD, tr("Add apps…"), Act::Open(What::Menu(Menu::PadAdd(None)))), i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Search)))],
+        // These are more than a list of things to do, see `pad`.
+        Menu::Folder(_) | Menu::PadAdd(_) => vec![],
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
@@ -128,6 +151,33 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
             }
             rows
+        }
+        Menu::Memo(id) => vec![
+            i(g::EDIT, tr("Open"), Act::Open(What::Quick(Quick::Memo(*id)))),
+            i(g::COPY, tr("Copy"), Act::MemoCopy(*id)),
+            None,
+            bad(g::DELETE, tr("Delete"), Act::Open(What::Menu(Menu::MemoGone(*id)))),
+        ],
+        Menu::Text(f, link) => {
+            let marked = st.drafts.get(f).is_some_and(|t| t.selection().0 != t.selection().1);
+            let mut v = vec![];
+            if let Some(url) = link {
+                v.extend([i(g::LINK, tr("Open link"), Act::Url(url.clone())), i(g::COPY, tr("Copy link"), Act::Copy(url.clone())), None]);
+            }
+            // A password is never copied out.
+            if marked && *f != Field::WifiPassword {
+                v.extend([i(CUT, tr("Cut"), Act::Cut(*f)), i(g::COPY, tr("Copy"), Act::CopyText(*f))]);
+            }
+            v.push(i(g::PASTE, tr("Paste"), Act::PasteInto(*f)));
+            if !st.draft(*f).is_empty() {
+                v.push(i(g::TEXT, tr("Select all"), Act::SelectAll(*f)));
+            }
+            v
+        }
+        Menu::MemoGone(id) => {
+            // As with uninstalling, the question comes first, so that a second click hits nothing.
+            let first = Item { glyph: QUESTION, label: tr("Delete the note?").into(), act: Act::None, bad: false };
+            vec![Some(first), None, bad(g::DELETE, tr("Delete"), Act::MemoDelete(*id)), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };

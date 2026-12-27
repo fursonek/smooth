@@ -68,7 +68,18 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     }
     let mut v = vec![];
     let start = crate::views::start::pinned(st).iter().any(|p| p == id);
-    v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
+    v.push(if crate::views::pad::on(st) {
+        let there = smooth_core::pad::has(&crate::views::pad::items(st), id);
+        if there {
+            (g::UNPIN, tr("Remove from Launchpad"), Act::PadToggle(id.into()))
+        } else {
+            (g::PIN, tr("Add to Launchpad"), Act::PadToggle(id.into()))
+        }
+    } else if start {
+        (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false))
+    } else {
+        (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true))
+    });
     let bar = st.pins().iter().any(|p| p == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
@@ -118,6 +129,16 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             v.push(app_hit(st, &a.id, s + known));
         }
+    }
+    // Programs that were put into Launchpad by hand.
+    if crate::views::pad::on(st) {
+        smooth_core::pad::each(&mut crate::views::pad::items(st), |id| {
+            if st.app(id).is_none() {
+                if let Some(s) = search::score(q, &st.app_name(id)) {
+                    v.push(app_hit(st, id, s));
+                }
+            }
+        });
     }
     let commands: [(&'static str, char, Act); 13] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),

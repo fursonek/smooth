@@ -167,6 +167,36 @@ pub fn typed_languages() -> Vec<String> {
     let n = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(Some(&mut all)) };
     all.iter().take(n.max(0) as usize).map(|k| language_name(k.0 as usize as u16)).collect()
 }
+/// The language that is typed in at the moment, the way it is written next to a clock. Every window has its own.
+pub fn typed_language() -> String {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+    unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        if thread == 0 {
+            // From one window to the next there is none for a moment.
+            return String::new();
+        }
+        short_language(&language_name(GetKeyboardLayout(thread).0 as usize as u16))
+    }
+}
+/// All that can be typed in, written the same way.
+pub fn short_languages() -> Vec<String> {
+    typed_languages().iter().map(|l| short_language(l)).collect()
+}
+fn short_language(tag: &str) -> String {
+    match tag.split('-').next().unwrap_or_default() {
+        // Two letters that would be read as a country, and another one.
+        "uk" => "UA".into(),
+        l => l.to_uppercase(),
+    }
+}
+/// Go to the next language in the window in front.
+pub fn next_language() {
+    const NEXT: isize = 1;
+    unsafe {
+        let _ = PostMessageW(Some(GetForegroundWindow()), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(NEXT));
+    }
+}
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
@@ -325,6 +355,31 @@ pub fn user_name() -> String {
         }
     }
     std::env::var("USERNAME").unwrap_or_default()
+}
+
+/// The picture of the user's account, if they have chosen one. Windows keeps it in several sizes.
+pub fn user_picture() -> Option<String> {
+    let path = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{}", user_sid()?);
+    ["Image192", "Image208", "Image240", "Image448", "Image1080", "Image96", "Image64"].iter().filter_map(|n| reg_text(HKEY_LOCAL_MACHINE, &path, n)).find(|p| std::path::Path::new(p).is_file())
+}
+/// What Windows calls the user where names are too short-lived.
+fn user_sid() -> Option<String> {
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::Security::*;
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        let mut n = 0;
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut n);
+        // `u64` keeps it aligned.
+        let mut b = vec![0u64; (n as usize).div_ceil(8).max(1)];
+        let got = GetTokenInformation(token, TokenUser, Some(b.as_mut_ptr() as _), n, &mut n);
+        let _ = CloseHandle(token);
+        got.ok()?;
+        let mut s = PWSTR::null();
+        ConvertSidToStringSidW((*(b.as_ptr() as *const TOKEN_USER)).User.Sid, &mut s).ok()?;
+        Some(take(s))
+    }
 }
 
 pub mod session {

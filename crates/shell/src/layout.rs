@@ -103,6 +103,22 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+/// Around a point, as far as the screen allows.
+pub fn around(ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
+    let on = |v: f32, size: f32, all: f32| (v - size / 2.0).clamp(MARGIN, (all - size - MARGIN).max(MARGIN)).round();
+    rect(on(x, s.0, ctx.w), on(y, s.1, ctx.h), s.0, s.1)
+}
+/// Where somebody has put it; `at` is a share of the room there is, so that it is good for any screen.
+pub fn put(ctx: Ctx, s: (f32, f32), at: Option<(f32, f32)>) -> Rect {
+    let Some((x, y)) = at.filter(|a| a.0.is_finite() && a.1.is_finite()) else { return middle(ctx, s) };
+    let on = |v: f32, size: f32, all: f32| (MARGIN + v.clamp(0.0, 1.0) * (all - size - 2.0 * MARGIN).max(0.0)).round();
+    rect(on(x, s.0, ctx.w), on(y, s.1, ctx.h), s.0, s.1)
+}
+/// The other way round.
+pub fn share(ctx: Ctx, s: (f32, f32), x: f32, y: f32) -> (f32, f32) {
+    let of = |v: f32, size: f32, all: f32| ((v - MARGIN) / (all - size - 2.0 * MARGIN).max(1.0)).clamp(0.0, 1.0);
+    (of(x, s.0, ctx.w), of(y, s.1, ctx.h))
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -145,6 +161,17 @@ mod tests {
         assert!(width > 42.0 && width <= ctx.w * 0.2);
     }
 
+    #[test]
+    fn it_stays_where_it_was_put() {
+        let (ctx, size) = (screen(1920.0, 1080.0).0, (880.0, 620.0));
+        assert_eq!(put(ctx, size, None), middle(ctx, size));
+        for (x, y) in [(300.0, 200.0), (8.0, 8.0), (1032.0, 452.0)] {
+            let r = put(ctx, size, Some(share(ctx, size, x, y)));
+            assert!((r.x - x).abs() <= 1.0 && (r.y - y).abs() <= 1.0, "{r:?}");
+        }
+        let r = put(screen(1280.0, 720.0).0, size, Some(share(ctx, size, 5000.0, -50.0)));
+        assert_eq!((r.right(), r.y), (1272.0, 8.0), "never off the screen");
+    }
     #[test]
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();

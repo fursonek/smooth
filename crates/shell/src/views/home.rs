@@ -141,6 +141,65 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
+/// What the program that plays sounds like in the mixer: the one its window belongs to, or one that goes by the
+/// same name, or else the only one that makes a sound.
+fn player_sound<'a>(st: &'a State, source: &str) -> Option<&'a smooth_platform::audio::Session> {
+    let usual = || st.sound.sessions.iter().filter(|s| !s.exe.is_empty());
+    let all = || usual().chain(&st.sound.elsewhere);
+    let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+    let owner = smooth_core::tasks::media_owner(source, windows);
+    let of_owner = |s: &&smooth_platform::audio::Session| st.wins.iter().any(|w| st.owner.get(&w.hwnd).map(String::as_str) == owner && w.exe.eq_ignore_ascii_case(&s.exe));
+    let low = source.to_lowercase();
+    let named = |s: &&smooth_platform::audio::Session| {
+        let stem = smooth_platform::util::file_stem(&s.exe).to_lowercase();
+        stem.len() > 2 && low.contains(&stem)
+    };
+    // Programs that pass on the sound of others, such as equalisers, play elsewhere and do not count.
+    let only = || {
+        let mut loud = usual().filter(|s| s.playing);
+        loud.next().filter(|_| loud.next().is_none())
+    };
+    all().find(|s| owner.is_some() && of_owner(s)).or_else(|| all().find(named)).or_else(only)
+}
+pub fn player(st: &State) -> Option<&smooth_platform::audio::Session> {
+    player_sound(st, &st.track.as_ref()?.app)
+}
+/// Its windows, for the slider in them. Browsers are left out: the slider may belong to any of their pages, and looking
+/// for it would make them describe all of these.
+pub fn player_windows(st: &State) -> Vec<isize> {
+    const BROWSERS: [&str; 12] = ["brave", "chrome", "chromium", "msedge", "firefox", "librewolf", "waterfox", "zen", "opera", "vivaldi", "arc", "browser"];
+    let Some(t) = &st.track else { return vec![] };
+    let exe = player(st).map(|s| s.exe.as_str());
+    let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+    let owner = smooth_core::tasks::media_owner(&t.app, windows);
+    let its = |w: &&smooth_platform::wins::Win| exe.is_some_and(|e| w.exe.eq_ignore_ascii_case(e)) || owner.is_some() && st.owner.get(&w.hwnd).map(String::as_str) == owner;
+    let browser = |exe: &str| BROWSERS.contains(&smooth_platform::util::file_stem(exe).to_lowercase().as_str());
+    let mut v: Vec<isize> = st.wins.iter().filter(its).filter(|w| !browser(&w.exe)).map(|w| w.hwnd).collect();
+    // Their order is which one was used last.
+    v.sort_unstable();
+    v
+}
+/// The volume of the player, not of everything: its own slider if there is one, or else what Windows makes of its sound.
+fn player_volume(ui: &mut Ui, mut r: Rect, s: Option<&smooth_platform::audio::Session>, tint: smooth_core::color::Color) {
+    let c = ui.c;
+    let v = if s.is_some_and(|s| s.muted) { 0.0 } else { ui.st.own_level.or(s.map(|s| s.volume)).unwrap_or(1.0) };
+    let b = r.cut_left(24.0);
+    let name = s.map_or(String::new(), |s| ui.st.app_name(&s.exe));
+    ui.p.icon(if v <= 0.001 { g::MUTE } else { g::SPEAKER }, b, 13.0, c.dim);
+    if let Some(s) = s {
+        ui.spot(b.center(24.0, 24.0), &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 12.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
+    }
+    r.cut_left(3.0);
+    let bar = rect(r.x, r.cy() - 2.0, r.w, 4.0);
+    ui.p.fill(bar, 2.0, c.track);
+    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+    ui.p.circle(bar.x + 4.0 + (bar.w - 8.0) * v, bar.cy(), 4.5, tint.mix(c.text, 0.3));
+    let s = ui.spot(rect(r.x, r.cy() - 11.0, r.w, 22.0), &format!("{}: {name}", tr("Volume")), 0.0, Act::Slide(Slide::Player));
+    s.role = Role::Slider;
+    s.glow = None;
+    s.value = v;
+}
+
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
@@ -165,6 +224,12 @@ fn media(ui: &mut Ui, r: Rect) {
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+    }
+    let sound = player_sound(st, &t.app);
+    if sound.is_some() || st.own_level.is_some() {
+        let b = top.cut_right(82.0);
+        player_volume(ui, rect(b.x, b.y, b.w, 28.0), sound, tint);
+        top.cut_right(8.0);
     }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
@@ -428,4 +493,35 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
     ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_platform::audio::Session;
+    #[test]
+    fn the_volume_belongs_to_the_player() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let s = |exe: &str, playing| Session { exe: exe.into(), volume: 1.0, muted: false, playing };
+        let found = |st: &State, app: &str| player_sound(st, app).map(|s| s.exe.clone());
+        assert_eq!(found(&st, "Spotify.exe"), None);
+        st.sound.sessions = vec![s(r"C:\a\Discord.exe", true), s(r"C:\b\Spotify.exe", false), s("", true)];
+        assert_eq!(found(&st, "Spotify.exe").as_deref(), Some(r"C:\b\Spotify.exe"));
+        assert_eq!(found(&st, "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify").as_deref(), Some(r"C:\b\Spotify.exe"));
+        // A name that says nothing: the only one with a sound, but not one of several.
+        assert_eq!(found(&st, "308046B0AF4A39CB").as_deref(), Some(r"C:\a\Discord.exe"));
+        st.sound.sessions[1].playing = true;
+        assert_eq!(found(&st, "308046B0AF4A39CB"), None);
+        // Its window tells which program it is.
+        st.wins.push(smooth_platform::wins::Win { hwnd: 1, title: "x".into(), aumid: "308046B0AF4A39CB".into(), exe: r"c:\B\spotify.exe".into(), pid: 1, minimized: false, monitor: 1 });
+        st.owner.insert(1, "music".into());
+        assert_eq!(found(&st, "308046B0AF4A39CB").as_deref(), Some(r"C:\b\Spotify.exe"));
+        // It may play on another output.
+        st.wins.clear();
+        st.sound.sessions.clear();
+        st.sound.elsewhere = vec![s(r"C:\c\Equaliser.exe", true), s(r"C:\b\Spotify.exe", true)];
+        assert_eq!(found(&st, "Spotify.exe").as_deref(), Some(r"C:\b\Spotify.exe"));
+        assert_eq!(found(&st, "308046B0AF4A39CB"), None);
+    }
 }

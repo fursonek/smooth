@@ -55,12 +55,22 @@ pub enum Quick {
     Bluetooth,
     Sound,
     Power,
+    /// What was written down, and one of them to write in.
+    Memos,
+    Memo(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
     App(String),
     StartApp(String),
+    /// An app in Launchpad, one of its folders, and the place around them.
+    PadApp(String),
+    PadFolder(usize),
+    Pad,
+    /// An open folder, and all apps to choose from, for one of the folders or not. They are glass over Start, and can be written in.
+    Folder(usize),
+    PadAdd(Option<usize>),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -69,6 +79,11 @@ pub enum Menu {
     /// The languages to choose from.
     Language,
     Stash(u64),
+    Memo(u64),
+    /// Asks first: what was written is nowhere else.
+    MemoGone(u64),
+    /// What can be done with the text of a field, and the address that was clicked.
+    Text(Field, Option<String>),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
 }
@@ -116,11 +131,18 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The name of the open folder, and the search for apps to put into Launchpad.
+    Folder,
+    PadFind,
+    /// The text of a note; the only one with lines.
+    Memo,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
     Volume,
+    /// The volume of the player, wherever that can be changed.
+    Player,
     Brightness(isize),
     App(String),
     Seek,
@@ -163,6 +185,23 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    /// In or out of Launchpad.
+    PadToggle(String),
+    PadGroup(String),
+    PadOut(String),
+    PadUngroup(usize),
+    PadDrop(usize),
+    PadRename(usize),
+    /// Look for a program by hand; for a folder, if one is given.
+    PadBrowse(Option<usize>),
+    MemoNew,
+    MemoCopy(u64),
+    MemoDelete(u64),
+    Cut(Field),
+    CopyText(Field),
+    PasteInto(Field),
+    SelectAll(Field),
+    NextLanguage,
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -354,6 +393,21 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    /// The language that is typed in, if anybody wants to see it.
+    pub typing: String,
+    /// All that could stand there, for the room it takes.
+    pub layouts: Vec<String>,
+    /// Windows that share a screen.
+    pub pairs: smooth_core::pairs::Pairs,
+    /// Alt+Tab is pressed faster than a frame could glide.
+    pub hurry: bool,
+    /// Where the settings are while they are being moved.
+    pub settings_at: Option<(f32, f32)>,
+    pub memos: Vec<smooth_core::memo::Memo>,
+    /// The picture of their account.
+    pub face: Option<String>,
+    /// Where the slider in the player's own window is, if it has one that can be moved from here.
+    pub own_level: Option<f32>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -385,6 +439,7 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    pub gpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
@@ -427,6 +482,8 @@ pub struct State {
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
+    /// What is being moved in Launchpad, and where it would go.
+    pub pad_held: Option<(smooth_core::pad::Held, Option<smooth_core::pad::Drop>)>,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
     pub monitor: isize,
@@ -447,6 +504,14 @@ impl State {
             accent,
             now,
             user: String::new(),
+            typing: String::new(),
+            layouts: vec![],
+            pairs: Default::default(),
+            hurry: false,
+            settings_at: None,
+            memos: vec![],
+            face: None,
+            own_level: None,
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
@@ -474,6 +539,7 @@ impl State {
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
             notes: vec![],
@@ -508,6 +574,7 @@ impl State {
             sort: Sort::All,
             selected: 0,
             screen_day: 0,
+            pad_held: None,
             wifi_ask: None,
             switch: vec![],
             monitor: 0,

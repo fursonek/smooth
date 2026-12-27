@@ -34,6 +34,8 @@ pub struct Sound {
     pub device: String,
     pub devices: Vec<Device>,
     pub sessions: Vec<Session>,
+    /// What plays on other outputs than that one.
+    pub elsewhere: Vec<Session>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -143,6 +145,50 @@ fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
     }
 }
 
+/// The program behind a sound. Many apps show web pages with a helper of Windows, and then it is the helper that makes
+/// the sound: the app is the one that started it.
+fn program(pid: u32) -> Option<String> {
+    let helper = |p: &str| crate::util::file_stem(p).eq_ignore_ascii_case("msedgewebview2");
+    let own = process_path(pid)?;
+    if !helper(&own) {
+        return Some(own);
+    }
+    let parents = parents();
+    let mut at = pid;
+    for _ in 0..8 {
+        at = *parents.get(&at)?;
+        match process_path(at) {
+            Some(p) if helper(&p) => {}
+            Some(p) => return Some(p),
+            None => break,
+        }
+    }
+    Some(own)
+}
+/// Which process started which.
+fn parents() -> std::collections::HashMap<u32, u32> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut out = std::collections::HashMap::new();
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            out.insert(e.th32ProcessID, e.th32ParentProcessID);
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(s);
+    }
+    out
+}
+/// Every output in use. A program can play somewhere else than on the usual one.
+fn outputs(e: &IMMDeviceEnumerator) -> Vec<IMMDevice> {
+    unsafe {
+        let Ok(all) = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return vec![] };
+        (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()).collect()
+    }
+}
+
 type Control = (IAudioSessionControl2, ISimpleAudioVolume, String);
 fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
     unsafe {
@@ -154,7 +200,7 @@ fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
             if c.GetState()? == AudioSessionStateExpired {
                 continue;
             }
-            let exe = if c.IsSystemSoundsSession().0 == 0 { String::new() } else { c.GetProcessId().ok().and_then(process_path).unwrap_or_default() };
+            let exe = if c.IsSystemSoundsSession().0 == 0 { String::new() } else { c.GetProcessId().ok().and_then(program).unwrap_or_default() };
             if exe.is_empty() && c.IsSystemSoundsSession().0 != 0 {
                 continue;
             }
@@ -253,7 +299,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
             }
-            if let Some((d, v, _)) = &open {
+            if let Some((_, v, _)) = &open {
                 match &next {
                     Cmd::Volume(x) => {
                         let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
@@ -270,13 +316,13 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let _ = v.SetMute(!m, std::ptr::null());
                     }
                     Cmd::Session(exe, x) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in outputs(&e).iter().flat_map(|d| controls(d).unwrap_or_default()).filter(|c| c.2 == *exe) {
                             let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
                             let _ = s.SetMute(false, std::ptr::null());
                         }
                     }
                     Cmd::SessionMute(exe, m) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in outputs(&e).iter().flat_map(|d| controls(d).unwrap_or_default()).filter(|c| c.2 == *exe) {
                             let _ = s.SetMute(*m, std::ptr::null());
                         }
                     }
@@ -301,6 +347,8 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
                 if watch {
                     now.sessions = sessions(d);
+                    let others = outputs(&e).into_iter().filter(|d| d.GetId().ok().map(take).is_some_and(|id| id != now.device));
+                    now.elsewhere = others.flat_map(|d| sessions(&d)).filter(|s| s.playing && !s.exe.is_empty()).collect();
                 }
             }
             if now != last {

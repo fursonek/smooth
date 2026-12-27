@@ -10,26 +10,60 @@ pub struct Task {
     pub pinned: bool,
 }
 
-/// `order` is the user's arrangement and survives between calls; new apps go to its end.
+/// `order` survives between calls. Something new goes where it was when the bar was last arranged by hand (`places`),
+/// a pin after the pin before it, and anything else to the end.
 /// `windows` are `(window, app id)`, front to back.
-pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
+pub fn arrange(order: &mut Vec<String>, places: &[String], pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
     let mut seen = std::collections::HashSet::new();
     order.retain(|id| (pins.contains(id) || windows.iter().any(|w| w.1 == *id)) && seen.insert(id.clone()));
     for p in pins {
         if !order.contains(p) {
-            // After the pin before it, so that pins keep their order when nothing was moved.
-            let i = pins.iter().position(|x| x == p).unwrap_or(0);
-            let at = pins[..i].iter().rev().find_map(|q| order.iter().position(|o| o == q)).map_or(0, |x| x + 1);
-            order.insert(at, p.clone());
+            // Pins keep their order when nothing was moved.
+            put_back(order, if places.contains(p) { places } else { pins }, p);
         }
     }
     // Older windows are at the back.
     for (_, id) in windows.iter().rev() {
-        if !order.contains(id) {
+        if order.contains(id) {
+            continue;
+        }
+        if places.contains(id) {
+            put_back(order, places, id);
+        } else {
             order.push(id.clone());
         }
     }
     order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
+}
+
+/// Put `id` after the one that comes before it in `like`, as far as that is there.
+fn put_back(order: &mut Vec<String>, like: &[String], id: &str) {
+    let i = like.iter().position(|x| x == id).unwrap_or(0);
+    let at = like[..i].iter().rev().find_map(|q| order.iter().position(|o| o == q)).map_or(0, |x| x + 1);
+    order.insert(at, id.into());
+}
+
+/// The pins with one more. They come in the order the bar shows them, so that the app stays where it is.
+pub fn pin(pins: &[String], order: &[String], id: &str) -> Vec<String> {
+    let mut v = pins.to_vec();
+    if !v.iter().any(|p| p == id) {
+        v.push(id.into());
+    }
+    v.sort_by_key(|p| order.iter().position(|o| o == p).unwrap_or(usize::MAX));
+    v
+}
+
+/// The places to remember after the bar was arranged by hand. Apps that are not there at the moment keep theirs.
+pub fn places(order: &[String], before: &[String]) -> Vec<String> {
+    let mut out = order.to_vec();
+    for id in before {
+        if !out.contains(id) {
+            put_back(&mut out, before, id);
+        }
+    }
+    // Nobody has that many; it only must not grow forever.
+    out.truncate(200);
+    out
 }
 
 /// Apps that had no window and have one now.
@@ -172,6 +206,32 @@ mod tests {
         t.iter().map(|t| t.id.as_str()).collect()
     }
     #[test]
+    fn a_pinned_app_stays_where_it_is() {
+        let s = |v: &str| v.chars().map(String::from).collect::<Vec<_>>();
+        assert_eq!(pin(&s("abd"), &s("acbdx"), "c").concat(), "acbd");
+        assert_eq!(pin(&s("ab"), &s("ab"), "z").concat(), "abz", "not on the bar yet");
+        assert_eq!(pin(&s("ab"), &s("ba"), "a").concat(), "ba");
+    }
+    #[test]
+    fn an_app_comes_back_to_where_it_was_put() {
+        let s = |v: &str| v.chars().map(String::from).collect::<Vec<_>>();
+        let w = |v: &str| v.chars().enumerate().map(|(i, c)| (i as isize + 1, c.to_string())).collect::<Vec<_>>();
+        let pins = s("ab");
+        // `c` is not pinned, and was dragged to the second place.
+        let put = places(&s("acbx"), &[]);
+        let mut o = s("acbx");
+        let now = |o: &mut Vec<String>, open: &str| arrange(o, &put, &pins, &w(open), &[]).iter().map(|t| t.id.clone()).collect::<String>();
+        assert_eq!(now(&mut o, "cx"), "acbx");
+        assert_eq!(now(&mut o, "x"), "abx");
+        assert_eq!(now(&mut o, "cxy"), "acbxy", "closed and opened again; what is new goes to the end");
+        // After a restart nothing is known but the places.
+        let mut o = vec![];
+        assert_eq!(now(&mut o, "yxc"), "acbxy");
+        // Arranged again while it was closed.
+        assert_eq!(places(&s("bax"), &put).concat(), "bacx");
+        assert_eq!(places(&s("ab"), &s("cab")).concat(), "cab");
+    }
+    #[test]
     fn steam_shortcuts_can_have_different_titles() {
         let id = "steam://rungameid/10";
         assert!(same_steam_game(id, "Game", id, "Game "));
@@ -207,19 +267,19 @@ mod tests {
     fn pins_first_then_open_ones() {
         let mut o = vec![];
         let w = [(1, "x".to_string()), (2, "b".into()), (3, "y".into()), (4, "x".into())];
-        let t = arrange(&mut o, &s(&["a", "b"]), &w, &[]);
+        let t = arrange(&mut o, &[], &s(&["a", "b"]), &w, &[]);
         assert_eq!(ids(&t), "abxy");
         assert_eq!((t[2].windows.as_slice(), t[2].pinned, t[0].windows.len()), (&[1, 4][..], false, 0));
         // Moved by the user: the arrangement holds, a closed app leaves, a new pin finds its place.
         o = s(&["x", "a", "b", "y"]);
-        let t = arrange(&mut o, &s(&["a", "c", "b"]), &w[..2], &[]);
+        let t = arrange(&mut o, &[], &s(&["a", "c", "b"]), &w[..2], &[]);
         assert_eq!(ids(&t), "xacb");
-        assert_eq!(ids(&arrange(&mut o, &s(&["a"]), &w, &s(&["x"]))), "aby");
+        assert_eq!(ids(&arrange(&mut o, &[], &s(&["a"]), &w, &s(&["x"]))), "aby");
     }
     #[test]
     fn a_screen_with_only_its_own_windows() {
         let w = [(1, "x".to_string()), (2, "b".into()), (3, "y".into()), (4, "x".into())];
-        let all = arrange(&mut vec![], &s(&["a", "b"]), &w, &[]);
+        let all = arrange(&mut vec![], &[], &s(&["a", "b"]), &w, &[]);
         let there = only(&all, false, |h| h == 3 || h == 4);
         assert_eq!(ids(&there), "xy");
         assert_eq!(there[0].windows, [4], "not the one on the other screen");
@@ -262,10 +322,10 @@ mod tests {
     fn pins_that_come_late_still_lead() {
         let w = [(1, "c".to_string()), (2, "x".into()), (3, "a".into())];
         let mut o = vec![];
-        arrange(&mut o, &[], &w, &[]);
+        arrange(&mut o, &[], &[], &w, &[]);
         let pins = s(&["a", "b", "c"]);
         pins_first(&mut o, &pins);
-        assert_eq!(ids(&arrange(&mut o, &pins, &w, &[])), "abcx");
+        assert_eq!(ids(&arrange(&mut o, &[], &pins, &w, &[])), "abcx");
     }
     #[test]
     fn media_owner_needs_one_task_even_with_several_windows() {

@@ -2,7 +2,7 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
-use smooth_core::rect;
+use smooth_core::{rect, Rect};
 
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;
@@ -56,30 +56,46 @@ pub fn draw(ui: &mut Ui) {
     let left = a.cx() - cols as f32 * w / 2.0;
     for (i, hwnd) in st.switch.iter().enumerate() {
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
-        let id = st.owner.get(hwnd).cloned().unwrap_or_default();
         let (x, y) = cell(i, st.switch.len(), cols);
         let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
         let on = i == st.selected;
         if on {
             ui.out.ring = Some((r, 16.0));
         }
-        let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
+        let others = st.pairs.others(*hwnd);
+        let label = others.iter().filter_map(|h| st.wins.iter().find(|x| x.hwnd == *h)).fold(win.title.clone(), |a, w| a + " + " + &w.title);
+        let s = ui.spot(r, &label, 16.0, Act::Window(*hwnd));
         s.role = Role::Radio(on);
         s.glow = None;
+        let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
-        ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
-        t.cut_left(7.0);
         if i < 9 {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }
-        ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
-        let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
         ui.p.fill(shot, 11.0, c.card);
-        if win.minimized {
-            // The window manager keeps the last picture of it, which covers this. One that was never open has none.
-            ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
+        // One window, or several that share a screen, each where it is on that screen.
+        let group = st.pairs.of(*hwnd).filter(|g| g.ids.iter().all(|h| st.wins.iter().any(|w| w.hwnd == *h)));
+        let parts: Vec<(isize, Rect)> = match group {
+            Some(g) => {
+                let k = (shot.w / g.area.w).min(shot.h / g.area.h);
+                let all = shot.center(g.area.w * k, g.area.h * k);
+                let place = |a: &Rect| rect(all.x + (a.x - g.area.x) * k, all.y + (a.y - g.area.y) * k, a.w * k, a.h * k).inset(1.5, 0.0);
+                g.ids.iter().zip(&g.at).map(|(h, a)| (*h, place(a))).collect()
+            }
+            None => vec![(*hwnd, shot)],
+        };
+        for ((h, shot), mut t) in parts.iter().zip(t.columns(parts.len(), 8.0)) {
+            let Some(win) = st.wins.iter().find(|x| x.hwnd == *h) else { continue };
+            let id = st.owner.get(h).cloned().unwrap_or_default();
+            ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
+            t.cut_left(7.0);
+            ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+            if win.minimized {
+                // The window manager keeps the last picture of it, which covers this. One that was never open has none.
+                ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
+            }
+            ui.out.thumbs.push((*h, *shot));
         }
-        ui.out.thumbs.push((*hwnd, shot));
     }
 }
 

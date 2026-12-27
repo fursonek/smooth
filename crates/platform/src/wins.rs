@@ -213,6 +213,41 @@ pub fn activate(h: isize) {
     }
     front(h);
 }
+/// What is seen of a window, on the desktop, and whether it is maximised.
+pub fn frame(h: isize) -> Option<(Rect, bool)> {
+    unsafe {
+        let (w, mut r) = (hwnd(h), RECT::default());
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            GetWindowRect(w, &mut r).ok()?;
+        }
+        Some((from(r), IsZoomed(w).as_bool()))
+    }
+}
+/// Put what is seen of a window there.
+pub fn place(h: isize, to: Rect) {
+    unsafe {
+        let (w, mut all, mut seen) = (hwnd(h), RECT::default(), RECT::default());
+        if GetWindowRect(w, &mut all).is_err() {
+            return;
+        }
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            seen = all;
+        }
+        let (x, y) = (to.x as i32 - (seen.left - all.left), to.y as i32 - (seen.top - all.top));
+        let (r, b) = (to.right() as i32 + all.right - seen.right, to.bottom() as i32 + all.bottom - seen.bottom);
+        let _ = SetWindowPos(w, None, x, y, r - x, b - y, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
+/// Bring a window up behind another one, which keeps the keyboard.
+pub fn beside(h: isize, front: isize) {
+    unsafe {
+        let w = hwnd(h);
+        if IsIconic(w).as_bool() {
+            let _ = ShowWindowAsync(w, SW_RESTORE);
+        }
+        let _ = SetWindowPos(w, Some(hwnd(front)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {
     // Bring its open dialog, if there is one.
@@ -541,6 +576,9 @@ pub enum Change {
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
 /// While a window is dragged it moves with every step of the mouse; this often is enough.
 const MOVES: Duration = Duration::from_millis(50);
+/// Unless another window has to keep up with it.
+pub static CLOSELY: AtomicBool = AtomicBool::new(false);
+const STEPS: Duration = Duration::from_millis(15);
 
 thread_local! {
     static POST: RefCell<Option<Post<Change>>> = const { RefCell::new(None) };
@@ -564,7 +602,7 @@ pub fn watch(post: Post<Change>) {
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
-                if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
+                if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < if CLOSELY.load(Relaxed) { STEPS } else { MOVES }) {
                     return;
                 }
                 MOVED.set(Some(now));

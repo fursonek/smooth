@@ -7,6 +7,7 @@ use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::pad;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
@@ -14,6 +15,7 @@ use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_C, VK_V, VK_X};
 
 /// Where an action was started.
 #[derive(Clone, Copy)]
@@ -32,9 +34,49 @@ impl App {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
     }
+    /// Change what is in Launchpad.
+    pub fn pad(&mut self, f: impl FnOnce(&mut Vec<pad::Item>)) {
+        let mut v = crate::views::pad::items(&self.st);
+        f(&mut v);
+        self.set(|c| c.search.pad = Some(v));
+    }
+    /// In or out: of the folder that apps are being chosen for, or else of Launchpad.
+    fn pad_toggle(&mut self, id: &str) {
+        let Some(What::Menu(Menu::PadAdd(Some(at)))) = self.shown.menu.as_ref().map(|m| m.what.clone()) else {
+            return self.pad(|v| pad::toggle(v, id));
+        };
+        let mut now = None;
+        self.pad(|v| now = pad::toggle_in(v, at, id));
+        match (now, &mut self.shown.menu) {
+            (Some(_), Some(m)) => m.what = What::Menu(Menu::PadAdd(now)),
+            // Nothing is left in it, so there is no folder any more.
+            _ => self.close_menu(),
+        }
+    }
+    /// Where Start is on a screen.
+    fn start_rect(&self, monitor: isize) -> Rect {
+        let slots = [Slot::Sheet, Slot::Pop, Slot::Bar(smooth_core::config::Island::Pill)];
+        let on = |s: &crate::overlay::Overlay| slots.iter().filter_map(|x| s.surface(*x)).find(|x| x.what == What::Start).map(|x| x.rect);
+        self.screen(monitor).and_then(on).unwrap_or_default()
+    }
+    /// A folder opens around its picture.
+    pub fn open_folder(&mut self, i: usize, monitor: isize, from: Option<Rect>) {
+        let r = from.unwrap_or_else(|| self.start_rect(monitor));
+        self.open_menu(What::Menu(Menu::Folder(i)), monitor, r.cx(), r.cy());
+        if let (Some(r), Some(m)) = (from, &mut self.shown.menu) {
+            m.from = crate::views::pad::box_of(&self.st, r);
+        }
+        let name = match crate::views::pad::items(&self.st).get(i) {
+            Some(pad::Item::Folder(f)) => f.name.clone(),
+            _ => String::new(),
+        };
+        self.st.drafts.insert(Field::Folder, TextBox::new(&name));
+        self.set_field(None);
+    }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
-        if at.slot == Slot::Menu {
+        let adding = matches!(self.shown.menu.as_ref().map(|m| &m.what), Some(What::Menu(Menu::PadAdd(_))));
+        if at.slot == Slot::Menu && !(adding && matches!(a, Act::PadToggle(_)) || matches!(a, Act::Field(_))) {
             self.close_menu();
         }
         match a {
@@ -44,7 +86,16 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
-                self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
+                match m {
+                    Menu::Folder(i) => self.open_folder(i, at.monitor, (at.slot != Slot::Menu).then_some(at.from)),
+                    Menu::PadAdd(_) => {
+                        let r = self.start_rect(at.monitor);
+                        self.st.drafts.insert(Field::PadFind, TextBox::default());
+                        self.open_menu(What::Menu(m), at.monitor, r.cx(), r.cy());
+                        self.set_field(Some(Field::PadFind));
+                    }
+                    m => self.open_menu(What::Menu(m), at.monitor, at.x, at.y),
+                }
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
@@ -56,7 +107,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&self.st, &w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -68,16 +119,15 @@ impl App {
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
-                let mut v = self.st.pins().to_vec();
-                if !v.contains(&id) {
-                    v.push(id);
-                }
-                self.set(|c| c.bar.pins = Some(v));
+                let v = smooth_core::tasks::pin(self.st.pins(), &self.st.order, &id);
+                let places = smooth_core::tasks::places(&self.st.order, &self.st.cfg.bar.places);
+                self.set(|c| (c.bar.pins, c.bar.places) = (Some(v), places));
             }
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
                 v.retain(|p| *p != id);
-                self.set(|c| c.bar.pins = Some(v));
+                let places = smooth_core::tasks::places(&self.st.order, &self.st.cfg.bar.places);
+                self.set(|c| (c.bar.pins, c.bar.places) = (Some(v), places));
             }
             Act::StartPin(id, on) => {
                 let mut v = crate::views::start::pinned(&self.st);
@@ -86,6 +136,52 @@ impl App {
                     v.push(id);
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
+            }
+            Act::PadToggle(id) => self.pad_toggle(&id),
+            Act::PadBrowse(folder) => {
+                self.close(false);
+                jobs::choose_app(&self.link, folder);
+            }
+            Act::PadGroup(id) => self.pad(|v| pad::group(v, &id)),
+            Act::PadOut(id) => self.pad(|v| pad::put(v, &pad::Held::App(id), pad::Drop::Gap(usize::MAX))),
+            Act::PadUngroup(i) => self.pad(|v| pad::ungroup(v, i)),
+            Act::PadDrop(i) => self.pad(|v| {
+                if i < v.len() {
+                    v.remove(i);
+                }
+            }),
+            Act::PadRename(i) => {
+                self.open_folder(i, at.monitor, None);
+                self.set_field(Some(Field::Folder));
+                if let Some(t) = self.st.drafts.get_mut(&Field::Folder) {
+                    t.select_all();
+                }
+            }
+            Act::MemoNew => {
+                let id = smooth_core::memo::add(&mut self.st.memos, util::now());
+                self.open(What::Quick(Quick::Memo(id)), Some(at.monitor), None);
+            }
+            Act::MemoCopy(id) => {
+                let text = self.st.memos.iter().find(|m| m.id == id).map(|m| m.text.clone());
+                if let Some(t) = text.filter(|t| self.copy(t)) {
+                    self.keep(StashKind::Text(t));
+                    self.say(tr("Copied"), "");
+                }
+            }
+            Act::MemoDelete(id) => {
+                self.st.memos.retain(|m| m.id != id);
+                self.memos_changed();
+                if self.panel() == Some(&What::Quick(Quick::Memo(id))) {
+                    self.open(What::Quick(Quick::Memos), Some(at.monitor), None);
+                }
+            }
+            Act::Cut(f) => self.text_key(f, VK_X),
+            Act::CopyText(f) => self.text_key(f, VK_C),
+            Act::PasteInto(f) => self.text_key(f, VK_V),
+            Act::SelectAll(f) => self.text_key(f, VK_A),
+            Act::NextLanguage => {
+                util::next_language();
+                self.later(Tick::Typing, 60);
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -126,16 +222,11 @@ impl App {
             }
             Act::Window(h) => {
                 self.close(false);
-                wins::activate(h);
+                self.bring(h);
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
-                wins::close(h);
-                self.st.wins.retain(|x| x.hwnd != h);
-                self.st.switch.retain(|x| *x != h);
-                self.switch_all.retain(|x| *x != h);
-                self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
-                self.dirty |= topic::ALL;
+                self.close_window(h);
                 self.after(Tick::Windows, 200);
             }
 
@@ -314,7 +405,8 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Act::MuteApp(exe, on) => {
-                for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
+                let sound = &mut self.st.sound;
+                for s in sound.sessions.iter_mut().chain(&mut sound.elsewhere).filter(|s| s.exe == exe) {
                     s.muted = on;
                 }
                 let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
@@ -441,18 +533,18 @@ impl App {
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
-                wins::minimize(w[i]);
+                self.send_away(w[i]);
             }
             Some(_) => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                self.bring(*w.last().unwrap());
             }
             None => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(first);
+                self.bring(first);
             }
         }
     }
@@ -465,7 +557,7 @@ impl App {
         };
         self.close(false);
         self.poke(id, Poke::Hop(STEP));
-        wins::activate(w);
+        self.bring(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
@@ -513,6 +605,11 @@ impl App {
         }
         clipboard::write(self.link_host(), &clipboard::Clip::Text(t.into()))
     }
+    pub fn memos_changed(&mut self) {
+        self.unsaved.memos = true;
+        self.after(Tick::Save, 400);
+        self.dirty |= topic::VIEW;
+    }
     fn todos_changed(&mut self) {
         self.unsaved.todos = true;
         self.after(Tick::Save, 500);
@@ -532,7 +629,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Memo => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -607,7 +704,17 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::PadFind => {
+                let first = (!text.is_empty()).then(|| crate::views::pad::found(&self.st).first().map(|a| a.id.clone())).flatten();
+                if let Some(id) = first {
+                    self.pad_toggle(&id);
+                    if let Some(t) = self.st.drafts.get_mut(&f) {
+                        // The next name takes its place.
+                        t.select_all();
+                    }
+                }
+            }
+            Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -617,6 +724,16 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Folder => {
+                let Some(What::Menu(Menu::Folder(at))) = self.shown.menu.as_ref().map(|m| m.what.clone()) else { return };
+                if matches!(crate::views::pad::items(&self.st).get(at), Some(pad::Item::Folder(f)) if f.name != t) {
+                    self.pad(|v| {
+                        if let Some(pad::Item::Folder(f)) = v.get_mut(at) {
+                            f.name = t;
+                        }
+                    });
+                }
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

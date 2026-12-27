@@ -34,7 +34,8 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if key.contains(":\\") && ["png", "jpg", "jpeg", "ico", "webp", "bmp"].contains(&ext.as_str()) {
         return image::load(key, 96).ok();
     }
-    // Without an icon in the program Windows would only give a blank one.
-    let own = window.filter(|_| ext == "exe" && !apps::has_icon(key)).and_then(wins::icon);
+    // Without an icon in the program Windows would only give a blank one. That can only be said of a path: the ids of
+    // some apps look like one, and the small picture of their window would take the place of a good icon.
+    let own = window.filter(|_| ext == "exe" && key.contains(":\\") && !apps::has_icon(key)).and_then(wins::icon);
     own.or_else(|| apps::icon(key, SIZE.load(Relaxed))).or_else(|| apps::sender_icon(key))
 }

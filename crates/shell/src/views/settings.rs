@@ -266,9 +266,18 @@ fn rows(l: &mut List, p: Page) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
+            if cfg.bar.order.contains(&Island::Cpu) {
+                l.toggle(tr("Graphics card load"), tr("In one capsule with the processor"), cfg.bar.gpu, |c| c.bar.gpu ^= true);
+            }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
+            l.section(tr("Next to the clock"));
+            l.toggle(tr("Keyboard layout"), tr("A click goes to the next one"), cfg.bar.layout, |c| c.bar.layout ^= true);
+            l.toggle(tr("Microphone in use"), tr("A sign while a program is listening"), cfg.bar.microphone, |c| c.bar.microphone ^= true);
+            l.section(tr("Quick settings"));
+            l.toggle(tr("Volume mixer"), tr("The volume of each app, below the volume"), cfg.bar.mixer, |c| c.bar.mixer ^= true);
+            l.pick(tr("Tile next to the sound"), "", picks!(cfg.bar.tile, bar.tile; tr("Automatic") => Tile::Auto, tr("Power") => Tile::Power, tr("Notes") => Tile::Notes));
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
@@ -307,7 +316,17 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
-            l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.toggle("Launchpad", tr("Your own apps and folders instead of all apps"), cfg.search.launchpad, |c| c.search.launchpad ^= true);
+            if cfg.search.launchpad {
+                l.pick(
+                    tr("Size of Launchpad"),
+                    "",
+                    picks!(cfg.search.pad_size, search.pad_size; tr("Normal") => PadSize::Normal, tr("Large") => PadSize::Large, tr("Larger") => PadSize::Larger, tr("Largest") => PadSize::Largest),
+                );
+                l.pick(tr("Launchpad opens"), "", picks!(cfg.search.pad_middle, search.pad_middle; tr("At the bar") => false, tr("In the middle of the screen") => true));
+            } else {
+                l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            }
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
@@ -338,12 +357,18 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
+            l.toggle(tr("Windows side by side as one"), tr("They switch, open and minimise together until you move one away"), cfg.general.pairs, |c| c.general.pairs ^= true);
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(
                 "Win+V",
                 if cfg.feeds.clipboard { tr("What you copied, with pictures and a search") } else { tr("Needs “Remember what I copy”, under Privacy") },
                 cfg.general.clips_key,
                 |c| c.general.clips_key ^= true,
+            );
+            l.pick(
+                tr("New note"),
+                tr("Takes the keys from other programs"),
+                picks!(cfg.general.note_key, general.note_key; tr("Off") => NoteKey::Off, "Shift+Tab" => NoteKey::ShiftTab, "Win+Alt+N" => NoteKey::WinAltN),
             );
             l.section(tr("All shortcuts"));
             for (k, t) in [

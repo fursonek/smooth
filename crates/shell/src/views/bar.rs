@@ -49,6 +49,13 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         let w = self.sh.measure(s, size, weight, None).0.max(self.sh.measure(like, size, weight, None).0).ceil() + 1.0;
         self.add(w, |ui, r| ui.text(s, r, size, weight, col));
     }
+    /// A short word like a picture: in the middle of a place that is big enough for each of `all`.
+    fn sign(&mut self, s: &str, all: &[String], size: f32, weight: u16, col: Color) {
+        let w = all.iter().map(|x| x.as_str()).chain([s]).map(|x| self.sh.measure(x, size, weight, None).0).fold(0.0, f32::max).ceil() + 4.0;
+        // Only sideways: up and down it has to stand on the same line as the clock.
+        let dx = self.sh.middle(s, size, weight);
+        self.add(w, |ui, r| ui.center(s, r.inset(-20.0, 0.0).offset(-dx, 0.0), size, weight, col));
+    }
     fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
     }
@@ -90,7 +97,10 @@ fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
-        Island::Cpu => percent(s.cpu),
+        Island::Cpu => match s.gpu.filter(|_| st.cfg.bar.gpu) {
+            Some(g) => format!("{} {}, GPU {}", tr("Processor"), percent(s.cpu), percent(g)),
+            None => percent(s.cpu),
+        },
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
@@ -180,6 +190,31 @@ pub fn limit(ai: &Ai, used: f32) -> String {
 }
 pub fn speed(v: f64) -> String {
     format!("{}{}", bytes(v as u64), tr("/s"))
+}
+
+/// How a load went lately.
+fn history(ui: &mut Ui, r: Rect, v: f32, past: &std::collections::VecDeque<f32>, width: f32) {
+    let mut h: Vec<f32> = past.iter().copied().collect();
+    while h.len() < 30 {
+        h.insert(0, 0.0);
+    }
+    ui.p.chart(r, &h[h.len() - 30..], width, load_color(&ui.c, v), true);
+}
+
+/// A graphics card, drawn in the line style of the system icons: they have none of their own.
+pub fn card_icon(ui: &mut Ui, r: Rect, col: Color) {
+    let k = r.w / 16.0;
+    let at = |x: f32, y: f32, w: f32, h: f32| rect(r.cx() + (x - 8.0) * k, r.cy() + (y - 6.0) * k, w * k, h * k);
+    // The bracket at the back of the case.
+    ui.p.fill(at(0.0, -0.5, 1.2, 13.5), 0.6 * k, col);
+    ui.p.stroke(at(2.4, 1.0, 13.6, 8.8), 2.0 * k, 1.1, col);
+    let fan = at(11.2, 5.4, 0.0, 0.0);
+    ui.p.arc(fan.x, fan.y, 2.3 * k, 1.1, 0.0, 1.0, col);
+    ui.p.circle(fan.x, fan.y, 0.7 * k, col);
+    ui.p.fill(at(4.6, 3.4, 2.6, 1.1), 0.5 * k, col);
+    ui.p.fill(at(4.6, 6.3, 2.6, 1.1), 0.5 * k, col);
+    // The contacts that go into the board.
+    ui.p.fill(at(4.4, 10.6, 6.2, 1.6), 0.4 * k, col);
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
@@ -290,9 +325,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            if st.cfg.bar.layout && !st.typing.is_empty() {
+                chunk(f, tr("Keyboard layout"), st.typing.clone(), Act::NextLanguage, &mut |f| f.sign(&st.typing, &st.layouts, 13.5, 600, c.text));
+            }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                if !st.in_use.microphone.is_empty() {
+                if st.cfg.bar.microphone && !st.in_use.microphone.is_empty() {
                     f.icon(g::MIC, 13.0, c.warn);
                     f.gap(7.0);
                 }
@@ -333,17 +371,31 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
         }
         Island::Cpu => {
-            let v = st.stats.cpu;
-            f.icon(g::CPU, 15.0, c.dim);
-            f.gap(7.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
-            f.gap(8.0);
-            f.add(52.0, |ui, r| {
-                let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-                while h.len() < 30 {
-                    h.insert(0, 0.0);
+            let (cpu, gpu) = (st.stats.cpu, st.stats.gpu.filter(|_| st.cfg.bar.gpu));
+            // Both together take no more room than the processor alone, so nothing moves when the second one comes.
+            let text = f.sh.measure("88%", 13.0, 600, None).0.ceil() + 1.0;
+            let all = 17.0 + 7.0 + text + 8.0 + 52.0;
+            let Some(gpu) = gpu else {
+                f.icon(g::CPU, 15.0, c.dim);
+                f.gap(7.0);
+                f.add(text, |ui, r| ui.text(&percent(cpu), rect(r.x, r.y, r.w + 7.0, r.h), 13.0, 600, c.text));
+                f.gap(8.0);
+                f.add(52.0, |ui, r| history(ui, rect(r.x, 11.0, r.w, r.h - 22.0), cpu, &st.cpu, 1.6));
+                return f.gap(10.0);
+            };
+            f.add(all, |ui, r| {
+                for (i, (half, (v, past))) in r.columns(2, 11.0).into_iter().zip([(cpu, &st.cpu), (gpu, &st.gpu)]).enumerate() {
+                    let mut top = rect(half.x, 5.0, half.w, 17.0);
+                    let mark = top.cut_left(14.0);
+                    if i == 0 {
+                        ui.p.icon(g::CPU, mark, 13.0, c.dim);
+                    } else {
+                        card_icon(ui, mark, c.dim);
+                    }
+                    top.cut_left(5.0);
+                    ui.text(&percent(v), rect(top.x, top.y, top.w + 4.0, top.h), 12.0, 600, c.text);
+                    history(ui, rect(half.x, 24.0, half.w, 9.0), v, past, 1.4);
                 }
-                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
         }
         Island::Disk => {

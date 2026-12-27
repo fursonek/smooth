@@ -90,6 +90,9 @@ pub mod g {
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }
 
+/// The size of the letters in a note.
+pub const MEMO: f32 = 14.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Button,
@@ -97,6 +100,7 @@ pub enum Role {
     Radio(bool),
     Slider,
     Field,
+    Link,
 }
 
 #[derive(Clone)]
@@ -120,6 +124,8 @@ pub struct Spot {
     pub drag: Option<String>,
     /// Something of the stash that can be dragged into other programs.
     pub take: Option<u64>,
+    /// Something of Launchpad that can be moved.
+    pub carry: Option<smooth_core::pad::Held>,
     /// The sprite that gives way when this is pressed.
     pub pic: Option<String>,
 }
@@ -236,6 +242,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             tip: None,
             drag: None,
             take: None,
+            carry: None,
             pic: None,
         });
         self.out.spots.last_mut().unwrap()
@@ -356,6 +363,48 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.unclip();
         if on {
             self.out.caret = Some(rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4));
+        }
+    }
+    /// How high the text of a note is.
+    pub fn memo_height(&self, w: f32) -> f32 {
+        let text = self.st.drafts.get(&Field::Memo).map(|t| t.display_text()).unwrap_or_default();
+        // A line break at the end begins a line, even with nothing in it.
+        self.p.shared().measure(&(text + "\u{200b}"), MEMO, 400, Some(w)).1
+    }
+    /// The text of a note in all of its lines.
+    pub fn memo(&mut self, a: Rect, placeholder: &str) {
+        let empty = Default::default();
+        let t = self.st.drafts.get(&Field::Memo).unwrap_or(&empty);
+        let on = self.st.field == Some(Field::Memo);
+        let text = if on { t.display_text() } else { t.text.clone() };
+        let sh = self.p.shared();
+        let s = self.spot(a, placeholder, 0.0, Act::Field(Field::Memo));
+        (s.role, s.glow) = (Role::Field, None);
+        self.out.edits.push((Field::Memo, a, MEMO));
+        if text.is_empty() {
+            self.text(placeholder, rect(a.x, a.y, a.w, MEMO * 1.4), MEMO, 400, self.c.faint);
+        }
+        let marked = t.selection();
+        if on && t.preedit_range().is_none() && marked.0 != marked.1 {
+            for b in sh.boxes(&text, MEMO, a.w, marked.0, marked.1) {
+                self.p.fill(b.offset(a.x, a.y), 3.0, self.c.accent.alpha(0.35));
+            }
+        }
+        let links = smooth_core::memo::links(&text);
+        let parts: Vec<_> = links.iter().map(|l| (l.0, l.1)).collect();
+        self.p.marked(&text, rect(a.x, a.y, a.w, a.h + 40.0), TextStyle { size: MEMO, weight: 400, align: Align::Left, color: self.c.text, wrap: true }, &parts, self.c.accent);
+        for (from, to, url) in links {
+            for b in sh.boxes(&text, MEMO, a.w, from, to) {
+                let s = self.spot(b.offset(a.x, a.y), &url, 4.0, Act::Url(url.clone()));
+                (s.role, s.alt) = (Role::Link, Act::Open(What::Menu(Menu::Text(Field::Memo, Some(url.clone())))));
+            }
+        }
+        if on {
+            for b in t.preedit_range().map(|(l, r)| sh.boxes(&text, MEMO, a.w, l, r)).unwrap_or_default() {
+                self.p.fill(rect(a.x + b.x, a.y + b.bottom() - 1.5, b.w, 1.5), 0.75, self.c.accent.alpha(0.85));
+            }
+            let (x, y, h) = sh.caret(&text, MEMO, a.w, t.display_caret());
+            self.out.caret = Some(rect(a.x + x, a.y + y + 1.0, 1.6, h - 2.0));
         }
     }
     /// Draw an app or file picture, or its first letter until it arrives.

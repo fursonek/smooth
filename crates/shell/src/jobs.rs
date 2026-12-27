@@ -27,6 +27,8 @@ pub enum Msg {
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),
+    /// About the slider in the player's own window.
+    Player(os::player::Event),
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
@@ -67,6 +69,8 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    /// A program chosen for Launchpad, and the folder it goes into.
+    ChosenApp(String, Option<usize>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -198,6 +202,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
 pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
+    pub gpu: bool,
     pub top: Option<bool>,
 }
 
@@ -211,7 +216,7 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
-            let now = s.sample(ask.disks, ask.disk_activity);
+            let now = s.sample(ask.disks, ask.disk_activity, ask.gpu);
             let list = match ask.top {
                 Some(m) => Some(s.top(6, m)),
                 None => {
@@ -287,7 +292,7 @@ pub fn describe(link: &Link, exe: String) {
 }
 pub fn recent(link: &Link) {
     let link = link.clone();
-    thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
+    thread("recent", move || link.send(Msg::Recent(os::apps::recent(8))));
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
@@ -528,11 +533,20 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
     });
 }
 
+/// Let the user choose a program that no list knows, for Launchpad.
+pub fn choose_app(link: &Link, folder: Option<usize>) {
+    let link = link.clone();
+    thread("app", move || {
+        if let Some(p) = crate::pick::program() {
+            link.send(Msg::ChosenApp(p, folder));
+        }
+    });
+}
 /// Let the user choose a picture for an app.
 pub fn choose_icon(link: &Link, id: String) {
     let link = link.clone();
     thread("icon", move || {
-        if let Some(p) = crate::pick::file() {
+        if let Some(p) = crate::pick::picture() {
             link.send(Msg::ChosenIcon(id, p));
         }
     });

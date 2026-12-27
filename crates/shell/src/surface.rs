@@ -321,7 +321,7 @@ impl Page {
             out = ui.out;
         })?;
         self.out = out;
-        self.parts(cx)?;
+        self.parts(cx, w)?;
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
@@ -363,7 +363,7 @@ impl Page {
         Ok(())
     }
 
-    fn parts(&mut self, cx: &Cx) -> Result<()> {
+    fn parts(&mut self, cx: &Cx, w: &What) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
         match self.out.ring {
@@ -373,7 +373,9 @@ impl Page {
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                // In the switcher it has to be where the choice is before Alt is let go.
+                let spring = if *w == What::Switcher { cx.motion.feedback().filter(|_| !cx.st.hurry) } else { cx.motion.follow() };
+                self.ring.as_ref().unwrap().go(px(r, k), q * k, spring, Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {
@@ -626,6 +628,27 @@ impl Page {
         }
         self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
     }
+    /// Which of the things that can be moved in the scrolled part is at a point, and how far to the right of its
+    /// middle the point is. Behind the last one it is the number of them.
+    pub fn aim(&self, x: f32, y: f32) -> Option<(usize, Option<f32>)> {
+        let b = self.body.as_ref().filter(|b| b.area.contains(x, y))?;
+        let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
+        // They have a little space around them.
+        let all: Vec<Rect> = b.out.spots.iter().filter(|s| s.carry.is_some()).map(|s| s.r.inset(-4.0, -3.0)).collect();
+        match all.iter().position(|r| r.contains(bx, by)) {
+            Some(i) => Some((i, Some(bx - all[i].cx()))),
+            None => all.last().filter(|r| by >= r.y).map(|_| (all.len(), None)),
+        }
+    }
+    /// Which way to scroll when something is held at this height: up, down or not at all.
+    pub fn pull(&self, y: f32) -> f32 {
+        const EDGE: f32 = 34.0;
+        match self.body.as_ref().filter(|b| b.limit() > 0.0) {
+            Some(b) if y < b.area.y + EDGE && b.scroll > 0.0 => -1.0,
+            Some(b) if y > b.area.bottom() - EDGE && b.scroll < b.limit() => 1.0,
+            _ => 0.0,
+        }
+    }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
             Place::Chrome(i) => self.out.spots.get(i),
@@ -748,6 +771,19 @@ impl Page {
             None => Ok(()),
         }
     }
+    /// Bring the caret of a long text into view.
+    pub fn see_caret(&mut self, cx: &Cx, w: &What) -> Result<()> {
+        const EDGE: f32 = 10.0;
+        let Some((r, b)) = self.body.as_mut().and_then(|b| Some((b.out.caret?, b))) else { return Ok(()) };
+        let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
+        if r.y - EDGE < b.scroll {
+            b.go(cx, w, r.y - EDGE, spring)
+        } else if r.bottom() + EDGE > b.scroll + b.area.h {
+            b.go(cx, w, r.bottom() + EDGE - b.area.h, spring)
+        } else {
+            Ok(())
+        }
+    }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
     pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
@@ -787,9 +823,39 @@ pub struct Surface {
     old: Vec<(Page, Instant)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
+    /// What it has opened out of and goes back into.
+    pub home: Option<Rect>,
 }
 
 impl Surface {
+    /// Open out of `home`, the way an island opens.
+    pub fn grow(&mut self, cx: &Cx, home: Rect) -> Result<()> {
+        self.home = Some(home);
+        self.glass.grow(Self::closed(cx, home), cx.motion.panel(), cx.motion.popover())?;
+        let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
+        if !into.is_zero() {
+            for v in [&self.page.root, &self.page.above] {
+                fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
+                v.SetCenterPoint(Vector3 { X: self.page.size.w / 2.0, Y: self.page.size.h / 2.0, Z: 0.0 })?;
+                zoom(v, Some(0.9), 1.0, into * 3)?;
+            }
+        }
+        Ok(())
+    }
+    /// Close: into where it came from, or on the spot.
+    pub fn leave(&mut self, cx: &Cx, time: Duration) -> Result<()> {
+        let Some(home) = self.home else { return self.glass.pop_out(time) };
+        self.page.leave(cx.motion.content_out().mul_f32(1.4))?;
+        self.glass.shrink(Self::closed(cx, home), cx.motion.retreat(), cx.motion.popover())
+    }
+    fn closed(cx: &Cx, r: Rect) -> Shape {
+        Shape { rect: px(r, cx.scale), radius: r.h.min(r.w) * 0.3 * cx.scale }
+    }
+    /// It is being moved by hand.
+    pub fn put(&mut self, cx: &Cx, r: Rect) -> Result<()> {
+        self.rect = r;
+        self.glass.move_to(self.shape(cx, r), None)
+    }
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
@@ -798,7 +864,7 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, home: None };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)

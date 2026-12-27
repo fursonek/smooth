@@ -27,7 +27,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Memory | Island::Cpu => {
+                let card = if *i == Island::Cpu && st.cfg.bar.gpu && st.stats.gpu.is_some() { 92.0 } else { 0.0 };
+                (340.0, PAD * 2.0 + 30.0 + 92.0 + card + 34.0 + TOP as f32 * 38.0)
+            }
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -76,17 +79,24 @@ pub fn draw(ui: &mut Ui, w: &What) {
             top(ui, a, true);
         }
         Island::Cpu => {
-            title(ui, &mut a, tr("Processor"), "");
-            let mut r = a.cut_top(80.0);
-            a.cut_top(12.0);
-            ui.card(r);
-            r = r.inset(14.0, 12.0);
-            ui.text(&percent(st.stats.cpu), r.cut_left(86.0), 26.0, 600, c.text);
-            let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-            while h.len() < 60 {
-                h.insert(0, 0.0);
+            let gpu = st.stats.gpu.filter(|_| st.cfg.bar.gpu);
+            title(ui, &mut a, if gpu.is_some() { tr("Processor and graphics card") } else { tr("Processor") }, "");
+            let loads = [(tr("Processor"), Some(st.stats.cpu), &st.cpu), (tr("Graphics card"), gpu, &st.gpu)];
+            for (name, v, past) in loads.into_iter().filter_map(|(n, v, p)| Some((n, v?, p))) {
+                let mut r = a.cut_top(80.0);
+                a.cut_top(12.0);
+                ui.card(r);
+                r = r.inset(14.0, 12.0);
+                if gpu.is_some() {
+                    ui.text(name, r.cut_top(16.0), 11.5, 600, c.dim);
+                }
+                ui.text(&percent(v), r.cut_left(86.0), if gpu.is_some() { 24.0 } else { 26.0 }, 600, c.text);
+                let mut h: Vec<f32> = past.iter().copied().collect();
+                while h.len() < 60 {
+                    h.insert(0, 0.0);
+                }
+                ui.p.chart(r, &h, 2.0, load_color(&c, v), true);
             }
-            ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
             top(ui, a, false);
         }
         Island::Network => {
@@ -182,7 +192,20 @@ fn share(v: f32) -> String {
 }
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
-    ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
+    let both = !memory && ui.st.stats.gpu.is_some() && ui.st.cfg.bar.gpu;
+    ui.text(
+        if memory {
+            tr("Takes the most memory")
+        } else if both {
+            tr("Loads the processor the most")
+        } else {
+            tr("Works the hardest")
+        },
+        a.cut_top(28.0),
+        12.5,
+        600,
+        c.dim,
+    );
     a.cut_top(6.0);
     for p in st.top.iter().take(TOP) {
         let mut r = a.cut_top(38.0);

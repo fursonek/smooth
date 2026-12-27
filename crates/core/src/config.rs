@@ -154,6 +154,12 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
+    /// Windows side by side come, go and are switched to together.
+    pub pairs: bool,
+    /// Opens a new note from anywhere.
+    pub note_key: NoteKey,
+    /// Where the settings were put, as a share of the room there is.
+    pub settings_at: Option<(f32, f32)>,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
@@ -199,8 +205,19 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    /// The graphics card's load, in one capsule with the processor's.
+    pub gpu: bool,
+    /// Next to the clock: the language that is typed in, and a sign while a program listens.
+    pub layout: bool,
+    pub microphone: bool,
+    /// What is next to the sound in quick settings.
+    pub tile: Tile,
+    /// The volume of each app below the volume in quick settings.
+    pub mixer: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
+    /// The apps in the order they were last put in by hand, pinned or not.
+    pub places: Vec<String>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
@@ -246,6 +263,51 @@ pub struct WeatherCfg {
     pub units: Units,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoteKey {
+    #[default]
+    Off,
+    ShiftTab,
+    WinAltN,
+}
+
+/// What a computer without a battery has no use for can make room for something else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tile {
+    /// Power where there is a battery, notes elsewhere.
+    #[default]
+    Auto,
+    Power,
+    Notes,
+}
+
+/// How much of Launchpad is seen at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PadSize {
+    #[default]
+    Normal,
+    Large,
+    Larger,
+    Largest,
+}
+impl PadSize {
+    /// Columns and the most rows without scrolling.
+    pub fn grid(self) -> (usize, usize) {
+        [(6, 5), (8, 6), (10, 7), (12, 8)][self as usize]
+    }
+    /// In the middle of the screen: how much of its width and height.
+    pub fn share(self) -> (f32, f32) {
+        [(0.46, 0.60), (0.58, 0.72), (0.72, 0.83), (0.88, 0.92)][self as usize]
+    }
+    /// The same as `grid` for an open folder.
+    pub fn folder(self) -> (usize, usize) {
+        [(4, 4), (5, 4), (6, 5), (7, 6)][self as usize]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchCfg {
@@ -254,6 +316,13 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Instead of the pins and all apps: only what was chosen, in its order, and in folders.
+    pub launchpad: bool,
+    /// What is in it. `None` until the first change: then it starts with the pins.
+    pub pad: Option<Vec<crate::pad::Item>>,
+    pub pad_size: PadSize,
+    /// In the middle of the screen instead of at the bar.
+    pub pad_middle: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -311,6 +380,9 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
+            pairs: false,
+            note_key: NoteKey::Off,
+            settings_at: None,
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
@@ -351,7 +423,13 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
+            gpu: true,
+            layout: false,
+            microphone: true,
+            tile: Tile::Auto,
+            mixer: true,
             pins: None,
+            places: vec![],
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
@@ -371,7 +449,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, launchpad: false, pad: None, pad_size: PadSize::Normal, pad_middle: false }
     }
 }
 impl Default for Alerts {
@@ -460,6 +538,9 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        if let Some(v) = &mut self.search.pad {
+            crate::pad::tidy(v);
+        }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
@@ -490,6 +571,16 @@ mod tests {
         assert!(!saved.bar.magnify);
     }
 
+    #[test]
+    fn launchpad_is_kept_with_its_folders() {
+        use crate::pad::{Folder, Item};
+        let folder = |n: &str| Item::Folder(Folder { name: n.into(), apps: vec!["b!App".into(), r"C:\c.exe".into()] });
+        for pad in [None, Some(vec![]), Some(vec![Item::App("a".into()), folder("Work")]), Some(vec![folder("")])] {
+            let mut c = Config::default();
+            (c.search.launchpad, c.search.pad) = (true, pad);
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        }
+    }
     #[test]
     fn round_trip() {
         let mut c = Config::default();

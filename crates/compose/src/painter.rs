@@ -155,6 +155,61 @@ impl Shared {
         }
         out
     }
+    /// How far to the right the middle of what is really drawn of a line is from the middle of its box.
+    pub fn middle(&self, text: &str, size: f32, weight: u16) -> f32 {
+        const BOX: f32 = 200.0;
+        let ink = || unsafe {
+            let f = self.format(size, weight, Align::Center, false, false)?;
+            let l = self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, BOX, BOX)?;
+            l.GetOverhangMetrics()
+        };
+        // It sticks out by a negative length on each side, as it is much smaller than the box.
+        ink().map(|o| (o.right - o.left) / 2.0).ok().filter(|m| m.abs() < size).unwrap_or_default()
+    }
+    /// Where the caret is before a character of wrapped text: its left, its top and its height.
+    pub fn caret(&self, text: &str, size: f32, width: f32, at: usize) -> (f32, f32, f32) {
+        let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+        let at = text.chars().take(at).map(char::len_utf16).sum::<usize>() as u32;
+        match self.layout(text, size, 400, Some(width)).and_then(|l| unsafe { l.HitTestTextPosition(at, false, &mut x, &mut y, &mut m) }) {
+            Ok(()) => (x, y, m.height),
+            Err(_) => (0.0, 0.0, size * 1.33),
+        }
+    }
+    /// Which character of wrapped text is at a point.
+    pub fn char_in(&self, text: &str, size: f32, width: f32, x: f32, y: f32) -> usize {
+        let (mut trail, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
+        if self.layout(text, size, 400, Some(width)).and_then(|l| unsafe { l.HitTestPoint(x, y, &mut trail, &mut inside, &mut m) }).is_err() {
+            return 0;
+        }
+        let u16s = m.textPosition as usize + if trail.as_bool() { m.length as usize } else { 0 };
+        let mut n = 0;
+        let at = text
+            .chars()
+            .take_while(|c| {
+                n += c.len_utf16();
+                n <= u16s
+            })
+            .count();
+        // Behind the space or the line break at the end of a line the caret would already be in the next one.
+        let space = at > 0 && text.chars().nth(at - 1).is_some_and(char::is_whitespace);
+        at - (space && self.caret(text, size, width, at).1 > y.max(0.0)) as usize
+    }
+    /// The boxes around a part of wrapped text.
+    pub fn boxes(&self, text: &str, size: f32, width: f32, from: usize, to: usize) -> Vec<Rect> {
+        let place = |at: usize| text.chars().take(at).map(char::len_utf16).sum::<usize>() as u32;
+        let (a, b) = (place(from), place(to));
+        let Ok(l) = self.layout(text, size, 400, Some(width)) else { return vec![] };
+        unsafe {
+            let mut n = 0;
+            let _ = l.HitTestTextRange(a, b - a, 0.0, 0.0, None, &mut n);
+            let mut v = vec![DWRITE_HIT_TEST_METRICS::default(); n as usize];
+            if l.HitTestTextRange(a, b - a, 0.0, 0.0, Some(&mut v), &mut n).is_err() {
+                return vec![];
+            }
+            // An empty line that is selected shows a little of it.
+            v.iter().map(|m| rect(m.left, m.top, m.width.max(4.0), m.height)).collect()
+        }
+    }
     /// Which character is at `x`.
     pub fn char_at(&self, text: &str, size: f32, weight: u16, x: f32) -> usize {
         unsafe {
@@ -351,6 +406,10 @@ impl<'a> Painter<'a> {
     }
     /// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
     pub fn text(&self, s: &str, a: Rect, t: TextStyle) {
+        self.marked(s, a, t, &[], t.color);
+    }
+    /// Text in which some parts, given by their characters, are underlined and have a colour of their own.
+    pub fn marked(&self, s: &str, a: Rect, t: TextStyle, parts: &[(usize, usize)], col: Color) {
         if let Some(cut) = self.gfx.shared.cut.borrow_mut().as_mut() {
             let (w, h) = self.gfx.shared.measure(s, t.size, t.weight, t.wrap.then_some(a.w));
             if a.w > 0.0 && if t.wrap { h > a.h + 0.5 } else { w > a.w + 0.5 } {
@@ -367,6 +426,13 @@ impl<'a> Painter<'a> {
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+            if let Some(b) = self.brush(col).filter(|_| !parts.is_empty()) {
+                let place = |at: usize| s.chars().take(at).map(char::len_utf16).sum::<usize>() as u32;
+                for (from, to) in parts {
+                    let part = DWRITE_TEXT_RANGE { startPosition: place(*from), length: place(*to) - place(*from) };
+                    let _ = l.SetDrawingEffect(&b, part).and_then(|_| l.SetUnderline(true, part));
+                }
+            }
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }

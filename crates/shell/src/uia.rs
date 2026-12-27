@@ -309,7 +309,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
     fn GetPatternProvider(&self, p: UIA_PATTERN_ID) -> Result<IUnknown> {
         let role = self.get(|n| n.role)?;
         match (p, role) {
-            (UIA_InvokePatternId, Some(Role::Button | Role::Radio(_))) => IInvokeProvider::from(self.again()).cast(),
+            (UIA_InvokePatternId, Some(Role::Button | Role::Link | Role::Radio(_))) => IInvokeProvider::from(self.again()).cast(),
             (UIA_TogglePatternId, Some(Role::Toggle(_))) => IToggleProvider::from(self.again()).cast(),
             (UIA_SelectionItemPatternId, Some(Role::Radio(_))) => ISelectionItemProvider::from(self.again()).cast(),
             (UIA_RangeValuePatternId, Some(Role::Slider)) => IRangeValueProvider::from(self.again()).cast(),
@@ -325,6 +325,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                 match n.role {
                     None => UIA_GroupControlTypeId,
                     Some(Role::Button) => UIA_ButtonControlTypeId,
+                    Some(Role::Link) => UIA_HyperlinkControlTypeId,
                     Some(Role::Toggle(_)) => UIA_CheckBoxControlTypeId,
                     Some(Role::Radio(_)) => UIA_RadioButtonControlTypeId,
                     Some(Role::Slider) => UIA_SliderControlTypeId,

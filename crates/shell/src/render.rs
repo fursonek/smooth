@@ -87,6 +87,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        "bar-layout" => {
+            (st.cfg.bar.layout, st.typing, st.layouts) = (true, "RU".into(), vec!["RU".into(), "EN".into()]);
+            return Some(vec![]);
+        }
         "bar" => return Some(vec![]),
         "home" => What::Home,
         "month" => {
@@ -147,6 +151,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "switcher" => What::Switcher,
+        "switcher-pair" => {
+            let area = rect(0.0, 0.0, 2560.0, 1364.0);
+            let ids: Vec<isize> = st.wins.iter().map(|w| w.hwnd).collect();
+            let half = |i: usize, x: f32, w: f32| smooth_core::pairs::Seen { id: ids[i], monitor: 1, at: rect(x, 0.0, w, 1364.0), area, minimized: false, maximized: false };
+            st.pairs.look(&[half(1, 0.0, 1500.0), half(4, 1500.0, 1060.0)], 0, false, Instant::now());
+            st.switch = st.pairs.heads(&ids);
+            What::Switcher
+        }
+        "menu-text" => {
+            st.drafts.insert(Field::Memo, TextBox::long("bread"));
+            st.drafts.entry(Field::Memo).or_default().select_all();
+            What::Menu(Menu::Text(Field::Memo, Some("https://example.com".into())))
+        }
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
@@ -203,9 +220,86 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
+        "memos" | "memo" | "memos-empty" | "quick-notes" | "quick-power" => {
+            use smooth_core::memo::Memo;
+            let long = "Shopping\nmilk, bread, coffee\n\nCall the dentist before Friday and ask whether the appointment can be moved to the afternoon.\n- keys\n- passport\n\nhttps://youtu.be/quiet-hours and t.me/garden\n";
+            let memo = |id, text: &str, ago| Memo { id, text: text.into(), changed: crate::views::bar::utc(st) - ago };
+            if name != "memos-empty" {
+                st.memos = vec![memo(1, long, 40), memo(2, "Ideas for the garden video\nStart with the drone shot, then the greenhouse", 7200), memo(3, "Wi-Fi in the summer house", 400_000)];
+            }
+            st.cfg.bar.mixer = name != "quick-notes";
+            st.cfg.bar.tile = if name == "quick-power" { smooth_core::config::Tile::Power } else { smooth_core::config::Tile::Notes };
+            st.drafts.insert(Field::Memo, TextBox::long(long));
+            st.field = (name == "memo").then_some(Field::Memo);
+            What::Quick(match name {
+                "memo" => Quick::Memo(1),
+                "quick-notes" | "quick-power" => Quick::Main,
+                _ => Quick::Memos,
+            })
+        }
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
+        "home-volume" => {
+            st.sound.sessions.push(os::audio::Session { exe: r"C:\Program Files\msedge.exe".into(), volume: 0.45, muted: false, playing: true });
+            What::Home
+        }
+        "start-pad"
+        | "start-pad-empty"
+        | "start-pad-drag"
+        | "menu-folder"
+        | "menu-pad-add"
+        | "menu-pad-into"
+        | "start-pad-large"
+        | "start-pad-largest"
+        | "start-middle"
+        | "start-middle-large"
+        | "start-middle-search"
+        | "menu-folder-middle-large"
+        | "menu-folder-largest"
+        | "menu-pad-app"
+        | "menu-pad-folder" => {
+            use smooth_core::pad::{Drop, Folder, Held, Item};
+            let id = |i: usize| st.apps[i].id.clone();
+            let f = |name: &str, apps: &[usize]| Item::Folder(Folder { name: name.into(), apps: apps.iter().map(|i| id(*i)).collect() });
+            let pad = vec![Item::App(id(0)), Item::App(id(5)), f("Work", &[1, 2, 4, 6, 3]), Item::App(id(7))];
+            st.cfg.search.launchpad = true;
+            st.cfg.search.pad = Some(if name == "start-pad-empty" { vec![] } else { pad });
+            if name == "start-pad-drag" {
+                st.pad_held = Some((Held::App(st.apps[0].id.clone()), Some(Drop::Gap(3))));
+            }
+            st.cfg.search.pad_middle = name.contains("middle");
+            if name == "start-middle-search" {
+                st.drafts.insert(Field::Search, TextBox::new("no"));
+            }
+            if name.contains("large") {
+                st.cfg.search.pad_size = if name.ends_with("largest") { smooth_core::config::PadSize::Largest } else { smooth_core::config::PadSize::Large };
+                if let Some(v) = &mut st.cfg.search.pad {
+                    v.extend((0..23).map(|i| Item::App(format!("C:\\Games\\Game {i}.exe"))));
+                    v.push(Item::Folder(Folder { name: "Games".into(), apps: (30..46).map(|i| format!("C:\\Games\\Game {i}.exe")).collect() }));
+                }
+            }
+            if name == "start-pad-large" {
+                st.face = Some("face".into());
+                let (_, cover, _) = st.cover.clone()?;
+                st.icons.borrow_mut().insert(format!("{}face", crate::icons::FACE), Some(cover));
+            }
+            match name {
+                "menu-folder-largest" | "menu-folder-middle-large" => {
+                    st.drafts.insert(Field::Folder, TextBox::new("Games"));
+                    What::Menu(Menu::Folder(27))
+                }
+                "menu-folder" => {
+                    st.drafts.insert(Field::Folder, TextBox::new("Work"));
+                    What::Menu(Menu::Folder(2))
+                }
+                "menu-pad-add" => What::Menu(Menu::PadAdd(None)),
+                "menu-pad-into" => What::Menu(Menu::PadAdd(Some(2))),
+                "menu-pad-app" => What::Menu(Menu::PadApp(st.apps[5].id.clone())),
+                "menu-pad-folder" => What::Menu(Menu::PadFolder(2)),
+                _ => What::Start,
+            }
+        }
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
@@ -589,6 +683,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         muted: false,
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
+        elsewhere: vec![],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
@@ -613,7 +708,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    st.stats =
+        os::stats::Stats { cpu: 0.41, gpu: None, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    st.gpu = (0..60).map(|i| 0.3 + 0.25 * (i as f32 * 0.22).cos().abs()).collect();
+    st.stats.gpu = st.gpu.back().copied();
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]

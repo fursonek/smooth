@@ -376,6 +376,27 @@ impl Glass {
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
         zoom(&self.root, Some(0.93), 1.0, time)
     }
+    /// Open out of something: from its shape to the one this glass is heading for.
+    pub fn grow(&self, from: Shape, on: Option<Spring>, time: Duration) -> Result<()> {
+        self.show()?;
+        if on.is_none() || time.is_zero() {
+            return Ok(());
+        }
+        let to = self.target();
+        self.move_to(from, None)?;
+        self.move_to(to, on)?;
+        fade(&self.root, Some(0.0), 1.0, time.mul_f32(0.5), Duration::ZERO)
+    }
+    /// Go back into it.
+    pub fn shrink(&self, to: Shape, on: Option<Spring>, time: Duration) -> Result<()> {
+        if on.is_none() || time.is_zero() || !self.visible() {
+            return self.hide();
+        }
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time * 2));
+        self.move_to(to, on)?;
+        fade(&self.root, None, 0.0, time, time)
+    }
     pub fn pop_out(&self, time: Duration) -> Result<()> {
         if time.is_zero() || !self.visible() {
             return self.hide();

@@ -2,6 +2,7 @@
 use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::Tile;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
@@ -58,6 +59,8 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
+        Quick::Memos => PAD * 2.0 + 48.0 + (st.memos.len() as f32 * MEMO_ROW).clamp(150.0, 7.0 * MEMO_ROW) + 46.0,
+        Quick::Memo(_) => 500.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
@@ -88,6 +91,43 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
+        Quick::Memos => memos(ui, a),
+        Quick::Memo(id) => memo(ui, a, id),
+    }
+}
+
+const MEMO_ROW: f32 = 58.0;
+fn memos(ui: &mut Ui, mut a: Rect) {
+    head(ui, &mut a, tr("Notes"), None);
+    ui.button(a.cut_bottom(36.0), Some(g::ADD), tr("New note"), Kind::Primary, Act::MemoNew);
+    a.cut_bottom(10.0);
+    if ui.st.memos.is_empty() {
+        ui.empty(a, g::EDIT, tr("Nothing here yet"), tr("What you write is saved at once"));
+    } else {
+        ui.out.body = Some((a, ui.st.memos.len() as f32 * MEMO_ROW));
+    }
+}
+fn memo(ui: &mut Ui, mut a: Rect, id: u64) {
+    let mut h = a.cut_top(36.0);
+    a.cut_top(10.0);
+    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Notes"), Act::Open(What::Quick(Quick::Memos)));
+    h.cut_left(8.0);
+    for (gl, l, act) in [(g::DELETE, tr("Delete"), Act::Open(What::Menu(Menu::MemoGone(id)))), (g::COPY, tr("Copy"), Act::MemoCopy(id)), (g::ADD, tr("New note"), Act::MemoNew)] {
+        ui.icon_button(h.cut_right(34.0).center(32.0, 32.0), gl, l, act).tip = Some(l.into());
+    }
+    ui.text(tr("What you write is saved at once"), h, 11.5, 400, ui.c.faint);
+    ui.p.fill(a, 16.0, ui.c.well);
+    let a = a.inset(14.0, 10.0);
+    // Room below the last line, to click on and to see what comes next.
+    let high = ui.memo_height(a.w - 8.0) + 24.0;
+    ui.out.body = Some((a, high.max(a.h)));
+}
+/// Whether notes are where power would be.
+fn notes_tile(st: &State) -> bool {
+    match st.cfg.bar.tile {
+        Tile::Auto => st.battery.is_none(),
+        Tile::Power => false,
+        Tile::Notes => true,
     }
 }
 
@@ -184,24 +224,35 @@ fn main(ui: &mut Ui, mut a: Rect) {
         Act::Mute,
         Some(Act::Open(What::Quick(Quick::Sound))),
     );
-    let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
-    let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
-    wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
+    if notes_tile(st) {
+        let last = st.memos.iter().map(|m| m.title()).find(|t| !t.is_empty());
+        let act = Act::Open(What::Quick(Quick::Memos));
+        wide(ui, row[1], g::EDIT, tr("Notes"), last.unwrap_or(tr("Write something down")), last.is_some(), act.clone(), Some(act));
+    } else {
+        let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
+        let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
+        wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
+    }
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
         ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
         a.cut_top(10.0);
     }
     let mut volume = a.cut_top(38.0);
-    let button = volume.cut_right(38.0);
-    volume.cut_right(6.0);
+    let mixer = st.cfg.bar.mixer.then(|| {
+        let button = volume.cut_right(38.0);
+        volume.cut_right(6.0);
+        button
+    });
     ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
     a.cut_top(10.0);
 
     let label = tr("Volume mixer");
-    let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
-    toggle.role = Role::Toggle(st.mixer);
-    toggle.tip = Some(label.into());
+    if let Some(button) = mixer {
+        let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
+        toggle.role = Role::Toggle(st.mixer);
+        toggle.tip = Some(label.into());
+    }
 
     // Use the tile area so the volume control and the tray stay under the pointer.
     let mut tiles = a.cut_top(152.0);
@@ -431,6 +482,27 @@ pub fn body(ui: &mut Ui, q: Quick) {
             ui.text(tr("Apps"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
             a.cut_top(4.0);
             sessions(ui, a);
+        }
+        Quick::Memos => {
+            for m in &st.memos {
+                let r = a.cut_top(MEMO_ROW).inset(0.0, 3.0);
+                ui.p.fill(r, 13.0, c.card);
+                let title = if m.blank() { tr("New note") } else { m.title() };
+                let s = ui.spot(r, title, 13.0, Act::Open(What::Quick(Quick::Memo(m.id))));
+                s.alt = Act::Open(What::Menu(Menu::Memo(m.id)));
+                let mut r = r.inset(13.0, 7.0);
+                let ago = super::home::ago(st, m.changed);
+                let w = ui.p.measure(&ago, 11.5, 400) + 4.0;
+                let mut top = r.cut_top(20.0);
+                ui.right(&ago, top.cut_right(w), 11.5, 400, c.faint);
+                top.cut_right(8.0);
+                ui.text(title, top, 13.0, 600, c.text);
+                ui.text(&m.rest(), r, 11.5, 400, c.dim);
+            }
+        }
+        Quick::Memo(_) => {
+            let a = rect(a.x, a.y, a.w - 8.0, a.h);
+            ui.memo(a, tr("Write something down"));
         }
         Quick::Main if st.mixer => sessions(ui, a),
         _ => {}
