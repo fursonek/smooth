@@ -271,6 +271,7 @@ Theme = Thème
 Like Windows = Comme Windows
 Background = Arrière-plan
 Live blurs what is behind; wallpaper costs less = Le fond d'écran est plus léger
+Liquid = Liquide
 Live = En direct
 Solid = Uni
 Tint = Teinte

@@ -49,7 +49,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
-choice!(Glass { Live, Wallpaper, Solid });
+choice!(
+    /// `Liquid`: clear and thick, so that its edges bend what is behind it.
+    Glass { Live, Liquid, Wallpaper, Solid }
+);
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });

@@ -272,6 +272,7 @@ Theme = 테마
 Like Windows = Windows와 같게
 Background = 배경
 Live blurs what is behind; wallpaper costs less = 배경 화면이 더 가볍습니다
+Liquid = 리퀴드
 Live = 실시간
 Solid = 단색
 Tint = 색조

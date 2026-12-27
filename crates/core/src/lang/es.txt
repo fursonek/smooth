@@ -273,6 +273,7 @@ Theme = Tema
 Like Windows = Como en Windows
 Background = Fondo
 Live blurs what is behind; wallpaper costs less = El fondo de pantalla consume menos
+Liquid = Líquido
 Live = En vivo
 Solid = Sólido
 Tint = Tinte

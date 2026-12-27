@@ -273,6 +273,7 @@ Theme = Tema
 Like Windows = Windows ile aynı
 Background = Arka plan
 Live blurs what is behind; wallpaper costs less = Canlı arkayı bulanıklaştırır; duvar kâğıdı hafif
+Liquid = Sıvı
 Live = Canlı
 Solid = Düz renk
 Tint = Renk yoğunluğu

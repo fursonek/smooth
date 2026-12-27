@@ -271,6 +271,7 @@ Theme = Téma
 Like Windows = Mint a Windows
 Background = Háttér
 Live blurs what is behind; wallpaper costs less = A háttérkép takarékosabb
+Liquid = Folyékony
 Live = Élő
 Solid = Egyszínű
 Tint = Árnyalat

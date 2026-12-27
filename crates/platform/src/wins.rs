@@ -59,6 +59,44 @@ fn cloaked(h: HWND) -> bool {
     }
     v != 0
 }
+/// The windows of other programs that can be seen on this part of the desktop (`x, y, w, h`), the first one in front and
+/// the desktop itself at the end, each with its place.
+pub fn behind((x, y, w, h): (i32, i32, i32, i32)) -> Vec<(isize, (i32, i32, i32, i32))> {
+    unsafe extern "system" fn add(h: HWND, all: LPARAM) -> BOOL {
+        // SAFETY: `EnumWindows` returns before the list goes away.
+        unsafe { (*(all.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let part = |r: RECT| RECT { left: r.left.max(x), top: r.top.max(y), right: r.right.min(x + w), bottom: r.bottom.min(y + h) };
+    let (mut all, mut out, mut solid) = (Vec::<HWND>::new(), vec![], Vec::<RECT>::new());
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
+        let desktop = GetShellWindow();
+        all.retain(|w| *w != desktop && IsWindowVisible(*w).as_bool() && !IsIconic(*w).as_bool());
+        all.push(desktop);
+        for w in all {
+            let mut r = RECT::default();
+            if GetWindowRect(w, &mut r).is_err() {
+                continue;
+            }
+            let seen = part(r);
+            let hidden = |s: &RECT| s.left <= seen.left && s.top <= seen.top && s.right >= seen.right && s.bottom >= seen.bottom;
+            if seen.left >= seen.right || seen.top >= seen.bottom || solid.iter().any(hidden) || pid(w) == std::process::id() || cloaked(w) {
+                continue;
+            }
+            out.push((id(w), (r.left, r.top, r.right - r.left, r.bottom - r.top)));
+            let style = WINDOW_EX_STYLE(GetWindowLongPtrW(w, GWL_EXSTYLE) as u32);
+            let mut q = RECT::default();
+            // Its edges for dragging are part of a window, but not to be seen.
+            if style & (WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP) == WINDOW_EX_STYLE(0)
+                && DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_ok()
+            {
+                solid.push(q);
+            }
+        }
+    }
+    out
+}
 pub fn title(h: isize) -> String {
     let mut b = [0u16; 512];
     let n = unsafe { GetWindowTextW(hwnd(h), &mut b) };
