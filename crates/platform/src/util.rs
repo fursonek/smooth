@@ -57,8 +57,11 @@ pub fn to_local(utc: i64) -> i64 {
         if FileTimeToSystemTime(&ft, &mut s).is_err() || SystemTimeToTzSpecificLocalTime(None, &s, &mut l).is_err() || SystemTimeToFileTime(&l, &mut out).is_err() {
             return utc;
         }
-        ((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
+        since_epoch(out)
     }
+}
+fn since_epoch(t: FILETIME) -> i64 {
+    ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
 }
 pub fn local_now() -> i64 {
     to_local(now())
@@ -95,6 +98,16 @@ pub fn reg_keys(root: HKEY, path: &str) -> Vec<String> {
         }
     }
     out
+}
+/// when something in a key was last changed (as in `now`)
+pub fn reg_changed(root: HKEY, path: &str) -> Option<i64> {
+    let (mut k, mut at) = (HKEY::default(), FILETIME::default());
+    unsafe {
+        RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut k).ok().ok()?;
+        let r = RegQueryInfoKeyW(k, None, None, None, None, None, None, None, None, None, None, Some(&mut at));
+        let _ = RegCloseKey(k);
+        r.is_ok().then(|| since_epoch(at))
+    }
 }
 pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
     let b = reg_bytes(root, path, name)?;

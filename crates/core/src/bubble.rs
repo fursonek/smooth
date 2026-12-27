@@ -31,10 +31,18 @@ impl Bubble {
         self.changed = Some((what, now));
         self.take(now)
     }
-    /// Windows has shown its window
-    pub fn window(&mut self, now: Instant) -> Option<About> {
+    /// Windows has shown its window, which is about this (`None`: it could not be read)
+    pub fn window(&mut self, what: Option<About>, now: Instant) -> Option<About> {
         self.window = Some(now);
-        self.take(now)
+        match what {
+            None => self.take(now),
+            // Whether it is on or off now comes with the change
+            Some(About::Airplane) => None,
+            Some(_) => {
+                self.taken = Some(now);
+                what
+            }
+        }
     }
     fn take(&mut self, now: Instant) -> Option<About> {
         let within = |t: Option<Instant>, d| t.is_some_and(|t| now.saturating_duration_since(t) <= d);
@@ -62,9 +70,9 @@ mod tests {
         let t = Instant::now();
         for what in [Volume, Brightness] {
             let mut b = Bubble::default();
-            assert_eq!((b.changed(what, t), b.window(at(t, 40))), (None, Some(what)));
+            assert_eq!((b.changed(what, t), b.window(None, at(t, 40))), (None, Some(what)));
             let mut b = Bubble::default();
-            assert_eq!((b.window(t), b.changed(what, at(t, 40))), (None, Some(what)));
+            assert_eq!((b.window(None, t), b.changed(what, at(t, 40))), (None, Some(what)));
         }
     }
     /// A program that sets the volume by itself has no bubble, and the brightness has no volume.
@@ -73,7 +81,7 @@ mod tests {
         let t = Instant::now();
         let mut b = Bubble::default();
         assert_eq!((b.changed(Volume, t), b.changed(Volume, at(t, 100))), (None, None));
-        assert_eq!((b.window(at(t, 2000)), b.window(at(t, 2100))), (None, None));
+        assert_eq!((b.window(None, at(t, 2000)), b.window(None, at(t, 2100))), (None, None));
         // The light sensor and the charger
         assert_eq!((b.changed(Brightness, at(t, 4000)), b.changed(Brightness, at(t, 9000))), (None, None));
     }
@@ -81,31 +89,40 @@ mod tests {
     fn a_gesture_that_goes_on() {
         let t = Instant::now();
         let mut b = Bubble::default();
-        b.window(t);
+        b.window(None, t);
         // Windows shows its window once, and the volume changes many times.
         assert!((0..20).all(|i| b.changed(Volume, at(t, 20 + i * 300)) == Some(Volume)));
         // As loud as it gets: only the window comes back.
-        assert_eq!(b.window(at(t, 6500)), Some(Volume));
-        assert_eq!(b.window(at(t, 8500)), None, "that is something else");
+        assert_eq!(b.window(None, at(t, 6500)), Some(Volume));
+        assert_eq!(b.window(None, at(t, 8500)), None, "that is something else");
+    }
+    #[test]
+    fn a_window_that_can_be_read() {
+        let t = Instant::now();
+        let mut b = Bubble::default();
+        // As dark as it gets, so nothing changes
+        assert_eq!(b.window(Some(Brightness), t), Some(Brightness));
+        assert_eq!(b.changed(Brightness, at(t, 900)), Some(Brightness), "faster than its window");
+        assert_eq!(b.window(Some(Volume), at(t, 950)), Some(Volume));
+        assert_eq!((b.window(Some(Airplane), at(t, 9000)), b.changed(Airplane, at(t, 9100))), (None, Some(Airplane)));
     }
     #[test]
     fn one_thing_after_the_other() {
         let t = Instant::now();
         let mut b = Bubble::default();
-        b.window(t);
+        b.window(None, t);
         assert_eq!(b.changed(Brightness, at(t, 30)), Some(Brightness));
-        // Windows thinks its window is still there and does not show it again
         assert_eq!(b.changed(Volume, at(t, 1200)), Some(Volume));
-        assert_eq!(b.window(at(t, 1300)), Some(Volume));
+        assert_eq!(b.window(None, at(t, 1300)), Some(Volume));
     }
     #[test]
     fn airplane_mode_needs_no_window() {
         let t = Instant::now();
         let mut b = Bubble::default();
         assert_eq!(b.changed(Airplane, t), Some(Airplane));
-        assert_eq!(b.window(at(t, 900)), Some(Airplane), "the radios take a moment");
+        assert_eq!(b.window(None, at(t, 900)), Some(Airplane), "the radios take a moment");
         let mut b = Bubble::default();
-        assert_eq!((b.window(t), b.changed(Airplane, at(t, 700))), (None, Some(Airplane)));
-        assert_eq!(b.window(at(t, 4000)), None);
+        assert_eq!((b.window(None, t), b.changed(Airplane, at(t, 700))), (None, Some(Airplane)));
+        assert_eq!(b.window(None, at(t, 4000)), None);
     }
 }

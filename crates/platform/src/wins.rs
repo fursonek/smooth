@@ -1,12 +1,16 @@
 //! Open windows: which there are, whose they are, and what can be done with them.
+use crate::bubble::{self, ISLAND};
 use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
+use smooth_core::bubble::About;
 use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -497,32 +501,6 @@ pub fn listed_game(exe: &str) -> bool {
     })
 }
 
-/// What Explorer puts its own surfaces in: the bubbles for volume and brightness, but also Alt+Tab and Task View.
-const ISLAND: &str = "XamlExplorerHostIslandWindow";
-/// Small enough for a bubble. The others cover the screen, or most of it.
-fn bubble_size(r: RECT, screen: RECT) -> bool {
-    let size = |r: RECT| (r.right - r.left, r.bottom - r.top);
-    let ((w, h), (sw, sh)) = (size(r), size(screen));
-    w > 0 && h > 0 && w * 3 < sw && h * 6 < sh
-}
-fn is_bubble(h: HWND) -> bool {
-    unsafe {
-        let mut r = RECT::default();
-        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        GetWindowRect(h, &mut r).is_ok() && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() && bubble_size(r, m.rcMonitor)
-    }
-}
-/// Hide it, if it is still what it was. Explorer shows it again by itself the next time, whether we are there or not.
-pub fn hide_bubble(h: isize) {
-    let h = hwnd(h);
-    unsafe {
-        if IsWindowVisible(h).as_bool() && class(h) == ISLAND && is_bubble(h) {
-            // Not waiting: if Explorer hangs, the bar must not hang with it.
-            let _ = ShowWindowAsync(h, SW_HIDE);
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
@@ -533,8 +511,8 @@ pub enum Change {
     Moved,
     /// A taskbar window of Explorer was shown.
     Taskbar,
-    /// A window like the one Windows shows the volume in; which one.
-    Bubble(isize),
+    /// Windows has shown a bubble; what the pill has to say instead (`None`: it cannot be read).
+    Bubble(Option<About>),
 }
 
 /// Report `Change::Moved` as well.
@@ -544,6 +522,7 @@ const MOVES: Duration = Duration::from_millis(50);
 
 thread_local! {
     static POST: RefCell<Option<Post<Change>>> = const { RefCell::new(None) };
+    static ISLANDS: RefCell<Option<Sender<isize>>> = const { RefCell::new(None) };
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -573,7 +552,10 @@ pub fn watch(post: Post<Change>) {
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
-                    ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
+                    ISLAND => {
+                        let _ = ISLANDS.with_borrow(|s| s.as_ref().map(|s| s.send(id(h))));
+                        return;
+                    }
                     _ => return,
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
@@ -611,6 +593,10 @@ pub fn watch(post: Post<Change>) {
         }
     }
     crate::util::thread("windows", move || unsafe {
+        // A bubble has to be gone before it is on the screen, however busy the computer is
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        let told = post.clone();
+        ISLANDS.set(Some(bubble::start(Arc::new(move |what| told(Change::Bubble(what))))));
         POST.set(Some(post));
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
@@ -698,14 +684,6 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen));
-    }
-    #[test]
-    fn a_bubble_is_small() {
-        let screen = RECT { left: 1920, top: 0, right: 3840, bottom: 1080 };
-        assert!(bubble_size(RECT { left: 2734, top: 960, right: 3026, bottom: 1037 }, screen));
-        assert!(!bubble_size(screen, screen), "Task View");
-        assert!(!bubble_size(RECT { left: 2200, top: 300, right: 3500, bottom: 700 }, screen), "Alt+Tab");
-        assert!(!bubble_size(RECT::default(), screen));
     }
     #[test]
     fn click_through_and_overlay_styles() {

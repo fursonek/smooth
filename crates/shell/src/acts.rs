@@ -295,7 +295,7 @@ impl App {
                 self.st.net.airplane = Some(on);
                 let _ = self.to.net.send(net::Cmd::Airplane(on));
                 // The tile says it already, so this is only about a bubble that may follow
-                let _ = self.bubble.1.changed(About::Airplane, Instant::now());
+                let _ = self.bubble.changed(About::Airplane, Instant::now());
                 self.dirty |= topic::NET;
             }
             Act::Connect(ssid, ask) => {

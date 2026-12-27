@@ -87,6 +87,10 @@ const AIRPLANE: &str = r"SYSTEM\CurrentControlSet\Control\RadioManagement\System
 fn airplane() -> bool {
     crate::util::reg_u32(HKEY_LOCAL_MACHINE, AIRPLANE, "") == Some(1)
 }
+/// has it been switched a moment ago?
+pub(crate) fn airplane_lately() -> bool {
+    crate::util::reg_changed(HKEY_LOCAL_MACHINE, AIRPLANE).is_some_and(|at| crate::util::now() - at <= SWITCHING.as_secs() as i64)
+}
 /// hear when it is switched, by whatever means
 fn watch_airplane(own: Sender<Cmd>) {
     crate::util::thread("airplane", move || unsafe {

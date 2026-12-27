@@ -1,5 +1,6 @@
 //! Print what the modules see. `cargo run -p smooth-platform --example probe -- wins apps`
 use smooth_platform::*;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 fn show<T: std::fmt::Debug>(what: &'static str) -> Post<T> {
     std::sync::Arc::new(move |v| println!("{what}: {v:?}"))
@@ -115,6 +116,18 @@ fn main() {
                     let t = Instant::now();
                     println!("  elsewhere: {} in {:?}", files::elsewhere(q, 8).len(), t.elapsed());
                 }
+            }
+            // Press the keys for the brightness meanwhile
+            "bubble" => {
+                bubble::SPEAKS.store(true, Relaxed);
+                keys::VOLUME.store(true, Relaxed);
+                wins::watch(std::sync::Arc::new(move |c| {
+                    if let wins::Change::Bubble(what) = c {
+                        println!("{what:?} after {:?}", t.elapsed());
+                    }
+                }));
+                wait(8000);
+                bubble::restore();
             }
             "tidy" => util::give_back(),
             // Time to look at the process from outside.
