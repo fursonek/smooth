@@ -408,6 +408,8 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    /// Baseline `(local_day, utc_day, count)` captured when local midnight passes before GitHub's UTC calendar rolls over.
+    pub github_base: Option<(Date, Date, u32)>,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
@@ -437,6 +439,29 @@ pub struct State {
 }
 
 impl State {
+    pub fn github_today(&self, day: Date) -> u32 {
+        if let Some(d) = self.github.iter().find(|d| d.0 == day) {
+            return d.2;
+        }
+        if let Some((local, utc, base)) = self.github_base {
+            if local == day {
+                return self.github.iter().find(|d| d.0 == utc).map_or(0, |d| d.2.saturating_sub(base));
+            }
+        }
+        0
+    }
+    pub fn sync_github_base(&mut self) {
+        let day = Date::of(self.now);
+        if self.github.iter().any(|d| d.0 == day) {
+            self.github_base = None;
+            return;
+        }
+        if let Some(&(utc, _, count)) = self.github.last() {
+            if day > utc && self.github_base.is_none_or(|(l, u, _)| l != day || u != utc) {
+                self.github_base = Some((day, utc, count));
+            }
+        }
+    }
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -493,6 +518,7 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            github_base: None,
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],

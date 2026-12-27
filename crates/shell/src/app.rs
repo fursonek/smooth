@@ -546,8 +546,16 @@ impl App {
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::Minute => {
+                let was_day = self.st.now.div_euclid(86_400);
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
+                if self.st.now.div_euclid(86_400) != was_day {
+                    self.st.sync_github_base();
+                    self.dirty |= topic::GITHUB;
+                    if !self.st.cfg.feeds.github.is_empty() {
+                        self.later(Tick::Github, 0);
+                    }
+                }
                 self.power();
                 self.screen_time();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
@@ -1109,6 +1117,7 @@ impl App {
             }
             Msg::Github(v) => {
                 st.github = v;
+                st.sync_github_base();
                 self.dirty |= topic::GITHUB;
             }
             Msg::Limits(accounts, found) => {
@@ -2168,6 +2177,7 @@ impl App {
         }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
+            self.st.github_base = None;
             self.later(Tick::Github, 0);
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
