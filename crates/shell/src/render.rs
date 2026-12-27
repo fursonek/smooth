@@ -213,6 +213,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
+            Some(("settings", "alerts")) => {
+                st.main = 1;
+                st.displays = vec![(1, "desk".into()), (2, "side".into())];
+                What::Settings(Page::Alerts)
+            }
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
@@ -221,7 +226,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
-                    "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                    "toast" | "burst" => {
+                        let more = if mode == "burst" { 2 } else { 0 };
+                        st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender, more });
+                    }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}

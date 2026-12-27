@@ -845,7 +845,7 @@ impl Overlay {
     /// The picture of a screenshot flies from the pointer into the pill. Says when it is there; `None`
     /// if it cannot go.
     pub fn fly(&mut self, st: &State, motion: Motion, f: &Flight) -> Option<Duration> {
-        if st.pill() != Pill::Shot {
+        if st.pill(self.m.id) != Pill::Shot {
             return None;
         }
         let (b, at) = (&f.picture, f.at);

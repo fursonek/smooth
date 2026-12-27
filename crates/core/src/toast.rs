@@ -143,9 +143,49 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// A missing display must not send a private preview to another screen.
+pub fn shows_preview(target: &str, primary: bool, key: Option<&str>) -> bool {
+    match target {
+        "" => true,
+        "primary" => primary,
+        _ => key == Some(target),
+    }
+}
+
+/// Count distinct replacements while an alert is still visible. Windows can update
+/// the same notification in place. Zero identifies a local message, not a Windows alert.
+pub fn replaced(previous: u32, next: u32, more: u32) -> u32 {
+    match (previous, next) {
+        (0, _) | (_, 0) => 0,
+        _ if previous == next => more,
+        _ => more.saturating_add(1),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_follow_the_selected_display() {
+        assert!(shows_preview("", false, None));
+        assert!(shows_preview("primary", true, Some("desk")));
+        assert!(!shows_preview("primary", false, Some("desk")));
+        assert!(shows_preview("desk", false, Some("desk")));
+        assert!(!shows_preview("desk", true, Some("projector")));
+        assert!(!shows_preview("desk", true, None));
+    }
+
+    #[test]
+    fn a_burst_counts_replacements_but_not_edits_or_local_messages() {
+        let count = replaced(1, 2, 0);
+        assert_eq!(count, 1);
+        assert_eq!(replaced(2, 2, count), count);
+        assert_eq!(replaced(2, 3, count), 2);
+        assert_eq!(replaced(0, 3, count), 0);
+        assert_eq!(replaced(3, 0, count), 0);
+    }
+
     #[test]
     fn reads_the_words() {
         let xml = &r#"<toast launch="a>b"><visual><binding template="ToastGeneric"><text hint-maxLines="1"> Ola &amp; Jan </text><text/><text></text>

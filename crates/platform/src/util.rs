@@ -196,6 +196,26 @@ pub struct Monitor {
     pub scale: f32,
     pub primary: bool,
 }
+/// A screen handle is only valid until the next display change. Prefer the
+/// device interface so the same monitor can be recognized after reconnecting.
+pub fn display_key(name: &str) -> String {
+    const INTERFACE_NAME: u32 = 1;
+    let device = HSTRING::from(name);
+    let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+    for index in 0..16 {
+        if !unsafe { EnumDisplayDevicesW(&device, index, &mut d, INTERFACE_NAME) }.as_bool() {
+            break;
+        }
+        if d.StateFlags.contains(DISPLAY_DEVICE_ACTIVE) && d.DeviceID[0] != 0 {
+            let key = sha256(text(&d.DeviceID).to_ascii_lowercase().as_bytes());
+            if !key.is_empty() {
+                return key;
+            }
+        }
+    }
+    name.into()
+}
+
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
         unsafe {

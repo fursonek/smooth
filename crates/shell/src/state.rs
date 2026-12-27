@@ -269,6 +269,8 @@ impl Timer {
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
 pub struct Toast {
+    /// Other notifications replaced in this burst.
+    pub more: u32,
     pub note: os::notify::Note,
     pub until: Instant,
     /// Where a click leads.
@@ -432,6 +434,8 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// Current bars and their persistent display keys, in screen order.
+    pub displays: Vec<(isize, String)>,
     pub claude_ready: bool,
     pub autostart: bool,
 }
@@ -512,6 +516,7 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            displays: vec![],
             claude_ready: false,
             autostart: false,
         }
@@ -591,18 +596,24 @@ impl State {
             own
         }
     }
-    pub fn pill(&self) -> Pill {
+    pub fn previews_on(&self, monitor: isize) -> bool {
+        let key = self.displays.iter().find(|(id, _)| *id == monitor).map(|(_, key)| key.as_str());
+        smooth_core::toast::shows_preview(&self.cfg.alerts.popup_display, self.main == monitor, key)
+    }
+
+    pub fn pill(&self, monitor: isize) -> Pill {
+        let previews = self.previews_on(monitor);
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
-        } else if shot.is_some() && shot > toast {
+        } else if previews && shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
-        } else if toast.is_some() {
+        } else if previews && toast.is_some() {
             Pill::Toast
-        } else if self.code.as_ref().is_some_and(|c| c.until > now) {
+        } else if previews && self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
@@ -665,6 +676,24 @@ impl State {
 mod tests {
     use super::*;
     #[test]
+    fn a_login_code_stays_on_its_display_after_a_reconnect() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.main = 1;
+        st.displays = vec![(1, "projector".into()), (2, "desk".into())];
+        st.cfg.alerts.popup_display = "desk".into();
+        let until = Instant::now() + std::time::Duration::from_secs(60);
+        st.code = Some(Code { digits: "123456".into(), from: String::new(), copied: false, until });
+        assert_eq!(st.pill(1), Pill::Idle);
+        assert_eq!(st.pill(2), Pill::Code);
+        st.displays.pop();
+        assert_eq!(st.pill(1), Pill::Idle);
+        st.displays.push((3, "desk".into()));
+        assert_eq!(st.pill(3), Pill::Code);
+        st.volume_until = Some(until);
+        assert_eq!(st.pill(1), Pill::Volume);
+    }
+
+    #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.main = 1;
@@ -705,9 +734,9 @@ mod tests {
         let own = |title: &str, start| OwnEvent { title: title.into(), start };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
-        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
+        assert_eq!(st.pill(1), Pill::Next(d.at(15 * 60), "Dentist".into()));
         st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
-        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
+        assert_eq!(st.pill(1), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];

@@ -195,6 +195,32 @@ pub fn island_name(i: Island) -> &'static str {
     }
 }
 
+/// Let a particular display stay selected even if it temporarily has no bar.
+fn preview_display(l: &mut List) {
+    let st = l.ui.st;
+    let target = &st.cfg.alerts.popup_display;
+    let choice = |label: String, key: String| {
+        let selected = *target == key;
+        let change: Change = Rc::new(move |cfg| cfg.alerts.popup_display.clone_from(&key));
+        (label, selected, Act::Set(change))
+    };
+    let mut options = vec![choice(tr("All monitors").into(), String::new()), choice(tr("Primary").into(), "primary".into())];
+    for (index, (_, key)) in st.displays.iter().enumerate() {
+        let label = tr("Display {}").replace("{}", &(index + 1).to_string());
+        options.push(choice(label, key.clone()));
+    }
+    l.section(tr("Show previews on"));
+    for chunk in options.chunks(4) {
+        let r = l.a.cut_top(44.0).inset(0.0, 3.0);
+        if !l.dry {
+            l.ui.segments(r, chunk);
+        }
+    }
+    if !options.iter().any(|(_, selected, _)| *selected) {
+        l.note(tr("Previews paused. The selected display has no bar."));
+    }
+}
+
 fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -312,6 +338,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
         Page::Alerts => {
+            preview_display(l);
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
