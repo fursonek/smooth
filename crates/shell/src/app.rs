@@ -483,14 +483,14 @@ impl App {
     fn bar_visible(&self) -> bool {
         self.visible && self.screens.iter().any(|s| matches!(s.side, Side::Here | Side::Pill))
     }
-    /// Whether the keyboard layout is on show anywhere: in the status island, or in Windows settings.
+    /// Whether the keyboard layout is on show anywhere: in the status island, in the capsule, or in Windows settings.
     fn wants_layout(&self) -> bool {
         if !self.visible || self.game {
             return false;
         }
         let shown = |p: &What| *p == What::System(SysPage::Language);
         self.shown.panel.as_ref().is_some_and(|p| shown(&p.what))
-            || self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| b.1.what == What::Island(Island::Status) && s.side.shows(Island::Status)))
+            || self.screens.iter().any(|s| [Island::Status, Island::Pill].into_iter().any(|i| s.side.shows(i) && s.bar.iter().any(|b| b.1.what == What::Island(i))))
     }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
@@ -498,7 +498,7 @@ impl App {
         // Keyboard layout: polled only while the status island or the language page is on screen.
         if self.wants_layout() {
             if !self.waiting(Tick::Layout) {
-                self.after(Tick::Layout, 250);
+                self.after(Tick::Layout, 100);
             }
         } else {
             self.cancel(Tick::Layout);
@@ -725,7 +725,7 @@ impl App {
                         self.dirty |= topic::CLOCK;
                     }
                     // Quick enough to follow Alt+Shift or the tray of Windows.
-                    self.after(Tick::Layout, 250);
+                    self.after(Tick::Layout, 100);
                 }
             }
             Tick::Chrome => {
