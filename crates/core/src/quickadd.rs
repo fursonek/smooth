@@ -129,13 +129,13 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
 }
 
 /// A short form is a day after a joiner ("on sat", "w pt"), or when it is not the first word and nothing but a time follows
-/// it ("Dentist sat 3pm"). Never right after "the".
+/// it ("Dentist sat 3pm"). Never right after an article: "the sun", "la mer".
 fn means_day(say: Say, low: &[String], at: usize, n: usize) -> bool {
     if ends_with(say, |w| &w.joiners, &low[..at]) > 0 {
         return true;
     }
     let rest = at + n;
-    at > 0 && low[at - 1] != "the" && (rest == low.len() || time_at(say, low, rest).is_some_and(|t| rest + t.1 == low.len()))
+    at > 0 && !has(say, |w| &w.articles, &low[at - 1]) && (rest == low.len() || time_at(say, low, rest).is_some_and(|t| rest + t.1 == low.len()))
 }
 /// A day that begins at this word, and how many words it takes.
 fn day_at(say: Say, low: &[String], at: usize, today: Date) -> Option<(Date, usize)> {
@@ -265,7 +265,7 @@ pub fn timer(text: &str) -> Option<i64> {
         length(&[words(), vec![w]].concat(), long)
     })
 }
-/// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.
+/// `25`, `10m`, `1h 30m`, `1h30`, `90s`, `1:30` → seconds.
 pub fn duration(text: &str) -> Option<i64> {
     length(&words(), &narrow(text))
 }
@@ -280,16 +280,21 @@ fn length(say: Say, text: &str) -> Option<i64> {
     }
     let (mut total, mut num) = (0i64, String::new());
     let mut unit = String::new();
+    // What the number before this one was counted in.
+    let mut above = 0;
     let mut flush = |num: &mut String, unit: &mut String| -> Option<()> {
         if num.is_empty() && unit.is_empty() {
             return Some(());
         }
         let k = match unit.as_str() {
+            // "1h30" and "1 min 30": a number without a unit goes on in the next smaller one.
+            "" if above > 1 && num.len() <= 2 && num.parse::<u8>().is_ok_and(|n| n < 60) => above / 60,
             u if has(say, |w| &w.hours, u) => 3600,
             u if has(say, |w| &w.minutes, u) => 60,
             u if has(say, |w| &w.seconds, u) => 1,
             _ => return None,
         };
+        above = k;
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
         if !(0.0..=DAY_MAX as f64).contains(&secs) {
             return None;
@@ -404,6 +409,13 @@ mod tests {
             ("fr", "déjeuner 13h", "déjeuner", 0, Some(780)),
             ("fr", "Appeler Luc après-demain", "Appeler Luc", 2, None),
             ("fr", "Dîner samedi 20 h", "Dîner", 2, Some(1200)),
+            ("fr", "Sport apres demain 18h", "Sport", 2, Some(1080)),
+            ("fr", "Dîner ce soir 20h", "Dîner", 0, Some(1200)),
+            ("fr", "Piscine demain matin", "Piscine", 1, None),
+            ("fr", "Aller à la mer", "Aller à la mer", 0, None),
+            ("fr", "Acheter un jeu", "Acheter un jeu", 0, None),
+            ("fr", "Dentiste mer 15h", "Dentiste", 6, Some(900)),
+            ("fr", "Dentiste le jeu", "Dentiste", 7, None),
             ("es", "Dentista mañana a las 15:30", "Dentista", 1, Some(930)),
             ("es", "Dentista pasado mañana a las 9", "Dentista a las 9", 2, None),
             ("es", "Comer el sábado 14:00", "Comer", 2, Some(840)),
@@ -474,7 +486,10 @@ mod tests {
             ("1,5 ч", 5400),
             ("90 сек", 90),
             ("1 минута 30 секунд", 90),
-            ("1h30", 0),
+            ("1h30", 5400),
+            ("1h 30", 5400),
+            ("1 min 30", 90),
+            ("1h 30 15", 0),
             ("90s", 90),
             ("1:30", 90),
             ("5 min", 300),
@@ -509,6 +524,13 @@ mod tests {
             ("타이머 25", 1500),
             ("zamanlayıcı 90 sn", 90),
             ("hẹn giờ 5 phút", 300),
+            ("minuteur 1h30", 5400),
+            ("minuteur 1 h 30", 5400),
+            ("minuteur 10 mn", 600),
+            ("timer 1h 30", 5400),
+            ("timer 2 min 30", 150),
+            ("timer 1h 75", 0),
+            ("timer 30s 10", 0),
             ("timer", 0),
             ("timers 10", 0),
         ] {
