@@ -1,9 +1,11 @@
 //! The desktop picture: which it is, what it looks like, and changing it.
 use crate::image::{self, Pixels};
 use crate::util::take;
+use crate::Post;
 use windows::core::*;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::*;
 
 fn desktop() -> Result<IDesktopWallpaper> {
@@ -80,6 +82,22 @@ fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
 
 pub fn set(path: &str) -> bool {
     unsafe { desktop().and_then(|d| d.SetWallpaper(PCWSTR::null(), &HSTRING::from(path))).is_ok() }
+}
+
+/// Tells whenever another picture was chosen. Windows announces only those set the old way with
+/// `WM_SETTINGCHANGE`; for `IDesktopWallpaper`, as in `set`, it just writes them down.
+pub fn watch(post: Post<()>) {
+    crate::util::thread("wallpaper changes", move || unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, w!(r"Control Panel\Desktop"), None, KEY_NOTIFY, &mut k).is_err() {
+            return;
+        }
+        while RegNotifyChangeKeyValue(k, false, REG_NOTIFY_CHANGE_LAST_SET, None, false).is_ok() {
+            // It writes several values in a row.
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            post(());
+        }
+    });
 }
 
 /// Pictures to choose from: next to the current one, in Pictures\Wallpapers, and the ones that come with Windows.
