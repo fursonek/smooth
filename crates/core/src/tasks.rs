@@ -119,6 +119,20 @@ pub fn media_owner<'a>(source: &str, windows: impl Iterator<Item = (&'a str, &'a
     by_exe.all(|id| id == first).then_some(first)
 }
 
+/// Which installed app is playing, when it has no window? Some players give only their file name.
+/// Different programs with the same file name are left alone.
+pub fn media_app(source: &str, apps: &[(&str, &str)]) -> Option<usize> {
+    if let Some(i) = match_app(source, source, apps) {
+        return Some(i);
+    }
+    if source.contains('\\') || !source.to_lowercase().ends_with(".exe") {
+        return None;
+    }
+    let of_source = |a: &(&str, &str)| a.1.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(source));
+    let first = apps.iter().position(of_source)?;
+    apps.iter().filter(|a| of_source(a)).all(|a| a.1.eq_ignore_ascii_case(apps[first].1)).then_some(first)
+}
+
 /// Something pinned to the Windows taskbar.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shortcut {
@@ -277,6 +291,20 @@ mod tests {
         assert_eq!(media_owner(work.2, windows.into_iter()), None);
         assert_eq!(media_owner("BROWSER.exe", [work, work].into_iter()), Some("work.lnk"));
         assert_eq!(media_owner("", [("task", "", "")].into_iter()), None);
+    }
+
+    #[test]
+    fn a_player_without_a_window_is_found_by_its_file_name() {
+        let spotify = (r"C:\U\Spotify\Spotify.exe", r"C:\U\Spotify\Spotify.exe");
+        let apps = [("Brave", r"C:\Brave\brave.exe"), spotify, ("NotSpotify", r"C:\Other\MySpotify.exe")];
+        assert_eq!(media_app("Spotify.exe", &apps), Some(1));
+        assert_eq!(media_app("spotify.EXE", &apps), Some(1));
+        assert_eq!(media_app("brave", &apps), Some(0));
+        assert_eq!(media_app("vlc.exe", &apps), None);
+        assert_eq!(media_app("Spotify", &apps), None);
+        assert_eq!(media_app("", &[("a", "")]), None);
+        assert_eq!(media_app("Spotify.exe", &[spotify, ("Shortcut", spotify.1)]), Some(0));
+        assert_eq!(media_app("Spotify.exe", &[spotify, ("Copy", r"D:\Old\Spotify.exe")]), None);
     }
 
     #[test]
