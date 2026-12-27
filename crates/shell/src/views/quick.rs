@@ -71,7 +71,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + output_height(st) + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
         Quick::Input => (PAD * 2.0 + 48.0 + if st.input.modes().is_some() { 52.0 } else { 0.0 } + st.input.methods.len() as f32 * INPUT_H + 46.0).min(500.0),
         Quick::Mobile => PAD * 2.0 + 48.0 + 78.0 + 46.0,
@@ -99,7 +99,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             let mut a = a;
             head(ui, &mut a, tr("Sound"), None);
             let st = ui.st;
-            ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
+            ui.out.body = Some((a, 28.0 + output_height(st) + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
         Quick::Input => input(ui, a),
@@ -209,16 +209,8 @@ fn main(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let row = a.cut_top(62.0).columns(2, 8.0);
     let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
-    wide(
-        ui,
-        row[0],
-        if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER },
-        tr("Sound"),
-        out.map_or(tr("No output"), |d| &d.name),
-        !st.sound.muted && out.is_some(),
-        Act::Mute,
-        Some(Act::Open(What::Quick(Quick::Sound))),
-    );
+    let output = if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER };
+    wide(ui, row[0], output, tr("Sound"), out.map_or(tr("No output"), |d| &d.name), !st.sound.muted && out.is_some(), Act::Mute, Some(Act::Open(What::Quick(Quick::Sound))));
     let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
     let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
@@ -242,22 +234,33 @@ fn main(ui: &mut Ui, mut a: Rect) {
         a.cut_top(10.0);
     }
     let mut volume = a.cut_top(38.0);
-    let button = volume.cut_right(38.0);
+    let buttons = volume.cut_right(2.0 * 38.0).columns(2, 0.0);
     volume.cut_right(6.0);
     ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
     a.cut_top(10.0);
 
-    let label = tr("Volume mixer");
-    let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
-    toggle.role = Role::Toggle(st.mixer);
-    toggle.tip = Some(label.into());
+    let mut list = None;
+    for (r, d) in buttons.into_iter().zip([Drawer::Outputs, Drawer::Mixer]) {
+        let open = st.drawer == Some(d);
+        let (glyph, label, height) = match d {
+            Drawer::Outputs => (output, tr("Play through"), output_height(st)),
+            Drawer::Mixer => (if open { g::UP } else { g::DOWN }, tr("Volume mixer"), session_height(st)),
+        };
+        ui.p.icon(glyph, r, 15.0, if open { c.accent } else { c.dim });
+        let toggle = ui.spot(r, label, 19.0, Act::Drawer(d));
+        toggle.role = Role::Toggle(open);
+        toggle.tip = Some(label.into());
+        if open {
+            list = Some((label, height));
+        }
+    }
 
     // Use the tile area so the volume control and the tray stay under the pointer.
     let mut tiles = a.cut_top(152.0);
-    if st.mixer {
+    if let Some((label, height)) = list {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
-        ui.out.body = Some((tiles, session_height(st)));
+        ui.out.body = Some((tiles, height));
     } else {
         shortcuts(ui, tiles);
     }
@@ -539,10 +542,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Sound => {
             ui.text(tr("Play through"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
-            for d in &st.sound.devices {
-                let r = a.cut_top(44.0).inset(0.0, 2.0);
-                choice(ui, r, &d.name, d.id == st.sound.device, Act::Output(d.id.clone()));
-            }
+            outputs(ui, a.cut_top(output_height(st)));
             a.cut_top(12.0);
             ui.text(tr("Apps"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
             a.cut_top(4.0);
@@ -554,8 +554,26 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 method(ui, a.cut_top(INPUT_H).inset(0.0, 2.0), m, used, used);
             }
         }
-        Quick::Main if st.mixer => sessions(ui, a),
+        Quick::Main => match st.drawer {
+            Some(Drawer::Outputs) => outputs(ui, a),
+            Some(Drawer::Mixer) => sessions(ui, a),
+            None => {}
+        },
         _ => {}
+    }
+}
+
+fn output_height(st: &State) -> f32 {
+    st.sound.devices.len().max(1) as f32 * 44.0
+}
+
+fn outputs(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
+    if st.sound.devices.is_empty() {
+        ui.text(tr("No output"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, ui.c.faint);
+    }
+    for d in &st.sound.devices {
+        choice(ui, a.cut_top(44.0).inset(0.0, 2.0), &d.name, d.id == st.sound.device, Act::Output(d.id.clone()));
     }
 }
 
@@ -605,12 +623,26 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let closed = size(&st, ctx, Quick::Main);
-        st.mixer = true;
+        st.drawer = Some(Drawer::Mixer);
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 56.0);
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
+    }
+
+    #[test]
+    fn outputs_take_the_place_of_the_mixer() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let closed = size(&st, ctx, Quick::Main);
+        st.drawer = Some(Drawer::Outputs);
+        assert_eq!(size(&st, ctx, Quick::Main), closed);
+        assert_eq!(output_height(&st), 44.0, "one line that says there is none");
+        st.sound.devices = vec![smooth_platform::audio::Device { id: String::new(), name: String::new(), headphones: false }; 5];
+        assert_eq!(size(&st, ctx, Quick::Main), closed);
+        assert_eq!(output_height(&st), 220.0);
     }
 
     #[test]

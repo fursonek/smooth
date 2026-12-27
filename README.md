@@ -61,6 +61,7 @@ permission, and a click opens that thread. Off until you switch it on under *Not
 
 **Quick settings** hold Wi-Fi, Bluetooth, mobile data, input methods, sound output, a volume for every app, brightness
 (external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
+The headphones or speakers beside the volume are a button that changes where the sound goes.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 

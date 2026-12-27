@@ -324,9 +324,9 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
             }
-            Act::Mixer => {
-                self.st.mixer ^= true;
-                let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
+            Act::Drawer(d) => {
+                self.st.drawer = (self.st.drawer != Some(d)).then_some(d);
+                let _ = self.to.audio.send(audio::Cmd::Watch(self.st.drawer == Some(Drawer::Mixer)));
                 self.dirty |= topic::SOUND;
             }
             Act::Mute => {

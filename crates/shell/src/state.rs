@@ -61,6 +61,13 @@ pub enum Quick {
     Mobile,
 }
 
+/// list that takes the place of the shortcuts in quick settings
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drawer {
+    Outputs,
+    Mixer,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
     App(String),
@@ -219,7 +226,7 @@ pub enum Act {
     /// write signs of the language (true) or letters
     Native(bool),
     Output(String),
-    Mixer,
+    Drawer(Drawer),
     Mute,
     MuteApp(String, bool),
     Mode(os::power::Mode),
@@ -384,7 +391,7 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
-    pub mixer: bool,
+    pub drawer: Option<Drawer>,
     pub net: os::net::Net,
     pub input: smooth_core::ime::Input,
     /// method marked in the list of Win+Space
@@ -477,7 +484,7 @@ impl State {
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
-            mixer: false,
+            drawer: None,
             net: Default::default(),
             input: Default::default(),
             method: None,

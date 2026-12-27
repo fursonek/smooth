@@ -152,6 +152,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Quick(Quick::Main) => ("quick".into(), format!("{:?}", st.drawer)),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -261,6 +262,10 @@ mod tests {
         st.sort = smooth_core::stash::Sort::Pictures;
         assert_eq!(change(&clips, &key(&st, &What::Clips)), Change::Content);
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
+        st.drawer = Some(Drawer::Mixer);
+        let mixer = key(&st, &What::Quick(Quick::Main));
+        st.drawer = Some(Drawer::Outputs);
+        assert_eq!(change(&mixer, &key(&st, &What::Quick(Quick::Main))), Change::Content);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
     }
