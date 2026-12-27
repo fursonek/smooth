@@ -957,6 +957,11 @@ impl App {
                     }
                 }
             }
+            Msg::Headset(level) => {
+                st.reading_headset = false;
+                st.blackshark = level;
+                self.dirty |= topic::POWER;
+            }
             Msg::Net(n) => {
                 if st.net != n {
                     st.net = n;
@@ -1689,6 +1694,16 @@ impl App {
         self.soft = true;
         self.dirty |= topic::VIEW;
     }
+    /// Keep at most one receiver request in flight.
+    pub fn refresh_headset(&mut self) {
+        if self.run.hands_off || self.st.reading_headset {
+            return;
+        }
+        let send = self.link.post(Msg::Headset);
+        self.st.reading_headset = std::thread::Builder::new().name("headset-battery".into()).spawn(move || send(os::blackshark::read())).is_ok();
+        self.dirty |= topic::POWER;
+    }
+
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
@@ -1713,6 +1728,7 @@ impl App {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
+                    Quick::Power => self.refresh_headset(),
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);

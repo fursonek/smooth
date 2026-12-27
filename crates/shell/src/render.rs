@@ -203,6 +203,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
+        "power-headset" | "power-charging" | "power-offline" => {
+            use smooth_core::blackshark::Battery;
+            st.blackshark = Some(match name {
+                "power-headset" => Battery::Level(80),
+                "power-charging" => Battery::Charging,
+                _ => Battery::Unavailable,
+            });
+            What::Quick(Quick::Power)
+        }
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),

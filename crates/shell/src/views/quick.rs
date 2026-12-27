@@ -60,7 +60,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
-        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Power => PAD * 2.0 + 48.0 + power_height(st),
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -87,7 +87,11 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             let st = ui.st;
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
-        Quick::Power => power(ui, a),
+        Quick::Power => {
+            let mut a = a;
+            head(ui, &mut a, tr("Power"), None);
+            ui.out.body = Some((a, power_height(ui.st)));
+        }
     }
 }
 
@@ -314,9 +318,43 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+fn power_height(st: &State) -> f32 {
+    let laptop = if st.battery.is_some() { 76.0 } else { 0.0 };
+    let headset = if st.blackshark.is_some() { 68.0 } else { 0.0 };
+    let mode = if st.mode.is_some() { 80.0 } else { 0.0 };
+    laptop + headset + mode + 28.0 + st.plans.len() as f32 * 42.0 + 44.0
+}
+
+fn headset(ui: &mut Ui, mut row: Rect, level: smooth_core::blackshark::Battery) {
+    use smooth_core::blackshark::Battery;
+    let c = ui.c;
+    ui.card(row);
+    row = row.inset(12.0, 0.0);
+    let icon = row.cut_left(42.0);
+    let refresh = row.cut_right(34.0).center(34.0, 34.0);
+    row.cut_left(10.0);
+    row.cut_top(7.0);
+    ui.text("Razer BlackShark V2 Pro", row.cut_top(22.0), 13.0, 600, c.text);
+    ui.p.icon(g::HEADPHONES, icon, 16.0, c.text);
+    let label = if ui.st.reading_headset {
+        tr("Refreshing…").to_string()
+    } else {
+        ui.icon_button(refresh, g::REFRESH, tr("Refresh"), Act::RefreshHeadset);
+        match level {
+            Battery::Level(n) => {
+                let color = if n <= 20 { c.warn } else { c.accent };
+                ui.p.ring(icon.cx(), icon.cy(), 17.0, 3.0, n as f32 / 100.0, color, c.track);
+                smooth_core::i18n::percent(n)
+            }
+            Battery::Charging => tr("Charging").into(),
+            Battery::Unavailable => tr("Not available").into(),
+        }
+    };
+    ui.text(&label, row.cut_top(19.0), 12.5, 500, c.dim);
+}
+
 fn power(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    head(ui, &mut a, tr("Power"), None);
     if let Some(b) = &st.battery {
         let mut r = a.cut_top(64.0);
         a.cut_top(12.0);
@@ -335,6 +373,10 @@ fn power(ui: &mut Ui, mut a: Rect) {
             b.minutes.map_or(tr("On battery").to_string(), |m| tr("{} left").replace("{}", &smooth_core::i18n::span(m as i64 * 60)))
         };
         ui.text(&sub, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
+    }
+    if let Some(level) = st.blackshark {
+        headset(ui, a.cut_top(56.0), level);
+        a.cut_top(12.0);
     }
     if let Some(m) = st.mode {
         ui.text(tr("Mode"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
@@ -421,6 +463,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
             }
         }
+        Quick::Power => power(ui, a),
         Quick::Sound => {
             ui.text(tr("Play through"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
             for d in &st.sound.devices {
