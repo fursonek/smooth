@@ -187,15 +187,15 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     for p in st.top.iter().take(TOP) {
         let mut r = a.cut_top(38.0);
         let name = st.app_name(&p.exe);
-        // The menu and its actions are of an app, not of the file that was measured.
+        // The menu and its actions are of an app, not of the file that was measured. When more
+        // than one app runs this file, none can be named, so the way of a single app is taken.
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        let id = st
-            .wins
-            .iter()
-            .find(|w| w.exe.eq_ignore_ascii_case(&p.exe))
-            .and_then(|w| st.owner.get(&w.hwnd))
-            .cloned()
-            .unwrap_or_else(|| smooth_core::tasks::match_app("", &p.exe, &apps).map(|i| st.apps[i].id.clone()).unwrap_or_else(|| p.exe.clone()));
+        let owners: Vec<&String> = st.wins.iter().filter(|w| w.exe.eq_ignore_ascii_case(&p.exe)).filter_map(|w| st.owner.get(&w.hwnd)).collect();
+        let id = if owners.iter().all(|o| Some(*o) == owners.first().copied()) {
+            owners.first().map(|o| (*o).clone()).unwrap_or_else(|| smooth_core::tasks::match_app("", &p.exe, &apps).map(|i| st.apps[i].id.clone()).unwrap_or_else(|| p.exe.clone()))
+        } else {
+            smooth_core::tasks::match_app("", &p.exe, &apps).map(|i| st.apps[i].id.clone()).unwrap_or_else(|| p.exe.clone())
+        };
         let s = ui.spot(r.inset(-6.0, 0.0), &name, 16.0, Act::Open(What::Menu(Menu::Task(id.clone()))));
         s.alt = Act::Open(What::Menu(Menu::Task(id)));
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));

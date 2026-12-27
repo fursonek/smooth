@@ -1049,6 +1049,11 @@ impl App {
                 self.apps_changed(1200);
             }
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
+            Msg::Restarted(name, refused) => {
+                if refused {
+                    self.say(tr("Windows did not allow it"), &name);
+                }
+            }
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
                 st.icons.borrow_mut().remove(&id);

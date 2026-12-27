@@ -1,6 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
+use crate::jobs::Msg;
 use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
@@ -480,36 +481,43 @@ impl App {
     /// elevation) cannot be kept, so a program run as administrator is not offered this.
     fn restart(&mut self, id: &str) {
         // Windows of every monitor: the program is to end, not a card on one of them.
-        let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).map(|o| o == id).unwrap_or(false)).map(|w| w.pid).collect();
+        let mut pids: Vec<u32> = Vec::new();
+        let mut windows: Vec<isize> = Vec::new();
+        for w in &self.st.wins {
+            if self.st.owner.get(&w.hwnd).map(|o| o == id).unwrap_or(false) {
+                pids.push(w.pid);
+                windows.push(w.hwnd);
+            }
+        }
         pids.sort_unstable();
         pids.dedup();
+        let name = self.st.app_name(id);
         if pids.is_empty() {
             return self.launch(id.to_string(), false);
         }
-        let id = id.to_string();
+        let (id, name, link) = (id.to_string(), name, self.link.clone());
         util::thread("restart", move || {
-            for p in &pids {
-                // Even without a window, this process can be the one that draws the desktop.
-                if wins::is_shell(*p) || wins::elevated(*p) {
-                    return; // Ending it needs permission, and starting it again would not be as administrator.
-                }
-            }
-            let mut windows = Vec::new();
-            for w in wins::Lister::default().list() {
-                if w.aumid == id || w.exe.eq_ignore_ascii_case(&id) {
-                    windows.push(w.hwnd);
-                }
-            }
             for h in windows {
                 wins::close(h);
             }
             // Most programs end when their window is closed. Whoever stays is asked harder.
+            // A program that is already gone counts as ended; one that cannot be asked stays up.
+            let mut refused = false;
             for p in &pids {
-                if !wins::wait_exit(*p, Duration::from_secs(5)) && !wins::end_task(*p) {
-                    return;
+                if wins::wait_exit(*p, Duration::ZERO) {
+                    continue;
+                }
+                if wins::elevated(*p) || wins::is_shell(*p) {
+                    refused = true; // Ending it needs permission, and starting it again would not be it.
+                    continue;
+                }
+                if !wins::wait_exit(*p, Duration::from_secs(5)) {
+                    wins::end_task(*p);
                 }
             }
+            // Whatever happened, the program belongs in front again.
             apps::launch(&id, false);
+            link.send(Msg::Restarted(name, refused));
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {

@@ -37,8 +37,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Task(id) => {
             // A restart would start it again without its arguments and not as administrator.
             let elevated = st.wins.iter().any(|w| st.owner.get(&w.hwnd).map(|o| o == id).unwrap_or(false) && wins::elevated(w.pid));
+            // An app that its updater starts (`Update.exe`) would be started as the updater instead.
+            let updater = st.app(id).map(|a| smooth_platform::util::file_stem(&a.target).eq_ignore_ascii_case("update")).unwrap_or(false);
             let mut v = vec![];
-            if !elevated {
+            if !elevated && !updater {
                 v.push(i(g::RESTART, tr("Restart"), Act::RestartApp(id.clone())));
             }
             // Explorer is also the desktop.
