@@ -199,10 +199,7 @@ fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     // Smooth-Custom: identify the screen showing Settings.
-    let screen_name = smooth_platform::util::monitors()
-        .into_iter()
-        .find(|m| m.id == l.ui.ctx.monitor)
-        .map(|m| m.name);
+    let screen_name = smooth_platform::util::monitors().into_iter().find(|m| m.id == l.ui.ctx.monitor).map(|m| m.name);
     match p {
         Page::General => {
             l.section(tr("Basics"));
@@ -272,10 +269,7 @@ fn rows(l: &mut List, p: Page) {
                     continue;
                 };
 
-                let order = cfg.bar
-                    .screen_orders
-                    .get(&name)
-                    .unwrap_or(&cfg.bar.order);
+                let order = cfg.bar.screen_orders.get(&name).unwrap_or(&cfg.bar.order);
 
                 let on = order.contains(&i);
 
@@ -284,10 +278,7 @@ fn rows(l: &mut List, p: Page) {
                     "",
                     on,
                     Act::Set(Rc::new(move |c| {
-                        let order = c.bar
-                            .screen_orders
-                            .entry(name.clone())
-                            .or_insert_with(|| c.bar.order.clone());
+                        let order = c.bar.screen_orders.entry(name.clone()).or_insert_with(|| c.bar.order.clone());
 
                         if on {
                             order.retain(|x| *x != i);

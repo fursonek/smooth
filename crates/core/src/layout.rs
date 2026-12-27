@@ -28,20 +28,14 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
 }
 
 /// A centred row with individual gaps between islands.
-pub fn row_custom<K: Copy>(
-    items: &[Item<K>],
-    width: f32,
-    gaps: &[f32],
-) -> Vec<Placed<K>> {
+pub fn row_custom<K: Copy>(items: &[Item<K>], width: f32, gaps: &[f32]) -> Vec<Placed<K>> {
     if items.is_empty() {
         return Vec::new();
     }
 
     let total_width: f32 = items.iter().map(|i| i.w).sum();
 
-    let total_gaps: f32 = (0..items.len() - 1)
-        .map(|i| gaps.get(i).copied().unwrap_or(8.0).max(0.0))
-        .sum();
+    let total_gaps: f32 = (0..items.len() - 1).map(|i| gaps.get(i).copied().unwrap_or(8.0).max(0.0)).sum();
 
     let total = total_width + total_gaps;
     let mut x = ((width - total) / 2.0).round();
@@ -49,11 +43,7 @@ pub fn row_custom<K: Copy>(
     let mut placed = Vec::with_capacity(items.len());
 
     for (index, item) in items.iter().enumerate() {
-        placed.push(Placed {
-            kind: item.kind,
-            x,
-            w: item.w,
-        });
+        placed.push(Placed { kind: item.kind, x, w: item.w });
 
         x += item.w;
 
@@ -67,13 +57,7 @@ pub fn row_custom<K: Copy>(
 
 /// Place islands at preferred horizontal positions.
 /// Move neighbours only when necessary to prevent overlap.
-pub fn row_positioned<K: Copy>(
-    items: &[Item<K>],
-    width: f32,
-    positions: &[f32],
-    gap: f32,
-    margin: f32,
-) -> Vec<Placed<K>> {
+pub fn row_positioned<K: Copy>(items: &[Item<K>], width: f32, positions: &[f32], gap: f32, margin: f32) -> Vec<Placed<K>> {
     if items.is_empty() {
         return Vec::new();
     }
@@ -86,27 +70,15 @@ pub fn row_positioned<K: Copy>(
     let mut placed = Vec::with_capacity(n);
 
     for (index, item) in items.iter().enumerate() {
-        let fraction = positions
-            .get(index)
-            .copied()
-            .unwrap_or(0.5);
+        let fraction = positions.get(index).copied().unwrap_or(0.5);
 
-        let fraction = if fraction.is_finite() {
-            fraction.clamp(0.0, 1.0)
-        } else {
-            0.5
-        };
+        let fraction = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.5 };
 
         let max_x = (right - item.w).max(margin);
 
-        let x = (fraction * width - item.w / 2.0)
-            .clamp(margin, max_x);
+        let x = (fraction * width - item.w / 2.0).clamp(margin, max_x);
 
-        placed.push(Placed {
-            kind: item.kind,
-            x,
-            w: item.w,
-        });
+        placed.push(Placed { kind: item.kind, x, w: item.w });
     }
 
     // Resolve overlaps by moving the nearest neighbours.
@@ -134,11 +106,7 @@ pub fn row_positioned<K: Copy>(
 
     // If the right edge is exceeded, push backwards.
     for i in (0..n).rev() {
-        let limit = if i == n - 1 {
-            right - placed[i].w
-        } else {
-            placed[i + 1].x - gap - placed[i].w
-        };
+        let limit = if i == n - 1 { right - placed[i].w } else { placed[i + 1].x - gap - placed[i].w };
 
         if placed[i].x > limit {
             placed[i].x = limit;
@@ -238,19 +206,9 @@ mod tests {
     use super::*;
     #[test]
     fn positioned_islands_preserve_free_positions() {
-        let items = [
-            Item { kind: 'a', w: 100.0 },
-            Item { kind: 'b', w: 100.0 },
-            Item { kind: 'c', w: 100.0 },
-        ];
+        let items = [Item { kind: 'a', w: 100.0 }, Item { kind: 'b', w: 100.0 }, Item { kind: 'c', w: 100.0 }];
 
-        let placed = row_positioned(
-            &items,
-            1000.0,
-            &[0.15, 0.50, 0.85],
-            8.0,
-            8.0,
-        );
+        let placed = row_positioned(&items, 1000.0, &[0.15, 0.50, 0.85], 8.0, 8.0);
 
         assert_eq!(placed[0].x, 100.0);
         assert_eq!(placed[1].x, 450.0);
@@ -258,50 +216,22 @@ mod tests {
     }
     #[test]
     fn positioned_islands_stay_on_screen() {
-        let items = [
-            Item { kind: 'a', w: 200.0 },
-            Item { kind: 'b', w: 200.0 },
-            Item { kind: 'c', w: 200.0 },
-        ];
+        let items = [Item { kind: 'a', w: 200.0 }, Item { kind: 'b', w: 200.0 }, Item { kind: 'c', w: 200.0 }];
 
-        let placed = row_positioned(
-            &items,
-            800.0,
-            &[0.95, 0.95, 0.95],
-            8.0,
-            8.0,
-        );
+        let placed = row_positioned(&items, 800.0, &[0.95, 0.95, 0.95], 8.0, 8.0);
 
         assert!(placed[0].x >= 8.0);
 
-        assert!(
-            placed.last().unwrap().x
-                + placed.last().unwrap().w
-                <= 792.0
-        );
+        assert!(placed.last().unwrap().x + placed.last().unwrap().w <= 792.0);
     }
     #[test]
     fn positioned_islands_do_not_overlap() {
-        let items = [
-            Item { kind: 'a', w: 100.0 },
-            Item { kind: 'b', w: 100.0 },
-            Item { kind: 'c', w: 100.0 },
-        ];
+        let items = [Item { kind: 'a', w: 100.0 }, Item { kind: 'b', w: 100.0 }, Item { kind: 'c', w: 100.0 }];
 
-        let placed = row_positioned(
-            &items,
-            1000.0,
-            &[0.1, 0.1, 0.1],
-            8.0,
-            8.0,
-        );
+        let placed = row_positioned(&items, 1000.0, &[0.1, 0.1, 0.1], 8.0, 8.0);
 
         for pair in placed.windows(2) {
-            assert!(
-                pair[1].x >= pair[0].x + pair[0].w + 8.0,
-                "Islands overlap: {:?}",
-                pair
-            );
+            assert!(pair[1].x >= pair[0].x + pair[0].w + 8.0, "Islands overlap: {:?}", pair);
         }
 
         assert!(placed[0].x >= 8.0);
@@ -310,11 +240,7 @@ mod tests {
 
     #[test]
     fn custom_gaps_are_respected() {
-        let items = [
-            Item { kind: 'a', w: 100.0 },
-            Item { kind: 'b', w: 100.0 },
-            Item { kind: 'c', w: 100.0 },
-        ];
+        let items = [Item { kind: 'a', w: 100.0 }, Item { kind: 'b', w: 100.0 }, Item { kind: 'c', w: 100.0 }];
 
         let placed = row_custom(&items, 1000.0, &[20.0, 100.0]);
 

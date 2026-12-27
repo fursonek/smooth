@@ -15,29 +15,12 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
-pub fn islands(
-    st: &State,
-    sh: &Shared,
-    ctx: &mut Ctx,
-    grown: Option<(Island, (f32, f32))>,
-) -> Vec<(Island, Rect)> {
+pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     islands_on_screen(st, sh, ctx, grown, "")
 }
 
-pub fn islands_on_screen(
-    st: &State,
-    sh: &Shared,
-    ctx: &mut Ctx,
-    grown: Option<(Island, (f32, f32))>,
-    screen_name: &str,
-) -> Vec<(Island, Rect)> {
-    let order = st
-        .cfg
-        .bar
-        .screen_orders
-        .get(screen_name)
-        .filter(|order| !order.is_empty())
-        .unwrap_or(&st.cfg.bar.order);
+pub fn islands_on_screen(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>, screen_name: &str) -> Vec<(Island, Rect)> {
+    let order = st.cfg.bar.screen_orders.get(screen_name).filter(|order| !order.is_empty()).unwrap_or(&st.cfg.bar.order);
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
@@ -62,9 +45,7 @@ pub fn islands_on_screen(
 
     // Smooth-Custom: use saved positions when available.
     // ShowDesktop is treated like any other movable island.
-    let mut placed = if let Some(positions) =
-        st.cfg.bar.screen_positions.get(screen_name)
-    {
+    let mut placed = if let Some(positions) = st.cfg.bar.screen_positions.get(screen_name) {
         if positions.is_empty() {
             if st.cfg.bar.custom_gaps.is_empty() {
                 row(&items, ctx.w, GAP)
@@ -72,36 +53,23 @@ pub fn islands_on_screen(
                 row_custom(&items, ctx.w, &st.cfg.bar.custom_gaps)
             }
         } else {
-            let defaults = if st.cfg.bar.custom_gaps.is_empty() {
-                row(&items, ctx.w, GAP)
-            } else {
-                row_custom(&items, ctx.w, &st.cfg.bar.custom_gaps)
-            };
+            let defaults = if st.cfg.bar.custom_gaps.is_empty() { row(&items, ctx.w, GAP) } else { row_custom(&items, ctx.w, &st.cfg.bar.custom_gaps) };
 
             let fractions: Vec<f32> = items
                 .iter()
                 .zip(defaults.iter())
                 .map(|(item, default)| {
-                    positions
-                        .get(&item.kind)
-                        .copied()
-                        .unwrap_or({
-                            if ctx.w > 0.0 {
-                                (default.x + default.w / 2.0) / ctx.w
-                            } else {
-                                0.5
-                            }
-                        })
+                    positions.get(&item.kind).copied().unwrap_or({
+                        if ctx.w > 0.0 {
+                            (default.x + default.w / 2.0) / ctx.w
+                        } else {
+                            0.5
+                        }
+                    })
                 })
                 .collect();
 
-            row_positioned(
-                &items,
-                ctx.w,
-                &fractions,
-                GAP,
-                MARGIN,
-            )
+            row_positioned(&items, ctx.w, &fractions, GAP, MARGIN)
         }
     } else if st.cfg.bar.custom_gaps.is_empty() {
         row(&items, ctx.w, GAP)
@@ -262,24 +230,13 @@ mod tests {
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
 
         // ShowDesktop can be placed anywhere in the order.
-        st.cfg.bar.order = vec![
-            Island::Apps,
-            Island::ShowDesktop,
-            Island::Pill,
-            Island::Status,
-        ];
+        st.cfg.bar.order = vec![Island::Apps, Island::ShowDesktop, Island::Pill, Island::Status];
 
         let placed = islands(&st, &sh, &mut ctx, None);
 
-        let kinds: Vec<Island> = placed.iter()
-            .map(|(i, _)| *i)
-            .collect();
+        let kinds: Vec<Island> = placed.iter().map(|(i, _)| *i).collect();
 
-        assert_eq!(
-            kinds,
-            st.cfg.bar.order,
-            "ShowDesktop should follow the configured order"
-        );
+        assert_eq!(kinds, st.cfg.bar.order, "ShowDesktop should follow the configured order");
 
         // All islands must stay inside the screen.
         for (_, r) in &placed {
@@ -289,24 +246,13 @@ mod tests {
 
         // Islands must not overlap.
         for pair in placed.windows(2) {
-            assert!(
-                pair[0].1.right() <= pair[1].1.x,
-                "Islands overlap"
-            );
+            assert!(pair[0].1.right() <= pair[1].1.x, "Islands overlap");
         }
 
         // Opening a panel should not remove ShowDesktop.
-        let grown = islands(
-            &st,
-            &sh,
-            &mut ctx,
-            Some((Island::Pill, (400.0, 500.0))),
-        );
+        let grown = islands(&st, &sh, &mut ctx, Some((Island::Pill, (400.0, 500.0))));
 
-        assert!(
-            grown.iter().any(|(i, _)| *i == Island::ShowDesktop),
-            "ShowDesktop disappeared when a panel opened"
-        );
+        assert!(grown.iter().any(|(i, _)| *i == Island::ShowDesktop), "ShowDesktop disappeared when a panel opened");
     }
     #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {

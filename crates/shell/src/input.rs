@@ -62,30 +62,12 @@ impl App {
             return;
         }
 
-        let places = layout::islands_on_screen(
-            &self.st,
-            &self.gfx.shared,
-            &mut ctx,
-            None,
-            &screen_name,
-        );
+        let places = layout::islands_on_screen(&self.st, &self.gfx.shared, &mut ctx, None, &screen_name);
 
-        let positions: Vec<(Island, f32)> = places
-            .iter()
-            .map(|(island, rect)| {
-                (
-                    *island,
-                    ((rect.x + rect.w / 2.0) / ctx.w).clamp(0.0, 1.0),
-                )
-            })
-            .collect();
+        let positions: Vec<(Island, f32)> = places.iter().map(|(island, rect)| (*island, ((rect.x + rect.w / 2.0) / ctx.w).clamp(0.0, 1.0))).collect();
 
         self.set(|c| {
-            let screen = c
-                .bar
-                .screen_positions
-                .entry(screen_name)
-                .or_default();
+            let screen = c.bar.screen_positions.entry(screen_name).or_default();
 
             for (island, position) in positions {
                 screen.insert(island, position);
@@ -522,11 +504,7 @@ impl App {
                     let position = (x / width).clamp(0.0, 1.0);
 
                     self.set(|c| {
-                        c.bar
-                            .screen_positions
-                            .entry(screen_name)
-                            .or_default()
-                            .insert(i, position);
+                        c.bar.screen_positions.entry(screen_name).or_default().insert(i, position);
                     });
 
                     self.save_island_positions(n);
@@ -652,25 +630,14 @@ impl App {
         let screen_name = self.screens[n].m.name.clone();
 
         // Find the first island to the right of the pointer.
-        let next = self.screens[n]
-            .bar
-            .iter()
-            .filter(|b| b.0 != i && b.1.rect.cx() > x)
-            .min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x))
-            .map(|b| b.0);
+        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
 
         // Use this screen's order, or the shared default.
-        let mut order = self.st.cfg.bar
-            .screen_orders
-            .get(&screen_name)
-            .cloned()
-            .unwrap_or_else(|| self.st.cfg.bar.order.clone());
+        let mut order = self.st.cfg.bar.screen_orders.get(&screen_name).cloned().unwrap_or_else(|| self.st.cfg.bar.order.clone());
 
         order.retain(|o| *o != i);
 
-        let at = next
-            .and_then(|k| order.iter().position(|o| *o == k))
-            .unwrap_or(order.len());
+        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
 
         order.insert(at, i);
 
