@@ -71,6 +71,9 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// The list stays fixed while memory use changes underneath the menu.
+    Processes(String, Rc<Vec<os::stats::Instance>>, usize),
+    ConfirmEnd(String, os::stats::Instance),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +173,7 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    EndSample(String, os::stats::Instance),
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),

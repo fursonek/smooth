@@ -119,6 +119,12 @@ impl App {
                     self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
                 }
             }
+            Act::EndSample(exe, instance) => {
+                if self.run.hands_off || !smooth_platform::stats::end_confirmed(instance, &exe) {
+                    self.say(tr("Could not end the process"), &self.st.app_name(&exe));
+                }
+                self.after(Tick::Stats, 100);
+            }
             Act::EndProcess(pid) => {
                 if !wins::end_task(pid) {
                     self.say(tr("Windows did not allow it"), "");

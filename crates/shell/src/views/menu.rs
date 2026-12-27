@@ -121,6 +121,40 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
         ],
+        Menu::Processes(exe, instances, offset) => {
+            const PAGE: usize = 6;
+            let heading = |label| Some(Item { glyph: QUESTION, label, act: Act::None, bad: false });
+            let more = |start| Act::Open(What::Menu(Menu::Processes(exe.clone(), instances.clone(), start)));
+            let mut rows = vec![heading(st.app_name(exe)), i(g::FOLDER, tr("Show in folder"), Act::Reveal(exe.clone())), i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())), None];
+            if *offset > 0 {
+                rows.push(i(g::BACK, tr("Previous"), more(offset.saturating_sub(PAGE))));
+            }
+            for instance in instances.iter().skip(*offset).take(PAGE) {
+                let label = format!("{} · {}", tr("PID {}").replace("{}", &instance.pid.to_string()), bytes(instance.memory));
+                if instance.created == 0 || instance.pid == std::process::id() || smooth_platform::wins::is_shell(instance.pid) {
+                    rows.push(heading(format!("{label} · {}", tr("Protected"))));
+                } else {
+                    let confirm = Act::Open(What::Menu(Menu::ConfirmEnd(exe.clone(), *instance)));
+                    rows.push(bad(g::STOP, &format!("{}…  {label}", tr("End process")), confirm));
+                }
+            }
+            if offset + PAGE < instances.len() {
+                rows.push(i(g::RIGHT, tr("Next"), more(offset + PAGE)));
+            }
+            rows
+        }
+        Menu::ConfirmEnd(exe, instance) => {
+            let label = tr("End {}?").replace("{}", &st.app_name(exe));
+            let pid = tr("PID {}").replace("{}", &instance.pid.to_string());
+            vec![
+                Some(Item { glyph: QUESTION, label, act: Act::None, bad: false }),
+                Some(Item { glyph: QUESTION, label: pid, act: Act::None, bad: false }),
+                Some(Item { glyph: QUESTION, label: tr("Unsaved work may be lost.").into(), act: Act::None, bad: false }),
+                None,
+                i(g::CLOSE, tr("Cancel"), Act::None),
+                bad(g::STOP, tr("End process"), Act::EndSample(exe.clone(), *instance)),
+            ]
+        }
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
             let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone()))];
@@ -190,4 +224,28 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
     }
+}
+
+#[test]
+fn memory_options_require_a_separate_confirmation_for_one_snapshot() {
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let st = State::new(Default::default(), look);
+    let instances: Vec<_> = (0..8).map(|i| smooth_platform::stats::Instance { pid: 0x7fff0000 + i, created: 30, memory: 100 }).collect();
+    let sample = instances[0];
+    let menu = Menu::Processes("demo.exe".into(), std::rc::Rc::new(instances), 0);
+    let rows = items(&st, 0, &menu);
+    assert!(!rows.iter().flatten().any(|r| matches!(r.act, Act::EndSample(..))));
+    assert!(rows.iter().flatten().any(|r| matches!(r.act, Act::Open(What::Menu(Menu::Processes(_, _, 6))))));
+    let confirm = rows
+        .iter()
+        .flatten()
+        .find_map(|r| match &r.act {
+            Act::Open(What::Menu(m @ Menu::ConfirmEnd(..))) => Some(m),
+            _ => None,
+        })
+        .unwrap();
+    let options = items(&st, 0, confirm);
+    let mut choices = options.iter().flatten().filter(|r| r.glyph != QUESTION);
+    assert!(matches!(choices.next().unwrap().act, Act::None));
+    assert!(matches!(&choices.next().unwrap().act, Act::EndSample(path, id) if path == "demo.exe" && *id == sample));
 }

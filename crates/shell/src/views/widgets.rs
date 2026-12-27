@@ -186,6 +186,15 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     a.cut_top(6.0);
     for p in st.top.iter().take(TOP) {
         let mut r = a.cut_top(38.0);
+        if memory && !p.instances.is_empty() {
+            let action = Act::Open(What::Menu(Menu::Processes(p.exe.clone(), std::rc::Rc::new(p.instances.clone()), 0)));
+            let spot = ui.spot(r, &st.app_name(&p.exe), 9.0, action.clone());
+            spot.detail = bytes(p.memory);
+            spot.alt = action;
+            spot.tip = Some(tr("Process options").into());
+            ui.p.icon(g::MORE, r.cut_right(22.0), 13.0, c.dim);
+            r.cut_right(4.0);
+        }
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
         ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);

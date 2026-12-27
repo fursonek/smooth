@@ -1,4 +1,7 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
+mod end;
+pub use end::end_confirmed;
+pub use smooth_core::process::Instance;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -37,6 +40,7 @@ pub struct Process {
     pub exe: String,
     pub cpu: f32,
     pub memory: u64,
+    pub instances: Vec<Instance>,
 }
 
 #[derive(Default)]
@@ -116,7 +120,7 @@ impl Sampler {
         if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
             self.clear_top();
         }
-        let mut by_exe: HashMap<String, (f32, u64)> = HashMap::new();
+        let mut by_exe: HashMap<String, Process> = HashMap::new();
         let mut seen = HashMap::with_capacity(self.per_process.len());
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
@@ -131,7 +135,7 @@ impl Sampler {
                     let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
                     let _ = GetProcessMemoryInfo(p, &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
                     let (mut a, mut b, mut k, mut u) = Default::default();
-                    let _ = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u);
+                    let timed = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u).is_ok();
                     let mut len = buf.len() as u32;
                     let exe = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).map(|_| String::from_utf16_lossy(&buf[..len as usize])).unwrap_or_default();
                     let _ = CloseHandle(p);
@@ -139,9 +143,12 @@ impl Sampler {
                     let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
                     seen.insert(pid, (created, used));
                     if !exe.is_empty() {
-                        let entry = by_exe.entry(exe).or_insert((0.0, 0));
-                        entry.0 += cpu;
-                        entry.1 += c.PrivateUsage as u64;
+                        let entry = by_exe.entry(exe).or_insert_with_key(|path| Process { exe: path.clone(), cpu: 0.0, memory: 0, instances: vec![] });
+                        entry.cpu += cpu;
+                        entry.memory += c.PrivateUsage as u64;
+                        if by_memory {
+                            entry.instances.push(Instance { pid, created: if timed { created } else { 0 }, memory: c.PrivateUsage as u64 });
+                        }
                     }
                 }
                 more = Process32NextW(s, &mut e).is_ok();
@@ -151,13 +158,16 @@ impl Sampler {
         self.per_process = seen;
         self.process_total = total;
         self.top_at = Some(now);
-        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory }).collect();
+        let mut out: Vec<Process> = by_exe.into_values().collect();
         if by_memory {
             out.sort_by_key(|p| std::cmp::Reverse(p.memory));
         } else {
             out.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
         }
         out.truncate(n);
+        for program in &mut out {
+            program.instances.sort_by_key(|p| std::cmp::Reverse(p.memory));
+        }
         out
     }
 }
