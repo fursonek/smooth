@@ -297,6 +297,14 @@ fn tray_dock(f: &mut Flow, st: &State, ctx: Ctx) {
     let _ = c;
 }
 
+fn layout_code(st: &State) -> String {
+    if st.layout.code.is_empty() {
+        "ENG".to_string()
+    } else {
+        st.layout.code.clone()
+    }
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -347,20 +355,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            // Like the keyboard layout in the tray of Windows, but in our own colours and type.
-            // Clicking changes to the next layout installed in Windows.
-            let code = if st.layout.code.is_empty() { "ENG".to_string() } else { st.layout.code.clone() };
-            let names: Vec<&str> = st.layouts.iter().map(|l| l.name.as_str()).collect();
-            let detail = if names.len() > 1 { names.join(", ") } else { st.layout.name.clone() };
-            chunk(f, tr("Keyboard"), detail, Act::NextLayout, &mut |f| {
-                f.sized(&code, "ENG", 12.5, 600, c.dim);
-            });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
-                f.gap(7.0);
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
-            });
+            // While the pill is idle, the time, the date and the keyboard layout are there instead.
+            if st.pill() != Pill::Idle {
+                // Like the keyboard layout in the tray of Windows, but in our own colours and type.
+                // Clicking changes to the next layout installed in Windows.
+                let code = layout_code(st);
+                let names: Vec<&str> = st.layouts.iter().map(|l| l.name.as_str()).collect();
+                let detail = if names.len() > 1 { names.join(", ") } else { st.layout.name.clone() };
+                chunk(f, tr("Keyboard"), detail, Act::NextLayout, &mut |f| {
+                    f.sized(&code, "ENG", 12.5, 600, c.dim);
+                });
+                let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+                chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+                    f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                    f.gap(7.0);
+                    f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+                });
+            }
             f.gap(6.0);
             return;
         }
@@ -601,11 +612,14 @@ fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
         Pill::Idle => {
-            f.gap(18.0);
-            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
-            f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
+            let day = Date::of(st.now);
+            f.gap(14.0);
+            f.sized(&layout_code(st), "ENG", 12.5, 600, c.dim);
+            f.gap(10.0);
+            f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+            f.gap(8.0);
+            f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+            f.gap(14.0);
         }
         Pill::Agents => {
             let list = st.busy_agents();
