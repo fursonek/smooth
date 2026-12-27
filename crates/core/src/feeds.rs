@@ -125,13 +125,13 @@ pub fn contributions(html: &str) -> Vec<(Date, u8, u32)> {
 /// Counts public contributions on a local `day` from a GitHub user's Atom feed (`https://github.com/{user}.atom`).
 /// Used when local midnight has passed before GitHub's UTC contributions calendar rolls over.
 pub fn atom_contributions(xml: &str, to_local: impl Fn(i64) -> i64, day: Date) -> u32 {
-    let tag_val = |s: &str, tag: &str| -> Option<&str> {
+    fn tag_val<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
         let open = format!("<{tag}>");
         let close = format!("</{tag}>");
         let start = s.find(&open)? + open.len();
         let end = s[start..].find(&close)?;
         Some(s[start..start + end].trim())
-    };
+    }
     let mut count = 0u32;
     for entry in xml.split("<entry>").skip(1) {
         let Some(id) = tag_val(entry, "id") else { continue };
