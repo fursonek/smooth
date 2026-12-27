@@ -65,8 +65,9 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 [**Clasp**](https://github.com/yirock7/Clasp-releases) is an open-source Windows 11 tray app for AirPods and Beats.
 It shows battery estimates, reconnects headphones and lets you switch audio outputs. If you
 [install Clasp](https://github.com/yirock7/Clasp-releases/releases/latest) in its default location and run it,
-**Quick settings → Bluetooth** shows its tray status and a button to open it. You can also click the headphones
-beside Settings on **Home**, even when nothing is playing. Clasp is optional and installed separately.
+click the headphones near the clock to open Clasp or right-click them for its tray menu. The shortcut stays
+available when nothing is playing. You can also open Clasp from **Home** or see its battery status in
+**Quick settings → Bluetooth**. Smooth hides these shortcuts when Clasp is unavailable.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 

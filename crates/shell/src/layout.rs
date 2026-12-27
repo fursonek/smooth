@@ -119,6 +119,24 @@ mod tests {
         Gfx::fonts().unwrap()
     }
     #[test]
+    fn clasp_uses_one_status_slot_only_while_available() {
+        let sh = shared();
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        let width = |st: &State| bar::size(st, &sh, ctx, Island::Status).0;
+        let original = width(&st);
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.tip = "Clasp".into();
+        st.tray.push(icon);
+        assert_eq!(width(&st), original);
+        st.tray[0].clasp = true;
+        assert_eq!(width(&st), original + 34.0);
+        st.tray[0].tip = "AirPods 75%".into();
+        assert_eq!(width(&st), original + 34.0);
+        st.tray.clear();
+        assert_eq!(width(&st), original);
+    }
+
+    #[test]
     fn tray_only_takes_space_for_visible_pins() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);

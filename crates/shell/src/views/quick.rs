@@ -304,7 +304,7 @@ fn clasp_row(ui: &mut Ui, a: &mut Rect, tip: &str) {
     ui.card(row);
     let mut r = row.inset(12.0, 0.0);
     let button = r.cut_right(78.0);
-    ui.button(button.center(button.w, 32.0), None, tr("Open"), Kind::Normal, Act::Clasp);
+    ui.button(button.center(button.w, 32.0), None, tr("Open"), Kind::Normal, Act::Clasp(smooth_platform::tray::Click::Left));
     r.cut_right(6.0);
     ui.p.icon(g::HEADPHONES, r.cut_left(24.0), 18.0, ui.c.dim);
     r.cut_left(8.0);

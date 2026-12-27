@@ -66,7 +66,7 @@ pub fn draw(ui: &mut Ui) {
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     if st.tray.iter().any(|icon| icon.clasp) {
         let headphones = head.cut_right(36.0).center(34.0, 34.0);
-        ui.icon_button(headphones, g::HEADPHONES, "Clasp", Act::Clasp).tip = Some("Clasp".into());
+        ui.icon_button(headphones, g::HEADPHONES, "Clasp", Act::Clasp(smooth_platform::tray::Click::Left)).tip = Some("Clasp".into());
     }
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);

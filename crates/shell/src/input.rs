@@ -365,7 +365,7 @@ impl App {
         };
         let place = place.unwrap();
         // A tray right-click hands focus over on release, after the click is confirmed.
-        if button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_)) {
+        if button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_) | Act::Clasp(smooth_platform::tray::Click::Right)) {
             self.resume_tray_input(h);
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
@@ -960,7 +960,7 @@ impl App {
         let Some((s, r)) = self.screens[n].spot(slot, p).map(|(s, r)| (s.clone(), r)) else { return };
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
         let act = if menu { s.alt } else { s.act };
-        let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
+        let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_) | Act::Clasp(_)) { r.center_point() } else { (r.x, r.bottom()) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
     }
     /// Arrow keys on a slider change it.

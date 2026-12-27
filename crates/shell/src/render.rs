@@ -193,11 +193,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
         }
-        "bluetooth-clasp" | "home-clasp" | "home-clasp-idle" => {
+        "bar-clasp" | "bar-clasp-idle" | "bluetooth-clasp" | "home-clasp" | "home-clasp-idle" => {
             let mut icon = os::tray::Icon::default();
             icon.clasp = true;
             icon.tip = "AirPods  ·  L 80%  ·  R 75%  ·  Case 60%".into();
             st.tray.push(icon);
+            if matches!(name, "bar-clasp" | "bar-clasp-idle") {
+                st.code = None;
+                if name == "bar-clasp-idle" {
+                    st.track = None;
+                }
+                return Some(vec![]);
+            }
             if name == "bluetooth-clasp" {
                 What::Quick(Quick::Bluetooth)
             } else {

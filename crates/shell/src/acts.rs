@@ -331,11 +331,11 @@ impl App {
                 self.dirty |= topic::POWER;
             }
 
-            Act::Clasp => {
+            Act::Clasp(click) => {
                 // Icon order may have changed since the panel was drawn.
-                if let Some(index) = self.st.tray.iter().position(tray::is_clasp) {
+                if let Some(index) = self.st.tray.iter().position(|icon| icon.clasp && tray::is_clasp(icon)) {
                     self.close(false);
-                    self.tray_icon(index, at, tray::Click::Left);
+                    self.tray_icon(index, at, click);
                 }
             }
             Act::Tray(i) => {

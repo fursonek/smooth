@@ -1947,9 +1947,9 @@ impl App {
                     icons.insert(format!("tray:{i}"), b);
                 }
                 drop(icons);
-                // Only adding or removing the shortcut changes Home. Ignore battery text updates.
-                if self.panel() == Some(&What::Home) && self.st.tray.iter().any(|icon| icon.clasp) != v.iter().any(|icon| icon.clasp) {
-                    self.dirty |= topic::VIEW;
+                // Battery text changes only affect Bluetooth. Redraw the shortcuts when Clasp appears or leaves.
+                if self.st.tray.iter().any(|icon| icon.clasp) != v.iter().any(|icon| icon.clasp) {
+                    self.dirty |= topic::CLASP;
                 }
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;

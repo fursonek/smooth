@@ -310,6 +310,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
+            if st.tray.iter().any(|icon| icon.clasp) {
+                f.add(34.0, |ui, r| {
+                    let hit = r.center(r.w, r.h - 8.0);
+                    ui.p.icon(g::HEADPHONES, hit, 16.0, c.text);
+                    let button = ui.spot(hit, "Clasp", 14.0, Act::Clasp(smooth_platform::tray::Click::Left));
+                    button.tip = Some("Clasp".into());
+                    button.alt = Act::Clasp(smooth_platform::tray::Click::Right);
+                });
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
