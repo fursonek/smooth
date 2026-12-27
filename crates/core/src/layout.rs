@@ -27,6 +27,127 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// A centred row with individual gaps between islands.
+pub fn row_custom<K: Copy>(
+    items: &[Item<K>],
+    width: f32,
+    gaps: &[f32],
+) -> Vec<Placed<K>> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+
+    let total_width: f32 = items.iter().map(|i| i.w).sum();
+
+    let total_gaps: f32 = (0..items.len() - 1)
+        .map(|i| gaps.get(i).copied().unwrap_or(8.0).max(0.0))
+        .sum();
+
+    let total = total_width + total_gaps;
+    let mut x = ((width - total) / 2.0).round();
+
+    let mut placed = Vec::with_capacity(items.len());
+
+    for (index, item) in items.iter().enumerate() {
+        placed.push(Placed {
+            kind: item.kind,
+            x,
+            w: item.w,
+        });
+
+        x += item.w;
+
+        if index < items.len() - 1 {
+            x += gaps.get(index).copied().unwrap_or(8.0).max(0.0);
+        }
+    }
+
+    placed
+}
+
+/// Place islands at preferred horizontal positions.
+/// Move neighbours only when necessary to prevent overlap.
+pub fn row_positioned<K: Copy>(
+    items: &[Item<K>],
+    width: f32,
+    positions: &[f32],
+    gap: f32,
+    margin: f32,
+) -> Vec<Placed<K>> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+
+    let n = items.len();
+    let gap = gap.max(0.0);
+    let margin = margin.max(0.0);
+    let right = (width - margin).max(margin);
+
+    let mut placed = Vec::with_capacity(n);
+
+    for (index, item) in items.iter().enumerate() {
+        let fraction = positions
+            .get(index)
+            .copied()
+            .unwrap_or(0.5);
+
+        let fraction = if fraction.is_finite() {
+            fraction.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+
+        let max_x = (right - item.w).max(margin);
+
+        let x = (fraction * width - item.w / 2.0)
+            .clamp(margin, max_x);
+
+        placed.push(Placed {
+            kind: item.kind,
+            x,
+            w: item.w,
+        });
+    }
+
+    // Resolve overlaps by moving the nearest neighbours.
+    for i in 1..n {
+        let minimum = placed[i - 1].x + placed[i - 1].w + gap;
+
+        if placed[i].x < minimum {
+            let overlap = minimum - placed[i].x;
+
+            // Move the left neighbour back when possible.
+            let available_left = placed[0].x - margin;
+            let shift_left = overlap.min(available_left.max(0.0));
+
+            if shift_left > 0.0 {
+                for p in &mut placed[..i] {
+                    p.x -= shift_left;
+                }
+            }
+
+            // Move the current island only as far as needed.
+            let minimum = placed[i - 1].x + placed[i - 1].w + gap;
+            placed[i].x = placed[i].x.max(minimum);
+        }
+    }
+
+    // If the right edge is exceeded, push backwards.
+    for i in (0..n).rev() {
+        let limit = if i == n - 1 {
+            right - placed[i].w
+        } else {
+            placed[i + 1].x - gap - placed[i].w
+        };
+
+        if placed[i].x > limit {
+            placed[i].x = limit;
+        }
+    }
+
+    placed
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -94,6 +215,93 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn positioned_islands_preserve_free_positions() {
+        let items = [
+            Item { kind: 'a', w: 100.0 },
+            Item { kind: 'b', w: 100.0 },
+            Item { kind: 'c', w: 100.0 },
+        ];
+
+        let placed = row_positioned(
+            &items,
+            1000.0,
+            &[0.15, 0.50, 0.85],
+            8.0,
+            8.0,
+        );
+
+        assert_eq!(placed[0].x, 100.0);
+        assert_eq!(placed[1].x, 450.0);
+        assert_eq!(placed[2].x, 800.0);
+    }
+    #[test]
+    fn positioned_islands_stay_on_screen() {
+        let items = [
+            Item { kind: 'a', w: 200.0 },
+            Item { kind: 'b', w: 200.0 },
+            Item { kind: 'c', w: 200.0 },
+        ];
+
+        let placed = row_positioned(
+            &items,
+            800.0,
+            &[0.95, 0.95, 0.95],
+            8.0,
+            8.0,
+        );
+
+        assert!(placed[0].x >= 8.0);
+
+        assert!(
+            placed.last().unwrap().x
+                + placed.last().unwrap().w
+                <= 792.0
+        );
+    }
+    #[test]
+    fn positioned_islands_do_not_overlap() {
+        let items = [
+            Item { kind: 'a', w: 100.0 },
+            Item { kind: 'b', w: 100.0 },
+            Item { kind: 'c', w: 100.0 },
+        ];
+
+        let placed = row_positioned(
+            &items,
+            1000.0,
+            &[0.1, 0.1, 0.1],
+            8.0,
+            8.0,
+        );
+
+        for pair in placed.windows(2) {
+            assert!(
+                pair[1].x >= pair[0].x + pair[0].w + 8.0,
+                "Islands overlap: {:?}",
+                pair
+            );
+        }
+
+        assert!(placed[0].x >= 8.0);
+        assert!(placed.last().unwrap().x + 100.0 <= 992.0);
+    }
+
+    #[test]
+    fn custom_gaps_are_respected() {
+        let items = [
+            Item { kind: 'a', w: 100.0 },
+            Item { kind: 'b', w: 100.0 },
+            Item { kind: 'c', w: 100.0 },
+        ];
+
+        let placed = row_custom(&items, 1000.0, &[20.0, 100.0]);
+
+        assert_eq!(placed.len(), 3);
+        assert_eq!(placed[0].x, 290.0);
+        assert_eq!(placed[1].x, 410.0);
+        assert_eq!(placed[2].x, 610.0);
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

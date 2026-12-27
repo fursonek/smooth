@@ -1,6 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
+use crate::layout;
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
@@ -53,6 +54,44 @@ const WINDOW_DRAG: f32 = 14.0;
 const NOTCH: f32 = 92.0;
 
 impl App {
+    fn save_island_positions(&mut self, n: usize) {
+        let screen_name = self.screens[n].m.name.clone();
+        let mut ctx = self.screens[n].ctx;
+
+        if ctx.w <= 0.0 {
+            return;
+        }
+
+        let places = layout::islands_on_screen(
+            &self.st,
+            &self.gfx.shared,
+            &mut ctx,
+            None,
+            &screen_name,
+        );
+
+        let positions: Vec<(Island, f32)> = places
+            .iter()
+            .map(|(island, rect)| {
+                (
+                    *island,
+                    ((rect.x + rect.w / 2.0) / ctx.w).clamp(0.0, 1.0),
+                )
+            })
+            .collect();
+
+        self.set(|c| {
+            let screen = c
+                .bar
+                .screen_positions
+                .entry(screen_name)
+                .or_default();
+
+            for (island, position) in positions {
+                screen.insert(island, position);
+            }
+        });
+    }
     fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win)
     }
@@ -133,7 +172,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -466,7 +505,24 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
-            Grab::Island(..) => {
+            Grab::Island(i) => {
+                let screen_name = self.screens[n].m.name.clone();
+                let width = self.screens[n].ctx.w;
+
+                if width > 0.0 {
+                    let position = (x / width).clamp(0.0, 1.0);
+
+                    self.set(|c| {
+                        c.bar
+                            .screen_positions
+                            .entry(screen_name)
+                            .or_default()
+                            .insert(i, position);
+                    });
+
+                    self.save_island_positions(n);
+                }
+
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
@@ -581,17 +637,38 @@ impl App {
         }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((i, x));
+        self.shown.held = Some((self.screens[n].m.id, i, x));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
-        let mut order = self.st.cfg.bar.order.clone();
+
+        let screen_name = self.screens[n].m.name.clone();
+
+        // Find the first island to the right of the pointer.
+        let next = self.screens[n]
+            .bar
+            .iter()
+            .filter(|b| b.0 != i && b.1.rect.cx() > x)
+            .min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x))
+            .map(|b| b.0);
+
+        // Use this screen's order, or the shared default.
+        let mut order = self.st.cfg.bar
+            .screen_orders
+            .get(&screen_name)
+            .cloned()
+            .unwrap_or_else(|| self.st.cfg.bar.order.clone());
+
         order.retain(|o| *o != i);
-        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
+
+        let at = next
+            .and_then(|k| order.iter().position(|o| *o == k))
+            .unwrap_or(order.len());
+
         order.insert(at, i);
-        if order != self.st.cfg.bar.order {
-            self.set(|c| c.bar.order = order);
-        }
+
+        // Save only this screen's order.
+        self.set(|c| {
+            c.bar.screen_orders.insert(screen_name, order);
+        });
     }
 
     fn wheel(&mut self, h: isize, delta: i32, x: i32, y: i32) {

@@ -171,6 +171,9 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    pub custom_gaps: Vec<f32>,
+    pub screen_positions: BTreeMap<String, BTreeMap<Island, f32>>,
+    pub screen_orders: BTreeMap<String, Vec<Island>>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -325,6 +328,9 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            custom_gaps: vec![],
+            screen_positions: BTreeMap::new(),
+            screen_orders: BTreeMap::new(),
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,

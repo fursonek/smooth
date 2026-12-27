@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, row, row_custom, row_positioned, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -15,8 +15,29 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
-pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let order = &st.cfg.bar.order;
+pub fn islands(
+    st: &State,
+    sh: &Shared,
+    ctx: &mut Ctx,
+    grown: Option<(Island, (f32, f32))>,
+) -> Vec<(Island, Rect)> {
+    islands_on_screen(st, sh, ctx, grown, "")
+}
+
+pub fn islands_on_screen(
+    st: &State,
+    sh: &Shared,
+    ctx: &mut Ctx,
+    grown: Option<(Island, (f32, f32))>,
+    screen_name: &str,
+) -> Vec<(Island, Rect)> {
+    let order = st
+        .cfg
+        .bar
+        .screen_orders
+        .get(screen_name)
+        .filter(|order| !order.is_empty())
+        .unwrap_or(&st.cfg.bar.order);
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
@@ -38,7 +59,52 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
-    let mut placed = row(&items, ctx.w, GAP);
+    let mut placed = if let Some(positions) =
+        st.cfg.bar.screen_positions.get(screen_name)
+    {
+        if positions.is_empty() {
+            if st.cfg.bar.custom_gaps.is_empty() {
+                row(&items, ctx.w, GAP)
+            } else {
+                row_custom(&items, ctx.w, &st.cfg.bar.custom_gaps)
+            }
+        } else {
+            let defaults = if st.cfg.bar.custom_gaps.is_empty() {
+                row(&items, ctx.w, GAP)
+            } else {
+                row_custom(&items, ctx.w, &st.cfg.bar.custom_gaps)
+            };
+
+            let fractions: Vec<f32> = items
+                .iter()
+                .zip(defaults.iter())
+                .map(|(item, default)| {
+                    positions
+                        .get(&item.kind)
+                        .copied()
+                        .unwrap_or_else(|| {
+                            if ctx.w > 0.0 {
+                                (default.x + default.w / 2.0) / ctx.w
+                            } else {
+                                0.5
+                            }
+                        })
+                })
+                .collect();
+
+            row_positioned(
+                &items,
+                ctx.w,
+                &fractions,
+                GAP,
+                MARGIN,
+            )
+        }
+    } else if st.cfg.bar.custom_gaps.is_empty() {
+        row(&items, ctx.w, GAP)
+    } else {
+        row_custom(&items, ctx.w, &st.cfg.bar.custom_gaps)
+    };
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
