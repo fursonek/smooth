@@ -103,6 +103,25 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+/// A menu at a point of the settings, which have no bar to keep clear of.
+pub fn within(ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
+    let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
+    rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+}
+/// The name of something in the settings: above it, or below where there is no room.
+pub fn beside(ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
+    let above = from.y - gap - s.1;
+    let y = if above < MARGIN { from.bottom() + gap } else { above };
+    rect((from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), y, s.0, s.1)
+}
+/// Where the window of the settings may be on a screen, by its top left corner: its header stays within reach.
+/// All of it in pixels of the desktop; `strip`: what the bar takes, and whether it is at the top.
+pub fn keep_reach(at: (i32, i32), w: i32, screen: (i32, i32, i32, i32), strip: (i32, bool), k: f32) -> (i32, i32) {
+    let (sx, sy, sw, sh) = screen;
+    let (side, head) = ((140.0 * k) as i32, (60.0 * k) as i32);
+    let (top, bottom) = if strip.1 { (sy + strip.0, sy + sh) } else { (sy, sy + sh - strip.0) };
+    (at.0.clamp(sx + side - w, (sx + sw - side).max(sx + side - w)), at.1.clamp(top, (bottom - head).max(top)))
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -237,6 +256,23 @@ mod tests {
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
+        }
+    }
+    #[test]
+    fn the_settings_stay_within_reach() {
+        let screen = (0, 0, 1920, 1080);
+        let keep = |at, strip| keep_reach(at, 880, screen, strip, 1.0);
+        assert_eq!(keep((500, 200), (40, false)), (500, 200));
+        assert_eq!(keep((-5000, -300), (40, false)), (140 - 880, 0));
+        assert_eq!(keep((5000, 5000), (40, false)), (1780, 980));
+        assert_eq!(keep((0, 0), (40, true)), (0, 40));
+        let ctx = Ctx { apps: 0, monitor: 0, w: 880.0, h: 620.0 };
+        for y in [0.0, 300.0, 619.0] {
+            for s in [(200.0, 100.0), (200.0, 592.0)] {
+                let r = within(ctx, 870.0, y, s);
+                assert!(r.x >= MARGIN && r.right() <= 880.0 - MARGIN && r.y >= MARGIN && r.bottom() <= 620.0 - MARGIN, "{r:?}");
+            }
+            assert!(beside(ctx, rect(840.0, y, 32.0, 32.0), (90.0, 30.0), 9.0).y >= MARGIN);
         }
     }
     #[test]

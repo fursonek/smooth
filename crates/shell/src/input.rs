@@ -41,6 +41,8 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// The window of the settings, held by its header at this point from its corner, in pixels.
+    Frame(i32, i32),
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -108,6 +110,9 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
+        if let Grab::Frame(dx, dy) = self.grab {
+            return self.move_window((sx - dx, sy - dy));
+        }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
@@ -138,7 +143,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.idle() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -176,7 +181,7 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
-            Grab::Window => {}
+            Grab::Window | Grab::Frame(..) => {}
         }
     }
 
@@ -195,7 +200,7 @@ impl App {
             let (x, y) = s.point(x - s.m.x, y - s.m.y);
             s.hit(&self.st, x, y).is_some()
         };
-        let back = c.home.contains(x as f32, y as f32) || self.screens.iter().any(glass);
+        let back = c.home.contains(x as f32, y as f32) || self.screens.iter().filter(|s| !s.frame).any(glass);
         c.to = if back { None } else { wins::landing(c.win, x, y) };
         self.shown.cargo = Some(c);
         if self.dirty == 0 {
@@ -294,10 +299,10 @@ impl App {
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
-        } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
+        } else if self.idle() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+        } else if windows.is_some() && self.idle() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }
@@ -318,13 +323,13 @@ impl App {
         let mon = self.screens[n].m.id;
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
-                if self.soft || self.shown.panel.is_none() {
+                if self.soft || self.idle() {
                     self.open_soft(What::Windows(id.clone()), mon, r);
                 }
                 return;
             }
         }
-        if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
+        if matches!(s.act, Act::Open(What::Shot)) && self.idle() {
             return self.open_soft(What::Shot, mon, r);
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
@@ -360,6 +365,13 @@ impl App {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
+                // Between its buttons, the header is what the window is moved by.
+                let head = self.screens[n].frame && slot == Slot::Sheet && y < crate::views::settings::HEAD;
+                if head && button == Button::Left {
+                    win::capture(Some(h));
+                    let m = &self.screens[n].m;
+                    self.grab = Grab::Frame(sx - m.x, sy - m.y);
+                }
             }
             return;
         };
@@ -368,12 +380,17 @@ impl App {
         if button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_)) {
             self.resume_tray_input(h);
         }
+        // A click in the settings is not for a preview over the bar.
+        if self.soft && self.screens[n].frame {
+            self.close(false);
+            self.sync_window();
+        }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
         if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -480,6 +497,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            // Screen readers have to hear where it is now.
+            Grab::Frame(..) => crate::uia::publish(self),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -511,7 +530,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            Grab::Text(..) | Grab::Frame(..) => {}
         }
     }
 
@@ -1220,7 +1239,7 @@ impl App {
         self.cancel(Tick::Unhover);
         if !self.run.hands_off {
             let front = wins::foreground();
-            if !self.screens.iter().any(|s| s.input == front) {
+            if !self.ours(front) {
                 self.before = front;
             }
             win::focus(h);
@@ -1237,7 +1256,7 @@ impl App {
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
+                if on_pill && self.idle() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);

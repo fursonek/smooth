@@ -155,6 +155,8 @@ pub enum Act {
     Open(What),
     Toggle(What),
     Close,
+    /// Put the window of the settings away, on the bar.
+    Minimize,
     App(String),
     Windows(String),
     Launch(String),
