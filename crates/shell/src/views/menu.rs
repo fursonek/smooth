@@ -34,20 +34,20 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
-        Menu::Task(id) => {
+        Menu::Task(id, exe) => {
             // A restart would start it again without its arguments and not as administrator.
             let elevated = st.wins.iter().any(|w| st.owner.get(&w.hwnd).map(|o| o == id).unwrap_or(false) && wins::elevated(w.pid));
             // An app that its updater starts (`Update.exe`) would be started as the updater instead.
             let updater = st.app(id).map(|a| smooth_platform::util::file_stem(&a.target).eq_ignore_ascii_case("update")).unwrap_or(false);
             let mut v = vec![];
             if !elevated && !updater {
-                v.push(i(g::RESTART, tr("Restart"), Act::RestartApp(id.clone())));
+                v.push(i(g::RESTART, tr("Restart"), Act::RestartApp(id.clone(), exe.clone())));
             }
             // Explorer is also the desktop.
             if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
-                v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
+                v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone(), exe.clone())));
             }
-            v.push(i(g::CLOSE, tr("Close"), Act::CloseApp(id.clone())));
+            v.push(i(g::CLOSE, tr("Close"), Act::CloseApp(id.clone(), exe.clone())));
             v
         }
         Menu::App(id) => {
@@ -75,15 +75,15 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
-                v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
+                v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone(), String::new())));
                 // Explorer is also the desktop.
                 if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
-                    v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
+                    v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone(), String::new())));
                 }
                 // A restart would start it again without its arguments and not as administrator.
                 let elevated = st.wins.iter().any(|w| st.owner.get(&w.hwnd).map(|o| o == id).unwrap_or(false) && wins::elevated(w.pid));
                 if !game && !elevated {
-                    v.push(i(g::RESTART, tr("Restart"), Act::RestartApp(id.clone())));
+                    v.push(i(g::RESTART, tr("Restart"), Act::RestartApp(id.clone(), String::new())));
                 }
             }
             v

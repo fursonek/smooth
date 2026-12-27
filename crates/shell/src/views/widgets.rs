@@ -191,13 +191,12 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
         // than one app runs this file, none can be named, so the way of a single app is taken.
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let owners: Vec<&String> = st.wins.iter().filter(|w| w.exe.eq_ignore_ascii_case(&p.exe)).filter_map(|w| st.owner.get(&w.hwnd)).collect();
-        let id = if owners.iter().all(|o| Some(*o) == owners.first().copied()) {
-            owners.first().map(|o| (*o).clone()).unwrap_or_else(|| smooth_core::tasks::match_app("", &p.exe, &apps).map(|i| st.apps[i].id.clone()).unwrap_or_else(|| p.exe.clone()))
-        } else {
-            smooth_core::tasks::match_app("", &p.exe, &apps).map(|i| st.apps[i].id.clone()).unwrap_or_else(|| p.exe.clone())
-        };
-        let s = ui.spot(r.inset(-6.0, 0.0), &name, 16.0, Act::Open(What::Menu(Menu::Task(id.clone()))));
-        s.alt = Act::Open(What::Menu(Menu::Task(id)));
+        let same = |o: &&String| Some(*o) == owners.first().copied();
+        let matched = || smooth_core::tasks::match_app("", &p.exe, &apps).map(|i| st.apps[i].id.clone());
+        let id = if owners.iter().all(same) { owners.first().map(|o| (*o).clone()).or_else(matched).unwrap_or_else(|| p.exe.clone()) } else { matched().unwrap_or_else(|| p.exe.clone()) };
+        // The file that was measured, for the actions to find a program that has no window.
+        let s = ui.spot(r.inset(-6.0, 0.0), &name, 16.0, Act::Open(What::Menu(Menu::Task(id.clone(), p.exe.clone()))));
+        s.alt = Act::Open(What::Menu(Menu::Task(id, p.exe.clone())));
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
         ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);

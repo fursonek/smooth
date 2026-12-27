@@ -102,6 +102,22 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
     })
 }
 
+/// Which files stand for a program: its id, the file behind its shortcut, and the file that was measured.
+/// Paths that differ only in how they are written are one file. The desktop's file is never one of them,
+/// for its windows belong to no single program.
+pub fn files_of(id: &str, target: &str, exe: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut seen = std::collections::HashSet::new();
+    for f in [id.to_string(), target.to_string(), exe.to_string()] {
+        let low = f.to_lowercase();
+        if low.ends_with("\\windows\\explorer.exe") || !low.contains(":\\") || !seen.insert(low) {
+            continue;
+        }
+        out.push(f);
+    }
+    out
+}
+
 /// Which task owns a media session? Each window supplies (task, app id, executable).
 /// Some players publish only a file name. Two browser profiles can share that file.
 pub fn media_owner<'a>(source: &str, windows: impl Iterator<Item = (&'a str, &'a str, &'a str)> + Clone) -> Option<&'a str> {
@@ -176,6 +192,17 @@ mod tests {
         let id = "steam://rungameid/10";
         assert!(same_steam_game(id, "Game", id, "Game "));
         assert!(same_steam_game(id, "Game Edition", id, "Game: Edition"));
+    }
+    #[test]
+    fn files_of_a_program_leave_out_what_is_not_a_file() {
+        // An app id is not a file, and the desktop's file stands for no single program.
+        assert_eq!(
+            files_of("Discord.Discord", r"C:\Users\x\AppData\Local\Update.exe", r"C:\Users\x\AppData\Local\app-1.0\Discord.exe"),
+            s(&[r"C:\Users\x\AppData\Local\Update.exe", r"C:\Users\x\AppData\Local\app-1.0\Discord.exe"])
+        );
+        assert_eq!(files_of("Microsoft.Windows.Explorer", r"C:\Windows\explorer.exe", r"C:\Windows\explorer.exe"), s(&[]));
+        assert_eq!(files_of(r"E:\stema\Steam.exe", r"E:\stema\steam.exe", ""), s(&[r"E:\stema\Steam.exe"]));
+        assert_eq!(files_of("steam:rungameid/10", "", ""), s(&[]));
     }
     #[test]
     fn steam_games_can_share_a_title() {

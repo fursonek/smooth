@@ -31,6 +31,12 @@ fn main() {
                 l.list();
                 println!("second listing {:?}", t.elapsed());
             }
+            "pids" => {
+                let t = Instant::now();
+                let v = wins::pids_of(&std::env::args().nth(2).unwrap_or_default());
+                println!("{v:?} in {:?}", t.elapsed());
+                break;
+            }
             "apps" => {
                 let v = apps::installed();
                 println!("{} apps, {:?}", v.len(), t.elapsed());

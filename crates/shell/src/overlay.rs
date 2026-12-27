@@ -413,7 +413,7 @@ impl Overlay {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(m) => {
                     // The task menu opens up and to the right of the pointer, over its list.
-                    let f = if matches!(m, Menu::Task(_)) { layout::at_left } else { layout::at };
+                    let f = if matches!(m, Menu::Task(..)) { layout::at_left } else { layout::at };
                     f(st, cx.ctx, p.from.x, p.from.y, s)
                 }
                 // Magnified apps reach above the bar.

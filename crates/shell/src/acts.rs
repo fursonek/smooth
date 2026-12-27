@@ -106,10 +106,10 @@ impl App {
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
             }),
-            Act::CloseApp(id) => {
+            Act::CloseApp(id, exe) => {
                 // A program without a window is ended by its file, for there is nothing to close.
                 // A window on another desktop or of another profile is not seen here, so its file asks first.
-                if let Some(pids) = self.windowless(&id) {
+                if let Some(pids) = self.windowless(&id, &exe) {
                     let failed = pids.iter().filter(|p| !wins::end_task(**p)).count();
                     if failed > 0 {
                         self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
@@ -120,11 +120,11 @@ impl App {
                     wins::close(h);
                 }
             }
-            Act::EndTask(id) => {
+            Act::EndTask(id, exe) => {
                 let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
                 // A program without a window (only its tray icon) is ended by its file.
                 if pids.is_empty() {
-                    if let Some(by_file) = self.windowless(&id) {
+                    if let Some(by_file) = self.windowless(&id, &exe) {
                         pids = by_file;
                     }
                 }
@@ -140,7 +140,7 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
-            Act::RestartApp(id) => self.restart(&id),
+            Act::RestartApp(id, exe) => self.restart(&id, &exe),
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
@@ -446,30 +446,20 @@ impl App {
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
-    /// The live processes of this program, by the file that runs them, for one without a window.
+    /// The live processes of this program, by the files that run it, for one without a window.
     /// `None` when a window of the system belongs to one of them, for then it is not tray-only.
-    fn windowless(&self, id: &str) -> Option<Vec<u32>> {
-        let pids = self.pids_by_file(id);
+    fn windowless(&self, id: &str, exe: &str) -> Option<Vec<u32>> {
+        let pids = self.pids_by_file(id, exe);
         if pids.is_empty() || self.st.wins.iter().any(|w| pids.contains(&w.pid)) {
             return None;
         }
         Some(pids)
     }
-    /// The live processes of this program, by the file that runs them, for one without a window.
-    fn pids_by_file(&self, id: &str) -> Vec<u32> {
-        let mut files = vec![id.to_string()];
-        if let Some(a) = self.st.app(id) {
-            files.push(a.target.clone());
-        }
+    /// The live processes of this program, by the files that run it, for one without a window.
+    fn pids_by_file(&self, id: &str, exe: &str) -> Vec<u32> {
         let mut out = vec![];
-        for f in &files {
-            // One file of the desktop is behind many shortcuts; its windows are not this app's.
-            if f.to_lowercase().ends_with("\\windows\\explorer.exe") {
-                continue;
-            }
-            if f.contains(":\\") && !files.iter().any(|o| o != f && o.eq_ignore_ascii_case(f)) {
-                out.extend(wins::pids_of(f));
-            }
+        for f in smooth_core::tasks::files_of(id, self.st.app(id).map(|a| a.target.as_str()).unwrap_or(""), exe) {
+            out.extend(wins::pids_of(&f));
         }
         out.sort_unstable();
         out.dedup();
@@ -523,7 +513,9 @@ impl App {
     }
     /// Close the program and open it again. The way it was started (its arguments, its
     /// elevation) cannot be kept, so a program run as administrator is not offered this.
-    fn restart(&mut self, id: &str) {
+    /// `exe` is the file the islands measured, and is empty when the way here was the bar's menu.
+    /// A program of the bar without a window is only started, for its processes may be busy unseen.
+    fn restart(&mut self, id: &str, exe: &str) {
         // Windows of every monitor: the program is to end, not a card on one of them.
         let mut pids: Vec<u32> = Vec::new();
         let mut windows: Vec<isize> = Vec::new();
@@ -537,32 +529,69 @@ impl App {
         pids.dedup();
         let name = self.st.app_name(id);
         if pids.is_empty() {
-            return self.launch(id.to_string(), false);
+            // The way of the tray belongs to the islands, whose file was measured. The bar's
+            // menu only starts a program it sees no window of.
+            if exe.is_empty() {
+                return self.launch(id.to_string(), false);
+            }
+            // The file that was measured is the one that really runs, also behind an updater.
+            // A file of the desktop is left alone, for its windows are never this app's.
+            let exe = if exe.to_lowercase().ends_with("\\windows\\explorer.exe") { "" } else { exe };
+            let all = self.pids_by_file(id, exe);
+            let windows: Vec<isize> = self.st.wins.iter().filter(|w| all.contains(&w.pid)).map(|w| w.hwnd).collect();
+            if all.is_empty() || !windows.is_empty() {
+                // Nobody is running under this file, or someone of them owns a window:
+                // ask that one to close, as any program with a window is asked.
+                if windows.is_empty() {
+                    return self.launch(id.to_string(), false);
+                }
+                return self.restart_windows(id, all, windows, &name);
+            }
+            return self.restart_tray(id, &all, &name);
         }
-        let (id, name, link) = (id.to_string(), name, self.link.clone());
+        self.restart_windows(id, pids, windows, &name)
+    }
+    /// Close the windows of a program that has some, then end whoever stays, and start it again.
+    fn restart_windows(&mut self, id: &str, pids: Vec<u32>, windows: Vec<isize>, name: &str) {
+        let (id, pids, name, link) = (id.to_string(), pids, name.to_string(), self.link.clone());
         util::thread("restart", move || {
             for h in windows {
                 wins::close(h);
             }
-            // Most programs end when their window is closed. Whoever stays is asked harder.
-            // A program that is already gone counts as ended; one that cannot be asked stays up.
-            let mut refused = false;
-            for p in &pids {
-                if wins::wait_exit(*p, Duration::ZERO) {
-                    continue;
-                }
-                if wins::elevated(*p) || wins::is_shell(*p) {
-                    refused = true; // Ending it needs permission, and starting it again would not be it.
-                    continue;
-                }
-                if !wins::wait_exit(*p, Duration::from_secs(5)) {
-                    wins::end_task(*p);
-                }
-            }
+            let refused = Self::end_pids(&pids, true);
             // Whatever happened, the program belongs in front again.
             apps::launch(&id, false);
             link.send(Msg::Restarted(name, refused));
         });
+    }
+    /// End the processes of a program without a window, and start it again.
+    fn restart_tray(&mut self, id: &str, pids: &[u32], name: &str) {
+        let (id, pids, name, link) = (id.to_string(), pids.to_vec(), name.to_string(), self.link.clone());
+        util::thread("restart", move || {
+            let refused = Self::end_pids(&pids, false);
+            // Whatever happened, the program belongs in front again.
+            apps::launch(&id, false);
+            link.send(Msg::Restarted(name, refused));
+        });
+    }
+    /// Close nothing: ask every process to end, and say who was refused. True when any was.
+    /// `asked` is whether their windows were asked to close first; one without is ended at once.
+    fn end_pids(pids: &[u32], asked: bool) -> bool {
+        let mut refused = false;
+        for p in pids {
+            if wins::wait_exit(*p, Duration::ZERO) {
+                continue;
+            }
+            if wins::elevated(*p) || wins::is_shell(*p) {
+                refused = true; // Ending it needs permission, and starting it again would not be it.
+                continue;
+            }
+            // A window that was asked to close may take its time; a tray program does not answer.
+            if !wins::wait_exit(*p, if asked { Duration::from_secs(5) } else { Duration::ZERO }) {
+                refused |= !wins::end_task(*p);
+            }
+        }
+        refused
     }
     fn timer(&mut self, secs: i64, focus: bool) {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
