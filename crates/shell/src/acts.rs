@@ -107,12 +107,24 @@ impl App {
                 c.bar.icons.remove(&id);
             }),
             Act::CloseApp(id) => {
-                for h in self.windows_of(&id, at.monitor) {
+                let windows = self.windows_of(&id, at.monitor);
+                // A program without a window is ended by its file, for there is nothing to close.
+                if windows.is_empty() && !self.st.tasks.iter().any(|t| t.id == *id) {
+                    for p in self.pids_by_file(&id) {
+                        wins::end_task(p);
+                    }
+                    return;
+                }
+                for h in windows {
                     wins::close(h);
                 }
             }
             Act::EndTask(id) => {
                 let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
+                // A program without a window (only its tray icon) is ended by its file.
+                if pids.is_empty() {
+                    pids = self.pids_by_file(&id);
+                }
                 pids.sort_unstable();
                 pids.dedup();
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
@@ -430,6 +442,22 @@ impl App {
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
+    }
+    /// The live processes of this program, by the file that runs them, for one without a window.
+    fn pids_by_file(&self, id: &str) -> Vec<u32> {
+        let mut files = vec![id.to_string()];
+        if let Some(a) = self.st.app(id) {
+            files.push(a.target.clone());
+        }
+        let mut out = vec![];
+        for f in files {
+            if f.contains(":\\") {
+                out.extend(wins::pids_of(&f));
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, monitor: isize) {

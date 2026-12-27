@@ -377,6 +377,25 @@ pub fn wait_exit(pid: u32, limit: Duration) -> bool {
         r
     }
 }
+/// The live processes whose file is this one, tray programs included.
+pub fn pids_of(exe: &str) -> Vec<u32> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut out = vec![];
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            let pid = e.th32ProcessID;
+            if pid > 4 && process_path(pid).map(|p| p.eq_ignore_ascii_case(exe)).unwrap_or(false) {
+                out.push(pid);
+            }
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    out
+}
 pub fn elevated(pid: u32) -> bool {
     use windows::Win32::Security::*;
     unsafe {
