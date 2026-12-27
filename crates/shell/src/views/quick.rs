@@ -2,7 +2,9 @@
 use super::bar::{battery_glyph, net_glyph, net_name, percent, signal_glyph, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::painter::Shared;
 use smooth_core::i18n::tr;
+use smooth_core::ime::Method;
 use smooth_core::mobile::Mobile;
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
@@ -12,6 +14,8 @@ const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
 const INPUT_H: f32 = 52.0;
+/// around the list of Win+Space
+const EDGE: f32 = 8.0;
 
 fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
@@ -426,6 +430,43 @@ fn input(ui: &mut Ui, mut a: Rect) {
     ui.out.body = Some((a, st.input.methods.len() as f32 * INPUT_H));
 }
 
+/// input method with its sign (on: this is the one, used: it already types)
+fn method(ui: &mut Ui, r: Rect, m: &Method, on: bool, used: bool) {
+    let c = ui.c;
+    ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
+    ui.spot(r, &format!("{}, {}", m.name, m.language), 12.0, Act::Input(m.id)).role = Role::Radio(on);
+    let mut r = r.inset(14.0, 0.0);
+    let check = r.cut_right(20.0);
+    if used {
+        ui.p.icon(g::CHECK, check, 13.0, c.accent);
+    }
+    ui.center(&smooth_core::ime::language(m.id.lang, &m.tag), r.cut_left(28.0), 15.0, 600, if on { c.accent } else { c.dim });
+    r.cut_left(12.0);
+    ui.text(&m.name, rect(r.x, r.cy() - 18.0, r.w, 19.0), 13.0, if on { 600 } else { 400 }, c.text);
+    ui.text(&m.language, rect(r.x, r.cy() + 1.0, r.w, 16.0), 11.5, 400, c.dim);
+}
+
+/// list of Win+Space, as wide as its names
+pub fn methods_size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
+    let all = &st.input.methods;
+    let text = all.iter().map(|m| sh.measure(&m.name, 13.0, 600, None).0.max(sh.measure(&m.language, 11.5, 400, None).0)).fold(0.0, f32::max);
+    ((text.ceil() + 88.0 + 2.0 * EDGE).clamp(240.0, W), (all.len() as f32 * INPUT_H + 2.0 * EDGE).min(ctx.h - 120.0))
+}
+pub fn methods(ui: &mut Ui) {
+    ui.out.body = Some((ui.p.area().inset(EDGE, EDGE), ui.st.input.methods.len() as f32 * INPUT_H));
+}
+pub fn methods_body(ui: &mut Ui) {
+    let (st, mut a) = (ui.st, ui.p.area());
+    for (i, m) in st.input.methods.iter().enumerate() {
+        let r = a.cut_top(INPUT_H).inset(0.0, 2.0);
+        let on = st.method == Some(m.id);
+        if on {
+            ui.out.ring = Some((r, 12.0));
+        }
+        method(ui, r, m, on, st.input.current == Some(i));
+    }
+}
+
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     let c = ui.c;
     ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
@@ -509,18 +550,8 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Input => {
             for (i, m) in st.input.methods.iter().enumerate() {
-                let r = a.cut_top(INPUT_H).inset(0.0, 2.0);
-                let on = st.input.current == Some(i);
-                ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
-                ui.spot(r, &format!("{}, {}", m.name, m.language), 12.0, Act::Input(m.id)).role = Role::Radio(on);
-                let mut r = r.inset(14.0, 0.0);
-                if on {
-                    ui.p.icon(g::CHECK, r.cut_right(20.0), 13.0, c.accent);
-                }
-                ui.center(&smooth_core::ime::language(m.id.lang, &m.tag), r.cut_left(28.0), 15.0, 600, if on { c.accent } else { c.dim });
-                r.cut_left(12.0);
-                ui.text(&m.name, rect(r.x, r.cy() - 18.0, r.w, 19.0), 13.0, if on { 600 } else { 400 }, c.text);
-                ui.text(&m.language, rect(r.x, r.cy() + 1.0, r.w, 16.0), 11.5, 400, c.dim);
+                let used = st.input.current == Some(i);
+                method(ui, a.cut_top(INPUT_H).inset(0.0, 2.0), m, used, used);
             }
         }
         Quick::Main if st.mixer => sessions(ui, a),

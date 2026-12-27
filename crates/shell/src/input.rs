@@ -13,7 +13,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use smooth_platform::{audio, clipboard, ime, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -51,6 +51,8 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
+/// how long the list of input methods stays after the last key, in milliseconds
+const METHODS: u64 = 800;
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
@@ -1092,6 +1094,10 @@ impl App {
                 }
                 self.choose(if back { -1 } else { 1 });
             }
+            Key::Method(back) => self.mark_method(back),
+            Key::MethodDone(true) if self.choosing => self.use_marked(),
+            Key::MethodDone(true) => {}
+            Key::MethodDone(false) => self.close_methods(),
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
@@ -1102,6 +1108,48 @@ impl App {
                 }
             }
         }
+    }
+    /// mark the next input method in the list, which opens with the first one
+    fn mark_method(&mut self, back: bool) {
+        self.st.method = self.st.input.next(self.st.method, back);
+        if self.shown.methods.is_none() {
+            // Pictures of windows would lie on top of it
+            if self.soft {
+                self.close(false);
+            }
+            self.hide_tip();
+            let monitor = self.shown.panel.as_ref().map_or_else(|| self.here(), |p| p.monitor);
+            let from = self.button(monitor, Island::Status, &What::Quick(Quick::Input)).unwrap_or_default();
+            self.shown.methods = Some(Panel { what: What::Methods, monitor, from });
+            let _ = self.to.input.send(ime::Cmd::List);
+        }
+        (self.choosing, self.reveal) = (true, true);
+        self.dirty |= topic::INPUT;
+        self.later(Tick::Methods, METHODS);
+    }
+    /// switch to the marked one (the list stays until it could be read)
+    pub fn use_marked(&mut self) {
+        self.choosing = false;
+        if let Some(id) = self.st.method {
+            let _ = self.to.input.send(ime::Cmd::Use(id, false));
+        }
+    }
+    pub fn close_methods(&mut self) {
+        self.cancel(Tick::Methods);
+        self.shown.methods = None;
+        (self.st.method, self.choosing) = (None, false);
+        self.dirty |= topic::INPUT;
+    }
+    /// the list has been there long enough, unless Win is still held
+    pub fn methods_read(&mut self) {
+        if self.choosing && keys::win_down() {
+            return self.after(Tick::Methods, 100);
+        }
+        if self.choosing {
+            // Win was let go of where we could not see it
+            self.use_marked();
+        }
+        self.close_methods();
     }
     /// What Windows does with Win and a letter. Only asked for when Windows did not get to see the keys.
     fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {

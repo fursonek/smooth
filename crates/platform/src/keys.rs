@@ -37,6 +37,10 @@ pub enum Key {
     Native(u16, bool),
     /// a key that may have switched the input method or its mode (Windows got it as well)
     Typing,
+    /// Win+Space: mark the next input method (true: the one before)
+    Method(bool),
+    /// Win was let go of after that: type with the marked one (false: Esc, everything stays)
+    MethodDone(bool),
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
@@ -48,6 +52,8 @@ pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// report `Key::Typing`
 pub static INPUT: AtomicBool = AtomicBool::new(false);
+/// take Win+Space
+pub static METHODS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -81,6 +87,8 @@ struct Machine {
     alt_kept: bool,
     /// Windows does not know that Win is down, see `On::deaf`.
     hidden: bool,
+    /// an input method is marked, until Win is let go of
+    choosing: bool,
     down: [bool; 256],
     /// Keys whose press never got to Windows.
     eaten: [bool; 256],
@@ -99,6 +107,7 @@ impl Default for Machine {
             shift: false,
             alt_kept: false,
             hidden: false,
+            choosing: false,
             down: [false; 256],
             eaten: [false; 256],
         }
@@ -118,6 +127,7 @@ struct On {
     volume: bool,
     clips: bool,
     notes: bool,
+    methods: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -203,6 +213,7 @@ impl Machine {
                         let with = self.alt || self.shift || self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
                         (self.win, self.win_async, self.used, self.with, self.kept, self.win_at) = (true, false, false, with, false, now);
                         self.hidden = on.deaf && (on.win || on.win_only);
+                        self.choosing = false;
                     }
                     if self.hidden {
                         self.win_at = now;
@@ -217,6 +228,9 @@ impl Machine {
                         if !self.kept && !self.with {
                             out.key = Some(Key::Win);
                         }
+                    }
+                    if active && std::mem::take(&mut self.choosing) {
+                        out.key = Some(Key::MethodDone(true));
                     }
                 }
                 return out;
@@ -277,6 +291,10 @@ impl Machine {
             if !self.alt && !ctrl {
                 let k = match vk {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
+                    _ if v == VK_SPACE && on.methods => Some(Key::Method(self.shift)),
+                    // Otherwise these belong to the window in front
+                    _ if self.choosing && matches!(v, VK_UP | VK_DOWN) => Some(Key::Method(v == VK_UP)),
+                    _ if self.choosing && v == VK_ESCAPE => Some(Key::MethodDone(false)),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
@@ -288,6 +306,9 @@ impl Machine {
                 };
                 if let Some(k) = k {
                     self.kept = true;
+                    if down {
+                        self.choosing = matches!(k, Key::Method(_));
+                    }
                     // At once: under load the release of Win may get to Windows without us.
                     return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
                 }
@@ -353,6 +374,11 @@ pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 
+/// whether Win is held down
+pub fn win_down() -> bool {
+    [VK_LWIN, VK_RWIN].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
+}
+
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 {
@@ -367,6 +393,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    methods: METHODS.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
@@ -453,7 +480,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, methods: true, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -486,7 +513,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, methods: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -535,7 +562,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, methods: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -581,6 +608,79 @@ mod tests {
         // Nothing else is touched when only this is on.
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(LWIN, true), (0x33, true), (0x33, false), (LWIN, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn win_space_goes_through_the_input_methods() {
+        const SPACE: u16 = VK_SPACE.0;
+        const SHIFT: u16 = VK_LSHIFT.0;
+        // With and without the Windows key itself
+        for on in [ALL, On { win: false, ..ALL }] {
+            let mut m = Machine::default();
+            let v = run(
+                &mut m,
+                &on,
+                &[(LWIN, true), (SPACE, true), (SPACE, true), (SPACE, false), (SPACE, true), (SPACE, false), (SHIFT, true), (SPACE, true), (SPACE, false), (SHIFT, false), (LWIN, false)],
+            );
+            assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Method(false)) });
+            assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not run through them");
+            assert_eq!((v[3].swallow, v[4].key, v[7].key), (true, Some(Key::Method(false)), Some(Key::Method(true))));
+            assert_eq!(v[10], Verdict { swallow: false, mask: true, key: Some(Key::MethodDone(true)) }, "Win ends it, and opens no Start");
+            // The next press of Win has nothing to do with it any more
+            assert_eq!(run(&mut m, &on, &[(LWIN, true), (LWIN, false)])[1].key, on.win.then_some(Key::Win));
+        }
+        // Other shortcuts with Space, and all of them when it is handed back
+        let ways = [(ALL, VK_LCONTROL.0), (ALL, ALT), (On { methods: false, ..ALL }, SHIFT)];
+        for (on, with) in ways {
+            let v = run(&mut Machine::default(), &on, &[(LWIN, true), (with, true), (SPACE, true), (SPACE, false), (with, false), (LWIN, false)]);
+            assert!(v.iter().all(|v| *v == Verdict::default()));
+        }
+    }
+    #[test]
+    fn a_marked_input_method_takes_the_arrows_and_esc() {
+        const SPACE: u16 = VK_SPACE.0;
+        const ESC: u16 = VK_ESCAPE.0;
+        let (up, down) = (VK_UP.0, VK_DOWN.0);
+        let mut m = Machine::default();
+        let v = run(&mut m, &ALL, &[(LWIN, true), (up, true), (up, false), (SPACE, true), (SPACE, false), (down, true), (down, false), (up, true), (up, false)]);
+        assert!(v[..3].iter().all(|v| *v == Verdict::default()), "a window is maximised");
+        assert_eq!((v[5].key, v[7].key), (Some(Key::Method(false)), Some(Key::Method(true))));
+        assert!(v[5..].iter().all(|v| v.swallow));
+        // Esc leaves everything as it was, and Win does not switch any more
+        let v = run(&mut m, &ALL, &[(ESC, true), (ESC, false), (up, true), (up, false), (LWIN, false)]);
+        assert_eq!((v[0].key, v[0].swallow, v[1].swallow), (Some(Key::MethodDone(false)), true, true));
+        assert!(!v[2].swallow && v[2].key.is_none() && v[4].key.is_none());
+        // Without Win they are ordinary keys, whatever came before
+        run(&mut m, &ALL, &[(LWIN, true), (SPACE, true), (SPACE, false), (LWIN, false)]);
+        assert!(run(&mut m, &ALL, &[(up, true), (up, false), (ESC, true), (ESC, false), (SPACE, true), (SPACE, false)]).iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn win_space_while_another_program_holds_win_back() {
+        // PowerToys keeps Win to itself until it sees another key, and our mask is one
+        const SPACE: u16 = VK_SPACE.0;
+        let held = |win| Held { win, alt: false, shift: false, ctrl: false };
+        let mut m = Machine::default();
+        let mut at = |vk: u16, down: bool, win: bool, now: u32, injected: bool| {
+            m.agree(vk, held(win), now);
+            m.step(vk, down, &ALL, now, injected)
+        };
+        assert_eq!(at(LWIN, true, false, 0, false), Verdict::default());
+        assert_eq!(at(SPACE, true, false, 200, false), Verdict { swallow: true, mask: true, key: Some(Key::Method(false)) });
+        assert_eq!(at(LWIN, true, false, 201, true), Verdict::default());
+        assert!(at(SPACE, false, true, 300, false).swallow);
+        // Much later, with Win still held
+        assert_eq!(at(SPACE, true, true, 6000, false).key, Some(Key::Method(false)));
+        assert!(at(SPACE, false, true, 6100, false).swallow);
+        assert_eq!(at(LWIN, false, true, 6200, false), Verdict { swallow: false, mask: true, key: Some(Key::MethodDone(true)) });
+    }
+    #[test]
+    fn a_marked_input_method_is_forgotten_with_the_release_of_win() {
+        // Win+Space, then Win+L: Win is let go of on the lock screen
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(LWIN, true), (VK_SPACE.0, true), (VK_SPACE.0, false), (0x4C, true)]);
+        m.agree(0x41, Held { win: false, alt: false, shift: false, ctrl: false }, 100);
+        assert_eq!(m.step(0x41, true, &ALL, 100, false), Verdict::default());
+        let v = run(&mut m, &ALL, &[(LWIN, true), (VK_UP.0, true), (VK_UP.0, false), (LWIN, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()), "a window is maximised, nothing else");
     }
     #[test]
     fn sound_shortcut() {
@@ -641,15 +741,16 @@ mod tests {
     #[test]
     fn deferred_win_and_injected_replay_for_win_space() {
         let no_win = Held { win: false, alt: false, shift: false, ctrl: false };
+        let off = On { methods: false, ..ALL };
         let mut m = Machine::default();
-        assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
+        assert_eq!(m.step(LWIN, true, &off, 0, false), Verdict::default());
         m.agree(VK_SPACE.0, no_win, 110);
-        assert_eq!(m.step(VK_SPACE.0, true, &ALL, 110, false), Verdict::default());
+        assert_eq!(m.step(VK_SPACE.0, true, &off, 110, false), Verdict::default());
         // A downstream hook (e.g. PowerToys) re-injects Win down.
-        assert_eq!(m.step(LWIN, true, &ALL, 110, true), Verdict::default());
-        assert_eq!(m.step(LWIN, false, &ALL, 220, false), Verdict::default());
+        assert_eq!(m.step(LWIN, true, &off, 110, true), Verdict::default());
+        assert_eq!(m.step(LWIN, false, &off, 220, false), Verdict::default());
         m.agree(VK_SPACE.0, no_win, 236);
-        assert_eq!(m.step(VK_SPACE.0, false, &ALL, 236, false), Verdict::default());
+        assert_eq!(m.step(VK_SPACE.0, false, &off, 236, false), Verdict::default());
     }
     #[test]
     fn deferred_win_and_injected_replay_for_win_v_passthrough_and_kept() {
@@ -760,7 +861,7 @@ mod tests {
     }
     #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, ..ALL };
+        let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, methods: false, ..ALL };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }

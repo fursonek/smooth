@@ -62,6 +62,8 @@ pub enum Tick {
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
+    /// the list of input methods could be read
+    Methods,
     Apps,
     Files,
     Towns,
@@ -215,6 +217,8 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
+    /// an input method is marked, but Win is still held
+    pub choosing: bool,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -321,6 +325,7 @@ impl App {
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
+            choosing: false,
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -465,7 +470,8 @@ impl App {
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
         if std::mem::take(&mut self.reveal) {
-            if let Some((n, slot)) = self.front() {
+            let methods = self.shown.methods.as_ref().and_then(|p| self.screens.iter().position(|s| s.m.id == p.monitor)).map(|n| (n, Slot::Methods));
+            if let Some((n, slot)) = methods.or_else(|| self.front()) {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
                     let what = s.what.clone();
                     s.page.reveal(cx, &what)
@@ -635,6 +641,7 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::Methods => self.methods_read(),
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
@@ -981,6 +988,7 @@ impl App {
                     st.input = i;
                     keys::INPUT.store(st.input.matters(), Relaxed);
                     self.dirty |= topic::INPUT;
+                    self.take_keys();
                 }
             }
             Msg::Screens(v) => {
@@ -1340,7 +1348,9 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        let methods = g.input_key && self.st.input.methods.len() > 1;
+        keys::METHODS.store(on && methods, Relaxed);
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || methods) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1544,7 +1554,7 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true) || cargo || [&self.shown.picker, &self.shown.methods].into_iter().flatten().any(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
             if s.side != side {
@@ -1643,6 +1653,13 @@ impl App {
         self.screens.iter().find(|s| s.m.id == id)
     }
 
+    /// button on the bar that opens something, or all of its island (the pill where that one is missing)
+    pub fn button(&self, monitor: isize, island: Island, opens: &What) -> Option<Rect> {
+        let s = self.screen(monitor)?;
+        let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
+        let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == opens));
+        Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
+    }
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
         self.clear_tray_menu();
@@ -1667,9 +1684,7 @@ impl App {
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
             let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
-            let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
-            let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
-            Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
+            self.button(monitor, island, target)
         });
         if self.game && matches!(what, What::Start | What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
@@ -2167,7 +2182,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.input_key, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

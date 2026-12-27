@@ -34,6 +34,8 @@ pub enum What {
     /// A new version, and what is new in it.
     Update,
     Switcher,
+    /// input methods, while Win+Space goes through them
+    Methods,
     Quick(Quick),
     Widget(Island),
     Weather,
@@ -385,6 +387,8 @@ pub struct State {
     pub mixer: bool,
     pub net: os::net::Net,
     pub input: smooth_core::ime::Input,
+    /// method marked in the list of Win+Space
+    pub method: Option<smooth_core::ime::Id>,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
@@ -476,6 +480,7 @@ impl State {
             mixer: false,
             net: Default::default(),
             input: Default::default(),
+            method: None,
             battery: None,
             screens: vec![],
             mode: None,

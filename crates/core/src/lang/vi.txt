@@ -539,6 +539,7 @@ The file was moved or deleted = Tệp đã được di chuyển hoặc bị xóa
 Ctrl+V puts it where you want it = Nhấn Ctrl+V để dán vào nơi bạn muốn
 What you copied = Nội dung bạn đã sao chép
 What you copied, with pictures and a search = Những gì bạn đã sao chép, kèm hình ảnh và tìm kiếm
+Switches the input method; Shift goes back, Esc cancels = Chuyển bộ gõ; Shift để lùi lại, Esc để hủy
 What you copy is not remembered = Nội dung bạn sao chép không được ghi nhớ
 You decide that in the settings, under Privacy = Bạn có thể đổi trong cài đặt, mục Quyền riêng tư
 Needs “Remember what I copy”, under Privacy = Cần bật “Ghi nhớ những gì tôi sao chép” trong mục Quyền riêng tư

@@ -536,6 +536,7 @@ The file was moved or deleted = Le fichier a été déplacé ou supprimé
 Ctrl+V puts it where you want it = Ctrl+V le colle où vous voulez
 What you copied = Ce que vous avez copié
 What you copied, with pictures and a search = Historique du presse-papiers avec images et recherche
+Switches the input method; Shift goes back, Esc cancels = Change la méthode de saisie ; Maj revient en arrière, Échap annule
 What you copy is not remembered = L'historique du presse-papiers est désactivé
 You decide that in the settings, under Privacy = Activez-le dans Paramètres → Confidentialité
 Needs “Remember what I copy”, under Privacy = Requiert « Mémoriser ce que je copie » dans Confidentialité

@@ -536,6 +536,7 @@ The file was moved or deleted = A fájlt áthelyezték vagy törölték
 Ctrl+V puts it where you want it = A Ctrl+V oda teszi, ahová szeretnéd
 What you copied = Amit másoltál
 What you copied, with pictures and a search = Amit másoltál, képekkel és kereséssel
+Switches the input method; Shift goes back, Esc cancels = Beviteli módot vált; a Shift visszafelé lép, az Esc megszakít
 What you copy is not remembered = Amit másolsz, arra nem emlékszik
 You decide that in the settings, under Privacy = Ezt a beállításokban döntöd el, az Adatvédelem alatt
 Needs “Remember what I copy”, under Privacy = Szükséges hozzá az „Emlékezzen arra, amit másolok” az Adatvédelem alatt

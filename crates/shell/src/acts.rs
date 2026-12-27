@@ -304,10 +304,16 @@ impl App {
             Act::Disconnect => {
                 let _ = self.to.net.send(net::Cmd::Disconnect);
             }
+            // The list of Win+Space has left the keyboard where it was
+            Act::Input(id) if at.slot == Slot::Methods => {
+                self.st.method = Some(id);
+                self.dirty |= topic::INPUT;
+                self.use_marked();
+            }
             // Both are meant for the program below, so that one gets the keyboard back first
             Act::Input(id) => {
                 self.close(true);
-                let _ = self.to.input.send(ime::Cmd::Use(id));
+                let _ = self.to.input.send(ime::Cmd::Use(id, true));
             }
             Act::Native(on) => {
                 self.close(true);

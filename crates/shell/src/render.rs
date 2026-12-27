@@ -205,6 +205,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "input" => What::Quick(Quick::Input),
+        "methods" => {
+            st.method = st.input.next(None, false);
+            What::Methods
+        }
         "mobile" => What::Quick(Quick::Mobile),
         "mobile-bar" | "mobile-quick" => {
             // On the train: no Wi-Fi, and typing in another language

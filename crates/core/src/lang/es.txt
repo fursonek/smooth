@@ -538,6 +538,7 @@ The file was moved or deleted = El archivo se movió o se eliminó
 Ctrl+V puts it where you want it = Ctrl+V lo pone donde quieras
 What you copied = Lo que copiaste
 What you copied, with pictures and a search = Lo copiado, con imágenes y búsqueda
+Switches the input method; Shift goes back, Esc cancels = Cambia el método de escritura; Mayús retrocede, Esc cancela
 What you copy is not remembered = Lo que copias no se recuerda
 You decide that in the settings, under Privacy = Lo decides en la configuración, en Privacidad
 Needs “Remember what I copy”, under Privacy = Requiere «Recordar lo que copio», en Privacidad

@@ -538,6 +538,7 @@ The file was moved or deleted = ファイルが移動または削除されまし
 Ctrl+V puts it where you want it = Ctrl+Vで好きな場所に貼り付けられます
 What you copied = コピーしたもの
 What you copied, with pictures and a search = コピーしたもの。画像表示と検索に対応
+Switches the input method; Shift goes back, Esc cancels = 入力方式の切り替え。Shiftで逆順、Escでキャンセルします
 What you copy is not remembered = コピーしたものは記録されません
 You decide that in the settings, under Privacy = 設定の「プライバシー」で変更できます
 Needs “Remember what I copy”, under Privacy = 「プライバシー」の「コピーしたものを覚えておく」が必要です

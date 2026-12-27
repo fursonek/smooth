@@ -35,6 +35,18 @@ impl Input {
     pub fn method(&self) -> Option<&Method> {
         self.methods.get(self.current?)
     }
+    /// method after this one, or before it (None: the one in use; the last and the first are neighbours)
+    pub fn next(&self, from: Option<Id>, back: bool) -> Option<Id> {
+        let last = self.methods.len().checked_sub(1)?;
+        let at = from.and_then(|id| self.methods.iter().position(|m| m.id == id)).or(self.current);
+        let to = match at {
+            Some(i) if !back && i < last => i + 1,
+            Some(i) if back && i > 0 => i - 1,
+            _ if back => last,
+            _ => 0,
+        };
+        Some(self.methods[to].id)
+    }
     /// whether there is anything to choose or to tell apart
     pub fn matters(&self) -> bool {
         self.methods.len() > 1 || self.methods.iter().any(|m| has_modes(m.id.lang))
@@ -261,6 +273,19 @@ mod tests {
         assert_eq!(find(2, Some(US)), Some(2), "a language without a method");
         assert_eq!(current(&all, None, Some(TAIWAN)), Some(1), "none active: the first one of the language");
         assert_eq!(current(&all, None, None), None);
+    }
+    #[test]
+    fn the_next_method_goes_around() {
+        let all = input(&[JAPAN, TAIWAN, US], 1);
+        let lang = |from: Option<usize>, back| all.next(from.map(|i| all.methods[i].id), back).unwrap().lang;
+        assert_eq!([lang(None, false), lang(None, true)], [US, JAPAN], "from the one in use");
+        assert_eq!([lang(Some(0), false), lang(Some(2), false)], [TAIWAN, JAPAN]);
+        assert_eq!([lang(Some(2), true), lang(Some(0), true)], [TAIWAN, US]);
+        let gone = Some(method(KOREA, 0).id);
+        assert_eq!(all.next(gone, false).unwrap().lang, US, "one that is no longer there");
+        let unknown = Input { current: None, ..all.clone() };
+        assert_eq!([false, true].map(|back| unknown.next(None, back).unwrap().lang), [JAPAN, US], "none in use");
+        assert_eq!(Input::default().next(None, false), None);
     }
     #[test]
     fn keyboards_are_named_by_number_or_variant() {

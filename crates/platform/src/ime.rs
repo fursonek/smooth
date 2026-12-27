@@ -24,7 +24,8 @@ pub enum Cmd {
     Look(bool),
     /// read the list again, too
     List,
-    Use(Id),
+    /// switch to it (true: once a panel of the shell has given the keyboard back)
+    Use(Id, bool),
     /// write signs of the language (true) or letters (false)
     Native(bool),
 }
@@ -56,8 +57,10 @@ pub fn start(post: Post<Input>) -> Sender<Cmd> {
             match next {
                 Ok(Cmd::Look(own)) => ours = own,
                 Ok(Cmd::List) => listed = false,
-                Ok(Cmd::Use(id)) => {
-                    program();
+                Ok(Cmd::Use(id, wait)) => {
+                    if wait {
+                        program();
+                    }
                     windows.activate(&id);
                 }
                 Ok(Cmd::Native(on)) => {

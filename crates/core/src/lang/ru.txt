@@ -535,6 +535,7 @@ The file was moved or deleted = Файл перемещён или удалён
 Ctrl+V puts it where you want it = Нажмите Ctrl+V в нужном месте
 What you copied = Скопированное
 What you copied, with pictures and a search = История буфера обмена с изображениями и поиском
+Switches the input method; Shift goes back, Esc cancels = Смена метода ввода: Shift — назад, Esc — отмена
 What you copy is not remembered = История буфера обмена отключена
 You decide that in the settings, under Privacy = Включите её в настройках конфиденциальности
 Needs “Remember what I copy”, under Privacy = Включите «Сохранять скопированное» в разделе «Конфиденциальность»

@@ -537,6 +537,7 @@ The file was moved or deleted = 파일이 이동되었거나 삭제되었습니�
 Ctrl+V puts it where you want it = Ctrl+V로 원하는 곳에 붙여넣으세요
 What you copied = 복사한 내용
 What you copied, with pictures and a search = 이미지를 포함한 복사 내역을 검색할 수 있습니다
+Switches the input method; Shift goes back, Esc cancels = 입력 방법을 전환하며, Shift 키로 이전으로 돌아가고 Esc 키로 취소합니다.
 What you copy is not remembered = 복사한 내용을 저장하지 않습니다
 You decide that in the settings, under Privacy = 설정의 개인 정보에서 선택할 수 있습니다
 Needs “Remember what I copy”, under Privacy = 개인 정보에서 ‘복사한 항목 기억’를 켜야 합니다

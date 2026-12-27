@@ -536,6 +536,7 @@ The file was moved or deleted = Soubor byl přesunut nebo smazán
 Ctrl+V puts it where you want it = Ctrl+V to vloží, kam potřebujete
 What you copied = Co jste zkopírovali
 What you copied, with pictures and a search = Zkopírované položky, s obrázky a vyhledáváním
+Switches the input method; Shift goes back, Esc cancels = Přepíná metodu psaní; Shift jde zpět, Esc ruší
 What you copy is not remembered = Kopírované položky se nezapamatovávají
 You decide that in the settings, under Privacy = Zapnete to v nastavení v sekci Soukromí
 Needs “Remember what I copy”, under Privacy = Vyžaduje „Pamatovat si, co kopíruji“ v sekci Soukromí

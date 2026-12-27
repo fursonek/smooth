@@ -538,6 +538,7 @@ The file was moved or deleted = Dosya taşınmış veya silinmiş
 Ctrl+V puts it where you want it = Ctrl+V ile istediğiniz yere yapıştırın
 What you copied = Kopyaladıklarınız
 What you copied, with pictures and a search = Kopyaladıklarınız, resimler ve arama
+Switches the input method; Shift goes back, Esc cancels = Giriş yöntemini değiştirir; Shift geri gider, Esc iptal eder
 What you copy is not remembered = Kopyaladıklarınız saklanmıyor
 You decide that in the settings, under Privacy = Ayarlardaki Gizlilik bölümünden açabilirsiniz
 Needs “Remember what I copy”, under Privacy = Gizlilik bölümünde “Kopyaladıklarımı hatırla” açık olmalı
