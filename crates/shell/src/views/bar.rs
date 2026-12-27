@@ -90,7 +90,7 @@ fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
-        Island::Cpu => percent(s.cpu),
+        Island::Cpu => [percent(s.cpu), temperatures(s.temperatures)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
@@ -148,6 +148,11 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
 fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
     st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+}
+
+/// Keep a missing sensor out of the label, including on hardware with no supported sensors.
+pub fn temperatures(t: smooth_platform::stats::Temperatures) -> String {
+    [(tr("CPU {}"), t.cpu), (tr("GPU {}"), t.gpu)].into_iter().filter_map(|(label, value)| Some(label.replace("{}", &format!("{} °C", value?)))).collect::<Vec<_>>().join(" · ")
 }
 
 pub fn percent(v: f32) -> String {
@@ -345,6 +350,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
+            for (label, reading) in [(tr("CPU {}"), st.stats.temperatures.cpu), (tr("GPU {}"), st.stats.temperatures.gpu)] {
+                if let Some(value) = reading {
+                    f.gap(8.0);
+                    f.sized(&label.replace("{}", &format!("{value} °C")), &label.replace("{}", "88 °C"), 12.0, 500, c.dim);
+                }
+            }
         }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();

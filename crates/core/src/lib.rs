@@ -18,6 +18,7 @@ pub mod search;
 pub mod stash;
 pub mod store;
 pub mod tasks;
+pub mod temperatures;
 pub mod toast;
 pub mod tray_menu;
 pub mod usage;
