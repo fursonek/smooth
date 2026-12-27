@@ -73,6 +73,8 @@ struct Machine {
     /// Ctrl, Alt or Shift was held too, as at the beginning of a shortcut. Then letting go of Win does not mean Start.
     with: bool,
     alt: bool,
+    /// Alt as Windows held it before this event. A remapping tool may swallow the Alt that we saw and send Win instead.
+    held_alt: bool,
     shift: bool,
     alt_kept: bool,
     /// Windows does not know that Win is down, see `On::deaf`.
@@ -92,6 +94,7 @@ impl Default for Machine {
             kept: false,
             with: false,
             alt: false,
+            held_alt: false,
             shift: false,
             alt_kept: false,
             hidden: false,
@@ -135,6 +138,7 @@ impl Machine {
     /// would be taken for shortcuts.
     fn agree(&mut self, vk: u16, h: Held, now: u32) {
         let win = matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN);
+        self.held_alt = h.alt;
         if matches!(VIRTUAL_KEY(vk), VK_LMENU | VK_RMENU | VK_MENU | VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_LCONTROL | VK_RCONTROL) {
             // These change with this very event.
             return;
@@ -179,7 +183,7 @@ impl Machine {
             }
         }
         let was = std::mem::replace(&mut self.down[i], down);
-        let mut out = self.decide(vk, down, was, on, now);
+        let mut out = self.decide(vk, down, was, injected, on, now);
         if !down {
             out.swallow = std::mem::take(&mut self.eaten[i]);
         } else if !out.swallow {
@@ -189,7 +193,7 @@ impl Machine {
         }
         out
     }
-    fn decide(&mut self, vk: u16, down: bool, was: bool, on: &On, now: u32) -> Verdict {
+    fn decide(&mut self, vk: u16, down: bool, was: bool, injected: bool, on: &On, now: u32) -> Verdict {
         let v = VIRTUAL_KEY(vk);
         let mut out = Verdict::default();
         match v {
@@ -207,6 +211,8 @@ impl Machine {
                 } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
                     self.win_async = false;
                     let active = std::mem::replace(&mut self.win, false);
+                    // Still holding an Alt that came after Win, even one whose press passed for a repeat above.
+                    self.used |= self.held_alt && !self.with;
                     if active && !self.used && (on.win || on.win_only || self.kept) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
@@ -225,9 +231,8 @@ impl Machine {
                     out.mask = std::mem::take(&mut self.alt_kept);
                 }
                 self.alt = down;
-                if self.win {
-                    self.used = true;
-                }
+                // Not for the release or the repeats of an Alt that Windows never saw.
+                self.used |= self.win && (self.held_alt || down && (injected || !was));
                 return out;
             }
             VK_LSHIFT | VK_RSHIFT | VK_SHIFT => {
@@ -736,5 +741,152 @@ mod tests {
         let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, ..ALL };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+
+    // A remapping tool such as PowerToys that swaps Win and Alt, as on a Mac keyboard. A hook installed after the
+    // tool's sees the key as it was typed, then what the tool sends in its place, and Windows never learns of the first.
+    // The keys on the right may be swapped for the ones on the left, or for each other.
+    const SWAPPED: [[(u16, u16); 4]; 2] = [[(LWIN, ALT), (ALT, LWIN), (VK_RWIN.0, ALT), (VK_RMENU.0, LWIN)], [(LWIN, ALT), (ALT, LWIN), (VK_RWIN.0, VK_RMENU.0), (VK_RMENU.0, VK_RWIN.0)]];
+    #[derive(Clone, Copy, Debug)]
+    enum Order {
+        NoRemap,
+        SmoothFirst,
+        ToolFirst,
+    }
+    const BOTH: [Order; 2] = [Order::SmoothFirst, Order::ToolFirst];
+    /// Types the keys; what the shell was told, and how often the Start menu of Windows would open.
+    fn type_keys(order: Order, keys: &[(u16, bool)]) -> (Vec<Key>, usize) {
+        let [left, same] = SWAPPED.map(|table| type_on(&table, order, keys));
+        assert_eq!(left, same, "{order:?} {keys:?}: the right keys swapped for left or for right ones");
+        left
+    }
+    fn type_on(table: &[(u16, u16)], order: Order, keys: &[(u16, bool)]) -> (Vec<Key>, usize) {
+        let (mut m, mut system, mut on) = (Machine::default(), [false; 256], ALL);
+        let (mut told, mut alone, mut starts, mut now) = (vec![], false, 0, 0);
+        for &(typed, down) in keys {
+            now += 10;
+            let sent = match order {
+                Order::NoRemap => typed,
+                _ => table.iter().find(|s| s.0 == typed).map_or(typed, |s| s.1),
+            };
+            let mut see = |m: &mut Machine, vk: u16, injected: bool, system: &[bool; 256], on: &mut On| {
+                let held = |k: &[VIRTUAL_KEY]| k.iter().any(|k| system[k.0 as usize]);
+                m.agree(vk, Held { win: held(&[VK_LWIN, VK_RWIN]), alt: held(&[VK_LMENU, VK_RMENU]), shift: held(&[VK_LSHIFT]), ctrl: held(&[VK_LCONTROL]) }, now);
+                let v = m.step(vk, down, on, now, injected);
+                if let Some(k) = v.key {
+                    on.switching = matches!(k, Key::Switch(_) | Key::SwitchKey(_));
+                    told.push(k);
+                }
+                v
+            };
+            if matches!(order, Order::SmoothFirst) && sent != typed {
+                assert!(!see(&mut m, typed, false, &system, &mut on).swallow);
+            }
+            let v = see(&mut m, sent, sent != typed, &system, &mut on);
+            if v.mask {
+                alone = false;
+            }
+            if v.swallow {
+                continue;
+            }
+            if sent == LWIN || sent == VK_RWIN.0 {
+                if !down {
+                    starts += usize::from(std::mem::take(&mut alone));
+                } else if !system[sent as usize] {
+                    alone = !system[ALT as usize] && !system[VK_RMENU.0 as usize];
+                }
+            } else {
+                alone = false;
+            }
+            system[sent as usize] = down;
+        }
+        (told, starts)
+    }
+    fn chord(keys: &[u16]) -> Vec<(u16, bool)> {
+        keys.iter().map(|k| (*k, true)).chain(keys.iter().rev().map(|k| (*k, false))).collect()
+    }
+    /// The keys that act as Win once swapped, and those that act as Alt.
+    const AS_WIN: [u16; 2] = [ALT, VK_RMENU.0];
+    const AS_ALT: [u16; 2] = [LWIN, VK_RWIN.0];
+
+    #[test]
+    fn a_remapped_win_key_alone_opens_our_start() {
+        for order in BOTH {
+            for k in AS_WIN {
+                assert_eq!(type_keys(order, &chord(&[k])), (vec![Key::Win], 0), "{order:?} {k}");
+                // Held long enough to repeat.
+                assert_eq!(type_keys(order, &[(k, true), (k, true), (k, true), (k, false)]), (vec![Key::Win], 0), "{order:?} {k} held");
+            }
+        }
+    }
+    #[test]
+    fn shortcuts_with_a_remapped_win_key() {
+        for order in BOTH {
+            for k in AS_WIN {
+                // The remapped key let go after and before the other one.
+                for keys in [chord(&[k, 0x31]), vec![(k, true), (0x31, true), (k, false), (0x31, false)]] {
+                    assert_eq!(type_keys(order, &keys), (vec![Key::App(0, false)], 0), "{order:?} {k}");
+                }
+                assert_eq!(type_keys(order, &chord(&[k, 0x45])), (vec![], 0), "{order:?} {k} E");
+            }
+        }
+    }
+    #[test]
+    fn a_win_key_remapped_to_alt() {
+        for order in BOTH {
+            for k in AS_ALT {
+                assert_eq!(type_keys(order, &chord(&[k])), (vec![], 0), "{order:?} {k}");
+                assert_eq!(type_keys(order, &chord(&[k, TAB])), (vec![Key::Switch(false), Key::SwitchDone], 0), "{order:?} {k} Tab");
+            }
+        }
+    }
+    #[test]
+    fn a_press_of_alt_after_a_lost_release_still_counts() {
+        let none = Held { win: false, alt: false, shift: false, ctrl: false };
+        let alt_held = Held { alt: true, ..none };
+        // The Win key after it may be a real one, or one sent by a program, as for a button of a mouse.
+        for (deaf, sent) in [(false, false), (false, true), (true, false), (true, true)] {
+            for (win, alt) in [(LWIN, ALT), (LWIN, VK_RMENU.0), (VK_RWIN.0, ALT), (VK_RWIN.0, VK_RMENU.0)] {
+                let on = On { deaf, ..ALL };
+                let mut m = Machine::default();
+                // Let go of where we could not see it, as over a program running as administrator.
+                m.agree(alt, none, 0);
+                m.step(alt, true, &on, 0, false);
+                // Later: Win down, the same Alt down, Win up.
+                m.agree(win, none, 5000);
+                m.step(win, true, &on, 5000, sent);
+                m.agree(alt, none, 5010);
+                m.step(alt, true, &on, 5010, false);
+                m.agree(win, alt_held, 5020);
+                let v = m.step(win, false, &on, 5020, sent);
+                assert_eq!((v.key, v.mask), (None, false), "deaf {deaf}, sent {sent}, Win {win}, Alt {alt}");
+            }
+        }
+    }
+    #[test]
+    fn a_lost_release_does_not_hide_an_alt_that_a_tool_sends() {
+        let none = Held { win: false, alt: false, shift: false, ctrl: false };
+        let mut m = Machine::default();
+        m.agree(ALT, none, 0);
+        m.step(ALT, true, &ALL, 0, false);
+        // Later the typed Win key, the Alt sent in its place, and Tab.
+        m.agree(LWIN, none, 5000);
+        m.step(LWIN, true, &ALL, 5000, false);
+        m.agree(ALT, none, 5000);
+        m.step(ALT, true, &ALL, 5000, true);
+        m.agree(TAB, Held { alt: true, ..none }, 5010);
+        assert_eq!(m.step(TAB, true, &ALL, 5010, false).key, Some(Key::Switch(false)));
+    }
+    #[test]
+    fn real_win_and_alt_together_open_nothing() {
+        // Also when both are remapped: what one key types, the tool sends for the other.
+        for order in [Order::NoRemap, Order::SmoothFirst, Order::ToolFirst] {
+            for keys in [[ALT, LWIN], [LWIN, ALT]] {
+                let [a, b] = keys;
+                assert_eq!(type_keys(order, &chord(&keys)), (vec![], 0), "{order:?} {keys:?}");
+                assert_eq!(type_keys(order, &[(a, true), (b, true), (a, false), (b, false)]), (vec![], 0), "{order:?} {keys:?}");
+            }
+        }
+        assert_eq!(type_keys(Order::NoRemap, &chord(&[LWIN])), (vec![Key::Win], 0));
     }
 }
