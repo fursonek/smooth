@@ -353,6 +353,15 @@ pub fn span(secs: i64) -> String {
 pub fn exact(secs: i64) -> String {
     duration_units(crate::date::exact(secs))
 }
+/// Short duration unit in the active language: `0 = d`, `1 = h`, `2 = m`, `3 = s`.
+pub fn unit(i: usize) -> &'static str {
+    current().head().units.get(i).or_else(|| LOCALES[SOURCE].head().units.get(i)).copied().unwrap_or("")
+}
+/// Capitalised word for tomorrow in the active language.
+pub fn tomorrow() -> String {
+    let w = current().head().words.tomorrow.first().or_else(|| LOCALES[SOURCE].head().words.tomorrow.first()).copied().unwrap_or("tomorrow");
+    capital(w)
+}
 fn duration_units(s: String) -> String {
     let units = &current().head().units;
     s.chars().map(|c| ["d", "h", "m", "s"].iter().position(|u| u.starts_with(c)).and_then(|i| units.get(i)).map_or(c.to_string(), |u| u.to_string())).collect()

@@ -1,9 +1,9 @@
 //! What typing in Start finds.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{self, tr};
 use smooth_core::removal::Remove;
-use smooth_core::{calc, quickadd, search};
+use smooth_core::{calc, quickadd, search, tz};
 
 /// Pages of Windows settings people look for, with words they might type.
 const PAGES: &[(&str, &str, char)] = &[
@@ -105,6 +105,35 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let s = calc::show(x);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
+    let now_utc = smooth_platform::util::now();
+    let offset_min = ((smooth_platform::util::to_local(now_utc) - now_utc) / 60) as i32;
+    let utc = st.now - offset_min as i64 * 60;
+    if let Some(a) = tz::eval(q, utc, offset_min, st.h24()) {
+        let title = match a.day_shift {
+            1 => format!("{} · {}", a.clock, i18n::tomorrow()),
+            -1 => format!("{} · {}", a.clock, tr("Yesterday")),
+            _ => a.clock.clone(),
+        };
+        let off = tz::format_offset(a.target_offset);
+        let sub = match a.detail {
+            tz::Detail::Current { diff_min } => {
+                let diff = tz::format_diff(diff_min, i18n::unit(1), i18n::unit(2));
+                if a.target == off {
+                    format!("{off} ({diff})")
+                } else {
+                    format!("{} · {off} ({diff})", a.target)
+                }
+            }
+            tz::Detail::Converted { from_clock, from_label } => {
+                if a.target.is_empty() || a.target == off {
+                    format!("{from_clock} {from_label} → {off}")
+                } else {
+                    format!("{from_clock} {from_label} → {} ({off})", a.target)
+                }
+            }
+        };
+        v.push(hit(&title, &sub, IconRef::Glyph(g::CLOCK), tr("Result"), Act::Copy(a.clock), 995));
+    }
     let words: Vec<&str> = q.split_whitespace().collect();
     if let Some(s) = quickadd::timer(q) {
         v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
@@ -191,6 +220,9 @@ mod tests {
         let first = |q: &str| results(&st, q)[0].title.clone();
         assert_eq!(first("notep"), "Notepad");
         assert_eq!(first("2+2*3"), "8");
+        assert!(results(&st, "time tokyo")[0].sub.contains("Tokyo"));
+        assert!(results(&st, "время токио")[0].sub.contains("Tokyo"));
+        assert!(results(&st, "18:00 utc")[0].sub.starts_with("18:00 UTC →"));
         assert_eq!(first("timer 10"), "Timer 10m");
         assert_eq!(first("таймер 10"), "Timer 10m");
         assert_eq!(first("таймер 1ч 30м"), "Timer 1h 30m");

@@ -86,6 +86,13 @@ pub fn run(args: &[String]) -> Result<()> {
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
+    if let Some(("search", q)) = name.split_once(':') {
+        st.drafts.insert(Field::Search, TextBox::new(q));
+        st.field = Some(Field::Search);
+        st.results = crate::search::results(st, q);
+        st.selected = 0;
+        return Some(vec![What::Start]);
+    }
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
