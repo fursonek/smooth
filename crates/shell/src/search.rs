@@ -101,9 +101,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         return vec![];
     }
     let mut v = vec![];
-    if let Some(x) = calc::eval(q, smooth_platform::util::decimal_comma()) {
-        let s = calc::show(x);
-        v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
+    if let Some(s) = calc::solve(q, st.today(), smooth_platform::util::decimal_comma()) {
+        v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.clone()), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
     if let Some(s) = quickadd::timer(q) {
@@ -191,6 +190,10 @@ mod tests {
         let first = |q: &str| results(&st, q)[0].title.clone();
         assert_eq!(first("notep"), "Notepad");
         assert_eq!(first("2+2*3"), "8");
+        assert_eq!(first("sin 30°"), "0.5");
+        assert_eq!(first("255 in hex"), "0xFF");
+        assert_eq!(first("0xff"), "255");
+        assert_eq!(first("16 GB to MB"), "16000 MB");
         assert_eq!(first("timer 10"), "Timer 10m");
         assert_eq!(first("таймер 10"), "Timer 10m");
         assert_eq!(first("таймер 1ч 30м"), "Timer 1h 30m");
