@@ -636,6 +636,7 @@ impl App {
         self.volume_shown();
     }
     pub fn volume_shown(&mut self) {
+        self.st.level = None;
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
     }

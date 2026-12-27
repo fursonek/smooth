@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
@@ -62,6 +63,8 @@ pub enum Ev {
     Ending,
     /// Another instance was started with this request.
     Call(Call),
+    /// Another program has turned a volume of its own.
+    Level(smooth_core::level::Level),
     /// Files or text dragged over a window; `None` when it leaves.
     Drag(isize, Option<(i32, i32)>),
     Drop(isize, Vec<String>, Option<String>),
@@ -82,6 +85,7 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    static LEVELS: Cell<bool> = const { Cell::new(false) };
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -121,6 +125,11 @@ pub fn text_cursor(on: bool) {
             }
         }
     }
+}
+
+/// Does the pill show the volumes of other programs? They are told, and can show them themselves if not.
+pub fn levels(on: bool) {
+    LEVELS.set(on);
 }
 
 fn call_message() -> u32 {
@@ -240,6 +249,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Active(me, w.0 & 0xffff != WA_INACTIVE as usize));
                 // This is what gives the window the keyboard.
                 return DefWindowProcW(h, m, w, l);
+            }
+            WM_COPYDATA => {
+                let c = &*(l.0 as *const COPYDATASTRUCT);
+                if c.dwData != smooth_core::level::MARK || c.lpData.is_null() || !LEVELS.get() {
+                    return LRESULT(0);
+                }
+                let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
+                let Some(level) = smooth_core::level::parse(bytes) else { return LRESULT(0) };
+                push(Ev::Level(level));
+                return LRESULT(1);
             }
             WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
             WM_SETTINGCHANGE => push(Ev::Settings(w.0 as u32)),

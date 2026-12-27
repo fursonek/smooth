@@ -184,6 +184,18 @@ can put a limit on the bar:
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
 may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
 
+## A volume from anywhere
+
+A program that turns a volume of its own, such as the channel of a mixer, can show it in the pill instead of a window of its own. It sends a
+`WM_COPYDATA` to the window of class `SmoothShellHost`, with `0x4C455645` as `dwData` and this as UTF-8:
+
+```json
+{ "name": "Music", "value": 0.62, "muted": false }
+```
+
+`value` goes from 0 to 1, `muted` may be left out. The answer is 1 if the pill shows it. If it is 0, nobody has seen it: a game is running,
+*Settings → Shortcuts → Volume keys* is off, or this Smooth is older. Smooth only shows the volume, it does not change it.
+
 ## Known limits
 
 - Virtual desktops and Win+Tab stay with Windows.

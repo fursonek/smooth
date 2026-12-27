@@ -138,6 +138,15 @@ fn toml_of(c: &config::Config) -> String {
 }
 
 #[test]
+fn volumes_of_other_programs() {
+    feed(&[r#"{"name":"Line in","value":0.62,"muted":false}"#], |t| {
+        if let Some(l) = level::parse(t.as_bytes()) {
+            assert!((0.0..=1.0).contains(&l.value) && !l.name.is_empty() && !l.name.contains(char::is_control));
+        }
+    });
+}
+
+#[test]
 fn text_fields() {
     use edit::{Move, TextBox};
     let mut d = Dice(7);

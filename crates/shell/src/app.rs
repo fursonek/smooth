@@ -812,6 +812,10 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
+            Ev::Level(l) => {
+                self.volume_shown();
+                self.st.level = Some(l);
+            }
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
@@ -1303,7 +1307,10 @@ impl App {
         // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
         if keys::VOLUME.load(Relaxed) && !self.game {
             wins::hide_bubble(self.bubble.0);
-            self.volume_shown();
+            // The wheel of a headset may turn both this and the channel of a mixer. Whoever has just told us which knows better.
+            if self.st.level.is_none() || self.st.volume_until.is_none_or(|t| t <= Instant::now()) {
+                self.volume_shown();
+            }
         }
     }
     fn take_keys(&self) {
@@ -1315,6 +1322,7 @@ impl App {
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
+        win::levels(g.media_keys && !self.game);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);

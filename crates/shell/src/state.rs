@@ -396,6 +396,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// What that is about, if not the volume of Windows.
+    pub level: Option<smooth_core::level::Level>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -482,6 +484,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            level: None,
             tray: vec![],
             weather: None,
             towns: vec![],
