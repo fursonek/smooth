@@ -195,6 +195,31 @@ pub fn from_hicon(icon: HICON) -> Option<Pixels> {
         Some(p)
     }
 }
+/// An icon drawn in black for a light taskbar, with light and dark exchanged; `None` for any other. Colours stay.
+pub fn for_dark(p: &Pixels) -> Option<Pixels> {
+    let (mut all, mut dark, mut light, mut seen) = (0u32, 0, 0, 0);
+    for q in p.bgra.as_chunks::<4>().0 {
+        let (a, most, least) = (q[3] as u32, q[0].max(q[1]).max(q[2]) as u32, q[0].min(q[1]).min(q[2]) as u32);
+        all += a;
+        dark += if most * 3 < a { a } else { 0 };
+        light += if least * 5 > a * 3 { a } else { 0 };
+        seen += if most * 5 > a * 2 { a } else { 0 };
+    }
+    // White on black can be seen already, and so can colours on a black tile. A tile fills most of the square.
+    let tile = all / 255 * 10 > p.w * p.h * 7 && seen * 20 > all;
+    if dark * 2 < all || light * 10 > all || tile || all == 0 {
+        return None;
+    }
+    let mut out = p.clone();
+    for q in out.bgra.as_chunks_mut::<4>().0 {
+        let (most, least) = (q[0].max(q[1]).max(q[2]) as i32, q[0].min(q[1]).min(q[2]) as i32);
+        let a = (q[3] as i32).max(most);
+        for c in &mut q[..3] {
+            *c = (*c as i32 + a - most - least) as u8;
+        }
+    }
+    Some(out)
+}
 /// Trim transparent margins, so icons from different sources end up the same size.
 pub fn trim(p: Pixels) -> Pixels {
     let (w, h) = (p.w as usize, p.h as usize);
@@ -244,6 +269,17 @@ mod tests {
         let t = trim(p);
         assert_eq!((t.w, t.h), (16, 16));
         assert_eq!(t.bgra.as_chunks::<4>().0.iter().filter(|q| q[3] == 255).count(), 8 * 16);
+    }
+    #[test]
+    fn black_icons_turn_light_and_others_stay() {
+        let icon = |v: &[[u8; 4]]| Pixels { w: v.len() as u32, h: 1, bgra: v.concat() };
+        let (black, red, white, clear) = ([0, 0, 0, 255], [0, 0, 255, 255], [255; 4], [0; 4]);
+        let lit = for_dark(&icon(&[black, black, black, red, clear, clear, [0, 0, 0, 100], [20, 20, 20, 255]])).unwrap();
+        assert_eq!(lit.bgra.as_chunks::<4>().0, [white, white, white, red, clear, clear, [100; 4], [235, 235, 235, 255]]);
+        assert!(for_dark(&icon(&[black, black, white])).is_none(), "a white drawing on black");
+        assert!(for_dark(&icon(&[red, [255, 120, 0, 255], black])).is_none());
+        assert!(for_dark(&icon(&[black, black, black, red])).is_none(), "a coloured drawing on a black tile");
+        assert!(for_dark(&icon(&[clear, clear])).is_none() && for_dark(&icon(&[])).is_none());
     }
     #[test]
     fn blur_keeps_brightness() {
