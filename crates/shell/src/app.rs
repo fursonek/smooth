@@ -778,6 +778,7 @@ impl App {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
+                self.st.hibernate = util::session::hibernate_available();
                 self.power();
                 self.refresh_power();
             }
