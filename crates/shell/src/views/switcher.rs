@@ -89,6 +89,7 @@ mod tests {
     #[test]
     fn minimized_windows_have_a_picture_too() {
         use windows::Win32::System::WinRT::*;
+        let _guard = crate::GRAPHICS_TEST.lock().unwrap();
         // The compositor wants one on its thread.
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();

@@ -67,7 +67,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
     let h = {
-        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true };
+        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true, group_top: None };
         rows(&mut l, p);
         1e5 - l.a.h
     };
@@ -76,13 +76,14 @@ pub fn draw(ui: &mut Ui, p: Page) {
 
 pub fn body(ui: &mut Ui, p: Page) {
     let a = ui.p.area();
-    rows(&mut List { ui, a, dry: false }, p);
+    rows(&mut List { ui, a, dry: false, group_top: None }, p);
 }
 
 struct List<'u, 'a, 'p> {
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+    group_top: Option<f32>,
 }
 
 type Pick<'x> = (&'x str, bool, Change);
@@ -95,7 +96,23 @@ impl List<'_, '_, '_> {
             self.ui.text(s, r.inset(4.0, 0.0), 12.5, 600, self.ui.c.dim);
         }
     }
-    /// Inline controls use the padded content area. A switch uses the entire card.
+    /// One background grows with the visible rows. Only the painted pass registers controls.
+    fn group(&mut self, rows: impl Fn(&mut Self)) {
+        let start = self.a;
+        self.group_top = Some(start.y);
+        let painting = !self.dry;
+        self.dry = true;
+        rows(self);
+        if painting {
+            let height = self.a.y - start.y;
+            self.ui.p.fill(rect(start.x, start.y, start.w, height).inset(0.0, 3.0), ROW_RADIUS, self.ui.c.card);
+            self.a = start;
+            self.dry = false;
+            rows(self);
+        }
+        self.group_top = None;
+    }
+    /// Inline controls use the padded content area. A switch uses only its own row.
     fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
@@ -105,7 +122,13 @@ impl List<'_, '_, '_> {
             return None;
         }
         let c = self.ui.c;
-        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        if let Some(top) = self.group_top {
+            if r.y > top + 3.0 {
+                self.ui.p.fill(rect(r.x + ROW_PAD, r.y - 3.5, r.w - ROW_PAD * 2.0, 1.0), 0.0, c.line);
+            }
+        } else {
+            self.ui.p.fill(r, ROW_RADIUS, c.card);
+        }
         let q = r.inset(ROW_PAD, 0.0);
         let w = q.w - ctl - 14.0;
         if sub.is_empty() {
@@ -162,11 +185,13 @@ impl List<'_, '_, '_> {
         }
     }
     fn note(&mut self, s: &str) {
-        let w = self.a.w - 8.0;
+        let grouped = self.group_top.is_some();
+        let pad = if grouped { ROW_PAD } else { 4.0 };
+        let w = self.a.w - 2.0 * pad;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
-        let r = self.a.cut_top(h + 12.0);
+        let r = self.a.cut_top(h + if grouped { 16.0 } else { 12.0 });
         if !self.dry {
-            self.ui.para(s, rect(r.x + 4.0, r.y + 4.0, w, h), 12.5, self.ui.c.dim);
+            self.ui.para(s, rect(r.x + pad, r.y + if grouped { 0.0 } else { 4.0 }, w, h), 12.5, self.ui.c.dim);
         }
     }
 }
@@ -240,34 +265,43 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
-            l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
-            if cfg.bar.all_screens {
-                l.pick(
-                    tr("Open apps"),
-                    tr("On the bar of each screen"),
-                    picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
-                );
-            }
+            l.group(|l| {
+                l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+                if cfg.bar.all_screens {
+                    l.pick(
+                        tr("Open apps"),
+                        tr("On the bar of each screen"),
+                        picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
+                    );
+                }
+            });
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
-            l.pick(
-                tr("Hide by itself"),
-                tr("Touch the screen edge to bring it back"),
-                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
-            );
-            match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
-                Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
-                Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
-            }
+            l.group(|l| {
+                l.pick(
+                    tr("Hide by itself"),
+                    tr("Touch the screen edge to bring it back"),
+                    picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
+                );
+                match cfg.bar.hide {
+                    Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+                    Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
+                    Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+                }
+            });
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
-            }
-            if cfg.bar.order.contains(&Island::Disk) {
-                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+                let switch = |l: &mut List| l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                if i == Island::Disk && on {
+                    l.group(|l| {
+                        switch(l);
+                        l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+                    });
+                } else {
+                    switch(l);
+                }
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
@@ -314,8 +348,10 @@ fn rows(l: &mut List, p: Page) {
         Page::Alerts => {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
-            l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
-            l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+            l.group(|l| {
+                l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+                l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+            });
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.section("T3 Code");
@@ -432,12 +468,12 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Weather"));
             match &cfg.weather.town {
                 Some(t) => l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None))),
-                None => {
+                None => l.group(|l| {
                     l.field(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), Field::Town, tr("Search for a town"));
                     for t in st.towns.iter().take(6) {
                         l.button(&t.name, &t.region, tr("Choose"), Act::Town(t.clone()));
                     }
-                }
+                }),
             }
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
             l.section(tr("Calendars"));
@@ -526,4 +562,54 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+#[test]
+fn expanded_settings_measure_once_and_keep_independent_targets() {
+    use windows::Win32::System::WinRT::*;
+    let _guard = crate::GRAPHICS_TEST.lock().unwrap();
+    let opts = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+    let _queue = unsafe { CreateDispatcherQueueController(opts) }.unwrap();
+    let gfx = smooth_compose::Gfx::new().unwrap();
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let mut st = State::new(Default::default(), look);
+    let layout = |st: &State, page| {
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let mut out = Out::default();
+        gfx.offscreen(612, 2400, 1.0, |p| {
+            let a = p.area();
+            let mut ui = Ui::new(p, st, ctx);
+            let mut l = List { ui: &mut ui, a, dry: true, group_top: None };
+            rows(&mut l, page);
+            assert!(l.ui.out.spots.is_empty());
+            let end = l.a.y;
+            l.a = a;
+            l.dry = false;
+            rows(&mut l, page);
+            assert_eq!(l.a.y, end);
+            out = ui.out;
+        })
+        .unwrap();
+        out.spots
+    };
+    st.cfg.bar.order = vec![Island::Disk];
+    st.cfg.bar.all_screens = true;
+    let expanded = layout(&st, Page::Bar);
+    let find = |label: &'static str| expanded.iter().position(|s| s.label == tr(label)).unwrap();
+    for (parent, child, distance) in [("Disks", "Free space", 50.0), ("On every screen", "Only its own", 56.0)] {
+        let (top, bottom) = (&expanded[find(parent)], &expanded[find(child)]);
+        assert!(top.r.bottom() < bottom.r.y, "{parent} overlaps {child}");
+        assert_eq!(bottom.r.cy() - top.r.cy(), distance, "{child} should be directly below {parent}");
+    }
+    assert_eq!(find("Disks") + 1, find("Free space"));
+    let Act::Set(change) = &expanded[find("Activity")].act else { panic!() };
+    change(&mut st.cfg);
+    assert_eq!(st.cfg.bar.disk, DiskShows::Activity);
+    assert_eq!(st.cfg.bar.order, [Island::Disk]);
+    st.cfg.bar.order.clear();
+    st.cfg.bar.all_screens = false;
+    let collapsed = layout(&st, Page::Bar);
+    for child in ["Free space", "Only its own"] {
+        assert!(!collapsed.iter().any(|s| s.label == tr(child)));
+    }
 }

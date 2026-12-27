@@ -22,6 +22,11 @@ mod update;
 mod views;
 mod win;
 
+// The WIC cache test and the switcher compositor test own short-lived COM
+// apartments. Keep their graphics setup and teardown from overlapping.
+#[cfg(test)]
+static GRAPHICS_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 use smooth_platform::{taskbar, util};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
