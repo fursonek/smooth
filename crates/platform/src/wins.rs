@@ -366,6 +366,17 @@ pub fn end(pid: u32) -> bool {
         r
     }
 }
+/// Wait until the process is gone on its own, or `limit` has passed.
+/// True also when the process could not be opened, for it is gone or out of reach.
+pub fn wait_exit(pid: u32, limit: Duration) -> bool {
+    use windows::Win32::System::Threading::PROCESS_SYNCHRONIZE;
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else { return true };
+        let r = WaitForSingleObject(p, limit.as_millis() as u32) == WAIT_OBJECT_0;
+        let _ = CloseHandle(p);
+        r
+    }
+}
 pub fn elevated(pid: u32) -> bool {
     use windows::Win32::Security::*;
     unsafe {
