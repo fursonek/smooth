@@ -3,6 +3,7 @@ use super::bar::{limit, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
@@ -33,10 +34,38 @@ fn page(p: Page) -> (char, &'static str) {
     }
 }
 
+// Keep page contrast independent of the wallpaper and the bar's opacity slider.
+fn settings_palette(mut c: Palette) -> Palette {
+    if !c.dark {
+        c.text = rgb(0x141e30);
+        c.dim = rgb(0x34425a);
+        c.faint = rgb(0x48576e);
+        c.track = rgb(0xd8e0eb);
+        c.card = Color::WHITE.alpha(0.94);
+        c.line = rgb(0xc6d1df);
+        c.well = rgb(0xe1e8f2);
+        c.raised = Color::WHITE;
+        while c.accent.contrast(Color::WHITE) < 5.6 {
+            c.accent = c.accent.mix(Color::BLACK, 0.04);
+        }
+        c.good = rgb(0x116c40);
+        c.warn = rgb(0x8a4908);
+        c.bad = rgb(0xac1d31);
+    }
+    c
+}
+
 pub fn draw(ui: &mut Ui, p: Page) {
+    ui.c = settings_palette(ui.c);
     let c = ui.c;
     let mut a = ui.p.area();
+    if !c.dark {
+        ui.p.fill(a, 28., rgb(0xf1f5fb).alpha(0.91));
+    }
     let mut nav = a.cut_left(NAV).inset(12.0, 14.0);
+    if !c.dark {
+        ui.p.fill(nav.inset(-5., -5.), 20., rgb(0xe3ebf7).alpha(0.8));
+    }
     let mut top = nav.cut_top(46.0);
     top.cut_left(8.0);
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
@@ -44,10 +73,13 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(((ui.p.area().h - 84.) / Page::ALL.len() as f32).clamp(24., 40.)).inset(0.0, 1.5);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
+            if !c.dark {
+                ui.p.fill(r, 12., Color::WHITE);
+            }
             ui.out.ring = Some((r, 12.0));
         }
         ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
@@ -75,6 +107,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
 }
 
 pub fn body(ui: &mut Ui, p: Page) {
+    ui.c = settings_palette(ui.c);
     let a = ui.p.area();
     rows(&mut List { ui, a, dry: false }, p);
 }
@@ -100,19 +133,24 @@ impl List<'_, '_, '_> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
-        let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
+        let width = (self.a.w - 2. * ROW_PAD - ctl - 14.).max(1.);
+        let sub_h = if sub.is_empty() { 0. } else { self.ui.p.shared().measure(sub, 12.5, 400, Some(width)).1.ceil().max(18.) };
+        let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 44.0 + sub_h }).inset(0.0, 3.0);
         if self.dry {
             return None;
         }
         let c = self.ui.c;
         self.ui.p.fill(r, ROW_RADIUS, c.card);
+        if !c.dark {
+            self.ui.p.stroke(r.inset(0.5, 0.5), ROW_RADIUS - 0.5, 1., c.line.alpha(0.78));
+        }
         let q = r.inset(ROW_PAD, 0.0);
         let w = q.w - ctl - 14.0;
         if sub.is_empty() {
             self.ui.text(title, rect(q.x, q.y, w, q.h), 13.5, 400, c.text);
         } else {
             self.ui.text(title, rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text);
-            self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.faint);
+            self.ui.para(sub, rect(q.x, q.y + 29., w, sub_h), 12.5, if c.dark { c.dim } else { c.faint });
         }
         Some(r)
     }
@@ -226,18 +264,42 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            if let Some(q) = l.row(tr("Shadow"), tr("Shadow around the bar and panels"), 252.0) {
+                let r = rect(q.right() - 244.0, q.cy() - 15.0, 192.0, 30.0);
+                l.ui.slider(r, cfg.look.shadow, None, tr("Shadow"), Slide::Shadow);
+                l.ui.center(&format!("{:.0}%", cfg.look.shadow * 100.0), rect(q.right() - 46.0, r.y, 46.0, r.h), 12.5, 600, l.ui.c.dim);
+            }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
+            l.pick(
+                tr("Window transitions"),
+                tr("Minimise and restore"),
+                picks!(cfg.look.windows, look.windows; tr("System") => WindowMotion::System, tr("Scale") => WindowMotion::Scale, tr("Sweep") => WindowMotion::Sweep, tr("Peel") => WindowMotion::Peel, tr("Fade") => WindowMotion::Fade),
+            );
+            l.pick(
+                tr("Closing windows"),
+                "",
+                picks!(cfg.look.close, look.close; tr("System") => CloseMotion::System, tr("Electronic") => CloseMotion::Electronic, tr("Light wave") => CloseMotion::Wave),
+            );
+            l.toggle(tr("Dock ripple"), tr("Bounce nearby icons when a window lands"), cfg.look.dock_ripple, |c| c.look.dock_ripple ^= true);
+            l.toggle(tr("Independent animations"), tr("Keep window and unpin effects when Windows pauses animations"), cfg.look.independent_windows, |c| c.look.independent_windows ^= true);
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
-                l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
+                l.note(if cfg.look.independent_windows {
+                    tr("Window and unpin effects can play independently. Other animations follow Windows.")
+                } else {
+                    tr("Animation effects are switched off in Windows, so everything appears at once here too.")
+                });
             }
         }
         Page::Bar => {
+            l.section(tr("Pinned folders"));
+            l.pick(tr("Folder display"), tr("Small folders fan out. Larger folders open in a window."), picks!(cfg.bar.folder_grid,bar.folder_grid;tr("Automatic") => false,tr("Window") => true));
+            l.note(tr("Drag apps, files or folders between the icons on the bar to pin them."));
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
@@ -520,6 +582,20 @@ fn accent(l: &mut List) {
             _ => hex,
         };
         l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+    }
+}
+
+#[test]
+fn settings_legible_on_light_surfaces() {
+    for hue in [0xffffff, 0x00ff00, 0xfeca32, 0x2244ff] {
+        let c = settings_palette(Palette::new(false, rgb(hue), 0.3));
+        for background in [c.well, c.track, c.raised, rgb(0xe3ebf7)] {
+            for ink in [c.text, c.dim, c.faint] {
+                assert_eq!(ink.a, 1.);
+                assert!(ink.contrast(background) >= 4.5);
+            }
+        }
+        assert!(c.on_accent.contrast(c.accent) >= 4.5);
     }
 }
 

@@ -349,11 +349,33 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
+/// Resolve plain application shortcuts on the worker thread. Keep links with arguments
+/// intact (profiles, games, web apps). Never move or modify the dropped file.
+pub fn dropped_pin(mut file: String) -> Option<Shortcut> {
+    let path = Path::new(&file);
+    if !path.is_absolute() || file.starts_with(r"\\.\") {
+        return None;
+    }
+    if path.metadata().ok()?.is_dir() {
+        if !file.ends_with('\\') {
+            file.push('\\');
+        }
+    } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
+        if let Some(link) = item(&file).ok().and_then(|i| i.cast::<IShellItem2>().ok()) {
+            let target = prop(&link, &PKEY_Link_TargetParsingPath);
+            if prop(&link, &PKEY_Link_Arguments).is_empty() && target.to_ascii_lowercase().ends_with(".exe") && Path::new(&target).is_absolute() {
+                return Some(Shortcut { id: prop(&link, &PKEY_AppUserModel_ID), program: target, file });
+            }
+        }
+    }
+    Some(Shortcut { id: file.clone(), file, ..Default::default() })
+}
+
 pub fn launch(id: &str, admin: bool) -> bool {
     if id.starts_with("steam:") {
         return crate::util::open(id);
     }
-    let direct = id.contains(":\\");
+    let direct = id.contains(":\\") || id.starts_with("\\\\");
     if admin && !direct {
         // Only a real program can be started as administrator.
         let (target, args) = behind(id);

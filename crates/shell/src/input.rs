@@ -36,8 +36,13 @@ pub enum Grab {
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
-    /// An app being moved along the bar.
-    App(String, isize),
+    /// Only an explicit release outside the bar can unpin the held app.
+    App {
+        id: String,
+        win: isize,
+        original: usize,
+        detached: bool,
+    },
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -45,6 +50,13 @@ pub enum Grab {
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
+
+/// A little slack beyond the glass keeps a horizontal reorder from
+/// accidentally detaching an icon. Moving back inside always disarms it.
+fn outside_bar(bar: Rect, x: f32, y: f32, detached: bool) -> bool {
+    let margin = if detached { 3. } else { 10. };
+    !bar.inset(-margin, -margin).contains(x, y)
+}
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
@@ -60,12 +72,10 @@ impl App {
     pub fn input(&mut self, e: Ev) {
         match e {
             Ev::Move(h, x, y) => self.moved(h, x, y),
-            Ev::Leave(h) => {
-                // Automatic checks only pretend to have a pointer, so Windows says it is not here.
-                if matches!(self.grab, Grab::None) && !self.run.hands_off {
-                    if let Some(n) = self.index(h) {
-                        self.point(n, None);
-                    }
+            // Automatic checks only pretend to have a pointer, so Windows says it is not here.
+            Ev::Leave(h) if matches!(self.grab, Grab::None) && !self.run.hands_off => {
+                if let Some(n) = self.index(h) {
+                    self.point(n, None);
                 }
             }
             Ev::Press(h, b, x, y) => self.press(h, b, x, y),
@@ -135,8 +145,13 @@ impl App {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
-                        self.grab = Grab::App(key, h);
-                        self.drag_app(n, x);
+                        let Some(original) = self.st.order.iter().position(|p| *p == key) else { return };
+                        if self.soft || matches!(self.panel(), Some(What::Folder(..))) {
+                            self.close(false);
+                        }
+                        self.point(n, None);
+                        self.grab = Grab::App { id: key, win: h, original, detached: false };
+                        self.drag_app(n, x, y);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
@@ -171,7 +186,11 @@ impl App {
                 let (f, slot) = (*f, *slot);
                 self.place_caret(n, slot, f, x, true);
             }
-            Grab::App(..) => self.drag_app(n, x),
+            Grab::App { win, .. } => {
+                if *win == h {
+                    self.drag_app(n, x, y);
+                }
+            }
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -338,7 +357,7 @@ impl App {
 
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window) {
+        if matches!(self.grab, Grab::Window | Grab::App { .. }) {
             // Any other button means "never mind".
             win::capture(None);
             return self.let_go();
@@ -377,6 +396,10 @@ impl App {
             self.keep_open(h);
         }
         win::capture(Some(h));
+        if button == Button::Left && spot.drag.is_some() && slot == Slot::Bar(Island::Apps) {
+            util::pressed(VK_ESCAPE);
+            self.after(Tick::DragPin, 16);
+        }
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
@@ -423,7 +446,15 @@ impl App {
 
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window) {
+        if self.pin_press().is_some() {
+            self.cancel(Tick::DragPin);
+            if button != Button::Left || self.pin_press() != Some(h) || util::pressed(VK_ESCAPE) {
+                win::capture(None);
+                return self.let_go();
+            }
+            // A quick flick can end beyond the last queued mouse move.
+            self.moved(h, sx, sy);
+        } else if matches!(self.grab, Grab::Window) {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -474,7 +505,7 @@ impl App {
                 self.feel(n, slot, place, None);
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
-            Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::App { id, detached, .. } => self.drop_app(n, &id, detached, None),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -498,9 +529,9 @@ impl App {
                 }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
-            Grab::App(id, win) => {
+            Grab::App { id, win, original, .. } => {
                 if let Some(n) = self.index(win) {
-                    self.drop_app(n, &id);
+                    self.drop_app(n, &id, false, Some(original));
                 }
             }
             Grab::Island(..) => {
@@ -550,6 +581,7 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Shadow => self.set(|c| c.look.shadow = (100.0 * v).round() / 100.0),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -560,14 +592,86 @@ impl App {
         }
     }
 
-    fn drag_app(&mut self, n: usize, x: f32) {
-        let Grab::App(id, _) = &self.grab else { return };
+    fn pin_motion(&self) -> smooth_motion::Motion {
+        smooth_motion::Motion { reduced: self.motion.reduced && !self.st.cfg.look.independent_windows, ..self.motion }
+    }
+
+    fn pin_press(&self) -> Option<isize> {
+        match self.grab {
+            Grab::App { win, .. } | Grab::Press { win, button: Button::Left, slot: Slot::Bar(Island::Apps), drag: Some(_), .. } => Some(win),
+            _ => None,
+        }
+    }
+
+    /// Smooth does not take foreground focus. Track the pointer only for the
+    /// duration of a captured press, including a crossing into another app.
+    pub fn track_pin_drag(&mut self) {
+        let Some(h) = self.pin_press() else { return };
+        if self.index(h).is_none() {
+            return self.let_go();
+        }
+        if !win::captured() || util::pressed(VK_ESCAPE) {
+            win::capture(None);
+            return self.let_go();
+        }
+        if !self.run.hands_off {
+            let (x, y) = self.pointer();
+            if !win::primary_button_down() {
+                return self.release(h, Button::Left, x, y);
+            }
+            if (x, y) != self.last {
+                self.moved(h, x, y);
+            }
+        }
+        self.after(Tick::DragPin, 16);
+    }
+
+    fn drag_app(&mut self, n: usize, x: f32, y: f32) {
+        let motion = self.pin_motion();
+        let Grab::App { id, detached, .. } = &mut self.grab else { return };
         let id = id.clone();
-        let scale = self.screens[n].scale;
-        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
-            s.page.held = Some(id.clone());
-            s.page.carry(&id, x - s.rect.x, scale)
-        });
+        let screen = &self.screens[n];
+        let scale = screen.scale;
+        let Some(mut bounds) = screen.island(Island::Apps) else { return };
+        for (_, island) in &screen.bar {
+            let right = bounds.right().max(island.rect.right());
+            bounds.x = bounds.x.min(island.rect.x);
+            bounds.w = right - bounds.x;
+        }
+        let outside = self.st.pins().contains(&id) && outside_bar(bounds, x, y, *detached);
+        if outside {
+            let draw = screen.surface(Slot::Bar(Island::Apps)).and_then(|s| s.page.out.sprites.iter().find(|p| p.key == id)).map(|s| s.draw.clone());
+            if let Some(draw) = draw {
+                let at = self.last;
+                let target = self
+                    .screens
+                    .iter()
+                    .position(|s| {
+                        let m = &s.m;
+                        (m.x..m.x + m.w).contains(&at.0) && (m.y..m.y + m.h).contains(&at.1)
+                    })
+                    .unwrap_or(n);
+                for (i, s) in self.screens.iter_mut().enumerate() {
+                    if i != target {
+                        s.finish_pin(self.motion, false);
+                    }
+                }
+                if self.screens[target].float_pin(&self.st, motion, &draw, at).is_ok() {
+                    if !*detached {
+                        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.carry(&id, x - s.rect.x, scale, true));
+                    }
+                    *detached = true;
+                    return;
+                }
+            }
+        }
+        if *detached {
+            for s in &mut self.screens {
+                s.finish_pin(self.motion, false);
+            }
+            *detached = false;
+        }
+        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.carry(&id, x - s.rect.x, scale, false));
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
@@ -581,9 +685,25 @@ impl App {
             }
         }
     }
-    fn drop_app(&mut self, n: usize, _id: &str) {
-        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
+    fn drop_app(&mut self, n: usize, id: &str, remove: bool, restore: Option<usize>) {
+        let remove = remove && self.st.pins().iter().any(|p| p == id);
+        let motion = self.pin_motion();
+        for s in &mut self.screens {
+            s.finish_pin(motion, remove);
+        }
+        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.finish_carry(id, remove));
         self.dirty |= topic::APPS;
+        if remove {
+            return self.unpin(id);
+        }
+        if let Some(original) = restore {
+            if let Some(i) = self.st.order.iter().position(|p| p == id) {
+                let last = self.st.order.len() - 1;
+                move_item(&mut self.st.order, i, original.min(last));
+                self.windows();
+            }
+            return;
+        }
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
@@ -790,6 +910,10 @@ impl App {
         self.key_used = false;
         if self.composing() {
             return;
+        }
+        if k == VK_ESCAPE && self.pin_press().is_some() {
+            win::capture(None);
+            return self.let_go();
         }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
@@ -1041,6 +1165,10 @@ impl App {
             }
         };
         match k {
+            Key::Closing(h) => self.prepare_close(h, false),
+            Key::MinimiseButton(h, down) => self.caption_minimise(h, down),
+            Key::CloseButton(h, true) => self.prepare_close(h, true),
+            Key::CloseButton(h, false) => self.release_close(h),
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
@@ -1093,7 +1221,7 @@ impl App {
                 let to = self.st.switch.get(self.st.selected).copied();
                 self.end_switch(to.is_none());
                 if let Some(h) = to {
-                    wins::activate(h);
+                    self.dock_window(h, false);
                 }
             }
         }
@@ -1156,7 +1284,7 @@ impl App {
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
-                    wins::close(h);
+                    self.request_close(h);
                     self.st.wins.retain(|x| x.hwnd != h);
                     self.st.switch.retain(|x| *x != h);
                     self.switch_all.retain(|x| *x != h);
@@ -1229,8 +1357,33 @@ impl App {
 
     // Dragging from other programs.
 
-    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
+    fn pin_slot(&self, n: usize, (x, y): (i32, i32)) -> Option<(isize, usize)> {
+        let s = &self.screens[n];
+        let (x, y) = s.desktop_point(x, y);
+        if !matches!(s.hit(&self.st, x, y), Some((Slot::Bar(Island::Apps), _))) {
+            return None;
+        }
+        let bar = s.island(Island::Apps)?;
+        let gap = self.st.pin_gap.filter(|(m, _)| *m == s.m.id).map(|(_, i)| i);
+        let visible = s.ctx.apps.saturating_sub(usize::from(gap.is_some()));
+        let slot = crate::views::bar::SLOT;
+        Some((s.m.id, smooth_core::folders::insert_slot(x - bar.x - 5. - slot, slot, visible, gap)))
+    }
+
+    pub fn clear_pin_gap(&mut self) {
+        self.cancel(Tick::PinGap);
+        if self.st.pin_gap.take().is_some() {
+            self.dirty |= topic::APPS;
+        }
+    }
+    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>, paths: bool) {
+        self.cancel(Tick::PinGap);
         let Some(n) = self.index(h) else { return };
+        let gap = at.filter(|_| paths).and_then(|pt| self.pin_slot(n, pt));
+        if gap != self.st.pin_gap {
+            self.st.pin_gap = gap;
+            self.dirty |= topic::APPS;
+        }
         match at {
             Some((sx, sy)) => {
                 self.last = (sx, sy);
@@ -1248,9 +1401,22 @@ impl App {
             None => self.after(Tick::Unhover, 350),
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    pub fn dropped(&mut self, h: isize, pt: (i32, i32), files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
-        if !files.is_empty() {
+        let slot = self.index(h).and_then(|n| self.pin_slot(n, pt));
+        if files.is_empty() || slot.is_none() {
+            self.clear_pin_gap();
+        }
+        if let Some((monitor, i)) = slot.filter(|_| !files.is_empty()) {
+            // Do not spring the neighbours shut for one frame while the worker resolves the shortcut.
+            self.later(Tick::PinGap, 280);
+            let before = self.st.tasks_on(monitor).get(i).map(|t| t.id.clone());
+            let link = self.link.clone();
+            util::thread("pin", move || {
+                let pins = files.into_iter().filter_map(smooth_platform::apps::dropped_pin).collect();
+                link.send(crate::jobs::Msg::FilePins(before, pins));
+            });
+        } else if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));
@@ -1325,6 +1491,20 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_out_of_either_edge_has_slack_and_allows_cancellation() {
+        let bar = rect(100., 100., 420., 42.);
+        assert!(!outside_bar(bar, 240., 95., false));
+        assert!(outside_bar(bar, 240., 84., false));
+        assert!(outside_bar(bar, 240., 95., true));
+        assert!(!outside_bar(bar, 240., 102., true));
+        assert!(outside_bar(bar, 240., 159., false));
+        assert!(!outside_bar(bar, 240., 140., true));
+        assert!(outside_bar(bar, 80., 120., false));
+        assert!(outside_bar(bar, 540., 120., false));
+        assert!(!outside_bar(bar, 520., 120., false));
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {

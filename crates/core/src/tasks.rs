@@ -140,7 +140,7 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> V
         let known = apps.iter().any(|a| a.0 == p);
         let shortcut = shortcuts.iter().find(|s| s.id == *p);
         let exe = if p.contains(":\\") { p } else { shortcut.map_or("", |s| &s.program) };
-        let app = if known { None } else { match_app("", exe, apps) };
+        let app = if known || crate::folders::folder(p) { None } else { match_app("", exe, apps) };
         let id = match app {
             Some(i) => apps[i].0,
             None if known || apps.is_empty() => p,

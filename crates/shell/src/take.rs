@@ -110,7 +110,7 @@ unsafe fn drag(load: &Load) -> Result<bool> {
 }
 
 /// The same object Explorer would drag, so that every program knows what to do with it.
-unsafe fn files(f: &[String]) -> Result<IDataObject> {
+pub(crate) unsafe fn files(f: &[String]) -> Result<IDataObject> {
     unsafe {
         // The shell takes no path with slashes the other way round.
         let id = |p: &String| ILCreateFromPathW(&HSTRING::from(p.replace('/', "\\"))) as *const Common::ITEMIDLIST;

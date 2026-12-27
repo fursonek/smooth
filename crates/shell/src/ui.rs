@@ -138,6 +138,14 @@ pub enum Drawn {
     Icon(Rc<Bitmap>, f32),
     /// Name to take a letter from while there is no icon.
     Letter(String),
+    Fan {
+        name: String,
+        icon: Option<Rc<Bitmap>>,
+        left: bool,
+        dir: bool,
+        index: usize,
+        explorer: bool,
+    },
     Dot(Color),
     /// The mark of Start.
     Mark,
@@ -147,6 +155,17 @@ impl PartialEq for Drawn {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
+            (Drawn::Fan { name: a, icon: x, left: l, dir: d, explorer: e, .. }, Drawn::Fan { name: b, icon: y, left: r, dir: f, explorer: g, .. }) => {
+                a == b
+                    && l == r
+                    && d == f
+                    && e == g
+                    && match (x, y) {
+                        (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            }
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
             _ => false,
@@ -273,6 +292,9 @@ impl<'a, 'p> Ui<'a, 'p> {
     fn draw_toggle(&self, r: Rect, pad: f32, on: bool) {
         let t = rect(r.right() - pad - 42.0, r.cy() - 12.0, 42.0, 24.0);
         self.p.fill(t, 12.0, if on { self.c.accent } else { self.c.track });
+        if !on && !self.c.dark {
+            self.p.stroke(t.inset(0.6, 0.6), 11.4, 1.2, self.c.dim);
+        }
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
         self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
     }
@@ -297,6 +319,9 @@ impl<'a, 'p> Ui<'a, 'p> {
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
                 self.p.fill(cell, 9.5, self.c.raised);
+                if !self.c.dark {
+                    self.p.stroke(cell.inset(0.5, 0.5), 9.0, 1., self.c.accent.alpha(0.8));
+                }
             }
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
             let s = self.spot(cell, label, 9.5, act.clone());
@@ -404,6 +429,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::Fan { name, icon, left, dir, explorer, .. } => crate::views::folders::paint_row(p, c, r, name, icon.as_deref(), *left, (*dir, *explorer)),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         // Four drops around a point.
         Drawn::Mark => {

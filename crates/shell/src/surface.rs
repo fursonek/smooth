@@ -8,7 +8,7 @@ use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
-use smooth_core::config::Edge;
+use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
@@ -300,6 +300,17 @@ impl Page {
         Ok(())
     }
 
+    fn pin(&self, glass: &Glass, w: &What) -> Result<()> {
+        for v in [&self.root, &self.above] {
+            if matches!(w, What::Island(Island::Apps)) {
+                glass.pin_tasks(v, self.size.w, self.size.h)?;
+            } else {
+                glass.pin(v, self.size.w, self.size.h)?;
+            }
+        }
+        Ok(())
+    }
+
     /// `at`: the glass' target in units of the interface. `swap`: another list under the same
     /// chrome, so the list cross-fades and starts at its top, however alike the two lists are.
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
@@ -307,8 +318,7 @@ impl Page {
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
-            glass.pin(&self.root, p.w, p.h)?;
-            glass.pin(&self.above, p.w, p.h)?;
+            self.pin(glass, w)?;
             // These are as large as the page.
             for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
@@ -449,6 +459,8 @@ impl Page {
         let kids = self.above.Children()?;
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
+        let up = if cx.st.cfg.bar.edge == Edge::Bottom { k } else { -k };
+        let springy = cx.motion.style == smooth_motion::Style::Springy;
         let mut old = std::mem::take(&mut self.sprites);
         for s in &list {
             let r = px(s.r, k);
@@ -503,7 +515,9 @@ impl Page {
                     if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
                     }
-                    if fresh && !first {
+                    if fresh && !first && s.magnify && !cx.motion.reduced {
+                        play::task_change(&l.visual, true, up, springy, cx.motion.task_change(true))?;
+                    } else if fresh && !first {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
                     }
@@ -515,6 +529,12 @@ impl Page {
         let out = cx.motion.popover();
         for (_, l) in old {
             let v: Visual = match (&l.pic, &l.dot) {
+                (Some((holder, pic)), _) if l.sprite.magnify && !cx.motion.reduced => {
+                    let time = cx.motion.task_change(false);
+                    play::task_change(&pic.visual, false, up, springy, time)?;
+                    self.gone.push((self.above.clone(), holder.cast()?, Instant::now() + time));
+                    continue;
+                }
                 (Some((holder, l)), _) => {
                     zoom(&l.visual, None, 0.4, out)?;
                     holder.cast()?
@@ -528,10 +548,47 @@ impl Page {
         self.out.sprites = list;
         Ok(())
     }
-    /// Put a held sprite under the pointer.
-    pub fn carry(&self, key: &str, x: f32, k: f32) -> Result<()> {
+    /// Play the fan once. Later icon loads only repaint the existing rows.
+    pub fn fan(&self, cx: &Cx, origin: (f32, f32)) -> Result<()> {
+        let k = cx.scale;
+        for l in self.sprites.values() {
+            let Drawn::Fan { index, left, .. } = l.sprite.draw else { continue };
+            let Some((_, pic)) = &l.pic else { continue };
+            let r = l.sprite.r;
+            let x = if left { 23. } else { r.w - 23. };
+            pic.visual.SetCenterPoint(Vector3 { X: x * k, Y: r.h * 0.5 * k, Z: 0. })?;
+            let delta = ((origin.0 - r.x - x) * k, (origin.1 - r.cy()) * k);
+            // The farthest item leaves first, so later labels don't sweep across it.
+            let rank = self.sprites.len().saturating_sub(index + 1);
+            play::fan(&pic.visual, delta, if left { 1. } else { -1. }, rank, k, cx.motion.popover().mul_f32(2.45), cx.motion.style == smooth_motion::Style::Springy)?;
+        }
+        Ok(())
+    }
+
+    /// Hand the artwork to the screen overlay while it is outside the bar.
+    pub fn carry(&mut self, key: &str, x: f32, k: f32, detached: bool) -> Result<()> {
+        if self.held.as_deref() != Some(key) {
+            self.held = Some(key.to_owned());
+        }
         if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
-            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (s.r.y * k).round(), None)?;
+            l.0.SetIsVisible(!detached)?;
+            if !detached {
+                glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (s.r.y * k).round(), None)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish_carry(&mut self, key: &str, remove: bool) -> Result<()> {
+        self.held = None;
+        if remove {
+            // Only the detached copy should play an exit. A still-running app
+            // may return as a new sprite at the end of the bar.
+            if let Some((holder, _)) = self.sprites.remove(key).and_then(|s| s.pic) {
+                self.above.Children()?.Remove(&holder)?;
+            }
+        } else if let Some((holder, _)) = self.sprites.get(key).and_then(|s| s.pic.as_ref()) {
+            holder.SetIsVisible(true)?;
         }
         Ok(())
     }
@@ -559,6 +616,20 @@ impl Page {
             Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
         }
     }
+    pub fn ripple(&self, app: &str, up: f32, time: Duration) {
+        // Include only visible application slots, in their actual bar order.
+        let apps = || self.out.sprites.iter().filter(|s| s.magnify && !matches!(s.draw, Drawn::Mark));
+        let Some(origin) = apps().position(|s| s.key == app) else { return };
+        for (i, s) in apps().enumerate().skip(origin.saturating_sub(3)).take_while(|(i, _)| *i <= origin + 3) {
+            if self.held.as_ref() == Some(&s.key) {
+                continue;
+            }
+            if let Some((_, pic)) = self.sprites.get(&s.key).and_then(|l| l.pic.as_ref()) {
+                let _ = play::ripple(&pic.visual, i as i32 - origin as i32, up, time);
+            }
+        }
+    }
+
     /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
     pub fn emerge(&self, cx: &Cx, x: f32, after: Duration) -> Result<()> {
         let down = if cx.st.cfg.bar.edge == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
@@ -797,6 +868,9 @@ impl Surface {
             glass.over()?;
         }
         glass.style(style, &cx.st.pal)?;
+        if matches!(what, What::Folder(_, smooth_core::folders::View::Fan { .. })) {
+            glass.frameless()?;
+        }
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -831,8 +905,7 @@ impl Surface {
                 f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
                 next.root.Children()?.InsertAtTop(&f.visual)?;
                 next.size = px(r, cx.scale);
-                self.glass.pin(&next.root, next.size.w, next.size.h)?;
-                self.glass.pin(&next.above, next.size.w, next.size.h)?;
+                next.pin(&self.glass, what)?;
                 next.ring = Some(f);
             }
             next.paint(cx, &self.glass, what, r, false)?;

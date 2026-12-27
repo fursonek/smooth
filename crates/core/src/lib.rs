@@ -7,6 +7,7 @@ pub mod config;
 pub mod date;
 pub mod edit;
 pub mod feeds;
+pub mod folders;
 pub mod i18n;
 pub mod ics;
 pub mod layout;
@@ -21,6 +22,7 @@ pub mod tasks;
 pub mod toast;
 pub mod tray_menu;
 pub mod usage;
+pub mod window_motion;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 

@@ -468,8 +468,18 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         s.pic = Some(START.into());
     });
     let tasks = st.tasks_on(ctx.monitor);
-    let n = tasks.len().min(ctx.apps);
-    for t in &tasks[..n] {
+    let gap = st.pin_gap.filter(|(m, _)| *m == ctx.monitor && ctx.apps > 0);
+    let n = tasks.len().min(ctx.apps.saturating_sub(usize::from(gap.is_some())));
+    for (i, task) in tasks[..n].iter().map(Some).chain([None]).enumerate() {
+        if gap.is_some_and(|(_, slot)| slot.min(n) == i) {
+            f.add(SLOT, |ui, r| {
+                let q = r.center(34., 34.);
+                ui.p.fill(q, 11., c.accent.alpha(0.18));
+                ui.p.stroke(q.inset(0.75, 0.75), 10., 1.5, c.accent);
+                ui.p.icon(g::PIN, q, 16., c.accent);
+            });
+        }
+        let Some(t) = task else { break };
         f.add(SLOT, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);

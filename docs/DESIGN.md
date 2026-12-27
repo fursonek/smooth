@@ -72,7 +72,41 @@ To put a moving value somewhere *at once*, start an animation of a millisecond (
 and is wrong now and then: the compositor skips a value it believes to be there already, and does not know where an animation has left it.
 For the same reason a spring from a value to the same value is not started at all.
 
-If Windows is set to show no animations, values jump and only short fades remain.
+With Windows animations off, values jump and only short fades remain unless the user opts in to independent transitions.
+
+### Window transitions
+
+[Maximise and restore, 50 fps](images/window-maximise.gif) · [Minimise, restore and close, 50 fps](images/window-motion.gif)
+
+[Dark preview](images/window-motion-dark.png) · [Light preview](images/window-motion-light.png) · [German preview](images/window-motion-de.png) · [Polish preview](images/window-motion-pl.png) · [Chinese preview](images/window-motion-zh-cn.png)
+
+The **Shadow** slider changes the opacity of the shared shadow on existing surfaces. The nine-grid brush is built once. The light theme keeps its lighter shadow.
+
+**System** leaves window animations to Windows. **Scale**, **Sweep**, **Peel** and **Fade** are opt-in. When Windows pauses animations, **Independent animations** lets the selected transitions and drag-to-unpin feedback play. This does not change Windows settings.
+
+For a bar command the shell takes the last visible frame and the icon on that screen. For a title bar press it prepares a detached picture and waits for Windows to confirm minimisation. Dragging off the button discards the picture. The app still owns the click. A temporary guard suppresses the native animation for that window and is released on completion or cancellation.
+
+`core/window_motion.rs` maps each horizontal strip to two edges. Sweep draws the near edge in first. Peel moves a lit crease across the window. DirectComposition runs the transforms together, and a second click reverses the same picture from its current position.
+
+During restore, the picture covers the application while its client area is redrawn. After two matching bounds samples and a short settling period, the shell fades out the picture. The wait is bounded for windows that repaint continuously. If the foreground changes, Smooth does not try to take it back.
+
+Sweep and Peel add a moving rim and an entrance for new foreground windows. With the Springy style and one Windows 11 display, maximising and restoring can use a desktop visual that excludes the changing window. The bar stays above the moving picture. A confirmed landing can ripple the neighbouring icons. A reversal cancels the pending landing.
+
+Fixed-size windows with two client-drawn caption buttons are identified by class, styles and display affinity. The input hook reads a cache and waits for the window to confirm its state change.
+
+**Closing windows** defaults to **System** separately. **Electronic** collapses the picture into a line. **Light wave** clears it from the bottom up. For an explicit close gesture Smooth holds a single in-memory copy of the visible foreground frame, subject to the window's display affinity. It plays only after the window disappears. A cancelled gesture, a minimise or a save dialog discards the frame.
+
+## Pinned folders and drag gestures
+
+[Folder and pin gestures, 50 fps](images/dock-folders.gif)
+
+[Dark preview](images/pinned-folders-dark.png) · [Light preview](images/pinned-folders-light.png) · [German preview](images/pinned-folders-de.png) · [Polish preview](images/pinned-folders-pl.png) · [Chinese preview](images/pinned-folders-zh-cn.png)
+
+Drop files, app shortcuts or folders between icons on the bar. An insertion gap follows the pointer without changing saved pins. Drops on the pill still go to the stash. A horizontal drag reorders icons. Dragging beyond the bar detaches a pinned icon. Release to unpin or return the pointer to the bar to keep it. Escape and loss of capture restore the prior order. Unpinning never deletes a file or closes a window.
+
+A folder pin is its full path with a trailing separator. Its immediate children are read on demand on a worker. Small sets fan out when there is space. Larger sets use a scrollable grid. The grid can also be selected in Settings → Bar. Each request has a generation to discard results from closed panels.
+
+While folders are pinned, an STA worker matches the selected File Explorer tab by full path. Only matching pin IDs and match status are returned. A matching window minimises to its folder and clicking that folder restores a minimised window before opening its contents. A different path, including a subfolder or a namesake, stays with File Explorer.
 
 ## Painting
 
@@ -284,6 +318,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+- `smooth --render settings-motion out.png [light] [pl] [shadow=0.45]` shows the shadow slider and window transitions with Peel selected.
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

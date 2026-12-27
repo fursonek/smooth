@@ -32,6 +32,18 @@ impl App {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
     }
+
+    pub fn unpin(&mut self, id: &str) {
+        let mut pins = self.st.pins().to_vec();
+        if !pins.iter().any(|p| p == id) {
+            return;
+        }
+        pins.retain(|p| p != id);
+        // A running app rejoins the other open windows after the fixed icons.
+        self.st.order.retain(|p| p != id);
+        self.set(|c| c.bar.pins = Some(pins));
+    }
+
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
@@ -62,6 +74,16 @@ impl App {
             }
             Act::Close => self.close(true),
 
+            Act::App(id) if smooth_core::folders::folder(&id) && matches!(at.slot, Slot::Bar(_) | Slot::Pop) => {
+                let minimized = self.st.windows_on(&id, at.monitor).into_iter().find(|w| wins::minimized(w.hwnd)).map(|w| w.hwnd);
+                if let Some(h) = minimized {
+                    self.close(false);
+                    self.poke(&id, Poke::Hop(STEP));
+                    self.dock_window(h, false);
+                } else {
+                    self.open_folder(id, at);
+                }
+            }
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
@@ -74,11 +96,7 @@ impl App {
                 }
                 self.set(|c| c.bar.pins = Some(v));
             }
-            Act::Unpin(id) => {
-                let mut v = self.st.pins().to_vec();
-                v.retain(|p| *p != id);
-                self.set(|c| c.bar.pins = Some(v));
-            }
+            Act::Unpin(id) => self.unpin(&id),
             Act::StartPin(id, on) => {
                 let mut v = crate::views::start::pinned(&self.st);
                 v.retain(|p| *p != id);
@@ -107,7 +125,7 @@ impl App {
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
-                    wins::close(h);
+                    self.request_close(h);
                 }
             }
             Act::EndTask(id) => {
@@ -126,11 +144,11 @@ impl App {
             }
             Act::Window(h) => {
                 self.close(false);
-                wins::activate(h);
+                self.dock_window(h, false);
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
-                wins::close(h);
+                self.request_close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
                 self.st.switch.retain(|x| *x != h);
                 self.switch_all.retain(|x| *x != h);
@@ -433,26 +451,25 @@ impl App {
     fn app(&mut self, id: &str, monitor: isize) {
         let w = self.windows_of(id, monitor);
         let front = w.iter().position(|h| *h == self.st.active);
-        let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         let Some(first) = w.first().copied() else {
             return self.launch(id.to_string(), false);
         };
-        match front.filter(|_| !away) {
-            Some(i) if w.len() == 1 => {
+        match front.filter(|i| !wins::minimized(w[*i])) {
+            _ if w.len() == 1 && self.dock_toggle(first, front.is_some()) => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
-                wins::minimize(w[i]);
+                self.dock_window(first, true);
             }
-            Some(_) => {
+            Some(_) if w.len() > 1 => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                self.dock_window(*w.last().unwrap(), false);
             }
-            None => {
+            _ => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(first);
+                self.dock_window(first, false);
             }
         }
     }
@@ -465,7 +482,7 @@ impl App {
         };
         self.close(false);
         self.poke(id, Poke::Hop(STEP));
-        wins::activate(w);
+        self.dock_window(w, false);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();

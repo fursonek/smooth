@@ -16,6 +16,7 @@ struct Target {
     win: isize,
     /// Whether there is anything we can keep in what is being dragged.
     good: Cell<bool>,
+    paths: Cell<bool>,
     /// Draws the dragged picture under the pointer, as Explorer does.
     helper: Option<IDropTargetHelper>,
 }
@@ -52,7 +53,9 @@ impl Target {
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
         unsafe {
-            let ok = !crate::take::OURS.load(Relaxed) && d.as_ref().is_some_and(|d| [CF_HDROP, CF_UNICODETEXT].iter().any(|f| d.QueryGetData(&format(*f)).is_ok()));
+            let has = |f| d.as_ref().is_some_and(|d| d.QueryGetData(&format(f)).is_ok());
+            self.paths.set(has(CF_HDROP));
+            let ok = !crate::take::OURS.load(Relaxed) && (self.paths.get() || has(CF_UNICODETEXT));
             self.good.set(ok);
             *out = self.effect();
             if let (Some(h), Some(d)) = (&self.helper, d.as_ref()) {
@@ -60,7 +63,7 @@ impl IDropTarget_Impl for Target_Impl {
             }
         }
         if self.good.get() {
-            push(Ev::Drag(self.win, Some((pt.x, pt.y))));
+            push(Ev::Drag(self.win, Some((pt.x, pt.y)), self.paths.get()));
         }
         Ok(())
     }
@@ -72,7 +75,7 @@ impl IDropTarget_Impl for Target_Impl {
             }
         }
         if self.good.get() {
-            push(Ev::Drag(self.win, Some((pt.x, pt.y))));
+            push(Ev::Drag(self.win, Some((pt.x, pt.y)), self.paths.get()));
         }
         Ok(())
     }
@@ -83,7 +86,7 @@ impl IDropTarget_Impl for Target_Impl {
             }
         }
         if self.good.get() {
-            push(Ev::Drag(self.win, None));
+            push(Ev::Drag(self.win, None, false));
         }
         Ok(())
     }
@@ -97,18 +100,21 @@ impl IDropTarget_Impl for Target_Impl {
             }
             let f = files(d);
             let t = if f.is_empty() { text(d) } else { None };
-            push(Ev::Drop(self.win, f, t));
+            push(Ev::Drop(self.win, (pt.x, pt.y), f, t));
         }
         Ok(())
     }
 }
 
+pub fn target(win: isize) -> IDropTarget {
+    let helper = unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) }.ok();
+    Target { win, good: Cell::new(false), paths: Cell::new(false), helper }.into()
+}
+
 /// Let things be dropped on a window.
 pub fn accept(win: isize) {
     unsafe {
-        let helper = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok();
-        let t: IDropTarget = Target { win, good: Cell::new(false), helper }.into();
-        let _ = RegisterDragDrop(hwnd(win), &t);
+        let _ = RegisterDragDrop(hwnd(win), &target(win));
     }
 }
 pub fn refuse(win: isize) {

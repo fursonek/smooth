@@ -39,6 +39,7 @@ pub enum What {
     Weather,
     /// The windows of one app.
     Windows(String),
+    Folder(String, smooth_core::folders::View),
     /// One of them, taken from there by the pointer.
     Carried(isize),
     Menu(Menu),
@@ -125,6 +126,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Shadow,
     IconSize,
 }
 
@@ -364,6 +366,9 @@ pub struct State {
     pub attention: HashSet<isize>,
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
+    pub pin_gap: Option<(isize, usize)>,
+    pub folder_request: u64,
+    pub folder: crate::folders::Contents,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
@@ -456,6 +461,9 @@ impl State {
             agents: None,
             tasks: vec![],
             order: vec![],
+            pin_gap: None,
+            folder_request: 0,
+            folder: Default::default(),
             taskbar_pins: vec![],
             shortcuts: vec![],
             icons: Default::default(),
@@ -558,6 +566,9 @@ impl State {
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
     pub fn app_name(&self, id: &str) -> String {
+        if smooth_core::folders::folder(id) {
+            return smooth_core::folders::title(id).into();
+        }
         if let Some(a) = self.app(id) {
             return a.name.clone();
         }

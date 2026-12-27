@@ -60,6 +60,65 @@ impl Carrier {
     }
 }
 
+/// An app appears as its slot opens. Keep the lens on the parent and
+/// animate just the artwork, starting an exit from its current position.
+pub fn task_change(v: &SpriteVisual, entering: bool, up: f32, springy: bool, time: Duration) -> Result<()> {
+    let c = v.Compositor()?;
+    let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.24, Y: 0.0 }, Vector2 { X: 0.28, Y: 1.0 })?;
+    let track = |name: &HSTRING, keys: &[(f32, f32)]| -> Result<()> {
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        for &(t, value) in keys {
+            a.InsertKeyFrameWithEasingFunction(t, value, &ease)?;
+        }
+        a.SetDuration(span(time))?;
+        v.StartAnimation(name, &a)
+    };
+    let size = |keys: &[(f32, f32)]| -> Result<()> {
+        track(h!("Scale.X"), keys)?;
+        track(h!("Scale.Y"), keys)
+    };
+    if entering {
+        let lift = if springy { 1.0 } else { 0.0 };
+        track(h!("Offset.Y"), &[(0.0, 6.0 * up), (0.52, -3.3 * up * lift), (1.0, 0.0)])?;
+        size(&[(0.0, 0.65), (0.58, 1.0 + 0.045 * lift), (1.0, 1.0)])?;
+        track(h!("Opacity"), &[(0.0, 0.0), (0.56, 1.0), (1.0, 1.0)])
+    } else {
+        track(h!("Offset.Y"), &[(1.0, 6.0 * up)])?;
+        size(&[(1.0, 0.54)])?;
+        track(h!("Opacity"), &[(1.0, 0.0)])
+    }
+}
+
+/// Rotate each row around its icon, lifting it along an arc from the same
+/// pin. The label stays horizontal at rest. No UI-thread animation timer.
+pub fn fan(v: &SpriteVisual, delta: (f32, f32), direction: f32, rank: usize, k: f32, time: Duration, springy: bool) -> Result<()> {
+    if time.is_zero() {
+        return Ok(());
+    }
+    let c = v.Compositor()?;
+    let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.18, Y: 0.68 }, Vector2 { X: 0.22, Y: 1.0 })?;
+    let delay = time.mul_f32(rank as f32 * 0.048);
+    let settle = if springy { 1. } else { 0. };
+    let track = |name: &HSTRING, from: f32, mid: f32, to: f32| -> Result<()> {
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrame(0., from)?;
+        a.InsertKeyFrameWithEasingFunction(0.76, mid, &ease)?;
+        a.InsertKeyFrameWithEasingFunction(1., to, &ease)?;
+        a.SetDuration(span(time))?;
+        a.SetDelayTime(span(delay))?;
+        a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+        v.StartAnimation(name, &a)
+    };
+    let up = delta.1.signum();
+    track(h!("Offset.X"), delta.0, direction * 2.4 * k * settle, 0.)?;
+    track(h!("Offset.Y"), delta.1, -up * (2. + rank as f32 * 0.5) * k * settle, 0.)?;
+    track(h!("RotationAngleInDegrees"), direction * up * (52. - rank as f32 * 2.), -direction * up * 2.5 * settle, 0.)?;
+    for name in [h!("Scale.X"), h!("Scale.Y")] {
+        track(name, 0.22, 1. + 0.025 * settle, 1.)?;
+    }
+    fade(v, Some(0.), 1., time.mul_f32(0.45), delay)
+}
+
 /// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.
 /// The centre point of the visual is where it stands.
 pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
@@ -91,6 +150,26 @@ pub fn dip(v: &Visual, down: f32, on: Option<Spring>) -> Result<()> {
     a.SetInitialVelocity(down * s.omega * 1.7)?;
     v.StartAnimation(h!("Offset.Y"), &a)?;
     scale(v, None, 1.0, on, Duration::ZERO)
+}
+
+/// Inner artwork only: layout, pointer targets and the magnification lens
+/// stay put while momentum spreads away from the landing slot.
+pub fn ripple(v: &SpriteVisual, slot: i32, up: f32, time: Duration) -> Result<()> {
+    let distance = slot.unsigned_abs() as usize;
+    let Some(&falloff) = [1.0, 0.70, 0.41, 0.20].get(distance) else { return Ok(()) };
+    let c = v.Compositor()?;
+    let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.24, Y: 0.0 }, Vector2 { X: 0.35, Y: 1.0 })?;
+    let axis = |name: &HSTRING, amplitude: f32, keys: &[(f32, f32)]| -> Result<()> {
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        for &(at, level) in keys {
+            a.InsertKeyFrameWithEasingFunction(at, amplitude * level, &ease)?;
+        }
+        a.SetDelayTime(span(time.mul_f32(distance as f32 * 0.105)))?;
+        a.SetDuration(span(time))?;
+        v.StartAnimation(name, &a)
+    };
+    axis(h!("Offset.X"), slot.signum() as f32 * up.abs() * falloff * 4.1, &[(0.22, 1.0), (0.51, -0.31), (0.75, 0.10), (1.0, 0.0)])?;
+    axis(h!("Offset.Y"), up * falloff * 8.6, &[(0.085, 0.22), (0.31, -1.0), (0.55, 0.19), (0.73, -0.21), (0.88, 0.04), (1.0, 0.0)])
 }
 
 /// Round light, fading towards its rim.
@@ -241,6 +320,27 @@ impl Touch {
         visual.SetOpacity(0.0)?;
         Ok(Touch { visual, size })
     }
+    /// A small pool of accent light follows the moment a window meets the dock.
+    /// Its peak is delayed on the way in and immediate on the way out.
+    pub fn dock(&self, icon: Rect, minimise: bool, time: Duration) -> Result<()> {
+        let v = &self.visual;
+        v.SetOffset(Vector3 { X: icon.cx() - self.size.0 / 2.0, Y: icon.cy() - self.size.1 / 2.0, Z: 0.0 })?;
+        let peak = if minimise { (time.as_secs_f32() * 0.88).max(0.022) } else { 0.026 };
+        let end = peak + 0.175;
+        let (start, p) = ((peak - 0.100).max(0.0) / end, peak / end);
+        let duration = Duration::from_secs_f32(end);
+        shine(v, &[(start, 0.0), (p, 0.78), (p + 0.44 * (1.0 - p), 0.25), (1.0, 0.0)], duration)?;
+        for (axis, from, to) in [(h!("Scale.X"), 0.38, 1.27), (h!("Scale.Y"), 0.65, 0.84)] {
+            let a = v.Compositor()?.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrame(start, from)?;
+            a.InsertKeyFrame(p, 0.89)?;
+            a.InsertKeyFrame(1.0, to)?;
+            a.SetDuration(span(duration))?;
+            v.StartAnimation(axis, &a)?;
+        }
+        Ok(())
+    }
+
     /// Light up around a point and go out again.
     pub fn at(&self, x: f32, y: f32, time: Duration) -> Result<()> {
         if time.is_zero() {
