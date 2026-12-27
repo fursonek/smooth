@@ -261,6 +261,7 @@ Clock = Hodiny
 Week starts on Monday = Týden začíná v pondělí
 Start with Windows = Spouštět s Windows
 Replace the taskbar = Nahradit hlavní panel
+Recovery is unavailable. Smooth will use the Windows taskbar. = Proces obnovení není dostupný. Smooth ponechá hlavní panel Windows zapnutý.
 The Windows taskbar hides while this runs = Hlavní panel Windows se skryje, dokud Smooth běží
 Keep space for the bar = Vyhradit místo pro lištu
 Maximised windows end above it = Maximalizovaná okna končí nad ní

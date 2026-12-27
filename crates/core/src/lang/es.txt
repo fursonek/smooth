@@ -263,6 +263,7 @@ Clock = Reloj
 Week starts on Monday = La semana empieza el lunes
 Start with Windows = Iniciar con Windows
 Replace the taskbar = Sustituir la barra de tareas
+Recovery is unavailable. Smooth will use the Windows taskbar. = El proceso de recuperación no está disponible. La barra de tareas de Windows sigue activa.
 The Windows taskbar hides while this runs = La barra de tareas de Windows se oculta mientras esto esté activo
 Keep space for the bar = Dejar espacio para la barra
 Maximised windows end above it = Las ventanas maximizadas terminan sobre ella

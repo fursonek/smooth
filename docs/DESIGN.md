@@ -158,7 +158,9 @@ goes, and a screenshot that nobody took flies back into the pill.
 
 1. `hide` writes the current state of the taskbar to `taskbar.txt`, then sets it to hide itself and hides its windows. While the file
    exists there is something to put back.
-2. The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
+2. The detached watcher opens the main process and signals readiness through a private pipe. Only after accepting that signal does the interface
+   take the keys, hide Explorer or reserve space. If ten seconds pass without it, or the pipe closes, Smooth runs beside the Windows taskbar.
+   The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
    so it does not belong to the process tree of the main one and “End process tree” does not reach it.
    If Explorer is down at that moment, the guard keeps trying for ten minutes.
 3. If both die, the next start (or `smooth --restore`) finds the file.

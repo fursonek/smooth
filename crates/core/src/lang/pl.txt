@@ -260,6 +260,7 @@ Clock = Zegar
 Week starts on Monday = Tydzień zaczyna się w poniedziałek
 Start with Windows = Uruchamiaj razem z Windows
 Replace the taskbar = Zastąp pasek zadań
+Recovery is unavailable. Smooth will use the Windows taskbar. = Proces odzyskiwania jest niedostępny. Pasek zadań Windows pozostaje aktywny.
 The Windows taskbar hides while this runs = Pasek zadań Windows jest ukryty, gdy program działa
 Keep space for the bar = Zostaw miejsce na pasek
 Maximised windows end above it = Zmaksymalizowane okna kończą się nad nim

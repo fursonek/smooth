@@ -263,6 +263,7 @@ Clock = 時計
 Week starts on Monday = 週の始まりを月曜日にする
 Start with Windows = Windowsと同時に起動
 Replace the taskbar = タスク バーを置き換える
+Recovery is unavailable. Smooth will use the Windows taskbar. = 復旧プロセスを利用できないため、Windows のタスクバーを使用します。
 The Windows taskbar hides while this runs = Smoothの実行中はWindowsのタスク バーを隠します
 Keep space for the bar = バーの場所を空けておく
 Maximised windows end above it = 最大化したウィンドウがバーに重ならなくなります

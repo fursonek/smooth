@@ -264,6 +264,7 @@ Clock = Đồng hồ
 Week starts on Monday = Tuần bắt đầu vào thứ Hai
 Start with Windows = Khởi động cùng Windows
 Replace the taskbar = Thay thế thanh tác vụ
+Recovery is unavailable. Smooth will use the Windows taskbar. = Tiến trình khôi phục không khả dụng. Thanh tác vụ Windows vẫn hoạt động.
 The Windows taskbar hides while this runs = Ẩn thanh tác vụ Windows khi Smooth đang chạy
 Keep space for the bar = Chừa chỗ cho thanh ứng dụng
 Maximised windows end above it = Cửa sổ phóng to sẽ chừa chỗ cho thanh ứng dụng

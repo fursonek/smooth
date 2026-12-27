@@ -1,5 +1,6 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
+use crate::guard;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
@@ -45,6 +46,7 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    GuardTimeout,
     Tip,
     /// The pointer left a preview.
     Unhover,
@@ -156,6 +158,7 @@ pub struct App {
     pub st: State,
     pub motion: Motion,
     pub run: Run,
+    pub guard: guard::State,
     pub link: Link,
     rx: Receiver<Msg>,
     host: isize,
@@ -279,6 +282,7 @@ impl App {
             st,
             motion: Motion::default(),
             run,
+            guard: guard::State::Off,
             link,
             rx,
             host,
@@ -340,9 +344,12 @@ impl App {
         a.look();
         a.windows();
         a.build()?;
-        // take_over reserves space after asking Explorer to hide its bar. Reserving it
-        // in build would queue a strip helper per screen ahead of that request.
-        a.take_over();
+        if !run.trial {
+            let until = Instant::now() + Duration::from_secs(10);
+            a.guard = guard::State::Waiting(until);
+            a.at(Tick::GuardTimeout, until);
+            guard::start(a.link.clone());
+        }
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -610,7 +617,12 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover_again(),
+            Tick::GuardTimeout => self.guard_lost(),
+            Tick::Cover => {
+                if self.guard.watching() {
+                    taskbar::cover_again();
+                }
+            }
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -792,7 +804,7 @@ impl App {
             }
             Ev::Explorer => {
                 // A new taskbar knows nothing about the old one, nor about our strips.
-                if !self.run.trial {
+                if self.guard.watching() {
                     taskbar::cover_again();
                 }
                 for s in &mut self.screens {
@@ -917,6 +929,16 @@ impl App {
     pub fn message(&mut self, m: Msg) {
         let st = &mut self.st;
         match m {
+            Msg::GuardReady(reply) => {
+                if self.guard.accept(reply, Instant::now()) {
+                    self.cancel(Tick::GuardTimeout);
+                    self.take_over();
+                } else {
+                    self.guard_lost();
+                }
+            }
+            Msg::GuardLost => self.guard_lost(),
+            Msg::Key(_) | Msg::Tray(_) if !self.guard.watching() => {}
             Msg::Key(k) => self.key(k),
             Msg::Players(players) => {
                 st.players = players;
@@ -996,7 +1018,7 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Taskbar) => {
-                if !self.run.trial {
+                if self.guard.watching() {
                     taskbar::cover();
                     self.after(Tick::Cover, 300);
                 }
@@ -1287,7 +1309,7 @@ impl App {
         } else {
             self.after(Tick::Display, 2000);
             self.failed += 1;
-            if self.failed == GIVE_BACK && !self.run.trial {
+            if self.failed == GIVE_BACK && self.guard.watching() {
                 // Nothing to show, so nobody should have to do without the real one.
                 keys::stop();
                 tray::stop();
@@ -1306,13 +1328,27 @@ impl App {
             self.volume_shown();
         }
     }
+    fn guard_lost(&mut self) {
+        if !self.guard.disconnect() {
+            return;
+        }
+        self.cancel(Tick::GuardTimeout);
+        self.cancel(Tick::Cover);
+        self.take_keys();
+        tray::stop();
+        self.st.tray.clear();
+        self.reserve();
+        taskbar::give_back(Duration::ZERO);
+        self.dirty |= topic::VIEW;
+        self.say(tr("Taskbar"), tr("Recovery is unavailable. Smooth will use the Windows taskbar."));
+    }
     fn take_keys(&self) {
         let g = &self.st.cfg.general;
-        let on = !self.run.trial && !self.game;
-        let win_only = !self.run.trial && self.game && g.win_key;
+        let on = self.guard.watching() && !self.game;
+        let win_only = self.guard.watching() && self.game && g.win_key;
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
-        let alt_tab = !self.run.trial && g.alt_tab;
+        let alt_tab = self.guard.watching() && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
@@ -1329,7 +1365,7 @@ impl App {
     pub fn take_over(&mut self) {
         self.take_keys();
         let g = &self.st.cfg.general;
-        let on = !self.run.trial;
+        let on = self.guard.watching();
         if on && g.replace_taskbar {
             taskbar::hide();
             self.after(Tick::Cover, 500);
@@ -1347,7 +1383,7 @@ impl App {
     fn reserve(&mut self) {
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && self.guard.watching();
         for s in &mut self.screens {
             s.reserve(&self.st, on);
         }

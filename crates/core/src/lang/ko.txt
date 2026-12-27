@@ -262,6 +262,7 @@ Clock = 시계
 Week starts on Monday = 월요일부터 한 주 시작
 Start with Windows = Windows 시작 시 실행
 Replace the taskbar = 작업 표시줄 대체
+Recovery is unavailable. Smooth will use the Windows taskbar. = 복구 프로세스를 사용할 수 없어 Windows 작업 표시줄을 사용합니다.
 The Windows taskbar hides while this runs = Smooth가 실행되는 동안 Windows 작업 표시줄을 숨깁니다.
 Keep space for the bar = 바 공간 확보
 Maximised windows end above it = 최대화한 창이 바를 가리지 않습니다.

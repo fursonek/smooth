@@ -403,7 +403,7 @@ impl App {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
                     self.dirty |= topic::UPDATE;
-                    crate::update::fetch(&self.link, r, self.run.trial);
+                    crate::update::fetch(&self.link, r, !self.guard.watching());
                 }
             }
             Act::ColorPicker => {

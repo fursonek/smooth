@@ -263,6 +263,7 @@ Clock = 時鐘
 Week starts on Monday = 每週從星期一開始
 Start with Windows = 隨 Windows 啟動
 Replace the taskbar = 取代工作列
+Recovery is unavailable. Smooth will use the Windows taskbar. = 復原程序無法使用，將使用 Windows 工作列。
 The Windows taskbar hides while this runs = 執行時會隱藏 Windows 工作列
 Keep space for the bar = 為工具列保留空間
 Maximised windows end above it = 最大化的視窗不會蓋住工具列

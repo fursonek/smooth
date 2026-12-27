@@ -260,6 +260,7 @@ Clock = Часы
 Week starts on Monday = Начинать неделю с понедельника
 Start with Windows = Запускать вместе с Windows
 Replace the taskbar = Заменять панель задач
+Recovery is unavailable. Smooth will use the Windows taskbar. = Процесс восстановления недоступен. Панель задач Windows остаётся активной.
 The Windows taskbar hides while this runs = Панель задач Windows скрыта, пока работает Smooth
 Keep space for the bar = Оставлять место для панели
 Maximised windows end above it = Развёрнутые окна не перекрывают панель

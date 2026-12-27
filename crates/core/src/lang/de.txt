@@ -261,6 +261,7 @@ Clock = Uhr
 Week starts on Monday = Woche beginnt am Montag
 Start with Windows = Mit Windows starten
 Replace the taskbar = Taskleiste ersetzen
+Recovery is unavailable. Smooth will use the Windows taskbar. = Der Wiederherstellungsprozess ist nicht verfügbar. Die Windows-Taskleiste bleibt aktiv.
 The Windows taskbar hides while this runs = Die Windows-Taskleiste wird ausgeblendet
 Keep space for the bar = Platz für die Leiste reservieren
 Maximised windows end above it = Maximierte Fenster enden darüber

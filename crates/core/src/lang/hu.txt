@@ -261,6 +261,7 @@ Clock = Óra
 Week starts on Monday = A hét hétfőn kezdődik
 Start with Windows = Indítás a Windows-szal
 Replace the taskbar = A tálca lecserélése
+Recovery is unavailable. Smooth will use the Windows taskbar. = A helyreállítási folyamat nem érhető el. A Windows tálcája aktív marad.
 The Windows taskbar hides while this runs = A Windows tálcája rejtve van, amíg ez fut
 Keep space for the bar = Hely fenntartása a sávnak
 Maximised windows end above it = A maximalizált ablakok felette érnek véget

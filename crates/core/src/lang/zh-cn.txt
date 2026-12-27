@@ -263,6 +263,7 @@ Clock = 时钟
 Week starts on Monday = 每周从星期一开始
 Start with Windows = 登录 Windows 时启动
 Replace the taskbar = 替换任务栏
+Recovery is unavailable. Smooth will use the Windows taskbar. = 恢复进程不可用，将使用 Windows 任务栏。
 The Windows taskbar hides while this runs = 运行 Smooth 时隐藏 Windows 任务栏
 Keep space for the bar = 为任务栏预留空间
 Maximised windows end above it = 最大化窗口时避开任务栏

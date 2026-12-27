@@ -263,6 +263,7 @@ Clock = Saat
 Week starts on Monday = Hafta pazartesi başlasın
 Start with Windows = Windows ile başlat
 Replace the taskbar = Görev çubuğunun yerini al
+Recovery is unavailable. Smooth will use the Windows taskbar. = Kurtarma işlemi kullanılamıyor. Windows görev çubuğu etkin kalacak.
 The Windows taskbar hides while this runs = Smooth çalışırken Windows görev çubuğu gizlenir
 Keep space for the bar = Çubuk için yer ayır
 Maximised windows end above it = Büyütülen pencereler çubuğu örtmez
