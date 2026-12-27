@@ -207,10 +207,10 @@ impl Machine {
                 } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
                     self.win_async = false;
                     let active = std::mem::replace(&mut self.win, false);
-                    if active && !self.used && (on.win || on.win_only || self.kept) {
+                    if active && !self.used && (self.kept || !self.with && (on.win || on.win_only)) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
-                        if !self.kept && !self.with {
+                        if !self.kept {
                             out.key = Some(Key::Win);
                         }
                     }
@@ -338,6 +338,14 @@ pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 
+/// Whether a key event needs the Win-down `mask_key()` probe for a deaf Windows session.
+/// Only needed on the initial standalone Win press when Smooth handles Win; skipping it
+/// when Win is disabled, on auto-repeat, or while another modifier is already held avoids
+/// injecting synthetic `0xE8` into modifier chords like Ctrl+Win.
+fn should_probe_deaf(vk: u16, down: bool, win_held: bool, on: &On, held: Held) -> bool {
+    down && !win_held && (on.win || on.win_only) && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) && !(held.ctrl || held.alt || held.shift)
+}
+
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 {
@@ -345,7 +353,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
-                let on = On {
+                let held_now = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
+                let held = Held { win: held_now(VK_LWIN) || held_now(VK_RWIN), alt: held_now(VK_MENU), shift: held_now(VK_SHIFT), ctrl: held_now(VK_CONTROL) };
+                let mut on = On {
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),
                     alt_tab: ALT_TAB.load(Relaxed),
@@ -353,17 +363,20 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     clips: CLIPS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
-                    // Tried out before it matters: once Windows has seen Win it is too late.
-                    deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
+                    deaf: false,
                 };
-                let v = STATE.with_borrow_mut(|(m, post)| {
-                    let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
+                let probe = STATE.with_borrow_mut(|(m, _)| {
                     let v = VIRTUAL_KEY(k.vkCode as u16);
-                    if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
+                    if v == VK_SNAPSHOT || down && v == VK_S && held.shift && held.win {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
-                    m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) }, k.time);
-                    if on.switching && !m.alt && !held(VK_MENU) {
+                    m.agree(k.vkCode as u16, held, k.time);
+                    should_probe_deaf(k.vkCode as u16, down, m.win, &on, held)
+                });
+                // Tried out before it matters: once Windows has seen Win it is too late.
+                on.deaf = probe && !mask_key();
+                let v = STATE.with_borrow_mut(|(m, post)| {
+                    if on.switching && !m.alt && !held.alt {
                         // Alt was released where we could not see it.
                         SWITCHING.store(false, Relaxed);
                         if let Some(p) = post.as_ref() {
@@ -692,14 +705,15 @@ mod tests {
     fn win_release_after_modifiers_or_without_press() {
         const CTRL: u16 = VK_LCONTROL.0;
         const SHIFT: u16 = VK_LSHIFT.0;
-        // Modifiers held before Win, or Shift pressed with Win, must not open Start on Win release.
+        // Modifiers held before Win, or Shift pressed with Win, must neither open Start nor inject a mask key.
         for keys in [
             &[(CTRL, true), (LWIN, true), (LWIN, false), (CTRL, false)][..],
+            &[(LWIN, true), (CTRL, true), (CTRL, false), (LWIN, false)][..],
             &[(ALT, true), (LWIN, true), (LWIN, false), (ALT, false)][..],
             &[(SHIFT, true), (LWIN, true), (LWIN, false), (SHIFT, false)][..],
             &[(LWIN, true), (SHIFT, true), (SHIFT, false), (LWIN, false)][..],
         ] {
-            assert!(run(&mut Machine::default(), &ALL, keys).iter().all(|v| v.key.is_none()));
+            assert!(run(&mut Machine::default(), &ALL, keys).iter().all(|v| *v == Verdict::default()));
         }
         // Win+Shift+1 still launches a new window and masks Windows Start on release, in either modifier order.
         for keys in [
@@ -730,6 +744,22 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()));
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(CTRL, true), (ESC, true), (ESC, false), (CTRL, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn deaf_probe_only_runs_on_initial_standalone_win_when_win_is_handled() {
+        let none = Held { win: false, alt: false, shift: false, ctrl: false };
+        assert!(should_probe_deaf(LWIN, true, false, &ALL, none));
+        assert!(should_probe_deaf(VK_RWIN.0, true, false, &On { win: false, win_only: true, ..ALL }, none));
+        // No probe when Win interception is off (e.g. only Alt+Tab or Win+V enabled).
+        assert!(!should_probe_deaf(LWIN, true, false, &On { win: false, win_only: false, ..ALL }, none));
+        // No probe on key release, auto-repeat, or non-Win keys.
+        assert!(!should_probe_deaf(LWIN, false, true, &ALL, none));
+        assert!(!should_probe_deaf(LWIN, true, true, &ALL, none));
+        assert!(!should_probe_deaf(0x41, true, false, &ALL, none));
+        // No probe when Ctrl, Alt, or Shift is already held before Win (e.g. Ctrl+Win).
+        assert!(!should_probe_deaf(LWIN, true, false, &ALL, Held { ctrl: true, ..none }));
+        assert!(!should_probe_deaf(LWIN, true, false, &ALL, Held { alt: true, ..none }));
+        assert!(!should_probe_deaf(LWIN, true, false, &ALL, Held { shift: true, ..none }));
     }
     #[test]
     fn everything_off_changes_nothing() {
