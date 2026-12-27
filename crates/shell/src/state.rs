@@ -53,8 +53,30 @@ pub enum Quick {
     Tray,
     Wifi,
     Bluetooth,
+    Playback,
+    Mixer,
+    /// Sound shortcuts open the recording devices. Output and mixer controls have dedicated tabs.
     Sound,
     Power,
+}
+
+impl Quick {
+    /// The input button has its own anchor and toggles separately from the rest of Quick settings.
+    pub fn bar_button(self) -> Self {
+        if self == Self::Sound {
+            Self::Sound
+        } else {
+            Self::Main
+        }
+    }
+}
+
+#[test]
+fn microphone_and_volume_have_independent_toggles() {
+    assert_eq!(Quick::Sound.bar_button(), Quick::Sound);
+    for page in [Quick::Main, Quick::Playback, Quick::Mixer, Quick::Tray, Quick::Bluetooth, Quick::Power, Quick::Wifi] {
+        assert_eq!(page.bar_button(), Quick::Main);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -213,6 +235,7 @@ pub enum Act {
     Mixer,
     Mute,
     MuteApp(String, bool),
+    MicMute(String, bool),
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
@@ -381,6 +404,8 @@ pub struct State {
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
+    /// Windows privacy notifications and per-endpoint snapshots can arrive in either order.
+    pub captured: Vec<String>,
     pub in_use: os::privacy::InUse,
 
     pub stats: os::stats::Stats,
@@ -471,6 +496,7 @@ impl State {
             screens: vec![],
             mode: None,
             plans: vec![],
+            captured: vec![],
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
@@ -565,6 +591,22 @@ impl State {
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
+    }
+    /// Combine owners for the status indicator without keeping stale endpoint activity.
+    pub fn update_microphones(&mut self) {
+        let apps = &mut self.in_use.microphone;
+        apps.clone_from(&self.captured);
+        for id in self.sound.inputs.iter().filter(|i| i.active).flat_map(|i| &i.apps) {
+            if !apps.iter().any(|app| app.eq_ignore_ascii_case(id)) {
+                apps.push(id.clone());
+            }
+        }
+    }
+    pub fn mic_active(&self) -> bool {
+        !self.in_use.microphone.is_empty() || self.sound.inputs.iter().any(|i| i.active)
+    }
+    pub fn activity_icons(&self) -> (bool, bool) {
+        (self.cfg.bar.show_mic_activity && self.mic_active(), self.cfg.bar.show_camera_activity && !self.in_use.camera.is_empty())
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)

@@ -201,7 +201,36 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Quick(Quick::Main)
         }
-        "sound" => What::Quick(Quick::Sound),
+        "sound" => What::Quick(Quick::Playback),
+        "sound-mixer" | "sound-mixer-empty" | "sound-many-devices" | "sound-mixer-many" => {
+            if matches!(name, "sound-many-devices" | "sound-mixer-many") {
+                st.sound.devices.extend((1..=20).map(|i| os::audio::Device { id: format!("output-{i}"), name: format!("Virtual output {i}"), ..Default::default() }));
+            }
+            if name == "sound-mixer-empty" {
+                st.sound.sessions.clear();
+            }
+            if name == "sound-mixer-many" {
+                st.sound.sessions.extend((1..=10).map(|i| os::audio::Session { exe: format!("Player {i}.exe"), volume: i as f32 / 10.0, muted: false, playing: true }));
+            }
+            What::Quick(if name == "sound-many-devices" { Quick::Playback } else { Quick::Mixer })
+        }
+        "inputs" | "camera-only" | "mic-only" | "status-devices" => {
+            st.sound.inputs = vec![
+                os::audio::Input { id: "desk".into(), name: "Desk microphone".into(), active: true, apps: vec!["Discord.exe".into()], ..Default::default() },
+                os::audio::Input { id: "headset".into(), name: "Headset microphone".into(), muted: true, ..Default::default() },
+                os::audio::Input { id: "cam".into(), name: "Webcam".into(), ..Default::default() },
+            ];
+            if matches!(name, "camera-only" | "status-devices") {
+                st.in_use.camera.push("Camera.exe".into());
+            }
+            st.sound.inputs[0].active = name != "camera-only";
+            st.update_microphones();
+            if name == "inputs" {
+                What::Quick(Quick::Sound)
+            } else {
+                What::Island(Island::Status)
+            }
+        }
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
@@ -585,6 +614,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
     st.sound = os::audio::Sound {
+        inputs: Vec::new(),
         volume: 0.62,
         muted: false,
         device: "a".into(),

@@ -264,7 +264,7 @@ impl App {
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         let to = Services {
-            audio: audio::start(link.post(Msg::Sound)),
+            audio: audio::start(link.post(Msg::Sound), link.post(Msg::MicFailed)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
@@ -950,13 +950,22 @@ impl App {
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
+                    let inputs_changed = st.sound.inputs != s.inputs;
                     st.sound = s;
+                    if inputs_changed {
+                        st.update_microphones();
+                    }
                     self.dirty |= topic::SOUND;
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
+                } else if mine && st.sound.inputs != s.inputs {
+                    st.sound.inputs = s.inputs;
+                    st.update_microphones();
+                    self.dirty |= topic::SOUND;
                 }
             }
+            Msg::MicFailed(()) => self.say(tr("Microphone"), tr("Could not confirm the change. Check the device in Windows.")),
             Msg::Net(n) => {
                 if st.net != n {
                     st.net = n;
@@ -976,7 +985,12 @@ impl App {
                 }
             }
             Msg::InUse(v) => {
-                st.in_use = v;
+                if st.captured != v.microphone {
+                    let _ = self.to.audio.send(audio::Cmd::MicActivity(!v.microphone.is_empty()));
+                }
+                st.captured = v.microphone;
+                st.in_use.camera = v.camera;
+                st.update_microphones();
                 self.dirty |= topic::PRIVACY;
             }
             Msg::Notes(e) => self.notes(e),
@@ -1639,7 +1653,7 @@ impl App {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
-            let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
+            let target = if let What::Quick(page) = what { &What::Quick(page.bar_button()) } else { &what };
             let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
@@ -1692,7 +1706,7 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
+        let watch = matches!(w, What::Quick(Quick::Playback | Quick::Mixer | Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
@@ -1809,7 +1823,13 @@ impl App {
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
-        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(_)))))
+        self.shown.panel.as_ref().is_some_and(|p| {
+            p.monitor == monitor
+                && match (&p.what, w) {
+                    (What::Quick(a), What::Quick(b)) => a.bar_button() == b.bar_button(),
+                    _ => p.what == *w,
+                }
+        })
     }
 
     // Things that happen to the user.

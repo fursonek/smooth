@@ -14,6 +14,7 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+pub const COMPACT: f32 = 44.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -81,6 +82,28 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
+    }
+    let a = ui.p.area();
+    if i == Island::Status && a.w <= COMPACT + 1.0 {
+        let (mic, cam) = st.activity_icons();
+        let mut r = a.inset(3.0, 0.0);
+        if !mic && !cam {
+            ui.p.icon(net_glyph(st), r, 17.0, c.text);
+        }
+        if mic {
+            let w = if cam { r.w * 0.5 } else { r.w };
+            ui.p.icon(g::MIC, r.cut_left(w), 14.0, mic_color(ui));
+        }
+        if cam {
+            ui.p.icon(g::CAMERA, r, 15.0, c.good);
+        }
+        let s = ui.spot(a, tr("Quick settings"), a.h / 2.0, Act::Toggle(What::Quick(Quick::Main)));
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+        if mic || cam {
+            s.detail = [mic.then(|| tr("Microphone in use")), cam.then(|| tr("Camera in use"))].into_iter().flatten().collect::<Vec<_>>().join(", ");
+            s.tip = Some(s.detail.clone());
+        }
+        return;
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
@@ -235,6 +258,54 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
+fn mic_color(ui: &Ui) -> Color {
+    if !ui.st.cfg.bar.show_mic_activity {
+        ui.c.dim
+    } else if ui.st.sound.inputs.iter().any(|i| i.active && i.muted) {
+        ui.c.bad
+    } else if ui.st.mic_active() {
+        ui.c.warn
+    } else {
+        ui.c.dim
+    }
+}
+
+pub(super) fn inputs_button(ui: &mut Ui, r: Rect, act: Act) {
+    let st = ui.st;
+    let name = tr("Windows microphones");
+    ui.p.icon(g::MIC, r, 14.0, mic_color(ui));
+    if !st.cfg.bar.show_mic_activity {
+        // Leave manual device settings available without an activity readout.
+        ui.spot(r, name, 12.0, act).tip = Some(name.into());
+        return;
+    }
+    let mut apps = st.in_use.microphone.iter().map(|a| st.app_name(a)).collect::<Vec<_>>();
+    apps.sort();
+    apps.dedup();
+    let description = if apps.is_empty() { name.to_string() } else { format!("{name} · {}", apps.join(", ")) };
+    let s = ui.spot(r, name, 12.0, act);
+    s.detail = description.clone();
+    s.tip = Some(description);
+}
+
+fn camera_button(ui: &mut Ui, r: Rect) {
+    let apps = ui.st.in_use.camera.iter().map(|id| ui.st.app_name(id)).collect::<Vec<_>>().join(", ");
+    ui.p.icon(g::CAMERA, r, 15.0, ui.c.good);
+    let spot = ui.spot(r, tr("Camera in use"), 12.0, Act::Url("ms-settings:privacy-webcam".into()));
+    spot.tip = Some(format!("{} · {apps} · {}", tr("Camera in use"), tr("Camera privacy settings")));
+    spot.detail = apps;
+}
+
+fn activity(f: &mut Flow, st: &State) {
+    let (mic, camera) = st.activity_icons();
+    if mic {
+        f.add(26.0, |ui, r| inputs_button(ui, r.center(26.0, 32.0), Act::Toggle(What::Quick(Quick::Sound))));
+    }
+    if camera {
+        f.add(26.0, |ui, r| camera_button(ui, r.center(26.0, 32.0)));
+    }
+}
+
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
 }
@@ -290,16 +361,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            activity(f, st);
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                if !st.in_use.microphone.is_empty() {
-                    f.icon(g::MIC, 13.0, c.warn);
-                    f.gap(7.0);
-                }
-                if !st.in_use.camera.is_empty() {
-                    f.icon(g::CAMERA, 13.0, c.good);
-                    f.gap(7.0);
-                }
                 f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
                 f.gap(8.0);
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
@@ -777,6 +841,89 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn device_activity_uses_independent_fixed_width_indicators() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let status = |st: &State| size(st, &sh, ctx, Island::Status);
+        let idle = status(&st);
+        st.sound.inputs.push(smooth_platform::audio::Input { active: true, ..Default::default() });
+        assert!(st.mic_active());
+        assert_eq!(status(&st), (idle.0 + 26.0, H));
+        st.sound.inputs[0].active = false;
+        assert_eq!(status(&st), idle);
+        st.in_use.camera.push("Camera".into());
+        assert_eq!(st.activity_icons(), (false, true));
+        assert_eq!(status(&st), (idle.0 + 26.0, H));
+        st.sound.inputs[0].active = true;
+        assert_eq!(st.activity_icons(), (true, true));
+        assert_eq!(status(&st), (idle.0 + 52.0, H));
+        st.cfg.bar.show_camera_activity = false;
+        assert_eq!(st.activity_icons(), (true, false));
+        st.cfg.bar.show_mic_activity = false;
+        assert_eq!(status(&st), idle);
+        st.cfg.bar.show_camera_activity = true;
+        assert_eq!(st.activity_icons(), (false, true));
+        assert_eq!(status(&st), (idle.0 + 26.0, H));
+    }
+
+    #[test]
+    fn device_targets_are_separate_even_with_concurrent_apps() {
+        use super::*;
+        use windows::Win32::System::WinRT::*;
+        let _guard = crate::GRAPHICS_TEST.lock().unwrap();
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let show = |st: &State, which, compact| {
+            let w = if compact { COMPACT } else { size(st, &gfx.shared, ctx, which).0 };
+            let mut spots = vec![];
+            gfx.offscreen(w as u32, H as u32, 1.0, |p| {
+                let mut ui = Ui::new(p, st, ctx);
+                draw(&mut ui, which);
+                spots = ui.out.spots;
+            })
+            .unwrap();
+            assert!(spots.iter().all(|s| s.r.x >= 0.0 && s.r.right() <= w));
+            assert!(spots.windows(2).all(|a| a[0].r.right() <= a[1].r.x));
+            spots
+        };
+        st.in_use.microphone.extend(["ms-teams.exe".into(), "Teamspeak.exe".into()]);
+        st.in_use.camera.push("Camera.exe".into());
+        let devices = show(&st, Island::Status, false);
+        assert!(matches!(devices[0].act, Act::Toggle(What::Quick(Quick::Sound))));
+        assert!(matches!(&devices[1].act, Act::Url(u) if u == "ms-settings:privacy-webcam"));
+        assert!(matches!(devices[2].act, Act::Toggle(What::Quick(Quick::Main))));
+        assert!(show(&st, Island::Status, true)[0].detail.contains(tr("Camera in use")));
+        st.cfg.bar.show_camera_activity = false;
+        st.cfg.bar.show_mic_activity = false;
+        assert_eq!(show(&st, Island::Status, false).len(), devices.len() - 2);
+        assert!(show(&st, Island::Status, true)[0].detail.is_empty());
+    }
+
+    #[test]
+    fn capture_owners_are_combined_without_keeping_old_streams() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.captured.push("Recorder.exe".into());
+        st.sound.inputs.push(smooth_platform::audio::Input { active: true, apps: vec!["recorder.EXE".into(), "Zoom.exe".into()], ..Default::default() });
+        st.update_microphones();
+        assert_eq!(st.in_use.microphone, ["Recorder.exe", "Zoom.exe"]);
+        st.sound.inputs[0].active = false;
+        st.update_microphones();
+        assert_eq!(st.in_use.microphone, ["Recorder.exe"]);
+        st.captured.clear();
+        st.update_microphones();
+        assert!(!st.mic_active());
     }
 
     #[test]

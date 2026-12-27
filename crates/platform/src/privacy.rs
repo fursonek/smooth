@@ -71,11 +71,10 @@ pub fn watch(post: Post<InUse>) {
             if written && RegNotifyChangeKeyValue(k, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(e), true).is_err() {
                 return;
             }
-            let mut now = InUse { microphone: ears.as_mut().map(|e| e.recording()).unwrap_or_default(), camera: using("webcam") };
-            // Windows' own parts are not worth an alert.
-            for v in [&mut now.microphone, &mut now.camera] {
-                v.retain(|p| !p.to_lowercase().contains("\\windows\\system32\\"));
-            }
+            // Prefer actual capture sessions. Keep the Windows privacy record as a fallback when
+            // the audio service is unavailable. The pill also represents use by Windows components.
+            let microphone = ears.as_mut().map(Ears::recording).unwrap_or_else(|| using("microphone"));
+            let now = InUse { microphone, camera: using("webcam") };
             if now != last {
                 last = now.clone();
                 post(now);

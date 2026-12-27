@@ -10,6 +10,18 @@ use std::rc::Rc;
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+const SOUND_TABS: f32 = 40.0;
+const MIC_NOTE: f32 = 44.0;
+const MIC_ROW: f32 = 56.0;
+
+fn sound_height(st: &State, q: Quick) -> f32 {
+    match q {
+        Quick::Playback => 28.0 + st.sound.devices.len().max(1) as f32 * 44.0,
+        Quick::Mixer => session_height(st),
+        Quick::Sound => MIC_NOTE + st.sound.inputs.len().max(1) as f32 * MIC_ROW,
+        _ => unreachable!(),
+    }
+}
 
 fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
@@ -59,7 +71,11 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Playback | Quick::Mixer | Quick::Sound => {
+            // The panel grows up from the bar. Keep the tabs under the pointer when switching lists.
+            let body = sound_height(st, Quick::Playback).max(session_height(st)).max(sound_height(st, Quick::Sound));
+            (PAD * 2.0 + 48.0 + SOUND_TABS + 8.0 + body).min(620.0)
+        }
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
@@ -81,11 +97,26 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         }
         Quick::Wifi => wifi(ui, a),
         Quick::Bluetooth => bluetooth(ui, a),
-        Quick::Sound => {
+        Quick::Playback | Quick::Mixer | Quick::Sound => {
             let mut a = a;
             head(ui, &mut a, tr("Sound"), None);
-            let st = ui.st;
-            ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
+            let tabs = a.cut_top(SOUND_TABS);
+            let width = (tabs.w - 12.0) / 3.0 - 8.0;
+            let items = [(Quick::Playback, tr("Playback"), tr("Devices")), (Quick::Mixer, tr("Volume mixer"), tr("Mixer")), (Quick::Sound, tr("Windows microphones"), tr("Microphone"))];
+            let buttons = items.map(|(page, full, short)| {
+                let label = if ui.p.measure(full, 12.5, 600) <= width { full } else { short };
+                (label.to_string(), q == page, if q == page { Act::None } else { Act::Open(What::Quick(page)) })
+            });
+            let first = ui.out.spots.len();
+            ui.segments(tabs, &buttons);
+            for (spot, (_, label, _)) in ui.out.spots[first..].iter_mut().zip(items) {
+                if spot.label != label {
+                    spot.label = label.into();
+                    spot.tip = Some(label.into());
+                }
+            }
+            a.cut_top(8.0);
+            ui.out.body = Some((a, sound_height(ui.st, q)));
         }
         Quick::Power => power(ui, a),
     }
@@ -182,7 +213,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
         out.map_or(tr("No output"), |d| &d.name),
         !st.sound.muted && out.is_some(),
         Act::Mute,
-        Some(Act::Open(What::Quick(Quick::Sound))),
+        Some(Act::Open(What::Quick(Quick::Playback))),
     );
     let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
     let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
@@ -194,6 +225,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
     let mut volume = a.cut_top(38.0);
     let button = volume.cut_right(38.0);
+    super::bar::inputs_button(ui, volume.cut_right(36.0), Act::Open(What::Quick(Quick::Sound)));
     volume.cut_right(6.0);
     ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
     a.cut_top(10.0);
@@ -235,7 +267,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
         foot.cut_left(6.0);
         let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
         ui.text(&(smooth_core::i18n::percent(b.percent) + &left), foot, 12.5, 400, c.dim);
-    } else if let Some(m) = st.in_use.microphone.first() {
+    } else if let Some(m) = st.in_use.microphone.first().filter(|_| st.cfg.bar.show_mic_activity) {
         ui.p.icon(g::MIC, foot.cut_left(20.0), 14.0, c.warn);
         foot.cut_left(6.0);
         ui.text(&tr("{} is listening").replace("{}", &st.app_name(m)), foot, 12.5, 400, c.dim);
@@ -421,19 +453,69 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
             }
         }
-        Quick::Sound => {
+        Quick::Playback => {
             ui.text(tr("Play through"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+            if st.sound.devices.is_empty() {
+                ui.text(tr("Not available"), a.cut_top(44.0).inset(4.0, 0.0), 13.0, 400, c.faint);
+            }
             for d in &st.sound.devices {
                 let r = a.cut_top(44.0).inset(0.0, 2.0);
                 choice(ui, r, &d.name, d.id == st.sound.device, Act::Output(d.id.clone()));
             }
-            a.cut_top(12.0);
-            ui.text(tr("Apps"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
-            a.cut_top(4.0);
-            sessions(ui, a);
         }
+        Quick::Mixer => sessions(ui, a),
+        Quick::Sound => microphones(ui, a),
         Quick::Main if st.mixer => sessions(ui, a),
         _ => {}
+    }
+}
+
+fn microphones(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    if st.sound.inputs.is_empty() {
+        ui.center(tr("No microphones available"), a, 13.0, 400, c.dim);
+        return;
+    }
+    let mut note = a.cut_top(MIC_NOTE).inset(4.0, 0.0);
+    ui.text(tr("Muting a microphone affects every app using it."), note.cut_top(19.0), 12.5, 600, c.text);
+    ui.text(tr("Smooth checks activity without recording audio."), note.cut_top(18.0), 11.5, 400, c.dim);
+    let width = ui.p.measure(tr("Unmute"), 12.5, 600).max(ui.p.measure(tr("Mute"), 12.5, 600)).ceil().max(50.0) + 20.0;
+    // Order by use, never by mute state. A click must not move the device.
+    for active in [true, false] {
+        for mic in st.sound.inputs.iter().filter(|m| m.active == active) {
+            let row = a.cut_top(MIC_ROW).inset(0.0, 2.0);
+            ui.p.fill(row, 12.0, c.card);
+            let mut r = row.inset(10.0, 0.0);
+            let button = r.cut_right(width).center(width, 32.0);
+            r.cut_right(8.0);
+            let ink = if mic.muted {
+                c.bad
+            } else if mic.active {
+                c.warn
+            } else {
+                c.dim
+            };
+            ui.p.icon(g::MIC, r.cut_left(20.0), 15.0, ink);
+            r.cut_left(8.0);
+            let mut status = if mic.active { tr("In use") } else { tr("Not in use") }.to_string();
+            if mic.active && !mic.apps.is_empty() {
+                let names = mic.apps.iter().map(|path| st.app_name(path)).collect::<Vec<_>>();
+                status = format!("{status} · {}", names.join(", "));
+            }
+            if mic.muted {
+                status = format!("{} · {status}", tr("Muted"));
+            }
+            ui.text(&mic.name, rect(r.x, r.y + 6.0, r.w, 20.0), 13.0, 600, c.text);
+            ui.text(&status, rect(r.x, r.y + 26.0, r.w, 18.0), 11.5, 400, ink);
+            let action = if mic.muted { tr("Unmute") } else { tr("Mute") };
+            ui.p.fill(button, 10.0, if mic.muted { c.bad.alpha(0.16) } else { c.track });
+            ui.center(action, button, 12.5, 600, c.text);
+            let label = format!("{action} {}", mic.name);
+            let spot = ui.spot(button, &label, 10.0, Act::MicMute(mic.id.clone(), !mic.muted));
+            spot.role = Role::Toggle(mic.muted);
+            spot.tip = Some(format!("{label} · {}", tr("All apps")));
+            spot.detail = status;
+        }
     }
 }
 
@@ -476,6 +558,72 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn microphones_scroll_without_moving_playback_or_resizing_on_mute() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let playback = sound_height(&st, Quick::Playback);
+        let empty = size(&st, ctx, Quick::Sound);
+        st.sound.inputs.push(smooth_platform::audio::Input { active: true, ..Default::default() });
+        st.sound.inputs.push(Default::default());
+        let two = size(&st, ctx, Quick::Sound);
+        assert_eq!(two.1, empty.1 + MIC_ROW);
+        st.sound.inputs[0].muted = true;
+        assert_eq!(size(&st, ctx, Quick::Sound), two);
+        st.sound.inputs.resize(19, Default::default());
+        assert_eq!(sound_height(&st, Quick::Sound), MIC_NOTE + 19.0 * MIC_ROW);
+        assert_eq!(size(&st, ctx, Quick::Sound).1, 620.0);
+        assert_eq!(sound_height(&st, Quick::Playback), playback);
+        assert_eq!(size(&st, ctx, Quick::Playback), size(&st, ctx, Quick::Sound));
+    }
+
+    #[test]
+    fn sound_tabs_stay_above_long_lists_and_the_mixer_starts_with_sliders() {
+        use smooth_platform::audio::Session;
+        use windows::Win32::System::WinRT::*;
+        let _guard = crate::GRAPHICS_TEST.lock().unwrap();
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1280.0, h: 540.0 };
+        st.sound.devices.resize(30, Default::default());
+        st.sound.inputs.resize(20, Default::default());
+        st.sound.sessions.push(Session { exe: String::new(), volume: 0.5, muted: false, playing: true });
+        let (w, h) = size(&st, ctx, Quick::Playback);
+        assert_eq!(h, ctx.h - 24.0);
+        for page in [Quick::Playback, Quick::Mixer, Quick::Sound] {
+            assert_eq!(size(&st, ctx, page), (w, h));
+            gfx.offscreen(w as u32, h as u32, 1.0, |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                draw(&mut ui, page);
+                let (list, total) = ui.out.body.unwrap();
+                let mixer = ui.out.spots.iter().find(|s| s.label == tr("Volume mixer")).unwrap();
+                assert!(mixer.r.bottom() < list.y);
+                assert_eq!(mixer.role, Role::Radio(page == Quick::Mixer));
+                if page == Quick::Mixer {
+                    assert_eq!(total, 56.0);
+                    assert!(matches!(mixer.act, Act::None));
+                } else {
+                    assert!(total > list.h);
+                    assert!(matches!(mixer.act, Act::Open(What::Quick(Quick::Mixer))));
+                }
+            })
+            .unwrap();
+        }
+        gfx.offscreen(w as u32, session_height(&st) as u32, 1.0, |p| {
+            let mut ui = Ui::new(p, &st, ctx);
+            body(&mut ui, Quick::Mixer);
+            assert_eq!(ui.out.spots.len(), 2);
+            assert!(matches!(ui.out.spots[0].act, Act::MuteApp(_, true)));
+            assert!(matches!(ui.out.spots[1].act, Act::Slide(Slide::App(_))));
+            assert!(ui.out.spots[1].r.bottom() <= 56.0);
+        })
+        .unwrap();
+    }
 
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {

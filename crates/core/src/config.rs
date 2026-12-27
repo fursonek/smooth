@@ -198,6 +198,9 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    /// Display activity indicators on the status island. Independent of call controls.
+    pub show_mic_activity: bool,
+    pub show_camera_activity: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -350,6 +353,8 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            show_mic_activity: true,
+            show_camera_activity: true,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -480,6 +485,16 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn device_indicators_are_independent_and_enabled_on_older_profiles() {
+        let mut c = Config::parse("[bar]\nall_screens = false");
+        assert!(!c.bar.all_screens && c.bar.show_mic_activity && c.bar.show_camera_activity);
+        c.bar.show_mic_activity = false;
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
+        c.bar.show_camera_activity = false;
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

@@ -53,7 +53,7 @@ fn main() {
                 }
             }
             "audio" => {
-                let tx = audio::start(show("sound"));
+                let tx = audio::start(show("sound"), show("microphone update failed"));
                 let _ = tx.send(audio::Cmd::Watch(true));
                 audio::listen(String::new(), show("levels"));
                 wait(700);

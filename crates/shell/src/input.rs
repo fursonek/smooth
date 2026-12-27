@@ -1044,7 +1044,7 @@ impl App {
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
-            Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
+            Key::Sound => toggle(self, What::Quick(Quick::Mixer), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {

@@ -259,6 +259,10 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            l.section(tr("Camera and microphone"));
+            l.note(tr("Show activity next to the volume icon."));
+            l.toggle(tr("Microphone in use"), "", cfg.bar.show_mic_activity, |c| c.bar.show_mic_activity ^= true);
+            l.toggle(tr("Camera in use"), "", cfg.bar.show_camera_activity, |c| c.bar.show_camera_activity ^= true);
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
@@ -354,7 +358,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + N", tr("Notifications")),
                 ("Win + B", tr("Apps in the background")),
                 ("Win + V", tr("What you copied")),
-                ("Win + Ctrl + V", tr("Sound")),
+                ("Win + Ctrl + V", tr("Volume mixer")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),
                 ("Esc", tr("Close")),

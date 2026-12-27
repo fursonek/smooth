@@ -48,6 +48,12 @@ impl App {
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
+            // The microphone and volume buttons are separate anchors. Switching tabs inside
+            // a floating Sound panel should keep it over the button that opened it.
+            Act::Open(w @ What::Quick(Quick::Playback | Quick::Mixer | Quick::Sound)) if at.slot == Slot::Pop => {
+                let from = self.shown.panel.as_ref().filter(|p| p.monitor == at.monitor && matches!(p.what, What::Quick(Quick::Playback | Quick::Mixer | Quick::Sound))).map(|p| p.from);
+                self.open(w, Some(at.monitor), from)
+            }
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
@@ -312,6 +318,14 @@ impl App {
                 self.st.sound.muted ^= true;
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.dirty |= topic::SOUND;
+            }
+            Act::MicMute(id, on) => {
+                if self.run.hands_off || !self.st.sound.inputs.iter().any(|i| i.id == id && i.muted != on) {
+                    return;
+                }
+                if self.to.audio.send(audio::Cmd::MicMute(id, on)).is_err() {
+                    self.say(tr("Microphone"), tr("Could not confirm the change. Check the device in Windows."));
+                }
             }
             Act::MuteApp(exe, on) => {
                 for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
