@@ -77,6 +77,10 @@ pub struct Words {
     pub articles: Phrases,
     pub am: Phrases,
     pub pm: Phrases,
+    /// Parts of the day that are also ordinary words. They only count beside a time that is written as one: "ce soir 8h",
+    /// but not "ce soir 6 personnes".
+    pub morning: Phrases,
+    pub evening: Phrases,
     /// Between the hour and the minutes, or after the hour, such as `h` in `15h30`.
     pub clock: Phrases,
     /// Written together with a day or a time in front of them, such as the `に` of `明日に`.
@@ -102,6 +106,8 @@ impl Words {
             "articles" => &mut self.articles,
             "am" => &mut self.am,
             "pm" => &mut self.pm,
+            "morning" => &mut self.morning,
+            "evening" => &mut self.evening,
             "clock" => &mut self.clock,
             "particles" => &mut self.particles,
             "spaces" => return self.no_spaces = value == "no",

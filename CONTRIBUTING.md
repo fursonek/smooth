@@ -46,7 +46,8 @@ everything the others have. At the top of a file:
   which sets the colon apart, and `1er` for the first day of a month.
 - `@add_…`: words that are understood when somebody adds an appointment or starts a timer, with commas between them. `@add_short` are those names of days
   that are also ordinary words, `@add_joiners` the words in front of a day or a time ("on", "at"), `@add_at` those of them that only stand before a time.
-  `@add_articles` are the words after which such a short name is the ordinary word: "the sun", "la mer".
+  `@add_articles` are the words after which such a short name is the ordinary word: "the sun", "la mer". `@add_morning` and `@add_evening` are parts of
+  the day that are also ordinary words: they only count beside a time that is written as one, "ce soir 8h" but not "ce soir 6 personnes".
 
 Look at the result with `smooth --render settings-general out.png de`, and at narrow places such as `quick`, `home`, `settings-bar` and `settings-ai`.
 The command names the texts that were cut.

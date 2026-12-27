@@ -99,14 +99,18 @@ fn minutes(say: Say, m: &str) -> Option<i64> {
 
 /// A time that begins at this word: minutes after midnight, how many words it takes, and whether it could be a price.
 fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
-    // The part of the day and how many words it takes: "pm", "de la tarde".
+    // The part of the day, how many words it takes, and whether it makes a time of a bare number: "pm" and "de la tarde" do,
+    // "ce soir" does not.
     let half = |i: usize| {
-        let pm = phrase(say, |w| &w.pm, low, i).map(|n| (true, n));
-        pm.or_else(|| Some((false, phrase(say, |w| &w.am, low, i)?)))
+        let parts: [(Of, bool, bool); 4] = [(|w| &w.pm, true, true), (|w| &w.am, false, true), (|w| &w.evening, true, false), (|w| &w.morning, false, false)];
+        parts.into_iter().find_map(|(of, pm, sure)| Some((pm, phrase(say, of, low, i)?, sure)))
     };
     let mut i = at;
     let before = half(at);
     i += before.map_or(0, |h| h.1);
+    // "ce soir à 8"
+    let joined = before.is_some_and(|h| !h.2) && low.get(i).is_some_and(|w| has(say, |w| &w.at, w));
+    i += usize::from(joined);
     let mut t = Time::read(say, low.get(i)?)?;
     i += 1;
     if low.get(i).is_some_and(|w| say.iter().flat_map(|s| &s.clock).any(|c| means(say, w, c))) {
@@ -122,9 +126,10 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
     }
     let after = half(i).filter(|_| before.is_none() && t.pm.is_none());
     i += after.map_or(0, |h| h.1);
-    t.pm = t.pm.or(before.or(after).map(|h| h.0));
+    let half = before.or(after);
+    t.pm = t.pm.or(half.map(|h| h.0));
     t.dotted &= t.pm.is_none();
-    (t.sure || t.pm.is_some()).then_some(())?;
+    (t.sure || joined || half.is_some_and(|h| h.2)).then_some(())?;
     Some((t.minutes()?, i - at, t.dotted))
 }
 
@@ -410,8 +415,19 @@ mod tests {
             ("fr", "Appeler Luc après-demain", "Appeler Luc", 2, None),
             ("fr", "Dîner samedi 20 h", "Dîner", 2, Some(1200)),
             ("fr", "Sport apres demain 18h", "Sport", 2, Some(1080)),
+            ("fr", "Dîner ce soir 8h", "Dîner", 0, Some(1200)),
             ("fr", "Dîner ce soir 20h", "Dîner", 0, Some(1200)),
-            ("fr", "Piscine demain matin", "Piscine", 1, None),
+            ("fr", "Dîner 8h du soir", "Dîner", 0, Some(1200)),
+            ("fr", "Dîner demain soir à 8h30", "Dîner", 1, Some(1230)),
+            ("fr", "Dîner ce soir à 8", "Dîner", 0, Some(1200)),
+            ("fr", "Dentiste demain matin 9h", "Dentiste", 1, Some(540)),
+            ("fr", "Goûter cet après-midi 4h", "Goûter", 0, Some(960)),
+            ("fr", "Dentiste demain matin", "Dentiste matin", 1, None),
+            ("fr", "Dîner ce soir", "Dîner ce soir", 0, None),
+            ("fr", "Dîner ce soir 6 personnes", "Dîner ce soir 6 personnes", 0, None),
+            ("fr", "Regarder épisode 3 ce soir", "Regarder épisode 3 ce soir", 0, None),
+            ("fr", "Déjeuner demain midi", "Déjeuner midi", 1, None),
+            ("fr", "Courses demain après-midi", "Courses après-midi", 1, None),
             ("fr", "Aller à la mer", "Aller à la mer", 0, None),
             ("fr", "Acheter un jeu", "Acheter un jeu", 0, None),
             ("fr", "Dentiste mer 15h", "Dentiste", 6, Some(900)),
