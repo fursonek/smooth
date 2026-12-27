@@ -249,16 +249,11 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
-            l.choose(
-                tr("Hide by itself"),
-                tr("Touch the screen edge to bring it back"),
-                &[
-                    (tr("Never").to_string(), cfg.bar.hide == Hide::Never, Act::Set(Rc::new(|c| c.bar.set_hide(Hide::Never)))),
-                    (tr("When in the way").to_string(), cfg.bar.hide == Hide::Covered, Act::Set(Rc::new(|c| c.bar.set_hide(Hide::Covered)))),
-                    (tr("Always").to_string(), cfg.bar.hide == Hide::Always, Act::Set(Rc::new(|c| c.bar.set_hide(Hide::Always)))),
-                ],
-            );
-            if cfg.bar.all_screens && st.monitors.len() > 1 {
+            let multi = cfg.bar.all_screens && st.monitors.len() > 1;
+            if multi {
+                l.toggle(tr("Set per screen"), tr("Choose bar visibility for each screen separately"), cfg.bar.hide_per_screen, |c| c.bar.hide_per_screen ^= true);
+            }
+            if multi && cfg.bar.hide_per_screen {
                 for (i, m) in st.monitors.iter().enumerate() {
                     let title = if m.label.is_empty() { tr("Screen {}").replace("{}", &(i + 1).to_string()) } else { m.label.clone() };
                     let sub = if m.primary { format!("{} · {}×{}", tr("Main"), m.w, m.h) } else { format!("{}×{}", m.w, m.h) };
@@ -271,14 +266,24 @@ fn rows(l: &mut List, p: Page) {
                         &title,
                         &sub,
                         &[
-                            (tr("Never").to_string(), cur == Hide::Never, mode_act(Hide::Never)),
-                            (tr("When in the way").to_string(), cur == Hide::Covered, mode_act(Hide::Covered)),
-                            (tr("Always").to_string(), cur == Hide::Always, mode_act(Hide::Always)),
+                            (tr("Fixed").to_string(), cur == Hide::Never, mode_act(Hide::Never)),
+                            (tr("Smart hide").to_string(), cur == Hide::Covered, mode_act(Hide::Covered)),
+                            (tr("Auto-hide").to_string(), cur == Hide::Always, mode_act(Hide::Always)),
                         ],
                     );
                 }
+            } else {
+                l.choose(
+                    tr("Bar visibility"),
+                    tr("Touch the screen edge to bring it back"),
+                    &[
+                        (tr("Fixed").to_string(), cfg.bar.hide == Hide::Never, Act::Set(Rc::new(|c| c.bar.set_hide(Hide::Never)))),
+                        (tr("Smart hide").to_string(), cfg.bar.hide == Hide::Covered, Act::Set(Rc::new(|c| c.bar.set_hide(Hide::Covered)))),
+                        (tr("Auto-hide").to_string(), cfg.bar.hide == Hide::Always, Act::Set(Rc::new(|c| c.bar.set_hide(Hide::Always)))),
+                    ],
+                );
             }
-            let modes: Vec<Hide> = if cfg.bar.all_screens && !st.monitors.is_empty() { st.monitors.iter().map(|m| cfg.bar.hide_for(&m.key)).collect() } else { vec![cfg.bar.hide] };
+            let modes: Vec<Hide> = if multi && cfg.bar.hide_per_screen { st.monitors.iter().map(|m| cfg.bar.hide_for(&m.key)).collect() } else { vec![cfg.bar.hide] };
             if modes.contains(&Hide::Never) {
                 l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
             }
