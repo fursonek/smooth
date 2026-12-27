@@ -55,6 +55,8 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
+choice!(Wind { Kmh, Ms, Mph, Knots });
+choice!(Pressure { Hpa, Mmhg, Inhg });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -244,6 +246,10 @@ pub struct Home {
 pub struct WeatherCfg {
     pub town: Option<Town>,
     pub units: Units,
+    pub wind: Wind,
+    pub pressure: Pressure,
+    /// Ask for official warnings, and let the pill tell new ones.
+    pub warnings: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -366,7 +372,7 @@ impl Default for Home {
 }
 impl Default for WeatherCfg {
     fn default() -> Self {
-        Self { town: None, units: Units::Celsius }
+        Self { town: None, units: Units::Celsius, wind: Wind::Kmh, pressure: Pressure::Hpa, warnings: true }
     }
 }
 impl Default for SearchCfg {

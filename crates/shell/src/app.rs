@@ -12,6 +12,7 @@ use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -67,6 +68,7 @@ pub enum Tick {
     Towns,
     Rescan,
     Weather,
+    Warnings,
     Calendars,
     Github,
     Limits,
@@ -169,6 +171,11 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
+    /// The warnings the pill has told.
+    warned: Vec<String>,
+    air_at: Option<Instant>,
+    /// The days of the past that were asked for last.
+    past_of: Option<(Date, Date)>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
@@ -291,6 +298,9 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
+            warned: vec![],
+            air_at: None,
+            past_of: None,
             agents_at: None,
             hover: None,
             pointer: None,
@@ -351,7 +361,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Warnings, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -659,6 +669,13 @@ impl App {
                     self.after(Tick::Weather, 30 * 60_000);
                 }
             }
+            Tick::Warnings => {
+                if let Some(t) = self.st.cfg.weather.town.as_ref().filter(|_| self.st.cfg.weather.warnings) {
+                    jobs::warnings(&self.link, t);
+                    // Often enough: they are written hours ahead.
+                    self.after(Tick::Warnings, 60 * 60_000);
+                }
+            }
             Tick::Calendars => {
                 let urls = self.st.cfg.feeds.calendars.clone();
                 if !urls.is_empty() {
@@ -773,7 +790,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
+                for t in [Tick::Weather, Tick::Warnings, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
@@ -1091,14 +1108,30 @@ impl App {
                     self.dirty |= topic::SEARCH;
                 }
             }
-            Msg::Weather(w) => match w {
+            // Another town may have been chosen in the meantime.
+            Msg::Weather(t, _) | Msg::Warnings(t, _) | Msg::Air(t, _) | Msg::Past(t, ..) if st.cfg.weather.town.as_ref() != Some(&t) => {}
+            Msg::Weather(_, w) => match w {
                 Some(w) => {
-                    st.weather = Some(w);
+                    (st.weather, st.weather_at) = (Some(w), util::local_now());
                     self.dirty |= topic::WEATHER;
                 }
                 // Perhaps there is no network yet.
                 None => self.later(Tick::Weather, 60_000),
             },
+            Msg::Warnings(_, w) => match w {
+                Some(w) => self.warnings(w),
+                None => self.later(Tick::Warnings, 5 * 60_000),
+            },
+            Msg::Air(_, a) => {
+                st.air = Some(a);
+                self.dirty |= topic::WEATHER;
+            }
+            Msg::Past(_, from, to, days) => {
+                if st.stretch_dates() == (from, to) {
+                    st.past = Some(days.unwrap_or_default());
+                    self.dirty |= topic::WEATHER;
+                }
+            }
             Msg::Towns(v) => {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
@@ -1724,6 +1757,7 @@ impl App {
                 }
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
+            What::Weather => self.outlook(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
@@ -1960,6 +1994,43 @@ impl App {
             }
         }
     }
+    /// Ask for what the open page of the weather shows and nobody needs before.
+    pub fn outlook(&mut self) {
+        let Some(t) = &self.st.cfg.weather.town else { return };
+        match self.st.outlook {
+            Outlook::Air if self.air_at.is_none_or(|a| a.elapsed() > Duration::from_secs(30 * 60)) || self.st.air.as_ref().is_some_and(|a| a.air.is_none()) => {
+                self.air_at = Some(Instant::now());
+                jobs::air(&self.link, t);
+            }
+            Outlook::Past => {
+                let (from, to) = self.st.stretch_dates();
+                // Kept as long as it is the same days; an answer that never came is asked for again.
+                if self.past_of != Some((from, to)) || self.st.past.as_ref().is_none_or(|p| p.is_empty()) {
+                    self.past_of = Some((from, to));
+                    self.st.past = None;
+                    jobs::past(&self.link, t, from, to);
+                }
+            }
+            _ => {}
+        }
+    }
+    /// Let the pill tell a warning that was not there before.
+    fn warnings(&mut self, now: Vec<smooth_core::weather::Warning>) {
+        let new = now.iter().find(|w| !self.warned.contains(&w.id)).cloned();
+        self.warned = now.iter().map(|w| w.id.clone()).collect();
+        if now.is_empty() && self.st.outlook == Outlook::Warnings {
+            self.st.outlook = Outlook::Today;
+        }
+        self.st.warnings = now;
+        self.dirty |= topic::WEATHER;
+        if let Some(w) = new.filter(|_| !self.quiet()) {
+            let until = crate::views::weather::until(&self.st, &w);
+            self.say(&w.title, &until);
+            if let Some(t) = &mut self.st.toast {
+                t.to = To::Warnings;
+            }
+        }
+    }
     /// Say when a limit is nearly used up, and when it is back.
     fn limits(&mut self) {
         let now = util::now();
@@ -2145,8 +2216,16 @@ impl App {
         }
         if was.weather.town != now.weather.town {
             self.st.weather = None;
+            (self.st.air, self.st.past, self.air_at, self.past_of) = (None, None, None, None);
+            (self.st.outlook, self.st.forecast_day) = (Outlook::Today, None);
             self.st.towns.clear();
             self.later(Tick::Weather, 0);
+        }
+        if was.weather.town != now.weather.town || was.weather.warnings != now.weather.warnings {
+            self.st.warnings.clear();
+            self.warned.clear();
+            self.dirty |= topic::WEATHER;
+            self.later(Tick::Warnings, 0);
         }
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();

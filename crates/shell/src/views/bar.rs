@@ -7,8 +7,8 @@ use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
-use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::weather::Sky;
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -119,6 +119,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Warnings => Act::Outlook(Outlook::Warnings),
                     },
                 )
             }
@@ -284,7 +285,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             };
             if let Some(w) = &st.weather {
-                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
+                let mut now = degrees(st, w.temp);
+                if let Some(w) = st.warnings.first() {
+                    now = format!("{now}, {}", w.title);
+                }
+                chunk(f, tr("Weather"), now, Act::Toggle(What::Weather), &mut |f| {
+                    if let Some(w) = st.warnings.first() {
+                        f.icon(g::WARNING, 13.0, if w.level > 2 { c.bad } else { c.warn });
+                        f.gap(7.0);
+                    }
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);

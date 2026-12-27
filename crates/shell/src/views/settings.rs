@@ -440,6 +440,9 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
+            l.pick(tr("Wind"), "", picks!(cfg.weather.wind, weather.wind; tr("km/h") => Wind::Kmh, tr("m/s") => Wind::Ms, "mph" => Wind::Mph, "kn" => Wind::Knots));
+            l.pick(tr("Pressure"), "", picks!(cfg.weather.pressure, weather.pressure; tr("hPa") => Pressure::Hpa, tr("mmHg") => Pressure::Mmhg, "inHg" => Pressure::Inhg));
+            l.toggle(tr("Official warnings"), tr("MeteoAlarm in Europe, NWS in the USA; the pill tells new ones"), cfg.weather.warnings, |c| c.weather.warnings ^= true);
             l.section(tr("Calendars"));
             for (i, u) in cfg.feeds.calendars.iter().enumerate() {
                 l.button(
@@ -463,7 +466,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo, MeteoAlarm, NWS, NOAA), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

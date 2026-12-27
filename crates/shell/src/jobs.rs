@@ -2,12 +2,13 @@
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
 use smooth_core::date::{self, Date};
-use smooth_core::feeds::{self, Town, Weather};
+use smooth_core::feeds::{self, Town};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
+use smooth_core::weather::{self, Air, Gone, Place, Warning, Weather};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
@@ -51,7 +52,11 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
-    Weather(Option<Weather>),
+    Weather(Town, Option<Weather>),
+    Warnings(Town, Option<Vec<Warning>>),
+    Air(Town, AirNow),
+    /// The days between two dates, both included.
+    Past(Town, Date, Date, Option<Vec<Gone>>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
@@ -318,11 +323,89 @@ pub fn files(link: &Link, query: String) {
 
 pub fn weather(link: &Link, t: &Town) {
     let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
+        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl,visibility,cloud_cover,uv_index,weather_code,is_day&hourly=temperature_2m,weather_code,is_day,precipitation_probability,precipitation&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,snowfall_sum,wind_speed_10m_max,wind_gusts_10m_max,uv_index_max,sunrise,sunset&timezone=auto&forecast_days=16",
         t.lat, t.lon
     );
-    let link = link.clone();
-    thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+    let (link, t) = (link.clone(), t.clone());
+    thread("weather", move || link.send(Msg::Weather(t, os::web::get(&url).ok().and_then(|j| weather::weather(&j)))));
+}
+/// Which country a town is in, and what the areas around it are called there. Asked for once.
+fn place(t: &Town) -> Option<Place> {
+    static KEPT: Mutex<Vec<(Town, Place)>> = Mutex::new(vec![]);
+    if let Some(k) = KEPT.lock().unwrap().iter().find(|k| k.0 == *t) {
+        return Some(k.1.clone());
+    }
+    let ask = |lang: &str| {
+        let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=50&language={lang}&name={}", smooth_core::search::encode(&t.name));
+        os::web::get(&url).ok().and_then(|j| weather::place(&j, t.lat, t.lon))
+    };
+    // Warnings name an area in the language of the country or in English, so both are worth knowing.
+    let mut p = ask("en")?;
+    let own = weather::tongue(&p.country);
+    if own != "en" {
+        // Without an answer it is not kept, and asked for again the next time.
+        p.names.extend(ask(own)?.names);
+    }
+    KEPT.lock().unwrap().push((t.clone(), p.clone()));
+    Some(p)
+}
+/// Official warnings for a town. `None` when there was no answer; a country nobody covers has none.
+pub fn warnings(link: &Link, t: &Town) {
+    let (link, t) = (link.clone(), t.clone());
+    thread("warnings", move || {
+        let read = || {
+            let p = place(&t)?;
+            let get = |url: &str| os::web::get(url).ok();
+            let now = os::util::now();
+            if p.country == "US" {
+                return weather::us_warnings(&get(&format!("https://api.weather.gov/alerts/active?point={:.4},{:.4}", t.lat, t.lon))?, now);
+            }
+            let Some(c) = weather::meteoalarm(&p.country) else { return Some(vec![]) };
+            // The short feed first: the one with all the texts can be 40 MB.
+            let links = weather::europe_links(&get(&format!("https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-{c}"))?, t.lat, t.lon, &p, now)?;
+            let mut all = vec![];
+            for l in links.iter().take(20) {
+                all.extend(weather::europe_warning(&get(l)?, smooth_core::i18n::language_code(), now));
+            }
+            Some(weather::tidy(all))
+        };
+        let found = read();
+        link.send(Msg::Warnings(t, found));
+    });
+}
+/// The air in a town, whether it is judged by the European index, and the storm in space.
+pub fn air(link: &Link, t: &Town) {
+    let url = format!(
+        "https://air-quality-api.open-meteo.com/v1/air-quality?latitude={:.3}&longitude={:.3}&current=european_aqi,us_aqi,{},{}&timezone=auto",
+        t.lat,
+        t.lon,
+        weather::POLLUTANTS.map(|p| p.0).join(","),
+        weather::POLLEN.join(",")
+    );
+    let (link, t) = (link.clone(), t.clone());
+    thread("air", move || {
+        let air = os::web::get(&url).ok().and_then(|j| weather::air(&j));
+        let kp = os::web::get("https://services.swpc.noaa.gov/json/planetary_k_index_1m.json").ok().and_then(|j| weather::kp(&j));
+        let european = place(&t).is_none_or(|p| p.european());
+        link.send(Msg::Air(t, AirNow { air, kp, european }));
+    });
+}
+#[derive(Clone, Debug, Default)]
+pub struct AirNow {
+    pub air: Option<Air>,
+    pub kp: Option<f32>,
+    pub european: bool,
+}
+pub fn past(link: &Link, t: &Town, from: Date, to: Date) {
+    let url = format!(
+        "https://archive-api.open-meteo.com/v1/archive?latitude={:.3}&longitude={:.3}&start_date={}&end_date={}&daily=temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum,wind_gusts_10m_max,sunshine_duration&timezone=auto",
+        t.lat,
+        t.lon,
+        from.key(),
+        to.key()
+    );
+    let (link, t) = (link.clone(), t.clone());
+    thread("past weather", move || link.send(Msg::Past(t, from, to, os::web::get(&url).ok().and_then(|j| weather::past(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.

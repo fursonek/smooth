@@ -51,6 +51,9 @@ its file is, or uninstalls it.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
+**The weather** opens from the bar: the next 24 hours, 16 days with their hours, sun and moon, air quality and pollen, and what the past
+week, month or year was like. Official warnings for your town (Europe and the USA) show on the bar and in the pill. In Spain and Greece many are missed.
+
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
 quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
 this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)

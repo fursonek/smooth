@@ -5,13 +5,14 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Town, Weather};
+use smooth_core::feeds::Town;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
+use smooth_core::weather::{Gone, Warning, Weather};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::RefCell;
@@ -89,6 +90,34 @@ pub enum Page {
 }
 impl Page {
     pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+}
+
+/// What the weather panel shows below the current one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Outlook {
+    #[default]
+    Today,
+    Days,
+    Air,
+    Past,
+    Warnings,
+}
+/// How much of the past is looked at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stretch {
+    #[default]
+    Week,
+    Month,
+    Year,
+}
+impl Stretch {
+    pub fn days(self) -> i64 {
+        match self {
+            Stretch::Week => 7,
+            Stretch::Month => 30,
+            Stretch::Year => 365,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -219,6 +248,11 @@ pub enum Act {
     TrayMenu(usize),
     Wallpaper(String),
     ScreenDay(i64),
+    Outlook(Outlook),
+    /// Show the hours of a day of the forecast, or hide them again.
+    ForecastDay(Date),
+    /// So much of the past, that many times further back.
+    Past(Stretch, i64),
     Url(String),
     Reveal(String),
     Copy(String),
@@ -281,6 +315,8 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    /// The warnings in the weather panel.
+    Warnings,
 }
 
 /// What is known about new versions.
@@ -399,6 +435,16 @@ pub struct State {
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
+    /// When it came, on our clock.
+    pub weather_at: i64,
+    pub warnings: Vec<Warning>,
+    /// `None` until there is an answer.
+    pub air: Option<crate::jobs::AirNow>,
+    /// The same, and an empty one when there was none.
+    pub past: Option<Vec<Gone>>,
+    pub outlook: Outlook,
+    pub forecast_day: Option<Date>,
+    pub stretch: (Stretch, i64),
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
@@ -484,6 +530,13 @@ impl State {
             volume_until: None,
             tray: vec![],
             weather: None,
+            weather_at: 0,
+            warnings: vec![],
+            air: None,
+            past: None,
+            outlook: Outlook::Today,
+            forecast_day: None,
+            stretch: (Stretch::Week, 0),
             towns: vec![],
             events: vec![],
             own: vec![],
@@ -515,6 +568,12 @@ impl State {
             claude_ready: false,
             autostart: false,
         }
+    }
+    /// The days of the past that are asked for, the first and the last.
+    pub fn stretch_dates(&self) -> (Date, Date) {
+        let (s, back) = self.stretch;
+        let to = self.today().add(-1 - back * s.days());
+        (to.add(1 - s.days()), to)
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)

@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- The weather panel knows much more. It has four pages: today with a curve of the next 24 hours, wind, rain, UV, pressure, visibility,
+  the sun and the moon; 16 days that open to show their hours; the air with pollutants, pollen and the chance of an aurora; and the past
+  week, month or year.
+- Official warnings for your town, in Europe and the USA. The bar shows a sign, the pill tells new ones, and a click opens the text.
+  Turn them off under Settings → Weather and accounts, where you also choose the units of wind and pressure.
+- A button opens the map with radar, clouds and wind in your browser.
+
 ## 0.6.0
 
 ### New

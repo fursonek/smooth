@@ -229,6 +229,20 @@ is shown instead.
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
+## Weather
+
+`core/weather.rs` reads all answers; `views/weather.rs` shows them. Only the forecast (every 30 minutes) and the warnings (every hour) are asked for
+while nothing is open, because the bar shows them. The air and the past are asked for when their page is.
+
+- What a model does not know is `None` and is left out. It is never shown as zero.
+- MeteoAlarm has one feed for a whole country, with all texts up to 40 MB. So the short feed (Atom) is read, and in full only what is for the town. A warning counts if the town lies inside its outline, or, without one, if the name of the area is that of
+  the town or of an area around it, as Open-Meteo's search knows them. Parts of names do not count: “Rhône” is not “Bouches-du-Rhône”. Rather none than a wrong one.
+  Spain and Greece warn for areas of their own that have no outline and often no such name, so many warnings are missed there.
+- Where the sun is comes with the forecast. The moon is worked out here.
+- Maps with radar need a browser engine, and there is none in Smooth. The button opens them in the browser.
+
+What there is to show follows [Advanced Weather Widget](https://github.com/pnedyalkov91/advanced-weather-widget) for KDE Plasma (GPL-2.0-or-later).
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its
@@ -283,7 +297,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `weather-open`, `weather-air`, `weather-past`, `weather-warnings`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

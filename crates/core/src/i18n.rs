@@ -227,6 +227,10 @@ impl Locale {
         &self.head().words
     }
     /// In its own language, as the list of languages shows it.
+    /// One text in this language, whichever is chosen.
+    pub fn text(&self, en: &'static str) -> &'static str {
+        self.texts().one.get(en).copied().unwrap_or(en)
+    }
     pub fn name(&self) -> &'static str {
         self.head().name
     }
@@ -346,6 +350,10 @@ pub fn long_date(d: crate::date::Date) -> String {
     let month = name(|c| &c.months, (d.m.max(1) as usize - 1) % 12);
     current().head().long_date.replace("{weekday}", weekday(d.weekday())).replace("{day}", &d.d.to_string()).replace("{month}", month)
 }
+/// The same without the day of the week: `December 24`.
+pub fn day_month(d: crate::date::Date) -> String {
+    long_date(d).replace(weekday(d.weekday()), "").trim_matches([' ', ',']).to_string()
+}
 
 pub fn span(secs: i64) -> String {
     duration_units(crate::date::span(secs))
@@ -453,6 +461,7 @@ mod tests {
         ];
         for (code, day, month, windows) in all {
             set_language(code);
+            assert!(day_month(d).contains("24") && !day_month(d).contains(weekday(d.weekday())) && !day_month(d).contains(','), "{code}: {}", day_month(d));
             assert_eq!([long_date(d), month_year(d), plural(5, "window", "windows")], [day, month, windows].map(String::from), "{code}");
         }
         set_language("tr");

@@ -344,6 +344,29 @@ impl App {
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
             }),
+            Act::Outlook(o) => {
+                self.st.outlook = o;
+                if o == Outlook::Warnings && self.st.toast.as_ref().is_some_and(|t| t.to == To::Warnings) {
+                    self.st.toast = None;
+                    self.dirty |= topic::NOTES;
+                }
+                if self.panel() == Some(&What::Weather) {
+                    self.outlook();
+                } else {
+                    self.act(Act::Open(What::Weather), at);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::ForecastDay(d) => {
+                self.st.forecast_day = (self.st.forecast_day != Some(d)).then_some(d);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Past(s, back) => {
+                self.st.stretch = (s, back.clamp(0, 80 * 365 / s.days()));
+                self.st.past = None;
+                self.outlook();
+                self.dirty |= topic::VIEW;
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;

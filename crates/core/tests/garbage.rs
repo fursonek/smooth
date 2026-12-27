@@ -64,8 +64,27 @@ fn network_answers() {
         &[
             r#"{"current":{"temperature_2m":1.5,"apparent_temperature":-2,"relative_humidity_2m":80,"wind_speed_10m":12,"weather_code":3,"is_day":1},"hourly":{"time":["2026-12-24T00:00"],"temperature_2m":[1],"weather_code":[61],"precipitation_probability":[40]},"daily":{"time":["2026-12-24"],"temperature_2m_min":[0],"temperature_2m_max":[4],"weather_code":[0]}}"#,
         ],
-        |t| drop(feeds::weather(t)),
+        |t| drop(weather::weather(t)),
     );
+    feed(&[r#"{"current":{"european_aqi":41,"us_aqi":50,"pm2_5":15.1,"grass_pollen":null}}"#], |t| {
+        let _ = weather::air(t);
+    });
+    feed(&[r#"{"daily":{"time":["2026-12-20"],"temperature_2m_min":[1],"temperature_2m_max":[5],"precipitation_sum":[0]}}"#], |t| drop(weather::past(t)));
+    feed(&[r#"[{"time_tag":"2026-12-24T10:00:00","estimated_kp":2.33}]"#], |t| {
+        let _ = weather::kp(t).map(|k| (weather::storm(k), weather::aurora(k, 50.0)));
+    });
+    feed(&[r#"{"results":[{"name":"Lyon","latitude":45.7,"longitude":4.8,"country_code":"FR","admin2":"Rhône"}]}"#], |t| drop(weather::place(t, 45.7, 4.8)));
+    feed(
+        &[
+            r#"<feed><entry><cap:areaDesc>x</cap:areaDesc><cap:polygon>45,4 46,4 46,5 45,5</cap:polygon><cap:expires>2026-12-25T00:00:00+01:00</cap:expires><cap:status>Actual</cap:status><link href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/1"/></entry></feed>"#,
+        ],
+        |t| drop(weather::europe_links(t, 45.7, 4.8, &Default::default(), 1_782_290_000)),
+    );
+    feed(
+        &["<alert><info><language>en-GB</language><event>Wind</event><expires>2026-12-25T00:00:00+01:00</expires><parameter><valueName>awareness_level</valueName><value>2; yellow</value></parameter></info></alert>"],
+        |t| drop(weather::europe_warning(t, "en", 1_782_290_000)),
+    );
+    feed(&[r#"{"features":[{"properties":{"id":"a","event":"Flood Watch","severity":"Severe","expires":"2026-12-24T12:00:00-05:00"}}]}"#], |t| drop(weather::us_warnings(t, 1_782_290_000)));
     feed(&[r#"<td data-date="2026-12-24" id="c-1" data-level="2"></td><tool-tip for="c-1">13 contributions on December 24th.</tool-tip>"#], |t| drop(feeds::contributions(t)));
     feed(&["\"libraryfolders\"\n{\n \"0\"\n {\n  \"path\"\t\t\"C:\\\\Games\"\n }\n}"], |t| assert!(feeds::vdf(t, "path").len() < 100));
 }

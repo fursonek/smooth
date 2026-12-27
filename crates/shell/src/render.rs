@@ -9,7 +9,7 @@ use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Sky, Town, Weather};
+use smooth_core::feeds::Town;
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Note, Release, Version};
@@ -18,6 +18,7 @@ use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::{Plan, Window};
+use smooth_core::weather::{Air, Day, Gone, Hour, Sky, Warning, Weather};
 use smooth_core::{rect, Rect};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -204,6 +205,52 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "weather-days" | "weather-open" => {
+            st.outlook = Outlook::Days;
+            st.forecast_day = (name == "weather-open").then_some(st.today().add(1));
+            What::Weather
+        }
+        "weather-air" | "weather-us" => {
+            st.outlook = Outlook::Air;
+            let european = name == "weather-air";
+            let pollen = [Some(0.0), Some(38.0), Some(71.0), Some(0.0), None, None].map(|v| v.filter(|_| european));
+            let parts = [Some(17.0), Some(31.0), Some(12.4), Some(88.0), Some(3.1), Some(214.0)];
+            st.air = Some(crate::jobs::AirNow { air: Some(Air { europe: Some(44.0), us: Some(63.0), parts, pollen }), kp: Some(5.33), european });
+            What::Weather
+        }
+        "weather-asking" => {
+            st.outlook = Outlook::Air;
+            What::Weather
+        }
+        "weather-past" | "weather-year" => {
+            st.outlook = Outlook::Past;
+            st.stretch.0 = if name == "weather-past" { Stretch::Month } else { Stretch::Year };
+            let (from, to) = st.stretch_dates();
+            let gone = |i: i64| {
+                let warm = 11.0 + 6.0 * (i as f32 * 0.45).sin() - 9.0 * (i as f32 / 365.0 * std::f32::consts::TAU).cos();
+                Gone {
+                    date: from.add(i),
+                    low: warm - 5.0,
+                    high: warm + 5.0,
+                    mean: warm,
+                    rain: Some([0.0, 0.0, 3.4, 12.1, 0.0, 1.2][(i * i) as usize % 6]),
+                    gust: Some(30.0 + (i * 7 % 40) as f32),
+                    sun: Some(18000.0),
+                }
+            };
+            st.past = Some((0..=to.days() - from.days()).map(gone).collect());
+            What::Weather
+        }
+        "weather-warning" | "weather-warnings" => {
+            st.outlook = if name == "weather-warning" { Outlook::Today } else { Outlook::Warnings };
+            let one =
+                |title: &str, text: &str, level, hours: i64| Warning { id: title.into(), title: title.into(), text: text.into(), level, from: os::util::now(), until: os::util::now() + hours * 3600 };
+            st.warnings = vec![
+                one("Orange thunderstorm warning", "Thunderstorms with gusts of up to 90 km/h, heavy rain and hail.\n\nStay away from trees and secure what could be blown away.", 2, 5),
+                one("Yellow wind warning", "Gusts of up to 70 km/h on open ground.", 1, 20),
+            ];
+            What::Weather
+        }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
@@ -485,6 +532,58 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     Ok((pw, ph, px))
 }
 
+/// The weather of the made-up day, 16:29 there.
+fn forecast(day: Date) -> Weather {
+    let sky = |i: i64| [Sky::Partly, Sky::Partly, Sky::Clear, Sky::Rain, Sky::Cloudy][i as usize % 5];
+    let hour = |i: i64| {
+        let h = (i % 24) as f32;
+        let wet = sky(i / 3) == Sky::Rain;
+        Hour {
+            at: day.at(i * 60),
+            temp: 12.0 + (i / 24 % 4) as f32 - 6.0 * ((h - 3.0) / 24.0 * std::f32::consts::TAU).cos(),
+            sky: sky(i / 3),
+            day: (5..20).contains(&(i % 24)),
+            chance: Some(if wet { 62.0 } else { h * 7.0 % 24.0 }),
+            rain: Some(if wet { 0.8 } else { 0.0 }),
+        }
+    };
+    let one = |i: i64| {
+        let d = day.add(i);
+        Day {
+            date: d,
+            low: 6.0 + (i % 4) as f32,
+            high: 18.0 + (i % 5) as f32,
+            sky: sky(i),
+            chance: Some([20.0, 5.0, 0.0, 85.0, 30.0][i as usize % 5]),
+            rain: Some([0.4, 0.0, 0.0, 7.2, 1.1][i as usize % 5]),
+            snow: Some(0.0),
+            wind: Some(18.0 + i as f32),
+            gust: Some(34.0 + i as f32),
+            uv: Some(6.0),
+            sunrise: Some(d.at(4 * 60 + 53)),
+            sunset: Some(d.at(20 * 60 + 21)),
+        }
+    };
+    Weather {
+        offset: day.at(16 * 60 + 29) - os::util::now(),
+        temp: 17.0,
+        feels: Some(15.4),
+        humidity: Some(62.0),
+        dew: Some(9.6),
+        wind: Some(14.0),
+        gust: Some(31.0),
+        from: Some(310.0),
+        pressure: Some(1016.0),
+        visibility: Some(24000.0),
+        clouds: Some(45.0),
+        uv: Some(3.4),
+        sky: Sky::Partly,
+        day: true,
+        hours: (0..16 * 24).map(hour).collect(),
+        days: (0..16).map(one).collect(),
+    }
+}
+
 /// A made-up day, so that every view has something to show.
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
@@ -649,16 +748,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
-    st.weather = Some(Weather {
-        temp: 17.0,
-        feels: 15.4,
-        wind: 14.0,
-        humidity: 62.0,
-        sky: Sky::Partly,
-        day: true,
-        hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
-        days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
-    });
+    st.weather = Some(forecast(day));
+    st.weather_at = st.now - 600;
     let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };
     let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };
     st.accounts = vec![

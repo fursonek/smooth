@@ -27,7 +27,7 @@ pub fn lines(xml: &str) -> Vec<String> {
     out
 }
 /// A `>` inside of quotes does not end a tag.
-fn end_of_tag(s: &str) -> Option<usize> {
+pub(crate) fn end_of_tag(s: &str) -> Option<usize> {
     let mut quote = None;
     s.char_indices().find_map(|(i, c)| {
         match (quote, c) {
@@ -93,7 +93,7 @@ fn attr(tag: &str, name: &str) -> Option<String> {
         return Some(plain(&v[..v.find(q)?]));
     }
 }
-fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('&') {
