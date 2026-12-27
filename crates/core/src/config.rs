@@ -191,6 +191,9 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    /// Each direction follows the speed in Appearance unless overridden.
+    pub show_speed: Option<MotionSpeed>,
+    pub hide_speed: Option<MotionSpeed>,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
@@ -345,6 +348,8 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            show_speed: None,
+            hide_speed: None,
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
@@ -480,6 +485,18 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bar_speeds_are_optional_and_independent() {
+        let mut c = Config::parse("[look]\nspeed = 'snappy'\n[bar]\nhide = 'always'");
+        assert_eq!((c.bar.show_speed, c.bar.hide_speed), (None, None));
+        c.bar.show_speed = Some(MotionSpeed::Normal);
+        c.bar.hide_speed = Some(MotionSpeed::Relaxed);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+
+        let bar = Config::parse("[bar]\nshow_speed = 'unknown'\nhide_speed = 'snappy'").bar;
+        assert_eq!((bar.show_speed, bar.hide_speed), (None, Some(MotionSpeed::Snappy)));
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

@@ -1,6 +1,6 @@
 //! What makes the bar feel alive: coming out from under the pointer, icons that give way and hop,
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
-use crate::glass::{fade, go, scale, single, span, ui_color, Glass};
+use crate::glass::{fade, fade_with, go, scale, single, span, ui_color, Glass};
 use crate::{Bitmap, Gfx, Painter};
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -56,7 +56,8 @@ impl Carrier {
         go(&self.visual, h!("Offset.X"), None, to.x, on, after)?;
         go(&self.visual, h!("Offset.Y"), None, to.y, on, after)?;
         scale(&self.visual, None, to.scale, on, after)?;
-        fade(&self.visual, None, 0.0, time, after)
+        // The usual quick fade would make the island disappear before the spring gets moving.
+        fade_with(&self.visual, None, 0.0, time, after, |c| c.CreateCubicBezierEasingFunction(Vector2 { X: 0.42, Y: 0.0 }, Vector2 { X: 0.8, Y: 1.0 }))
     }
 }
 

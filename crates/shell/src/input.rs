@@ -94,7 +94,7 @@ impl App {
             return;
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
-        self.screens[n].touched(&self.st, self.motion, x);
+        self.screens[n].touched(&self.st, x);
         self.after(Tick::Reveal, 30);
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {

@@ -420,6 +420,10 @@ pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: 
 }
 
 pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration) -> Result<()> {
+    fade_with(v, from, to, time, delay, ease)
+}
+
+pub(crate) fn fade_with(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration, easing: fn(&Compositor) -> Result<CubicBezierEasingFunction>) -> Result<()> {
     let v: Visual = v.cast()?;
     if time.is_zero() {
         v.SetOpacity(to)?;
@@ -430,7 +434,7 @@ pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, dela
     if let Some(f) = from {
         a.InsertKeyFrame(0.0, f)?;
     }
-    a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(&c)?)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &easing(&c)?)?;
     a.SetDuration(span(time))?;
     if !delay.is_zero() {
         a.SetDelayTime(span(delay))?;

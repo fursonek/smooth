@@ -87,6 +87,9 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 
 Each of these can be handed back to Windows in the settings.
 
+Under *Settings → Bar → Motion*, choose *Show speed* and *Hide speed* separately. *Auto* follows
+*Settings → Appearance → Speed*. For a quick reveal and a slower slide away, choose *Snappy* for showing and *Relaxed* for hiding.
+
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
 

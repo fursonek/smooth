@@ -259,6 +259,22 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            l.section(tr("Motion"));
+            l.pick(
+                tr("Show speed"),
+                "",
+                picks!(cfg.bar.show_speed, bar.show_speed;
+                    tr("Auto") => None, tr("Relaxed") => Some(MotionSpeed::Relaxed), tr("Normal") => Some(MotionSpeed::Normal), tr("Snappy") => Some(MotionSpeed::Snappy)),
+            );
+            l.pick(
+                tr("Hide speed"),
+                "",
+                picks!(cfg.bar.hide_speed, bar.hide_speed;
+                    tr("Auto") => None, tr("Relaxed") => Some(MotionSpeed::Relaxed), tr("Normal") => Some(MotionSpeed::Normal), tr("Snappy") => Some(MotionSpeed::Snappy)),
+            );
+            if !st.look.animations {
+                l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
+            }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));

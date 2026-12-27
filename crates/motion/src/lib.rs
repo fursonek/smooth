@@ -199,7 +199,11 @@ impl Motion {
     }
     /// Going back over it.
     pub fn sink(&self) -> Option<Spring> {
-        self.spring(24.0, 1.0)
+        self.spring(16.0, 1.0)
+    }
+    /// Keep the bar visible while it slides over the edge.
+    pub fn sink_time(&self) -> Duration {
+        self.time(230.0)
     }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {
@@ -306,6 +310,19 @@ mod tests {
         assert!(m.wave(0.0).is_zero() && m.wave(-5.0).is_zero());
         assert!(m.wave(100.0) < m.wave(300.0) && m.wave(1e6) <= Duration::from_millis(121));
         assert!(m.emerge(1.0).unwrap().overshoot() > m.emerge(0.0).unwrap().overshoot());
+    }
+
+    #[test]
+    fn the_bar_slides_out_before_its_fade_ends_at_every_speed() {
+        for speed in [Speed::Relaxed, Speed::Normal, Speed::Snappy] {
+            let m = Motion { speed, ..Default::default() };
+            let time = m.sink_time().as_secs_f32();
+            let distance = |t| m.sink().unwrap().sample(0.0, 0.0, 1.0, t).0;
+            assert!((0.4..0.65).contains(&distance(time / 2.0)));
+            assert!(distance(time) > 0.85);
+            let reduced = Motion { reduced: true, ..m };
+            assert!(reduced.sink().is_none() && reduced.sink_time().is_zero() && reduced.wave(300.0).is_zero());
+        }
     }
 
     #[test]

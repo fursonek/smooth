@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, MotionSpeed, MotionStyle};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -12,6 +12,7 @@ use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
+use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::RefCell;
@@ -437,6 +438,19 @@ pub struct State {
 }
 
 impl State {
+    /// A speed override still respects the chosen style and Windows' animation setting.
+    pub fn motion(&self, speed: Option<MotionSpeed>) -> Motion {
+        Motion {
+            style: if self.cfg.look.style == MotionStyle::Calm { Style::Calm } else { Style::Springy },
+            speed: match speed.unwrap_or(self.cfg.look.speed) {
+                MotionSpeed::Relaxed => Speed::Relaxed,
+                MotionSpeed::Normal => Speed::Normal,
+                MotionSpeed::Snappy => Speed::Snappy,
+            },
+            reduced: !self.look.animations,
+        }
+    }
+
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -664,6 +678,21 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_bar_speed_only_overrides_the_speed() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.look.style = MotionStyle::Calm;
+        st.cfg.look.speed = MotionSpeed::Snappy;
+        st.cfg.bar.hide_speed = Some(MotionSpeed::Relaxed);
+        assert_eq!(st.motion(st.cfg.bar.show_speed), st.motion(None));
+        assert_eq!(st.motion(st.cfg.bar.hide_speed), Motion { speed: Speed::Relaxed, style: Style::Calm, reduced: false });
+        st.cfg.look.speed = MotionSpeed::Normal;
+        assert_eq!(st.motion(st.cfg.bar.show_speed).speed, Speed::Normal);
+        assert_eq!(st.motion(st.cfg.bar.hide_speed).speed, Speed::Relaxed);
+        st.look.animations = false;
+        assert!(st.motion(st.cfg.bar.hide_speed).reduced);
+    }
+
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

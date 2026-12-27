@@ -400,7 +400,7 @@ impl Overlay {
         }
 
         if first {
-            self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
+            self.carry(st, None, |i| self.side.shows(i).then_some(true));
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
@@ -719,8 +719,10 @@ impl Overlay {
 
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
-    fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+    fn carry(&self, st: &State, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
+        let show = st.motion(st.cfg.bar.show_speed);
+        let hide = st.motion(st.cfg.bar.hide_speed);
+        let cx = Cx { gfx: &self.gfx, st, motion: show, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
         let dy = if st.cfg.bar.edge == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
         // The pill alone comes out from below itself.
@@ -733,25 +735,25 @@ impl Overlay {
             // Gathered under the pointer, from where they spread out.
             let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
             let _ = if on {
-                let after = motion.wave(f - first);
+                let after = show.wave(f - first);
                 if i == Island::Apps {
                     let _ = s.page.emerge(&cx, x - s.rect.x, after);
                 }
                 // What grows from less swings further, so the place of the pointer stands out.
                 let near = (1.0 - f / 600.0).max(0.0);
-                c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out())
+                c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, show.emerge(near), after, show.content_out())
             } else {
                 // The furthest go first, the last one is where the pointer was.
-                let after = motion.wave((last - f) * 0.4);
-                longest = longest.max(after);
-                c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.popover())
+                let after = hide.wave((last - f) * 0.4);
+                longest = longest.max(after + hide.sink_time());
+                c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, hide.sink(), after, hide.sink_time())
             };
         }
-        longest + motion.popover()
+        longest
     }
 
     /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
-    pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side, from: Option<f32>) {
+    pub fn step_aside(&mut self, st: &State, side: Side, from: Option<f32>) {
         let was = std::mem::replace(&mut self.side, side);
         if was == side {
             return;
@@ -761,10 +763,11 @@ impl Overlay {
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
-        let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        let time = self.carry(st, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
-            self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
+            // A panel closing at the same time still uses the general animation speed.
+            self.hide_at = Some(Instant::now() + time.max(st.motion(None).popover()) + Duration::from_millis(60));
             if !self.kept_off {
                 win::raise(self.input);
             }
@@ -786,14 +789,16 @@ impl Overlay {
         }
     }
     /// The pointer touches the edge where the bar is hidden: answer at once.
-    pub fn touched(&mut self, st: &State, motion: Motion, x: f32) {
-        let time = motion.bloom();
+    pub fn touched(&mut self, st: &State, x: f32) {
+        let time = st.motion(st.cfg.bar.show_speed).bloom();
         if time.is_zero() || self.side == Side::Here {
             return;
         }
         if self.side == Side::Gone {
+            // A brief touch may finish glowing before a slower exit has finished.
+            let until = self.hide_at.max(Some(Instant::now() + time));
             self.wake();
-            self.hide_at = Some(Instant::now() + time);
+            self.hide_at = until;
         }
         let _ = self.touch.at(x * self.scale, if st.cfg.bar.edge == Edge::Bottom { self.m.h as f32 } else { 0.0 }, time);
     }
