@@ -191,7 +191,10 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
-    /// Only while the bar never hides.
+    /// Per-screen hide overrides keyed by persistent monitor key. Missing screens use `hide`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hide_on: BTreeMap<String, Hide>,
+    /// Only while at least one screen never hides.
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
@@ -223,6 +226,23 @@ impl Bar {
 }
 
 impl Bar {
+    /// Effective hide mode for `screen`, falling back to the global `hide`.
+    pub fn hide_for(&self, screen: &str) -> Hide {
+        self.hide_on.get(screen).copied().unwrap_or(self.hide)
+    }
+    /// Change the global hide mode and drop per-screen overrides that now match it.
+    pub fn set_hide(&mut self, mode: Hide) {
+        self.hide = mode;
+        self.hide_on.retain(|_, v| *v != mode);
+    }
+    /// Set a screen's hide mode; removes the override if it matches the global default.
+    pub fn set_hide_for(&mut self, screen: String, mode: Hide) {
+        if mode == self.hide {
+            self.hide_on.remove(&screen);
+        } else {
+            self.hide_on.insert(screen, mode);
+        }
+    }
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -345,6 +365,7 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            hide_on: BTreeMap::new(),
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
@@ -551,6 +572,34 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn per_screen_hide_overrides_and_prunes_defaults() {
+        let mut c = Config::parse("[bar]\nhide = \"never\"\n");
+        assert!(c.bar.hide_on.is_empty());
+        assert_eq!(c.bar.hide_for("mon-1"), Hide::Never);
+        assert_eq!(c.bar.hide_for("mon-2"), Hide::Never);
+
+        c.bar.set_hide_for("mon-1".into(), Hide::Always);
+        c.bar.set_hide_for("mon-2".into(), Hide::Never);
+        assert_eq!(c.bar.hide_for("mon-1"), Hide::Always);
+        assert_eq!(c.bar.hide_for("mon-2"), Hide::Never);
+        assert_eq!(c.bar.hide_on.len(), 1);
+
+        let saved = toml::to_string_pretty(&c).unwrap();
+        assert_eq!(Config::parse(&saved), c);
+
+        // Changing global default prunes overrides that now match it.
+        c.bar.set_hide_for("mon-2".into(), Hide::Covered);
+        c.bar.set_hide(Hide::Always);
+        assert!(!c.bar.hide_on.contains_key("mon-1"));
+        assert_eq!(c.bar.hide_on.get("mon-2"), Some(&Hide::Covered));
+
+        // Bad entry in hide_on drops only hide_on, preserving the rest of [bar].
+        let bad = Config::parse("[bar]\nhide = \"covered\"\nmagnify = false\nhide_on = { mon-1 = \"invalid\" }\n");
+        assert_eq!(bad.bar.hide, Hide::Covered);
+        assert!(!bad.bar.magnify);
+        assert!(bad.bar.hide_on.is_empty());
     }
     #[test]
     fn values_are_clamped() {

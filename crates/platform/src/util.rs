@@ -2,6 +2,7 @@
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
+use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
@@ -189,12 +190,79 @@ pub fn system_look() -> SystemLook {
 pub struct Monitor {
     pub id: isize,
     pub name: String,
+    /// Persistent identifier for settings (device path when known, else `name`).
+    pub key: String,
+    /// Friendly display name from DisplayConfig, empty when unavailable.
+    pub label: String,
     pub x: i32,
     pub y: i32,
     pub w: i32,
     pub h: i32,
     pub scale: f32,
     pub primary: bool,
+}
+/// Strip the Win32 `\\?\` prefix and trailing `#{GUID}` interface suffix to get a stable monitor key.
+fn clean_device_key(path: &str) -> String {
+    let s = path.trim();
+    let s = s.strip_prefix(r"\\?\").unwrap_or(s);
+    let s = s.split_once('#').and_then(|_| s.rsplit_once("#{")).map_or(s, |(head, _)| head);
+    s.to_string()
+}
+/// Append ` (1)`, ` (2)`, ... when multiple monitors share the exact same non-empty model name.
+fn dedupe_labels(monitors: &mut [Monitor]) {
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for m in monitors.iter() {
+        if !m.label.is_empty() {
+            *counts.entry(m.label.clone()).or_default() += 1;
+        }
+    }
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for m in monitors.iter_mut() {
+        if !m.label.is_empty() && counts.get(&m.label).copied().unwrap_or(0) > 1 {
+            let n = seen.entry(m.label.clone()).or_default();
+            *n += 1;
+            m.label = format!("{} ({n})", m.label);
+        }
+    }
+}
+/// Map GDI device name (`\\.\DISPLAY1`) -> `(persistent_key, friendly_name)` via DisplayConfig.
+fn display_info() -> std::collections::HashMap<String, (String, String)> {
+    let mut map = std::collections::HashMap::new();
+    unsafe {
+        let (mut np, mut nm) = (0, 0);
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).is_err() {
+            return map;
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
+        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None).is_err() {
+            return map;
+        }
+        paths.truncate(np as usize);
+        for p in &paths {
+            let mut src = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            src.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            src.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+            src.header.adapterId = p.sourceInfo.adapterId;
+            src.header.id = p.sourceInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut src.header) != 0 {
+                continue;
+            }
+            let gdi = text(&src.viewGdiDeviceName);
+            let mut tgt = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
+            tgt.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+            tgt.header.size = size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32;
+            tgt.header.adapterId = p.targetInfo.adapterId;
+            tgt.header.id = p.targetInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut tgt.header) != 0 {
+                continue;
+            }
+            let key = clean_device_key(&text(&tgt.monitorDevicePath));
+            let label = text(&tgt.monitorFriendlyDeviceName).trim().to_string();
+            map.entry(gdi).or_insert((key, label));
+        }
+    }
+    map
 }
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
@@ -206,9 +274,12 @@ pub fn monitors() -> Vec<Monitor> {
                 let (mut dx, mut dy) = (96, 96);
                 let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
                 let r = i.monitorInfo.rcMonitor;
+                let name = text(&i.szDevice);
                 out.push(Monitor {
                     id: m.0 as isize,
-                    name: text(&i.szDevice),
+                    key: name.clone(),
+                    label: String::new(),
+                    name,
                     x: r.left,
                     y: r.top,
                     w: r.right - r.left,
@@ -224,7 +295,17 @@ pub fn monitors() -> Vec<Monitor> {
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut v as *mut _ as isize));
     }
+    let info = display_info();
+    for m in &mut v {
+        if let Some((key, label)) = info.get(&m.name) {
+            if !key.is_empty() {
+                m.key.clone_from(key);
+            }
+            m.label.clone_from(label);
+        }
+    }
     v.sort_by_key(|m| (!m.primary, m.x, m.y));
+    dedupe_labels(&mut v);
     v
 }
 pub fn cursor() -> (i32, i32) {
@@ -396,5 +477,14 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn cleans_monitor_keys_and_dedupes_labels() {
+        assert_eq!(super::clean_device_key(r"\\?\DISPLAY#DEL422B#5&1234abcd&0&UID4356#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"), "DISPLAY#DEL422B#5&1234abcd&0&UID4356");
+        assert_eq!(super::clean_device_key(r"\\.\DISPLAY1"), r"\\.\DISPLAY1");
+        let mk = |id, label: &str| super::Monitor { id, name: format!(r"\\.\DISPLAY{id}"), key: format!("k{id}"), label: label.into(), x: 0, y: 0, w: 1920, h: 1080, scale: 1.0, primary: id == 1 };
+        let mut v = vec![mk(1, "DELL U2723QE"), mk(2, "LG UltraGear"), mk(3, "DELL U2723QE"), mk(4, "")];
+        super::dedupe_labels(&mut v);
+        assert_eq!(v.iter().map(|m| m.label.as_str()).collect::<Vec<_>>(), ["DELL U2723QE (1)", "LG UltraGear", "DELL U2723QE (2)", ""]);
     }
 }

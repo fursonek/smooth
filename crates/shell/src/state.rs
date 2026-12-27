@@ -432,6 +432,8 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// Active monitors with a bar, used by Settings to show per-screen options.
+    pub monitors: Vec<os::util::Monitor>,
     pub claude_ready: bool,
     pub autostart: bool,
 }
@@ -512,6 +514,7 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            monitors: vec![],
             claude_ready: false,
             autostart: false,
         }

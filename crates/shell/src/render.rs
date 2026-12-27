@@ -494,6 +494,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
+    st.monitors = vec![
+        os::util::Monitor { id: 1, name: r"\\.\DISPLAY1".into(), key: "DISPLAY#DEL422B#1".into(), label: "DELL U2723QE".into(), x: 0, y: 0, w: 2560, h: 1440, scale: 1.0, primary: true },
+        os::util::Monitor { id: 2, name: r"\\.\DISPLAY2".into(), key: "DISPLAY#GSM5B7F#2".into(), label: "LG UltraGear".into(), x: 2560, y: 0, w: 1920, h: 1080, scale: 1.0, primary: false },
+    ];
+    st.cfg.bar.set_hide_for("DISPLAY#DEL422B#1".into(), smooth_core::config::Hide::Always);
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();

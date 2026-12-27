@@ -249,15 +249,43 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
-            l.pick(
+            l.choose(
                 tr("Hide by itself"),
                 tr("Touch the screen edge to bring it back"),
-                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
+                &[
+                    (tr("Never").to_string(), cfg.bar.hide == Hide::Never, Act::Set(Rc::new(|c| c.bar.set_hide(Hide::Never)))),
+                    (tr("When in the way").to_string(), cfg.bar.hide == Hide::Covered, Act::Set(Rc::new(|c| c.bar.set_hide(Hide::Covered)))),
+                    (tr("Always").to_string(), cfg.bar.hide == Hide::Always, Act::Set(Rc::new(|c| c.bar.set_hide(Hide::Always)))),
+                ],
             );
-            match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
-                Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
-                Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+            if cfg.bar.all_screens && st.monitors.len() > 1 {
+                for (i, m) in st.monitors.iter().enumerate() {
+                    let title = if m.label.is_empty() { tr("Screen {}").replace("{}", &(i + 1).to_string()) } else { m.label.clone() };
+                    let sub = if m.primary { format!("{} · {}×{}", tr("Main"), m.w, m.h) } else { format!("{}×{}", m.w, m.h) };
+                    let cur = cfg.bar.hide_for(&m.key);
+                    let mode_act = |mode: Hide| {
+                        let key = m.key.clone();
+                        Act::Set(Rc::new(move |c| c.bar.set_hide_for(key.clone(), mode)))
+                    };
+                    l.choose(
+                        &title,
+                        &sub,
+                        &[
+                            (tr("Never").to_string(), cur == Hide::Never, mode_act(Hide::Never)),
+                            (tr("When in the way").to_string(), cur == Hide::Covered, mode_act(Hide::Covered)),
+                            (tr("Always").to_string(), cur == Hide::Always, mode_act(Hide::Always)),
+                        ],
+                    );
+                }
+            }
+            let modes: Vec<Hide> = if cfg.bar.all_screens && !st.monitors.is_empty() { st.monitors.iter().map(|m| cfg.bar.hide_for(&m.key)).collect() } else { vec![cfg.bar.hide] };
+            if modes.contains(&Hide::Never) {
+                l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
+            }
+            if modes.contains(&Hide::Covered) {
+                l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume."));
+            } else if modes.contains(&Hide::Always) {
+                l.note(tr("The pill still comes out for notifications, codes and the volume."));
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
