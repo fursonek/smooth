@@ -1628,7 +1628,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Quick(_) | What::Calendar => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -1706,7 +1706,20 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
-                self.st.day = self.st.today();
+                let today = self.st.today();
+                self.st.day = today;
+                self.st.month = false;
+                self.st.cal_view = CalendarView::Days;
+                self.st.cal_anchor = today;
+                self.st.cal_month = (today.y, today.m);
+                self.st.now = util::local_now();
+            }
+            What::Calendar => {
+                let today = self.st.today();
+                self.st.day = today;
+                self.st.cal_view = CalendarView::Days;
+                self.st.cal_anchor = today;
+                self.st.cal_month = (today.y, today.m);
                 self.st.now = util::local_now();
             }
             What::Quick(q) => {

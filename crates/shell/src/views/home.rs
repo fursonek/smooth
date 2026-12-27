@@ -9,8 +9,13 @@ use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
 const W: f32 = 456.0;
+const CAL_W: f32 = 380.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+const WEEKS: usize = 6;
+pub const CAL_WEEKS: usize = 156;
+pub const CAL_MONTH_YEARS: usize = 11;
+pub const CAL_MONTH_ROW: f32 = 65.5;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -21,13 +26,12 @@ fn tab(st: &State) -> Option<Tab> {
     let t = tabs(st);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
-fn weeks(st: &State) -> usize {
-    if !st.month {
-        return 1;
+fn weeks(st: &State, full: bool) -> usize {
+    if full || st.month {
+        WEEKS
+    } else {
+        1
     }
-    let first = smooth_core::date::Date::new(st.day.y, st.day.m, 1);
-    let start = first.week_start(st.cfg.general.week_starts_monday);
-    ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7)
 }
 fn agenda_height(st: &State) -> f32 {
     let n = st.agenda(st.day).len();
@@ -35,6 +39,96 @@ fn agenda_height(st: &State) -> f32 {
         40.0
     } else {
         n.min(4) as f32 * 40.0
+    }
+}
+
+pub fn calendar_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let y = PAD + 34.0 + 22.0 + WEEKS as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD;
+    (CAL_W, y.min(ctx.h - 24.0))
+}
+
+pub fn draw_calendar(ui: &mut Ui) {
+    let a = ui.p.area().inset(PAD, PAD);
+    calendar(ui, a, true);
+}
+
+/// Continuous scrollable calendar body (days or months), shared by `What::Calendar` and `What::Home`.
+pub fn calendar_body(ui: &mut Ui, full: bool) {
+    let (st, c) = (ui.st, ui.c);
+    let today = st.today();
+    let expanded = full || st.month;
+    if full && st.cal_view == CalendarView::Months {
+        let origin_year = st.cal_months_origin_year();
+        let mut a = ui.p.area();
+        for row in 0..(CAL_MONTH_YEARS * 4) {
+            let y = origin_year + (row / 4) as i32;
+            let cols = a.cut_top(CAL_MONTH_ROW).columns(3, 8.0);
+            for (col, r) in cols.into_iter().enumerate() {
+                let m = ((row % 4) * 3 + col + 1) as u8;
+                let selected = (y, m) == (st.day.y, st.day.m);
+                let is_now = (y, m) == (today.y, today.m);
+                let in_year = y == st.cal_month.0;
+                let q = r.inset(0.0, 5.0);
+                if selected {
+                    ui.p.fill(q, 14.0, c.accent);
+                } else {
+                    if in_year {
+                        ui.p.fill(q, 14.0, c.card);
+                    }
+                    if is_now {
+                        ui.p.stroke(q, 14.0, 1.5, c.accent);
+                    }
+                }
+                let name = capital(smooth_core::i18n::month(m));
+                let col_text = if selected {
+                    c.on_accent
+                } else if in_year {
+                    c.text
+                } else {
+                    c.faint
+                };
+                ui.center(&name, rect(q.x + 4.0, q.y - 2.0, q.w - 8.0, q.h - 4.0), 13.0, 600, col_text);
+                if st.month_has_events(y, m) {
+                    let dot = if selected {
+                        c.on_accent
+                    } else if in_year {
+                        c.accent
+                    } else {
+                        c.faint
+                    };
+                    ui.p.circle(q.cx(), q.bottom() - 8.5, 2.2, dot);
+                }
+                ui.spot(q, &format!("{name} {y}"), 14.0, Act::PickMonth(y, m)).role = Role::Radio(selected);
+            }
+        }
+        return;
+    }
+    let origin = st.cal_origin();
+    let mut a = ui.p.area();
+    for week in 0..CAL_WEEKS {
+        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
+            let d = origin.add((week * 7 + i) as i64);
+            let on = d == st.day;
+            let q = r.center(36.0, 36.0);
+            if on {
+                ui.p.fill(q, 12.0, c.accent);
+            } else if d == today {
+                ui.p.stroke(q, 12.0, 1.5, c.accent);
+            }
+            let col = if on {
+                c.on_accent
+            } else if expanded && (d.y, d.m) != st.cal_month {
+                c.faint
+            } else {
+                c.text
+            };
+            ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
+            for k in 0..st.agenda(d).len().min(3) {
+                let n = st.agenda(d).len().min(3) as f32;
+                ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+            }
+            ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
+        }
     }
 }
 
@@ -51,7 +145,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         y += 36.0 + 10.0 + LIST + 10.0;
     }
     if h.calendar {
-        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+        y += 34.0 + 22.0 + weeks(st, false) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
     (W, y.min(ctx.h - 24.0))
 }
@@ -124,7 +218,7 @@ pub fn draw(ui: &mut Ui) {
         }
     }
     if h.calendar {
-        calendar(ui, a);
+        calendar(ui, a, false);
     }
 }
 
@@ -351,53 +445,50 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
-fn calendar(ui: &mut Ui, mut a: Rect) {
+fn calendar(ui: &mut Ui, mut a: Rect, full: bool) {
     let (st, c) = (ui.st, ui.c);
     let monday = st.cfg.general.week_starts_monday;
     let today = st.today();
+    let expanded = full || st.month;
+    let months = full && st.cal_view == CalendarView::Months;
+    let shown = smooth_core::date::Date::new(st.cal_month.0, st.cal_month.1, 1);
     let mut head = a.cut_top(34.0);
-    let step = |n: i64| Act::Day(if st.month { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
-    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
-    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
-    if st.day != today {
+    let step = |n: i32| {
+        if months {
+            Act::Year(n)
+        } else if expanded {
+            Act::StepMonth(n)
+        } else {
+            Act::StepWeek(n)
+        }
+    };
+    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::DOWN, tr("Later"), step(1));
+    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::UP, tr("Earlier"), step(-1));
+    if st.day != today || st.cal_month != (today.y, today.m) || months {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = smooth_core::i18n::month_year(st.day);
+    let title = if months { shown.y.to_string() } else { smooth_core::i18n::month_year(shown) };
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
-    ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
-    ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
+    let (label, act, toggled, chevron) =
+        if full { (tr("Month"), Act::Months, months, if months { g::UP } else { g::DOWN }) } else { (tr("Whole month"), Act::Month, st.month, if st.month { g::UP } else { g::DOWN }) };
+    ui.spot(t.inset(-4.0, 3.0), label, 9.0, act).role = Role::Toggle(toggled);
+    ui.p.icon(chevron, t.cut_right(20.0), 10.0, c.dim);
     ui.text(&title, t, 14.0, 600, c.text);
 
-    let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
-    let names = a.cut_top(22.0).columns(7, 4.0);
-    for (i, r) in names.into_iter().enumerate() {
-        ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
-    }
-    for week in 0..weeks(st) {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
-            let d = first.add((week * 7 + i) as i64);
-            let on = d == st.day;
-            let q = r.center(36.0, 36.0);
-            if on {
-                ui.p.fill(q, 12.0, c.accent);
-            } else if d == today {
-                ui.p.stroke(q, 12.0, 1.5, c.accent);
-            }
-            let col = if on {
-                c.on_accent
-            } else if st.month && d.m != st.day.m {
-                c.faint
-            } else {
-                c.text
-            };
-            ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
-            for k in 0..st.agenda(d).len().min(3) {
-                let n = st.agenda(d).len().min(3) as f32;
-                ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
-            }
-            ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
+    if months {
+        let grid = a.cut_top(22.0 + WEEKS as f32 * 40.0);
+        ui.out.cal = Some((grid, CAL_MONTH_YEARS as f32 * 4.0 * CAL_MONTH_ROW, st.cal_year_scroll()));
+    } else {
+        let first = shown.week_start(monday);
+        let names = a.cut_top(22.0).columns(7, 4.0);
+        for (i, r) in names.into_iter().enumerate() {
+            ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
         }
+        let rows = weeks(st, full);
+        let grid = a.cut_top(rows as f32 * 40.0);
+        let start = if expanded { st.cal_month_scroll() } else { st.cal_week_scroll(st.day) };
+        ui.out.cal = Some((grid, CAL_WEEKS as f32 * 40.0, start));
     }
     a.cut_top(8.0);
     let list = st.agenda(st.day);
@@ -428,4 +519,26 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
     ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_core::date::Date;
+
+    #[test]
+    fn calendar_height_does_not_jump_between_months() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { monitor: 0, w: 1920.0, h: 1080.0, apps: 10 };
+        let mut heights = vec![];
+        for (y, m) in [(2026, 11), (2026, 12), (2027, 2)] {
+            st.day = Date::new(y, m, 1);
+            st.cal_view = CalendarView::Days;
+            heights.push(calendar_size(&st, ctx).1);
+            st.cal_view = CalendarView::Months;
+            heights.push(calendar_size(&st, ctx).1);
+        }
+        assert!(heights.windows(2).all(|w| (w[0] - w[1]).abs() < f32::EPSILON), "heights varied: {heights:?}");
+    }
 }

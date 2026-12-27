@@ -73,8 +73,8 @@ fn snap(win: isize) -> Rc<Snap> {
     SNAPS.with_borrow(|s| s.get(&win).cloned().unwrap_or_default())
 }
 
-// Numbers for places: the surface, whether it is the scrolled part, and which one in it.
-const GROUP: usize = 0x7ffff;
+// Numbers for places: the surface, which part it is in, and which one in it.
+const GROUP: usize = 0xfffff;
 fn surface_no(s: Slot) -> usize {
     match s {
         Slot::Menu => 1,
@@ -84,11 +84,12 @@ fn surface_no(s: Slot) -> usize {
     }
 }
 fn encode(s: Slot, p: Place) -> usize {
-    let (body, n) = match p {
+    let (kind, n) = match p {
         Place::Chrome(n) => (0, n),
         Place::Body(n) => (1, n),
+        Place::Cal(n) => (2, n),
     };
-    surface_no(s) << 20 | body << 19 | (n & 0x3ffff)
+    surface_no(s) << 20 | kind << 18 | (n & 0x3ffff)
 }
 pub fn decode(id: usize) -> Option<(Slot, Place)> {
     let slot = match id >> 20 {
@@ -98,7 +99,13 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         n => Slot::Bar(*Island::ALL.get(n.checked_sub(4)?)?),
     };
     let n = id & 0x3ffff;
-    Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))
+    let place = match (id >> 18) & 3 {
+        0 => Place::Chrome(n),
+        1 => Place::Body(n),
+        2 => Place::Cal(n),
+        _ => return None,
+    };
+    Some((slot, place))
 }
 
 /// Copy what is shown now.

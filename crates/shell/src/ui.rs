@@ -160,6 +160,8 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    /// Scrollable calendar viewport: `(area, total_height, initial_scroll)`.
+    pub cal: Option<(Rect, f32, f32)>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,

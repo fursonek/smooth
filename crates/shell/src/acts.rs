@@ -32,6 +32,46 @@ impl App {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
     }
+    /// Scroll the calendar smoothly to `(y, m)` without changing `st.day`.
+    pub fn scroll_calendar_to(&mut self, y: i32, m: u8, animate: bool) {
+        self.st.cal_month = (y, m);
+        let first = smooth_core::date::Date::new(y, m, 1).week_start(self.st.cfg.general.week_starts_monday);
+        let weeks = (first.days() - self.st.cal_origin().days()) / 7;
+        let recentered = !(8..=140).contains(&weeks);
+        if recentered {
+            self.st.cal_anchor = smooth_core::date::Date::new(y, m, 1);
+        }
+        let compact = self.panel() == Some(&What::Home) && !self.st.month;
+        let to = if compact { self.st.cal_week_scroll(self.st.day) } else { self.st.cal_month_scroll() };
+        if matches!(self.panel(), Some(What::Calendar | What::Home)) && (self.panel() == Some(&What::Home) || self.st.cal_view == CalendarView::Days) {
+            if let Some((n, slot)) = self.front() {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                    let what = s.what.clone();
+                    s.page.cal_scroll_to(cx, &what, to, animate && !recentered)
+                });
+            }
+        }
+        self.dirty |= topic::VIEW;
+    }
+    /// Scroll the Months view smoothly to `year`.
+    pub fn scroll_months_to(&mut self, year: i32, animate: bool) {
+        self.st.cal_month.0 = year;
+        let dy = year - self.st.cal_months_origin_year();
+        let recentered = !(1..=9).contains(&dy);
+        if recentered {
+            self.st.cal_anchor.y = year;
+        }
+        let to = self.st.cal_year_scroll();
+        if self.panel() == Some(&What::Calendar) && self.st.cal_view == CalendarView::Months {
+            if let Some((n, slot)) = self.front() {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                    let what = s.what.clone();
+                    s.page.cal_scroll_to(cx, &what, to, animate && !recentered)
+                });
+            }
+        }
+        self.dirty |= topic::VIEW;
+    }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
@@ -238,10 +278,56 @@ impl App {
 
             Act::Day(d) => {
                 self.st.day = d;
-                self.dirty |= topic::VIEW;
+                let was_months = self.st.cal_view == CalendarView::Months;
+                self.st.cal_view = CalendarView::Days;
+                let compact = self.panel() == Some(&What::Home) && !self.st.month;
+                if matches!(self.panel(), Some(What::Calendar | What::Home)) && ((d.y, d.m) != self.st.cal_month || was_months || compact) {
+                    self.scroll_calendar_to(d.y, d.m, !was_months);
+                } else {
+                    self.dirty |= topic::VIEW;
+                }
             }
             Act::Month => {
                 self.st.month ^= true;
+                self.st.cal_view = CalendarView::Days;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Months => {
+                self.st.cal_view = match self.st.cal_view {
+                    CalendarView::Days => CalendarView::Months,
+                    CalendarView::Months => CalendarView::Days,
+                };
+                self.dirty |= topic::VIEW;
+            }
+            Act::StepMonth(n) => {
+                let next = smooth_core::date::Date::new(self.st.cal_month.0, self.st.cal_month.1, 1).add_months(n);
+                self.scroll_calendar_to(next.y, next.m, true);
+            }
+            Act::StepWeek(n) => {
+                if let Some((scr, slot)) = self.front() {
+                    let mut scroll_y = None;
+                    let _ = self.screens[scr].with(&self.st, self.motion, slot, |cx, s| {
+                        let what = s.what.clone();
+                        let res = s.page.cal_scroll(cx, &what, n as f32 * 40.0);
+                        scroll_y = s.page.cal_scroll_y();
+                        res
+                    });
+                    if let Some(y_px) = scroll_y {
+                        let vis = self.st.cal_visible_month(y_px, 1);
+                        if vis != self.st.cal_month {
+                            self.st.cal_month = vis;
+                        }
+                    }
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::Year(n) => {
+                self.scroll_months_to(self.st.cal_month.0 + n, true);
+            }
+            Act::PickMonth(y, m) => {
+                self.st.cal_anchor = smooth_core::date::Date::new(y, m, 1);
+                self.st.cal_month = (y, m);
+                self.st.cal_view = CalendarView::Days;
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {

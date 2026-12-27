@@ -607,7 +607,9 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
+        let surface = self.screens[n].surface(slot);
+        let what = surface.map(|s| s.what.clone());
+        let bar = matches!(what, Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
             self.turned += delta;
@@ -616,6 +618,69 @@ impl App {
                 self.turned -= steps * 60;
                 self.volume(steps);
             }
+            return;
+        }
+        let on_cal = match (&what, surface) {
+            (Some(What::Calendar), _) => true,
+            (Some(What::Home), Some(s)) if self.st.cfg.home.calendar => {
+                let (lx, ly) = (x - s.rect.x, y - s.rect.y);
+                s.page.in_cal(lx, ly) || s.page.out.body.is_none_or(|(b, _)| ly > b.bottom())
+            }
+            _ => false,
+        };
+        if on_cal {
+            let full = matches!(what, Some(What::Calendar));
+            let months = full && self.st.cal_view == CalendarView::Months;
+            let rows = if full || self.st.month { 6 } else { 1 };
+            let step_px = if months { crate::views::home::CAL_MONTH_ROW } else { 40.0 };
+            let mut scroll_y = None;
+            let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                let what = s.what.clone();
+                let res = s.page.cal_scroll(cx, &what, -delta as f32 / 120.0 * step_px);
+                scroll_y = s.page.cal_scroll_y();
+                res
+            });
+            if let Some(y_px) = scroll_y {
+                if months {
+                    let vis_y = self.st.cal_visible_year(y_px);
+                    if vis_y != self.st.cal_month.0 {
+                        self.st.cal_month.0 = vis_y;
+                        self.dirty |= topic::VIEW;
+                    }
+                    let row_h = crate::views::home::CAL_MONTH_ROW;
+                    let limit = ((crate::views::home::CAL_MONTH_YEARS - 1) * 4) as f32 * row_h;
+                    if y_px < row_h * 4.0 || y_px > limit - row_h * 4.0 {
+                        let old_origin = self.st.cal_months_origin_year();
+                        self.st.cal_anchor.y = vis_y;
+                        let shift = self.st.cal_months_origin_year() - old_origin;
+                        let new_y = (y_px - (shift * 4) as f32 * row_h).clamp(0.0, limit);
+                        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                            let what = s.what.clone();
+                            s.page.cal_scroll_to(cx, &what, new_y, false)
+                        });
+                        self.dirty |= topic::VIEW;
+                    }
+                } else {
+                    let vis = self.st.cal_visible_month(y_px, rows);
+                    if vis != self.st.cal_month {
+                        self.st.cal_month = vis;
+                        self.dirty |= topic::VIEW;
+                    }
+                    let limit = (crate::views::home::CAL_WEEKS - rows) as f32 * 40.0;
+                    if y_px < 160.0 || y_px > limit - 160.0 {
+                        let old_origin = self.st.cal_origin();
+                        self.st.cal_anchor = smooth_core::date::Date::new(vis.0, vis.1, 1);
+                        let shift = (self.st.cal_origin().days() - old_origin.days()) / 7;
+                        let new_y = (y_px - shift as f32 * 40.0).clamp(0.0, limit);
+                        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                            let what = s.what.clone();
+                            s.page.cal_scroll_to(cx, &what, new_y, false)
+                        });
+                        self.dirty |= topic::VIEW;
+                    }
+                }
+            }
+            self.point(n, Some((x, y)));
             return;
         }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
@@ -811,11 +876,16 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
+                    None if self.st.cal_view == CalendarView::Months && matches!(self.panel(), Some(What::Calendar | What::Home)) => {
+                        self.st.cal_view = CalendarView::Days;
+                        self.dirty |= topic::VIEW;
+                    }
                     _ => self.close(true),
                 }
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
+            _ if self.calendar_key(k) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
@@ -864,6 +934,79 @@ impl App {
             VK_DOWN => self.go(0.0, 1.0),
             _ => {}
         }
+    }
+    /// Arrow, PageUp/PageDown and Home navigation inside the Calendar panel.
+    fn calendar_key(&mut self, k: VIRTUAL_KEY) -> bool {
+        if self.shown.menu.is_some() || self.panel() != Some(&What::Calendar) || self.st.field.is_some() {
+            return false;
+        }
+        let months = self.st.cal_view == CalendarView::Months;
+        if months {
+            let cur = smooth_core::date::Date::new(self.st.cal_month.0, self.st.cal_month.1, 1);
+            let next = match k {
+                VK_PRIOR => {
+                    self.scroll_months_to(self.st.cal_month.0 - 1, true);
+                    return true;
+                }
+                VK_NEXT => {
+                    self.scroll_months_to(self.st.cal_month.0 + 1, true);
+                    return true;
+                }
+                VK_LEFT if self.focus.is_none() => cur.add_months(-1),
+                VK_RIGHT if self.focus.is_none() => cur.add_months(1),
+                VK_UP if self.focus.is_none() => cur.add_months(-3),
+                VK_DOWN if self.focus.is_none() => cur.add_months(3),
+                VK_HOME => {
+                    let today = self.st.today();
+                    self.st.day = today;
+                    self.st.cal_view = CalendarView::Days;
+                    self.scroll_calendar_to(today.y, today.m, false);
+                    return true;
+                }
+                VK_RETURN | VK_SPACE if self.focus.is_none() => {
+                    self.st.cal_anchor = cur;
+                    self.st.cal_view = CalendarView::Days;
+                    self.key_used = true;
+                    self.dirty |= topic::VIEW;
+                    return true;
+                }
+                _ => return false,
+            };
+            self.st.cal_month = (next.y, next.m);
+            self.scroll_months_to(next.y, true);
+            return true;
+        }
+        match k {
+            VK_PRIOR => {
+                let prev = smooth_core::date::Date::new(self.st.cal_month.0, self.st.cal_month.1, 1).add_months(-1);
+                self.scroll_calendar_to(prev.y, prev.m, true);
+            }
+            VK_NEXT => {
+                let next = smooth_core::date::Date::new(self.st.cal_month.0, self.st.cal_month.1, 1).add_months(1);
+                self.scroll_calendar_to(next.y, next.m, true);
+            }
+            VK_HOME => {
+                let today = self.st.today();
+                self.st.day = today;
+                self.scroll_calendar_to(today.y, today.m, true);
+            }
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if self.focus.is_none() => {
+                let delta = match k {
+                    VK_LEFT => -1,
+                    VK_RIGHT => 1,
+                    VK_UP => -7,
+                    _ => 7,
+                };
+                self.st.day = self.st.day.add(delta);
+                if (self.st.day.y, self.st.day.m) != self.st.cal_month {
+                    self.scroll_calendar_to(self.st.day.y, self.st.day.m, true);
+                } else {
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            _ => return false,
+        }
+        true
     }
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {

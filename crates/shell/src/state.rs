@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    Calendar,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -97,6 +98,13 @@ pub enum Tab {
     Stash,
     Todo,
     Notes,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CalendarView {
+    #[default]
+    Days,
+    Months,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -198,6 +206,11 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
+    Months,
+    StepMonth(i32),
+    StepWeek(i32),
+    Year(i32),
+    PickMonth(i32, u8),
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -418,6 +431,11 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    pub cal_view: CalendarView,
+    /// Center date of the scrollable calendar strip.
+    pub cal_anchor: Date,
+    /// Month currently in view in the calendar panel: `(year, month)`.
+    pub cal_month: (i32, u8),
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -501,6 +519,9 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            cal_view: CalendarView::Days,
+            cal_anchor: Date::of(now),
+            cal_month: (Date::of(now).y, Date::of(now).m),
             drafts: Default::default(),
             field: None,
             results: vec![],
@@ -656,6 +677,48 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
+    /// Whether a calendar month has any events, own ones included.
+    pub fn month_has_events(&self, y: i32, m: u8) -> bool {
+        let first = Date::new(y, m, 1);
+        let (a, b) = (first.at(0), first.add(first.month_len() as i64).at(0));
+        self.events.iter().any(|e| e.start < b && e.end.max(e.start + 1) > a) || self.own.iter().any(|e| e.start >= a && e.start < b)
+    }
+    /// First day of the continuous scrollable calendar strip (52 weeks before `cal_anchor`).
+    pub fn cal_origin(&self) -> Date {
+        Date::new(self.cal_anchor.y, self.cal_anchor.m, 1).week_start(self.cfg.general.week_starts_monday).add(-52 * 7)
+    }
+    /// Scroll offset in UI pixels where `cal_month` starts at row 0.
+    pub fn cal_month_scroll(&self) -> f32 {
+        let first = Date::new(self.cal_month.0, self.cal_month.1, 1).week_start(self.cfg.general.week_starts_monday);
+        let weeks = (first.days() - self.cal_origin().days()) / 7;
+        weeks.clamp(0, 150) as f32 * 40.0
+    }
+    /// Scroll offset in UI pixels where `day`'s week sits at row 0 (for 1-week compact mode).
+    pub fn cal_week_scroll(&self, day: Date) -> f32 {
+        let first = day.week_start(self.cfg.general.week_starts_monday);
+        let weeks = (first.days() - self.cal_origin().days()) / 7;
+        weeks.clamp(0, 155) as f32 * 40.0
+    }
+    /// Which `(year, month)` owns the middle of the visible calendar viewport at `scroll_y`.
+    pub fn cal_visible_month(&self, scroll_y: f32, rows: usize) -> (i32, u8) {
+        let mid_px = if rows <= 1 { scroll_y + 20.0 } else { scroll_y + 100.0 };
+        let mid_week = (mid_px / 40.0).floor().max(0.0) as i64;
+        let d = self.cal_origin().add(mid_week * 7 + 3);
+        (d.y, d.m)
+    }
+    /// First year of the continuous scrollable Months strip (5 years before `cal_anchor.y`).
+    pub fn cal_months_origin_year(&self) -> i32 {
+        self.cal_anchor.y - 5
+    }
+    /// Scroll offset in UI pixels where `cal_month.0` starts at row 0 in Months view.
+    pub fn cal_year_scroll(&self) -> f32 {
+        ((self.cal_month.0 - self.cal_months_origin_year()).clamp(0, 10) as f32) * 4.0 * 65.5
+    }
+    /// Which year owns the middle of the visible 4-row Months viewport at `scroll_y`.
+    pub fn cal_visible_year(&self, scroll_y: f32) -> i32 {
+        let mid_row = ((scroll_y + 131.0) / 65.5).floor().max(0.0) as i32;
+        self.cal_months_origin_year() + mid_row / 4
+    }
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
@@ -712,5 +775,33 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+    #[test]
+    fn month_has_events_checks_own_and_imported_events() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let dec = Date::new(2026, 12, 31);
+        st.events = vec![Event { title: "New Year".into(), place: String::new(), start: dec.at(22 * 60), end: Date::new(2027, 1, 1).at(2 * 60), all_day: false }];
+        st.own = vec![OwnEvent { title: "Checkup".into(), start: Date::new(2026, 11, 15).at(10 * 60) }];
+        assert!(st.month_has_events(2026, 11));
+        assert!(st.month_has_events(2026, 12));
+        assert!(st.month_has_events(2027, 1));
+        assert!(!st.month_has_events(2026, 10));
+    }
+    #[test]
+    fn calendar_scroll_tracks_visible_month_without_moving_selected_day() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let dec27 = Date::new(2026, 12, 27);
+        st.day = dec27;
+        st.cal_anchor = dec27;
+        st.cal_month = (2026, 12);
+        let y_dec = st.cal_month_scroll();
+        assert_eq!(st.cal_visible_month(y_dec, 6), (2026, 12));
+        // Scrolling down 4 rows (~1 month) transitions visible month to Jan 2027 while keeping `st.day`.
+        assert_eq!(st.cal_visible_month(y_dec + 160.0, 6), (2027, 1));
+        assert_eq!(st.day, dec27);
+        // Months view scrolls continuously across years.
+        let y_2026 = st.cal_year_scroll();
+        assert_eq!(st.cal_visible_year(y_2026), 2026);
+        assert_eq!(st.cal_visible_year(y_2026 + 4.0 * 65.5), 2027);
     }
 }
