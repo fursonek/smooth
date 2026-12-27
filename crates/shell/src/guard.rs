@@ -1,5 +1,6 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
 //! Windows taskbar comes back.
+use crate::recovery::{self, Marker, Restart};
 use smooth_platform::{taskbar, util};
 use std::io::{self, Read, Write};
 use std::os::windows::process::CommandExt;
@@ -43,24 +44,27 @@ impl State {
     }
 }
 
-fn command(how: &str, pid: u32) -> io::Result<Command> {
+fn command(how: &str, pid: u32, retried: bool) -> io::Result<Command> {
     let mut c = Command::new(std::env::current_exe()?);
     c.args([how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0);
+    if retried {
+        c.arg("retry");
+    }
     Ok(c)
 }
 
 /// Private pipes belong to this launch alone. Only the final watcher writes READY.
 /// After that its output stays open, so a blocking read tells us if we lose it.
-pub fn start(link: crate::jobs::Link) {
+pub fn start(link: crate::jobs::Link, retried: bool) {
     use crate::jobs::Msg;
     util::thread("guard", move || {
-        let _ = monitor(|reply| link.send(Msg::GuardReady(reply)));
+        let _ = monitor(retried, |reply| link.send(Msg::GuardReady(reply)));
         link.send(Msg::GuardLost);
     });
 }
 
-fn monitor(ready: impl FnOnce(ChildStdin)) -> io::Result<()> {
-    let mut launcher = command("--guard", std::process::id())?.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+fn monitor(retried: bool, ready: impl FnOnce(ChildStdin)) -> io::Result<()> {
+    let mut launcher = command("--guard", std::process::id(), retried)?.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let reply = launcher.stdin.take().unwrap();
     let mut pipe = launcher.stdout.take().unwrap();
     // The intermediate process must already be gone before we take control.
@@ -79,8 +83,8 @@ fn monitor(ready: impl FnOnce(ChildStdin)) -> io::Result<()> {
 
 /// The guard is started by a process that ends at once. That way it belongs to nobody, and
 /// "End process tree" in Task Manager does not reach it.
-pub fn detach(pid: u32) {
-    if let Ok(mut c) = command("--watch", pid) {
+pub fn detach(pid: u32, retried: bool) {
+    if let Ok(mut c) = command("--watch", pid, retried) {
         let _ = c.stdin(Stdio::inherit()).stdout(Stdio::inherit()).spawn();
     }
 }
@@ -93,12 +97,12 @@ fn handshake(mut input: impl Read, mut output: impl Write) -> bool {
 fn timeout_ms(time: Duration) -> u32 {
     u32::try_from(time.as_millis()).unwrap_or(INFINITE - 1)
 }
-fn should_restart(code: u32, lived: Duration) -> bool {
-    (code == PANIC || code >= 0xC000_0000) && lived > Duration::from_secs(60)
+fn crashed(code: u32) -> bool {
+    code == PANIC || code >= 0xC000_0000
 }
 
 /// The guard itself.
-pub fn watch(pid: u32) {
+pub fn watch(pid: u32, retried: bool) {
     // SAFETY: the process handle is kept open throughout the wait and closed on both paths.
     let exit = unsafe {
         if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
@@ -127,12 +131,16 @@ pub fn watch(pid: u32) {
     std::thread::sleep(second * 2);
     if !running() {
         taskbar::settle();
-        // Come back after a crash, but not in circles, and not when somebody ended it on purpose.
-        if exit.is_some_and(|(code, lived)| should_restart(code, lived)) {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = Command::new(exe).spawn();
+        let restart = exit.map_or(Restart::Stop, |(code, lived)| recovery::after_exit(crashed(code), lived, retried));
+        if restart != Restart::Stop {
+            let marker = Marker::current();
+            let safe = restart == Restart::Safe || marker.armed();
+            if safe {
+                let _ = marker.arm();
             }
-            return;
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = Command::new(exe).arg(if safe { "--recover-safe" } else { "--recover" }).spawn();
+            }
         }
     }
     // Explorer itself may be down, or just starting. Wait until there is a taskbar to give back,
@@ -246,14 +254,10 @@ mod tests {
     }
 
     #[test]
-    fn restart_only_after_late_crash() {
-        let short = Duration::from_secs(60);
-        let long = Duration::from_secs(61);
-        assert!(should_restart(PANIC, long));
-        assert!(should_restart(0xC000_0005, long));
-        assert!(!should_restart(PANIC, short));
-        assert!(!should_restart(0xC000_0005, short));
-        assert!(!should_restart(0, long));
-        assert!(!should_restart(1, long));
+    fn classifies_panics_and_windows_exceptions_as_crashes() {
+        assert!(crashed(PANIC));
+        assert!(crashed(0xC000_0005));
+        assert!(!crashed(0));
+        assert!(!crashed(1));
     }
 }

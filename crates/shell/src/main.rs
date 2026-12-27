@@ -11,6 +11,7 @@ mod jobs;
 mod layout;
 mod overlay;
 mod pick;
+mod recovery;
 mod render;
 mod search;
 mod state;
@@ -30,6 +31,8 @@ use windows::Win32::UI::HiDpi::*;
 const HELP: &str = "smooth [option]
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --safe-mode   start with the Windows taskbar and shortcuts
+  --resume      retry normal startup after quitting safe mode
   --quit        end the running copy
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
@@ -56,15 +59,15 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" | "--try" | "--safe-mode" | "--resume" | "--recover" | "--recover-safe" => run(first),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
         }
-        "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
-        "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
+        "--guard" => guard::detach(arg(1).parse().unwrap_or(0), arg(2) == "retry"),
+        "--watch" => guard::watch(arg(1).parse().unwrap_or(0), arg(2) == "retry"),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => taskbar::restore(),
         "--quit" => {
@@ -85,7 +88,7 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+fn run(mode: &str) {
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
@@ -97,8 +100,19 @@ fn run(trial: bool) {
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
-    if !trial {
+    let hands_off = var("SMOOTH_TEST").is_some();
+    let marker = recovery::Marker::current();
+    let mut safe = matches!(mode, "--safe-mode" | "--recover-safe");
+    let preview = mode == "--try" || hands_off;
+    if !preview && !safe {
+        safe = if mode == "--resume" { marker.clear().is_err() } else { marker.armed() };
+        if !safe {
+            // An exit before the watcher is ready leaves the next launch in safe mode.
+            safe = marker.arm().is_err();
+        }
+    }
+    let how = app::Run { trial: preview || safe, hands_off, screens, safe, retried: mode == "--recover" };
+    if !preview && mode != "--safe-mode" {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
     }
@@ -111,12 +125,16 @@ fn run(trial: bool) {
     match std::panic::catch_unwind(|| app::start(how)) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
-            taskbar::give_back(PATIENCE);
+            if !preview && mode != "--safe-mode" {
+                taskbar::give_back(PATIENCE);
+            }
             install::failed(&e);
             std::process::exit(1);
         }
         Err(_) => {
-            taskbar::give_back(PATIENCE);
+            if !preview && mode != "--safe-mode" {
+                taskbar::give_back(PATIENCE);
+            }
             std::process::exit(guard::PANIC as i32);
         }
     }

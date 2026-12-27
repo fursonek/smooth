@@ -274,6 +274,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
+| `safe-mode` | prevents normal startup until the user retries. Also present while waiting for the recovery watcher |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |
@@ -284,6 +285,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
+- `smooth --safe-mode` runs beside the Windows taskbar and leaves shortcuts with Windows. Quit Smooth and run `smooth --resume` to retry normal startup.
+- After an early crash with an attached watcher, Smooth restarts in safe mode. After more than a minute, the watcher allows one normal restart. A crash in that restarted session opens safe mode. If startup stops before the watcher is ready, the next launch uses safe mode.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
