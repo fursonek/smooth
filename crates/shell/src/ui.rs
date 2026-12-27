@@ -314,6 +314,11 @@ impl<'a, 'p> Ui<'a, 'p> {
         let s = self.spot(r, placeholder, 14.0, Act::Field(f));
         s.role = Role::Field;
         s.glow = None;
+        // A plus adds what was typed, like Enter. An input method has to finish its word first.
+        if glyph == Some(g::ADD) && self.st.drafts.get(&f).is_some_and(|t| !t.text.trim().is_empty() && !t.composing()) {
+            let side = r.h - 8.0;
+            self.spot(rect(r.x + 23.0, r.cy(), 0.0, 0.0).center(side, side), placeholder, side / 2.0, Act::Submit(f));
+        }
         self.edit(a, f, placeholder, size);
     }
     /// The text of a field, its selection, inline IME composition and caret.
@@ -427,4 +432,40 @@ pub fn bytes(n: u64) -> String {
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
     format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_core::edit::{Preedit, TextBox};
+    #[test]
+    fn the_plus_adds_what_was_typed() {
+        use windows::Win32::System::WinRT::*;
+        // The compositor wants one on its thread.
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        // Whether a click on the sign adds, and one on the text beside it.
+        let adds = |st: &State, glyph| {
+            let mut out = Out::default();
+            let draw = |p: &mut Painter| {
+                let mut ui = Ui::new(p, st, Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 });
+                ui.field(rect(0.0, 0.0, 300.0, 40.0), Field::Agenda, "Add", Some(glyph), 13.0);
+                out = ui.out;
+            };
+            gfx.offscreen(300, 40, 1.0, draw).unwrap();
+            [23.0, 60.0].map(|x| out.spots.iter().rfind(|s| s.r.contains(x, 20.0)).is_some_and(|s| matches!(s.act, Act::Submit(Field::Agenda))))
+        };
+        assert_eq!(adds(&st, g::ADD), [false, false], "nothing to add yet");
+        st.drafts.insert(Field::Agenda, TextBox::new("  "));
+        assert_eq!(adds(&st, g::ADD), [false, false]);
+        st.drafts.insert(Field::Agenda, TextBox::new("lunch 13:00"));
+        assert_eq!(adds(&st, g::ADD), [true, false]);
+        assert_eq!(adds(&st, g::SEARCH), [false, false], "only a plus adds");
+        // An input method is not done with the word.
+        st.drafts.get_mut(&Field::Agenda).unwrap().preedit = Some(Preedit { text: "に".into(), cursor: 1 });
+        assert_eq!(adds(&st, g::ADD), [false, false]);
+    }
 }
