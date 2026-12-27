@@ -555,3 +555,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Reads the limit of its free models and Go usage from this PC = ??c gi?i h?n c?a c?c m? h?nh mi?n ph? v? m?c d?ng Go t? PC n?y
+Not on this PC. It shows the limit of its free models and Go usage = Kh?ng c? tr?n PC n?y. N? hi?n th? gi?i h?n c?a c?c m? h?nh mi?n ph? v? m?c d?ng Go

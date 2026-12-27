@@ -54,7 +54,8 @@ its file is, or uninstalls it.
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
 quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
 this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
-(every account you use in it), the Claude app, Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
+(every account you use in it), the Claude app, Claude Code, Codex, [OpenCode](#opencode) (the Go plan, and the free models'
+daily limit), or [any file or address of your own](#limits-from-anywhere).
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
@@ -161,12 +162,13 @@ else talks to the network only once you switch it on:
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
+| OpenCode | nothing: its files and its local server stay on this PC |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
-leaves out what password managers mark as private. AI plan limits come from files T3 Code, the Claude app and Codex keep on
-your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
-signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
+leaves out what password managers mark as private. AI plan limits come from files T3 Code, the Claude app, Codex and OpenCode keep
+on your computer, from the local server of OpenCode, and from the status line of Claude Code, which you can connect and disconnect in
+the settings; Smooth never signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
 
 ## Limits from anywhere
@@ -183,6 +185,27 @@ can put a limit on the bar:
 
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
 may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
+
+## OpenCode
+
+Smooth reads [OpenCode](https://github.com/anomalyco/opencode) from this PC on its own, with no account of its own. Turn it off
+under *Settings → AI limits → OpenCode*.
+
+- **OpenCode Go.** When OpenCode Go is signed in to the local OpenCode server, Smooth asks that server — on `127.0.0.1` only — for
+  the usage limits it reports: rolling (about five hours), weekly and monthly. These are the real percentages OpenCode gives,
+  with when each one starts over.
+- **Free models.** OpenCode does not tell how much of the free daily allowance is left, so Smooth shows:
+  - while the limit is in force (after OpenCode saw a "Free usage limit reached" answer): **0% left** and a countdown to when it
+    comes back;
+  - otherwise an **estimate**: requests that went through to the free models in the last 24 hours, over the number of requests
+    there were in the 24 hours before the limit was last reached (how big a day was then), or 250 if it was not reached in the
+    last month. It is capped at 99%, because only the service itself can say "used up". The real allowance is not fixed and is
+    shared per network address, so the estimate can be early or late; the reset moment shown while limited is exact.
+
+It reads `%APPDATA%\rune-opencode.stable\opencode.sqlite` for when the free models are used up and where the local server is,
+`%USERPROFILE%\.local\share\opencode\opencode.db` for the times of requests to free models, and
+`%USERPROFILE%\.config\opencode\service.json` for the password of the local server. If OpenCode keeps a database locked, Smooth
+reads a temporary copy and deletes it. Nothing is sent off the PC. [docs/OPENCODE.md](docs/OPENCODE.md) has the details.
 
 ## Known limits
 

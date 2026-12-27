@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Reads the limit of its free models and Go usage from this PC = ?cretsiz modellerinin s?n?r?n? ve Go kullan?m?n? bu bilgisayardan okur
+Not on this PC. It shows the limit of its free models and Go usage = Bu bilgisayarda y?kl? de?il. ?cretsiz modellerinin s?n?r?n? ve Go kullan?m?n? g?sterir

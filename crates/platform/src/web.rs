@@ -1,5 +1,8 @@
 //! Fetching documents, and new versions of the program.
 use std::ffi::c_void;
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Networking::WinHttp::*;
@@ -26,6 +29,39 @@ const LIMIT: usize = 8 << 20;
 
 pub fn get(url: &str) -> Result<String> {
     fetch(url, LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+/// A plain http answer from a program on this computer. Only loopback addresses are asked; `headers`
+/// are extra lines, each ending in `\r\n`.
+pub fn local(url: &str, headers: &str) -> Result<String> {
+    const LIMIT: usize = 1 << 20;
+    let bad = || Error::new(E_INVALIDARG, "not a local http address");
+    let rest = url.strip_prefix("http://").ok_or_else(bad)?;
+    let (authority, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    let host = authority.rsplit_once(':').map_or(authority, |(h, _)| h);
+    if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+        return Err(bad());
+    }
+    let address = authority.to_socket_addrs().map_err(|_| bad())?.next().ok_or_else(bad)?;
+    let mut s = TcpStream::connect_timeout(&address, Duration::from_secs(2))?;
+    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
+    let request = format!("GET {path} HTTP/1.0\r\nHost: {authority}\r\nAccept: application/json\r\n{headers}Connection: close\r\n\r\n");
+    s.write_all(request.as_bytes())?;
+    let mut buf = Vec::new();
+    (&mut s).take(LIMIT as u64 + 1).read_to_end(&mut buf)?;
+    if buf.len() > LIMIT {
+        return Err(Error::new(E_INVALIDARG, "answer too long"));
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let (head, body) = text.split_once("\r\n\r\n").ok_or_else(bad)?;
+    let status = head.lines().next().unwrap_or_default();
+    if !status.starts_with("HTTP/") || status.split_whitespace().nth(1) != Some("200") {
+        return Err(bad());
+    }
+    Ok(body.to_string())
 }
 /// The server has answered that there is no such thing.
 pub fn missing(e: &Error) -> bool {
@@ -119,5 +155,12 @@ mod tests {
     fn only_https_is_fetched() {
         assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
         assert!(fetch("", 10, |_| {}).is_err());
+    }
+    #[test]
+    fn only_local_plain_http_is_asked() {
+        assert!(local("https://127.0.0.1:1/a", "").is_err());
+        assert!(local("http://example.com/a", "").is_err());
+        assert!(local("http://127.0.0.1.example.com/a", "").is_err());
+        assert!(local("", "").is_err());
     }
 }

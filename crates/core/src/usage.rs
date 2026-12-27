@@ -269,6 +269,47 @@ pub fn t3(json: &str) -> Option<Plan> {
     })
 }
 
+/// OpenCode Go, from the answer of the local OpenCode server's usage call. Signed out, `data` is null.
+pub fn opencode_go(json: &str, now: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let go = v.get("data")?.get("go")?;
+    let meter = |k: &str, length: i64| {
+        let m = go.get(k)?;
+        Some(Window { label: String::new(), used: num(m, &["percent"])?.clamp(0.0, 100.0) as f32, resets_at: m.get("resetsAt").and_then(moment).unwrap_or(0), length })
+    };
+    let windows: Vec<_> = [("rolling", 5 * 3600), ("weekly", 7 * DAY), ("monthly", 30 * DAY)].into_iter().filter_map(|(k, l)| meter(k, l)).collect();
+    (!windows.is_empty()).then(|| Plan { id: "opencode".into(), name: "OpenCode".into(), maker: "OpenCode".into(), windows, seen: now, spare: 0 })
+}
+
+/// The free models of OpenCode while their limit is in force. The desktop app writes down when they are used
+/// up and when they come back: `{"resetAt": ms}`, written at `at` ms. `None` once that moment has passed.
+pub fn opencode_free(state: &str, at: i64, now: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(state).ok()?;
+    let reset = v.get("resetAt").and_then(moment)?;
+    if reset <= now {
+        return None;
+    }
+    let window = Window { label: "Free".into(), used: 100.0, resets_at: reset, length: (reset - at / 1000).max(0) };
+    Some(Plan { id: "opencode".into(), name: "OpenCode".into(), maker: "OpenCode".into(), windows: vec![window], seen: at / 1000, spare: 0 })
+}
+
+/// A guess at how much of the free allowance of OpenCode is used. OpenCode does not tell, so the requests of
+/// the last 24 hours (`recent`) are counted against `cap`, the number there were in the 24 hours before the
+/// limit was last reached. Without such a reading a usual day's worth of 250 is taken.
+pub fn opencode_free_estimate(recent: usize, cap: Option<usize>, now: i64) -> Plan {
+    let cap = cap.filter(|n| *n >= 20).unwrap_or(250);
+    // Never quite used up: only the service itself says that.
+    let used = ((recent as f32 / cap as f32) * 100.0).min(99.0);
+    let window = Window { label: "Free".into(), used, resets_at: 0, length: DAY };
+    Plan { id: "opencode".into(), name: "OpenCode".into(), maker: "OpenCode".into(), windows: vec![window], seen: now, spare: 0 }
+}
+
+/// Whether a row of OpenCode's own message log is a request that went through to one of its free models.
+pub fn opencode_request(data: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(data) else { return false };
+    v.get("error").is_none() && v.get("model").and_then(|m| m.get("providerID")).and_then(Value::as_str) == Some("opencode")
+}
+
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}]}`
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
@@ -392,6 +433,39 @@ mod tests {
         for bad in ["", "[]", "{}", r#"{"driver":"x","usageLimits":{"windows":[],"unavailable":{}}}"#, &T3.replace("true", "false")] {
             assert_eq!(t3(bad), None, "{bad}");
         }
+    }
+    #[test]
+    fn reads_opencode() {
+        let go = r#"{"location":{},"data":{"workspace":{"id":"w","usageURL":"u"},"go":{"rolling":{"percent":12.5,"limited":false,"resetsAt":2000000000000},"weekly":{"percent":40,"limited":false,"resetsAt":3000000000000},"monthly":{"percent":80,"limited":true,"resetsAt":4000000000000}},"budgets":[]}}"#;
+        let p = opencode_go(go, 1000).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("opencode", "OpenCode", "OpenCode", 1000));
+        assert_eq!(p.windows, [win(12.5, 2_000_000_000, 18000), win(40.0, 3_000_000_000, 7 * DAY), win(80.0, 4_000_000_000, 30 * DAY)]);
+        assert_eq!(opencode_go(r#"{"location":{},"data":null}"#, 0), None);
+        assert_eq!(opencode_go("nope", 0), None);
+        let state = r#"{"resetAt":1100000000000}"#;
+        let p = opencode_free(state, 1_000_000_000_000, 1_030_000_000).unwrap();
+        assert_eq!(p.windows, [Window { label: "Free".into(), used: 100.0, resets_at: 1_100_000_000, length: 100_000_000 }]);
+        assert_eq!((p.seen, p.windows[0].current(1_100_000_000).used), (1_000_000_000, 0.0));
+        assert_eq!(opencode_free(state, 1_000_000_000_000, 1_100_000_000), None);
+        assert_eq!(opencode_free(state, 1_000_000_000_000, 1_200_000_000), None);
+        assert_eq!(opencode_free("{}", 1_000_000_000_000, 1_200_000_000), None);
+        assert!(opencode_free("nope", 0, 0).is_none());
+        // The estimate of the free allowance: a share of the last reading, never quite full.
+        let p = opencode_free_estimate(156, Some(227), 500);
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("opencode", "OpenCode", "OpenCode", 500));
+        assert_eq!((p.windows[0].label.as_str(), p.windows[0].resets_at, p.windows[0].length), ("Free", 0, DAY));
+        assert!((p.windows[0].used - 68.72).abs() < 0.01, "{}", p.windows[0].used);
+        assert_eq!(opencode_free_estimate(0, Some(227), 500).windows[0].used, 0.0);
+        assert_eq!(opencode_free_estimate(125, None, 500).windows[0].used, 50.0);
+        assert_eq!(opencode_free_estimate(250, None, 500).windows[0].used, 99.0);
+        assert_eq!(opencode_free_estimate(400, Some(227), 500).windows[0].used, 99.0);
+        // A reading too small to be a day's allowance is not trusted.
+        assert_eq!(opencode_free_estimate(100, Some(5), 500).windows[0].used, 40.0);
+        assert!(opencode_request(r#"{"model":{"id":"deepseek-v4.1-flash-free","providerID":"opencode"},"tokens":{"input":1}}"#));
+        assert!(!opencode_request(r#"{"model":{"providerID":"opencode"},"error":{"status":429}}"#));
+        assert!(!opencode_request(r#"{"model":{"providerID":"opencode-go"}}"#));
+        assert!(!opencode_request(r#"{"model":{"providerID":"anthropic"}}"#));
+        assert!(!opencode_request("{"));
     }
     #[test]
     fn reads_what_people_write() {

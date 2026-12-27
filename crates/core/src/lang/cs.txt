@@ -552,3 +552,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Reads the limit of its free models and Go usage from this PC = ?te limit bezplatn?ch model? a vyu?it? Go z tohoto PC
+Not on this PC. It shows the limit of its free models and Go usage = Nen? v tomto PC. Zobrazuje limit bezplatn?ch model? a vyu?it? Go

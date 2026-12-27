@@ -389,6 +389,11 @@ fn rows(l: &mut List, p: Page) {
             ways.retain(|w| w.1 != Claude::App || st.found.claude);
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            if st.found.opencode {
+                l.toggle("OpenCode", tr("Reads the limit of its free models and Go usage from this PC"), cfg.ai.opencode, |c| c.ai.opencode ^= true);
+            } else {
+                l.row("OpenCode", tr("Not on this PC. It shows the limit of its free models and Go usage"), 0.0);
+            }
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {

@@ -377,6 +377,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let cfg = &st.cfg.ai;
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
+                let names: Vec<_> = on_bar(st).take(3).map(|(p, _)| p.name.as_str()).collect();
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
                     for (i, (_, w)) in on_bar(st).take(3).enumerate() {
@@ -384,6 +385,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
                     }
                 });
+                f.gap(6.0);
+                f.text(&names.join(", "), 12.5, 400, c.dim);
                 f.x += (f.h - 24.0) / 2.0;
                 return;
             }

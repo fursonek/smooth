@@ -386,6 +386,8 @@ pub struct Found {
     pub t3: Option<usize>,
     /// The Claude app writes its limits down here.
     pub claude: bool,
+    /// OpenCode is on this PC and keeps its limits here.
+    pub opencode: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -426,9 +428,28 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, opencode: os::opencode::present(), own: vec![] };
         if cfg.t3 {
             all.extend(t3);
+        }
+        if cfg.opencode {
+            if let Some(d) = os::opencode::desktop() {
+                let now = os::util::now();
+                // Go usage comes from the server of the running app; the free models' limit from the app's own
+                // state, and when it is not in force, a guess from the requests of the last day in the server's log.
+                let mut plan = os::opencode::usage_limits(&d).as_deref().and_then(|t| usage::opencode_go(t, now));
+                let free = d.free.as_ref().and_then(|(state, at)| usage::opencode_free(state, *at, now)).or_else(|| {
+                    let been = os::opencode::free_use(now).unwrap_or_default();
+                    Some(usage::opencode_free_estimate(been.recent, been.last_day, now))
+                });
+                match (&mut plan, free) {
+                    // A paid plan is shown whole; the free models are only worth a line while they are used up.
+                    (Some(p), Some(f)) => p.windows.extend(f.windows.into_iter().filter(|w| w.used >= 99.5)),
+                    (None, f) => plan = f,
+                    _ => {}
+                }
+                all.extend(plan);
+            }
         }
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {

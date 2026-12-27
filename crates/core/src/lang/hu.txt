@@ -552,3 +552,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Reads the limit of its free models and Go usage from this PC = A free modelljei korl?tj?t ?s a Go haszn?lat?t olvassa err?l a g?pr?l
+Not on this PC. It shows the limit of its free models and Go usage = Nincs ezen a g?pen. Megjelen?ti a free modelljei korl?tj?t ?s a Go haszn?lat?t
