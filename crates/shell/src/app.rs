@@ -1079,6 +1079,11 @@ impl App {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
             }
+            Msg::Settings(v) => {
+                st.settings = v;
+                self.refresh_search();
+                self.dirty |= topic::SEARCH;
+            }
             Msg::Recent(v) => {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
@@ -1700,6 +1705,7 @@ impl App {
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
+                jobs::settings(&self.link);
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
                 }

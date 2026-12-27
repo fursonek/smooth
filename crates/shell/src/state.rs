@@ -220,6 +220,8 @@ pub enum Act {
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
+    /// Something Windows can be set to, by its page.
+    Setting(String),
     Reveal(String),
     Copy(String),
     Town(Town),
@@ -412,6 +414,7 @@ pub struct State {
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    pub settings: Vec<smooth_core::search::Setting>,
     pub timer: Option<Timer>,
 
     // The interface itself.
@@ -497,6 +500,7 @@ impl State {
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
+            settings: vec![],
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),

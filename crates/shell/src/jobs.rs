@@ -50,6 +50,7 @@ pub enum Msg {
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
+    Settings(Vec<smooth_core::search::Setting>),
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
@@ -288,6 +289,14 @@ pub fn describe(link: &Link, exe: String) {
 pub fn recent(link: &Link) {
     let link = link.clone();
     thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
+}
+/// Once is enough: what Windows can do and its language change with a restart.
+pub fn settings(link: &Link) {
+    static READ: std::sync::Once = std::sync::Once::new();
+    READ.call_once(|| {
+        let link = link.clone();
+        thread("settings", move || link.send(Msg::Settings(os::settings::all())));
+    });
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();

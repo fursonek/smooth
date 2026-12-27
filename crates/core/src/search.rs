@@ -16,6 +16,7 @@ pub fn fold(c: char) -> char {
         'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' => 'u',
         'ź' | 'ż' | 'ž' => 'z',
         'ý' | 'ÿ' => 'y',
+        '’' => '\'',
         c => c,
     }
 }
@@ -81,6 +82,56 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
         .max()
 }
 
+/// Something Windows can be set to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Setting {
+    pub name: String,
+    /// What else people call it, ready to be compared: see `words`.
+    pub words: String,
+    /// The page it is on, or the `{…}` of a task of the control panel.
+    pub page: String,
+    /// This is the page, not one thing on it.
+    pub whole: bool,
+}
+/// The list of settings that Windows keeps for its own search (XML). Names and words are still references to its texts.
+/// What only the control panel has is left out; it comes with an address nobody else can open.
+pub fn settings(xml: &str) -> Vec<Setting> {
+    fn tag<'a>(s: &'a str, open: &str) -> Option<&'a str> {
+        let s = &s[s.find(open)? + open.len()..];
+        Some(s[..s.find('<')?].trim())
+    }
+    let part = |s: &str| ["<GroupID>", "<SettingID>", "Type=\"Group\"", "Type=\"Setting\""].iter().any(|t| s.contains(t));
+    let one = |s: &str| {
+        let page = tag(s, "<PageID>").or_else(|| tag(s, "<Node Type=\"Page\">")).filter(|_| !s.contains("<DeepLink>"))?;
+        let text = |t| tag(s, t).unwrap_or_default().to_string();
+        Some(Setting { name: text("<Description>"), words: text("<HighKeywords>"), page: page.into(), whole: !part(s) })
+    };
+    xml.split("</SearchableContent>").filter_map(one).collect()
+}
+/// `PC info;About my PC` in the form `setting_score` compares.
+pub fn words(list: &str) -> String {
+    list.split(';').map(str::trim).filter(|w| !w.is_empty()).flat_map(|w| std::iter::once(';').chain(w.chars().map(fold))).collect()
+}
+/// There are more than a thousand of them with long names, so letters here and there in a name do not count.
+pub fn setting_score(query: &str, s: &Setting) -> Option<i32> {
+    let less = if s.whole { 50 } else { 65 };
+    let n = query.split_whitespace().count() as i32;
+    let named = score(query, &s.name).filter(|x| *x >= 500 * n);
+    let called = || {
+        let q = words(query);
+        let mut parts = q.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).peekable();
+        if q.chars().count() < 4 || parts.peek().is_none() {
+            None
+        } else if s.words.contains(&q) {
+            Some(300)
+        } else {
+            // "name of the pc" for "name of your pc".
+            parts.all(|w| s.words.split(|c: char| !c.is_alphanumeric()).any(|t| t.starts_with(w))).then_some(200)
+        }
+    };
+    named.or_else(called).map(|x| x - less)
+}
+
 /// `yt lofi` and friends. Returns the label and the address.
 pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     let (key, rest) = query.trim().split_once(' ')?;
@@ -138,6 +189,31 @@ mod tests {
         assert_eq!(best("qqq", &apps), None);
         assert_eq!(best("", &apps), None);
         assert!(score("steam", "Steam") > score("steam", "Steam Support Center"));
+    }
+    #[test]
+    fn reads_the_settings_of_windows() {
+        // Two ways of writing it down, and one entry of the control panel.
+        let xml = r#"<PCSettings>
+  <SearchableContent><SettingIdentity><SettingPaths><Path><PageID>SettingsPageAbout</PageID></Path></SettingPaths></SettingIdentity>
+    <SettingInformation><Description>@{a}</Description><HighKeywords>@{b}</HighKeywords></SettingInformation></SearchableContent>
+  <SearchableContent><SettingIdentity><SettingPaths><Path><Node Type="Page">SettingsPageAbout</Node><Node Type="Setting">Rename</Node></Path>
+    <Path><Node Type="Page">Other</Node></Path></SettingPaths></SettingIdentity><SettingInformation><Description>@{c}</Description></SettingInformation></SearchableContent>
+  <SearchableContent><PageID>{1}</PageID><DeepLink>x.exe</DeepLink><Description>@{d}</Description></SearchableContent>
+</PCSettings>"#;
+        let s = |name: &str, words: &str, whole| Setting { name: name.into(), words: words.into(), page: "SettingsPageAbout".into(), whole };
+        assert_eq!(settings(xml), [s("@{a}", "@{b}", true), s("@{c}", "", false)]);
+        assert!(settings("<PageID>").is_empty());
+    }
+    #[test]
+    fn settings_are_found_by_name_and_by_what_people_call_them() {
+        let s = Setting { name: "À propos de votre PC".into(), words: words("infos système; PC info;Nom de l’ordinateur; à propos du PC"), whole: true, ..Default::default() };
+        for q in ["à propos de votre pc", "a propos", "infos systeme", "pc inf", "nom de l'ordi", "nom ordinateur", "infos du systeme pc"] {
+            assert!(setting_score(q, &s).is_some(), "{q}");
+        }
+        for q in ["ropos", "aopvp", "info", "ordinateur bleu", "pc", ";", ";;;;", ""] {
+            assert_eq!(setting_score(q, &s).is_some(), q == "pc" || q == "info", "{q}");
+        }
+        assert!(setting_score("à propos de votre pc", &s) > setting_score("pc info", &s));
     }
     #[test]
     fn accents_need_not_be_typed() {

@@ -360,6 +360,13 @@ impl App {
                     util::open(&u);
                 });
             }
+            Act::Setting(p) => {
+                self.expect();
+                self.close(false);
+                util::thread("open", move || {
+                    smooth_platform::settings::open(&p);
+                });
+            }
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);

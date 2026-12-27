@@ -5,32 +5,32 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
 
-/// Pages of Windows settings people look for, with words they might type.
-const PAGES: &[(&str, &str, char)] = &[
-    ("Display", "ms-settings:display", g::SCREEN),
-    ("Sound", "ms-settings:sound", g::SPEAKER),
-    ("Bluetooth and devices", "ms-settings:bluetooth", g::BLUETOOTH),
-    ("Wi-Fi", "ms-settings:network-wifi", g::WIFI[4]),
-    ("Network and internet", "ms-settings:network", g::NETWORK),
-    ("Wallpaper", "ms-settings:personalization-background", g::PICTURE),
-    ("Colours", "ms-settings:personalization-colors", g::BRUSH),
-    ("Installed apps", "ms-settings:appsfeatures", g::APPS),
-    ("Default apps", "ms-settings:defaultapps", g::APPS),
-    ("Startup apps", "ms-settings:startupapps", g::APPS),
-    ("Windows Update", "ms-settings:windowsupdate", g::RESTART),
-    ("Power and sleep", "ms-settings:powersleep", g::POWER),
-    ("Storage", "ms-settings:storagesense", g::DISK),
-    ("Mouse", "ms-settings:mousetouchpad", g::SETTINGS),
-    ("Keyboard", "ms-settings:easeofaccess-keyboard", g::KEYBOARD),
-    ("Language and region", "ms-settings:regionlanguage", g::GLOBE),
-    ("Date and time", "ms-settings:dateandtime", g::CLOCK),
-    ("Printers and scanners", "ms-settings:printers", g::FILE),
-    ("Accounts", "ms-settings:yourinfo", g::PERSON),
-    ("Privacy and security", "ms-settings:privacy", g::SHIELD),
-    ("Windows Security", "windowsdefender:", g::SHIELD),
-    ("Night light", "ms-settings:nightlight", g::NIGHT),
-    ("Taskbar", "ms-settings:taskbar", g::APPS),
-    ("About this PC", "ms-settings:about", g::INFO),
+/// Pages of Windows settings people look for, in the language of Smooth, and what the list of Windows calls them after `SettingsPage`.
+const PAGES: &[(&str, &str, &str, char)] = &[
+    ("Display", "ms-settings:display", "PCSystemDisplay", g::SCREEN),
+    ("Sound", "ms-settings:sound", "Audio", g::SPEAKER),
+    ("Bluetooth and devices", "ms-settings:bluetooth", "PCSystemDevices", g::BLUETOOTH),
+    ("Wi-Fi", "ms-settings:network-wifi", "NetworkWiFi", g::WIFI[4]),
+    ("Network and internet", "ms-settings:network", "GroupNetwork", g::NETWORK),
+    ("Wallpaper", "ms-settings:personalization-background", "Background", g::PICTURE),
+    ("Colours", "ms-settings:personalization-colors", "Colors", g::BRUSH),
+    ("Installed apps", "ms-settings:appsfeatures", "InstalledApps", g::APPS),
+    ("Default apps", "ms-settings:defaultapps", "AppsDefaults", g::APPS),
+    ("Startup apps", "ms-settings:startupapps", "Startup", g::APPS),
+    ("Windows Update", "ms-settings:windowsupdate", "RestoreMusUpdate", g::RESTART),
+    ("Power and sleep", "ms-settings:powersleep", "PowerAndBattery", g::POWER),
+    ("Storage", "ms-settings:storagesense", "StorageSenseStorageOverview", g::DISK),
+    ("Mouse", "ms-settings:mousetouchpad", "PCSystemDeviceSettings", g::SETTINGS),
+    ("Keyboard", "ms-settings:easeofaccess-keyboard", "EaseOfAccessKeyboard", g::KEYBOARD),
+    ("Language and region", "ms-settings:regionlanguage", "TimeRegionLanguage", g::GLOBE),
+    ("Date and time", "ms-settings:dateandtime", "TimeRegionDateTime", g::CLOCK),
+    ("Printers and scanners", "ms-settings:printers", "DevicesPrinters", g::FILE),
+    ("Accounts", "ms-settings:yourinfo", "AccountsPicture", g::PERSON),
+    ("Privacy and security", "ms-settings:privacy", "GroupPrivacy", g::SHIELD),
+    ("Windows Security", "windowsdefender:", "WindowsDefender", g::SHIELD),
+    ("Night light", "ms-settings:nightlight", "", g::NIGHT),
+    ("Taskbar", "ms-settings:taskbar", "Taskbar", g::APPS),
+    ("About this PC", "ms-settings:about", "About", g::INFO),
 ];
 
 fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
@@ -142,10 +142,24 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
-    for (name, url, glyph) in PAGES {
+    let mut shown = vec![];
+    for (name, url, page, glyph) in PAGES {
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
+            shown.push(*page);
             v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
         }
+    }
+    let mut found: Vec<_> = st.settings.iter().filter_map(|x| Some((search::setting_score(q, x)?, x))).collect();
+    found.sort_by_key(|(s, x)| (-s, x.name.len()));
+    found.retain(|(_, x)| {
+        let page = x.page.trim_start_matches("SettingsPage");
+        let new = !x.whole || !shown.contains(&page);
+        shown.extend(x.whole.then_some(page));
+        new
+    });
+    // Files and the web want a place too.
+    for (s, x) in found.into_iter().take(4) {
+        v.push(hit(&x.name, tr("Windows settings"), IconRef::Glyph(g::SETTINGS), tr("Settings"), Act::Setting(x.page.clone()), s));
     }
     for w in &st.wins {
         if q.chars().count() >= 3 {
@@ -199,6 +213,16 @@ mod tests {
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn a_page_of_windows_is_there_once() {
+        let mut st = state();
+        let s = |name: &str, page: &str, whole| search::Setting { name: name.into(), words: search::words("pc info"), page: page.into(), whole };
+        st.settings = vec![s("About your PC", "SettingsPageAbout", true), s("Rename your PC", "SettingsPageAbout", false), s("About your PC again", "SettingsPageAbout", true)];
+        let titles = |q: &str| results(&st, q).into_iter().filter(|h| h.kind == tr("Settings")).map(|h| h.title).collect::<Vec<_>>();
+        assert_eq!(titles("about"), ["About this PC"]);
+        assert_eq!(titles("about your pc"), ["About your PC"]);
+        assert_eq!(titles("pc info"), ["About your PC", "Rename your PC"]);
     }
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {
