@@ -497,7 +497,7 @@ impl App {
             }
             let mut windows = Vec::new();
             for w in wins::Lister::default().list() {
-                if w.exe.eq_ignore_ascii_case(&id) {
+                if w.aumid == id || w.exe.eq_ignore_ascii_case(&id) {
                     windows.push(w.hwnd);
                 }
             }
