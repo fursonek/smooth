@@ -23,10 +23,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
+    let slot = bar::app_slot(st);
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
+        let (least, room) = (10.0 + slot, ctx.w - MARGIN * 2.0 - others);
+        ctx.apps = fit_apps(n, slot, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -118,6 +119,26 @@ mod tests {
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
     }
+    #[test]
+    fn sizes_change_width_without_shrinking_the_hit_height() {
+        use smooth_core::config::ItemSize;
+        let sh = shared();
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        for &island in Island::ALL {
+            if island == Island::Tray {
+                continue;
+            }
+            let (normal, height) = bar::size(&st, &sh, ctx, island);
+            st.cfg.bar.set_size(island, ItemSize::Compact);
+            let (compact, h) = bar::size(&st, &sh, ctx, island);
+            assert_eq!(height, h);
+            st.cfg.bar.set_size(island, ItemSize::Wide);
+            let (wide, h) = bar::size(&st, &sh, ctx, island);
+            assert_eq!(height, h);
+            assert!(compact < normal && normal < wide, "{island:?}: {compact} / {normal} / {wide}");
+        }
+    }
+
     #[test]
     fn tray_only_takes_space_for_visible_pins() {
         let sh = shared();
