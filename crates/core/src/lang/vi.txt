@@ -573,4 +573,4 @@ Profile picture = Ảnh đại diện
 A PNG, JPG or logo; it replaces the icon = Ảnh PNG, JPG hoặc logo; ảnh sẽ thay cho biểu tượng
 Remove picture = Xóa ảnh đại diện
 Your quotes = Trích dẫn của bạn
-Separate with |; empty uses built-in quotes = Ngăn cách bằng dấu |; để trống để dùng trích dẫn có sẵn
+Separate quotes with a vertical bar; empty uses built-in quotes = Ngăn cách các câu bằng ký tự gạch đứng; để trống để dùng trích dẫn có sẵn

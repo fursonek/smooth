@@ -229,7 +229,7 @@ fn rows(l: &mut List, p: Page) {
                     }
                 }
                 GreetingMode::Quote => {
-                    l.field(tr("Your quotes"), tr("Separate with |; empty uses built-in quotes"), Field::Quotes, "");
+                    l.field(tr("Your quotes"), tr("Separate quotes with a vertical bar; empty uses built-in quotes"), Field::Quotes, "");
                 }
             }
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
