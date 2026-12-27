@@ -37,6 +37,7 @@ pub struct Process {
     pub exe: String,
     pub cpu: f32,
     pub memory: u64,
+    pub pids: Vec<u32>,
 }
 
 #[derive(Default)]
@@ -116,7 +117,7 @@ impl Sampler {
         if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
             self.clear_top();
         }
-        let mut by_exe: HashMap<String, (f32, u64)> = HashMap::new();
+        let mut by_exe: HashMap<String, (f32, u64, Vec<u32>)> = HashMap::new();
         let mut seen = HashMap::with_capacity(self.per_process.len());
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
@@ -139,9 +140,10 @@ impl Sampler {
                     let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
                     seen.insert(pid, (created, used));
                     if !exe.is_empty() {
-                        let entry = by_exe.entry(exe).or_insert((0.0, 0));
+                        let entry = by_exe.entry(exe).or_insert((0.0, 0, Vec::new()));
                         entry.0 += cpu;
                         entry.1 += c.PrivateUsage as u64;
+                        entry.2.push(pid);
                     }
                 }
                 more = Process32NextW(s, &mut e).is_ok();
@@ -151,7 +153,7 @@ impl Sampler {
         self.per_process = seen;
         self.process_total = total;
         self.top_at = Some(now);
-        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory }).collect();
+        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory, pids))| Process { exe, cpu, memory, pids }).collect();
         if by_memory {
             out.sort_by_key(|p| std::cmp::Reverse(p.memory));
         } else {

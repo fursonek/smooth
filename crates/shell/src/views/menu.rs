@@ -129,6 +129,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::Process(exe, pids) => {
+            vec![bad(g::STOP, tr("End task"), Act::EndProcesses(exe.clone(), pids.clone()))]
+        }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![

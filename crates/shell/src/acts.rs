@@ -124,6 +124,14 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::EndProcesses(exe, pids) => {
+                let self_pid = std::process::id();
+                let targets: Vec<u32> = pids.into_iter().filter(|p| *p != self_pid).collect();
+                let failed = targets.into_iter().filter(|p| !wins::end_task(*p)).count();
+                if failed > 0 {
+                    self.say(tr("Windows did not allow it"), &self.st.app_name(&exe));
+                }
+            }
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
