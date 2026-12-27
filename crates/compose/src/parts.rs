@@ -36,6 +36,78 @@ pub fn glide(v: &impl Interface, x: f32, y: f32, on: Option<Spring>) -> Result<(
     }
 }
 
+/// Two waves of light meet on restore and split on maximise. Sharing one
+/// unfilled geometry keeps all strokes aligned. No window surface is sampled.
+pub fn zoom_light(gfx: &Gfx, area: (f32, f32), scale: f32, expanding: bool, time: Duration, sample: impl Fn(f32) -> (Rect, f32, f32)) -> Result<ShapeVisual> {
+    use smooth_shapes::color::rgb;
+    let c = &gfx.compositor;
+    let visual = c.CreateShapeVisual()?;
+    visual.SetSize(v2(area.0, area.1))?;
+    visual.SetOpacity(0.0)?;
+    let geo = c.CreateRoundedRectangleGeometry()?;
+    let stroke = |width: f32, brush: &CompositionBrush| -> Result<()> {
+        let s = c.CreateSpriteShapeWithGeometry(&geo)?;
+        s.SetStrokeThickness(width * scale)?;
+        s.SetStrokeBrush(brush)?;
+        visual.Shapes()?.Append(&s)
+    };
+    // A quiet blue-violet penumbra below the moving, brighter cores.
+    for (width, alpha) in [(28.0, 0.035), (18.0, 0.065), (10.0, 0.12), (5.0, 0.18)] {
+        let brush = c.CreateColorBrushWithColor(ui_color(rgb(0x617bff).alpha(alpha)))?;
+        stroke(width, &brush.cast()?)?;
+    }
+    let glide = c.CreateCubicBezierEasingFunction(v2(0.25, 0.0), v2(0.58, 1.0))?;
+    for (width, strength) in [(12.0, 0.17), (5.5, 0.36), (2.3, 1.0)] {
+        let brush = c.CreateLinearGradientBrush()?;
+        brush.SetStartPoint(v2(0.0, 0.38))?;
+        brush.SetEndPoint(v2(1.0, 0.62))?;
+        // Stops remain in order even where the two tips almost touch.
+        for side in [-1.0_f32, 1.0] {
+            let mut stops = [(-0.15, 0x8664ff, 0.34), (-0.072, 0x517fff, 0.92), (-0.025, 0x44dfff, 1.0), (0.0, 0xeaffff, 1.0), (0.032, 0x6deeff, 1.0), (0.105, 0x4087ff, 0.73), (0.16, 0x6654fc, 0.32)];
+            if side < 0.0 {
+                stops.reverse();
+            }
+            for (delta, tint, alpha) in stops {
+                let pos = |distance: f32| 0.5 + side * (distance + delta).clamp(0.0, 0.5);
+                let (a, b) = if expanding { (pos(0.0), pos(0.5)) } else { (pos(0.5), pos(0.0)) };
+                let stop = c.CreateColorGradientStopWithOffsetAndColor(a, ui_color(rgb(tint).alpha(alpha * strength)))?;
+                brush.ColorStops()?.Append(&stop)?;
+                if a != b {
+                    let wave = c.CreateScalarKeyFrameAnimation()?;
+                    wave.InsertKeyFrame(0.21, a)?;
+                    wave.InsertKeyFrameWithEasingFunction(0.93, b, &glide)?;
+                    wave.SetDuration(span(time))?;
+                    stop.StartAnimation(h!("Offset"), &wave)?;
+                }
+            }
+        }
+        stroke(width, &brush.cast()?)?;
+    }
+
+    let offset = c.CreateVector2KeyFrameAnimation()?;
+    let size = c.CreateVector2KeyFrameAnimation()?;
+    let corner = c.CreateVector2KeyFrameAnimation()?;
+    let intensity = c.CreateScalarKeyFrameAnimation()?;
+    let linear = c.CreateLinearEasingFunction()?;
+    for i in 0..=36 {
+        let t = i as f32 / 36.0;
+        let (r, radius, opacity) = sample(t);
+        offset.InsertKeyFrameWithEasingFunction(t, v2(r.x, r.y), &linear)?;
+        size.InsertKeyFrameWithEasingFunction(t, v2(r.w, r.h), &linear)?;
+        corner.InsertKeyFrameWithEasingFunction(t, v2(radius, radius), &linear)?;
+        intensity.InsertKeyFrameWithEasingFunction(t, opacity, &linear)?;
+    }
+    for track in [&offset, &size, &corner] {
+        track.SetDuration(span(time))?;
+    }
+    intensity.SetDuration(span(time))?;
+    geo.StartAnimation(h!("Offset"), &offset)?;
+    geo.StartAnimation(h!("Size"), &size)?;
+    geo.StartAnimation(h!("CornerRadius"), &corner)?;
+    visual.StartAnimation(h!("Opacity"), &intensity)?;
+    Ok(visual)
+}
+
 /// A rounded outline or highlight that glides from place to place.
 pub struct Frame {
     pub visual: ShapeVisual,

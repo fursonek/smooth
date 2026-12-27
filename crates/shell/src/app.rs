@@ -4,7 +4,7 @@ use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
-use crate::surface::{Place, Poke, LEAP};
+use crate::surface::{Place, Poke, LEAP, STEP};
 use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
@@ -43,6 +43,9 @@ pub enum Tick {
     Pill,
     Windows,
     Transition,
+    Zoom,
+    Opening,
+    Closing,
     NativeMinimise,
     /// Is anything covering a screen?
     Look,
@@ -169,8 +172,11 @@ pub struct App {
     pub unsaved: Unsaved,
     lister: wins::Lister,
     pub transition: Option<crate::transition::Transition>,
+    pub closing: Option<crate::transition::Closing>,
+    pub zoom: Option<crate::transition::ZoomMotion>,
+    pub opening: Option<crate::transition::Opening>,
     pub minimized_frames: HashMap<isize, (u32, wins::WindowFrame)>,
-    pub native_minimise: Option<(isize, u32)>,
+    pub native_minimise: Option<crate::transition::NativeMinimise>,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
@@ -295,6 +301,9 @@ impl App {
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             transition: None,
+            closing: None,
+            zoom: None,
+            opening: None,
             minimized_frames: HashMap::new(),
             native_minimise: None,
             walls: HashMap::new(),
@@ -602,6 +611,9 @@ impl App {
             Tick::Land => self.land(),
             Tick::Level => self.level(),
             Tick::Transition => self.advance_transition(),
+            Tick::Closing => self.advance_close(),
+            Tick::Zoom => self.advance_zoom(),
+            Tick::Opening => self.advance_opening(),
             Tick::NativeMinimise => self.after_native_minimise(),
             Tick::Windows => {
                 self.windows();
@@ -794,6 +806,7 @@ impl App {
                 self.screen_time();
                 self.visible = on;
                 if !on {
+                    self.stop_close();
                     self.stop_transition();
                 }
                 self.dirty |= topic::CLOCK;
@@ -902,7 +915,18 @@ impl App {
             let on = *left > 0 && self.open_windows(id) <= *had;
             if on {
                 *left -= 1;
-                self.poke(id, Poke::Hop(LEAP));
+                // A distinct launch impulse, then quieter beats for slow apps.
+                let height = if *had > 0 {
+                    STEP
+                } else {
+                    match *left {
+                        7 => 12.0,
+                        6 => 8.0,
+                        5 => 6.0,
+                        _ => 4.5,
+                    }
+                };
+                self.poke(id, Poke::Hop(height));
             }
             on
         });
@@ -914,7 +938,12 @@ impl App {
     }
     /// Another window came to the front.
     fn activated(&mut self) {
-        let h = wins::root_owner(wins::foreground());
+        wins::reconcile_foreground();
+        let front = wins::foreground();
+        if self.zoom.as_ref().is_some_and(|z| z.change.window != front) {
+            self.stop_zoom();
+        }
+        let h = wins::root_owner(front);
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
         }
@@ -995,16 +1024,36 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
-            Msg::Windows(wins::Change::Foreground) => {
-                self.tray_foreground(false);
-                if self.game {
-                    self.after(Tick::Windows, 40);
-                }
-            }
+            Msg::Windows(wins::Change::Appeared(h, at)) => self.begin_opening(h, at),
+            Msg::Windows(wins::Change::ClosePress(h)) => self.prepare_close(h, true),
+            Msg::Windows(wins::Change::CloseRelease(h)) => self.release_close(h),
             Msg::Windows(wins::Change::Caption(h, down)) => self.caption_minimise(h, down),
             Msg::Windows(wins::Change::Visibility(h, minimise)) => {
                 self.native_dock_feedback(h, minimise);
                 self.after(Tick::Windows, 40);
+            }
+            Msg::Windows(wins::Change::DragStart(h)) => {
+                if self.opening.as_ref().is_some_and(|m| m.hwnd == h) {
+                    self.stop_opening();
+                }
+                if self.zoom.as_ref().is_some_and(|z| z.change.window == h) {
+                    self.stop_zoom();
+                }
+            }
+            Msg::Windows(wins::Change::Zoom(change)) => {
+                self.begin_zoom(change);
+                if wins::FOLLOW.load(Relaxed) {
+                    self.after(Tick::Look, 60);
+                }
+            }
+            Msg::Windows(wins::Change::Foreground) => {
+                if self.zoom.as_ref().is_some_and(|z| z.change.window != wins::foreground()) {
+                    self.stop_zoom();
+                }
+                self.tray_foreground(false);
+                if self.game {
+                    self.after(Tick::Windows, 40);
+                }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
@@ -1217,6 +1266,11 @@ impl App {
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
         let animate = cfg.look.animate_windows(self.motion.reduced);
+        let closing = cfg.look.animate_close(self.motion.reduced);
+        wins::CLOSING.store(closing, Relaxed);
+        if !closing {
+            self.stop_close();
+        }
         wins::CAPTIONS.store(animate, Relaxed);
         if !animate {
             self.stop_transition();
@@ -1297,6 +1351,7 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        self.stop_close();
         self.stop_transition();
         self.minimized_frames.clear();
         self.native_minimise = None;
@@ -1345,7 +1400,7 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || wins::CLOSING.load(Relaxed) || wins::CAPTIONS.load(Relaxed)) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1417,6 +1472,7 @@ impl App {
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let list = self.lister.list();
+        wins::track_aerolink(&list);
         self.minimized_frames.retain(|h, _| list.iter().any(|w| w.hwnd == *h && w.minimized));
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
@@ -2141,6 +2197,9 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.look.close != now.look.close {
+            self.stop_close();
+        }
         if was.look.windows != now.look.windows {
             self.stop_transition();
         }
@@ -2173,7 +2232,7 @@ impl App {
             let g = &c.general;
             (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
-        if g(&was) != g(&now) {
+        if g(&was) != g(&now) || was.look.close != now.look.close || was.look.independent_windows != now.look.independent_windows {
             self.take_over();
             self.look_around();
         }

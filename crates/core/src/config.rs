@@ -53,6 +53,7 @@ choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
+choice!(CloseMotion { System, Electronic, Wave });
 choice!(WindowMotion { System, Scale, Sweep, Peel, Fade });
 
 impl WindowMotion {
@@ -187,8 +188,10 @@ pub struct Look {
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub windows: WindowMotion,
+    pub close: CloseMotion,
     /// Opt in to dock transitions even if Windows temporarily suspends UI motion.
     pub independent_windows: bool,
+    pub dock_ripple: bool,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -334,6 +337,10 @@ impl Default for General {
     }
 }
 impl Look {
+    pub fn animate_close(&self, reduced: bool) -> bool {
+        self.close != CloseMotion::System && (!reduced || self.independent_windows)
+    }
+
     pub fn animate_windows(&self, reduced: bool) -> bool {
         self.windows != WindowMotion::System && (!reduced || self.independent_windows)
     }
@@ -351,7 +358,9 @@ impl Default for Look {
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             windows: WindowMotion::System,
+            close: CloseMotion::System,
             independent_windows: false,
+            dock_ripple: true,
             marquee: true,
             album_colour: true,
         }
@@ -506,10 +515,21 @@ mod tests {
     #[test]
     fn window_appearance_keeps_defaults_and_clamps_shadow() {
         let older = Config::parse("[look]\ntint = 0.8");
+        assert!(older.look.dock_ripple);
+        assert!(!Config::parse("[look]\ndock_ripple = false").look.dock_ripple);
         assert_eq!((older.look.shadow, older.look.windows), (Look::default().shadow, WindowMotion::System));
         let c = Config::parse("[look]\nshadow = -1.0\nwindows = 'sweep'");
         assert_eq!((c.look.shadow, c.look.windows), (0.0, WindowMotion::Sweep));
         let paper = Config::parse("[look]\nwindows = 'peel'");
+        assert_eq!(older.look.close, CloseMotion::System);
+        for effect in CloseMotion::ALL {
+            let mut cfg = Config::default();
+            cfg.look.close = *effect;
+            let loaded = Config::parse(&toml::to_string_pretty(&cfg).unwrap());
+            assert_eq!(loaded.look.close, *effect);
+            assert_eq!(loaded.look.animate_close(false), *effect != CloseMotion::System);
+            assert!(!loaded.look.animate_close(true));
+        }
         assert_eq!(paper.look.windows, WindowMotion::Peel);
         assert_eq!(Config::parse(&toml::to_string_pretty(&paper).unwrap()).look.windows, WindowMotion::Peel);
         assert_eq!(Config::parse("[look]\nshadow = 2.0").look.shadow, 1.0);

@@ -239,13 +239,19 @@ fn rows(l: &mut List, p: Page) {
                 tr("Minimise and restore"),
                 picks!(cfg.look.windows, look.windows; tr("System") => WindowMotion::System, tr("Scale") => WindowMotion::Scale, tr("Sweep") => WindowMotion::Sweep, tr("Peel") => WindowMotion::Peel, tr("Fade") => WindowMotion::Fade),
             );
+            l.pick(
+                tr("Closing windows"),
+                "",
+                picks!(cfg.look.close, look.close; tr("System") => CloseMotion::System, tr("Electronic") => CloseMotion::Electronic, tr("Light wave") => CloseMotion::Wave),
+            );
+            l.toggle(tr("Dock ripple"), tr("Bounce nearby icons when a window lands"), cfg.look.dock_ripple, |c| c.look.dock_ripple ^= true);
             l.toggle(tr("Independent window animations"), tr("Keep the selected effect when Windows pauses animations"), cfg.look.independent_windows, |c| c.look.independent_windows ^= true);
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
-                l.note(if cfg.look.animate_windows(true) {
+                l.note(if cfg.look.animate_windows(true) || cfg.look.animate_close(true) {
                     tr("Window transitions are on. Other animations follow Windows.")
                 } else {
                     tr("Animation effects are switched off in Windows, so everything appears at once here too.")

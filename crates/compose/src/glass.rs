@@ -281,6 +281,14 @@ impl Glass {
         v.StartAnimation(h!("Offset"), &x)
     }
 
+    /// Icons use absolute pixel sizes. Pin their origin to the *animated*
+    /// glass edge so changing the number of slots doesn't shift the entire
+    /// row by half a slot before the background has started moving.
+    pub fn pin_tasks(&self, v: &ContainerVisual, w: f32, h: f32) -> Result<()> {
+        v.SetSize(Vector2 { X: w, Y: h })?;
+        v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)
+    }
+
     fn numbers(&self, s: Shape) -> [f32; 5] {
         let (ax, ay) = self.anchor.get();
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]

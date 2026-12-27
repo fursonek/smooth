@@ -6,7 +6,7 @@ use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -261,6 +261,24 @@ pub fn minimized(h: isize) -> bool {
     unsafe { IsIconic(hwnd(h)).as_bool() }
 }
 
+/// Leave owned popups, layered surfaces, protected content, splash screens
+/// and exclusive fullscreen windows entirely to their applications.
+pub fn can_present(h: isize) -> bool {
+    let w = hwnd(h);
+    unsafe {
+        let mut affinity = 0;
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
+        (ex & (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)).0 == 0
+            && !IsIconic(w).as_bool()
+            && root_owner(h) == h
+            && on_taskbar(w)
+            && !title(h).is_empty()
+            && GetWindowDisplayAffinity(w, &mut affinity).is_ok()
+            && affinity == 0
+            && fullscreen(h).is_none()
+    }
+}
+
 /// Sample the actual restored frame without forcing a paint in another process.
 /// An empty invalid region alone does not mean that a GPU client has presented.
 pub fn painted_bounds(h: isize) -> Option<Rect> {
@@ -272,6 +290,157 @@ pub fn painted_bounds(h: isize) -> Option<Rect> {
         let mut bounds = RECT::default();
         DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut bounds as *mut _ as _, size_of::<RECT>() as u32).ok()?;
         (bounds.right > bounds.left && bounds.bottom > bounds.top).then(|| from(bounds))
+    }
+}
+
+// The main window in AeroLink 2.9 uses two 44 DIP client buttons, with no
+// maximise slot. Resolve the image and class during normal task enumeration,
+// never by making a cross-process query from the low-level mouse hook.
+static AEROLINK: AtomicIsize = AtomicIsize::new(0);
+static AEROLINK_PID: AtomicU32 = AtomicU32::new(0);
+
+pub fn track_aerolink(windows: &[Win]) {
+    let main = windows.iter().find(|w| {
+        if !w.exe.rsplit(['\\', '/']).next().is_some_and(|v| v.eq_ignore_ascii_case("AeroLink.exe")) {
+            return false;
+        }
+        let window = hwnd(w.hwnd);
+        let style = WINDOW_STYLE(unsafe { GetWindowLongW(window, GWL_STYLE) } as u32);
+        let mut affinity = 0;
+        style.contains(WS_MINIMIZEBOX)
+            && !style.contains(WS_MAXIMIZEBOX)
+            && !style.contains(WS_THICKFRAME)
+            && class(window) == "Chrome_WidgetWin_1"
+            && unsafe { GetWindowDisplayAffinity(window, &mut affinity) }.is_ok()
+            && affinity == 0
+    });
+    AEROLINK_PID.store(main.map_or(0, |w| w.pid), Relaxed);
+    AEROLINK.store(main.map_or(0, |w| w.hwnd), Relaxed);
+}
+
+pub fn aerolink_main(h: isize) -> bool {
+    h != 0 && AEROLINK.load(Relaxed) == h && pid(hwnd(h)) == AEROLINK_PID.load(Relaxed)
+}
+
+fn compact_button(r: RECT, p: POINT, dpi: u32, rtl: bool) -> CaptionButton {
+    if !in_button(r, p) {
+        return CaptionButton::Other;
+    }
+    let slot = (44.0 * dpi.max(96) as f32 / 96.0).round() as i32;
+    let x = if rtl { p.x - r.left } else { r.right - 1 - p.x };
+    if p.y - r.top >= slot || x >= slot * 2 {
+        CaptionButton::Other
+    } else if x < slot {
+        CaptionButton::Close
+    } else {
+        CaptionButton::Minimise
+    }
+}
+
+/// Only identify the gesture. The application always receives the original
+/// mouse input and must confirm the state change before we animate.
+pub(crate) fn pointer_caption(h: isize, p: POINT) -> CaptionButton {
+    let w = hwnd(h);
+    unsafe {
+        let mut r = RECT::default();
+        if w.is_invalid() || GetWindowRect(w, &mut r).is_err() || !in_button(r, p) {
+            return CaptionButton::Other;
+        }
+        let dpi = GetDpiForWindow(w).max(96);
+        let rtl = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32).contains(WS_EX_LAYOUTRTL);
+        if aerolink_main(h) {
+            return compact_button(r, p, dpi, rtl);
+        }
+        let dx = if rtl { p.x - r.left } else { r.right - p.x };
+        let scale = dpi as f32 / 96.0;
+        if dx as f32 <= 52.0 * scale && (p.y - r.top) as f32 <= 40.0 * scale {
+            CaptionButton::Close
+        } else {
+            CaptionButton::Other
+        }
+    }
+}
+
+/// Avoid registering a thumbnail just to learn the size of a closing window.
+pub fn close_bounds(h: isize) -> Option<(isize, Rect, bool)> {
+    unsafe {
+        let w = hwnd(h);
+        let mut bounds = RECT::default();
+        DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut bounds as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+        Some((id_of(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)), from(bounds), IsZoomed(w).as_bool()))
+    }
+}
+
+pub fn disappeared(h: isize, owner: u32) -> bool {
+    let w = hwnd(h);
+    unsafe { !IsWindow(Some(w)).as_bool() || pid(w) != owner || !IsWindowVisible(w).as_bool() }
+}
+
+pub fn waiting_for_dialog(h: isize) -> bool {
+    let front = foreground();
+    if front == 0 || front == h {
+        return false;
+    }
+    let window = hwnd(h);
+    unsafe { root_owner(front) == h || IsWindow(Some(window)).as_bool() && !windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(window).as_bool() }
+}
+
+/// One transient frame for an explicit close gesture. The shared DWM
+/// thumbnail can go blank as soon as the source HWND is destroyed. Limit
+/// readback to the visible foreground frame and never write pixels to disk.
+pub fn closing_pixels(h: isize, owner: u32, frame: Rect, bounds: Rect) -> Option<Vec<u8>> {
+    let w = hwnd(h);
+    let (x, y, width, height) = (bounds.x as i32, bounds.y as i32, bounds.w as i32, bounds.h as i32);
+    if width < 96 || height < 64 || width.checked_mul(height)? > 16_777_216 || bounds.x < frame.x || bounds.y < frame.y || bounds.right() > frame.right() || bounds.bottom() > frame.bottom() {
+        return None;
+    }
+    unsafe {
+        let valid = || {
+            let mut affinity = 0;
+            let mut visible = RECT::default();
+            foreground() == h
+                && pid(w) == owner
+                && IsWindowVisible(w).as_bool()
+                && !IsIconic(w).as_bool()
+                && !cloaked(w)
+                && !WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32).contains(WS_EX_LAYERED)
+                && GetWindowDisplayAffinity(w, &mut affinity).is_ok()
+                && affinity == 0
+                && DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut visible as *mut _ as _, size_of::<RECT>() as u32).is_ok()
+                && from(visible) == frame
+        };
+        if !valid() {
+            return None;
+        }
+        let src = GetDC(None);
+        if src.is_invalid() {
+            return None;
+        }
+        let dst = CreateCompatibleDC(Some(src));
+        if dst.is_invalid() {
+            ReleaseDC(None, src);
+            return None;
+        }
+        let header = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() };
+        let mut bits = std::ptr::null_mut();
+        let info = BITMAPINFO { bmiHeader: header, ..Default::default() };
+        let pixels = CreateDIBSection(Some(src), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok().and_then(|image| {
+            let old = SelectObject(dst, image.into());
+            let ok = !old.is_invalid() && !bits.is_null() && BitBlt(dst, 0, 0, width, height, Some(src), x, y, SRCCOPY).is_ok() && GdiFlush().as_bool() && valid();
+            let data = ok.then(|| std::slice::from_raw_parts(bits.cast::<u8>(), (width * height * 4) as usize).to_vec());
+            if !old.is_invalid() {
+                SelectObject(dst, old);
+            }
+            let _ = DeleteObject(image.into());
+            data
+        });
+        let _ = DeleteDC(dst);
+        ReleaseDC(None, src);
+        let mut pixels = pixels?;
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        Some(pixels)
     }
 }
 
@@ -689,8 +858,15 @@ pub enum Change {
     List,
     /// Press or release of an application's own minimise button.
     Caption(isize, bool),
+    /// A new top-level window may still be waiting for activation or paint.
+    Appeared(isize, Instant),
+    ClosePress(isize),
+    CloseRelease(isize),
     /// A native minimisation or restore. The window manager owns the window pixels.
     Visibility(isize, bool),
+    /// A foreground window actually switched between restored and maximised.
+    Zoom(ZoomChange),
+    DragStart(isize),
     /// Another process took the foreground.
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
@@ -703,32 +879,50 @@ pub enum Change {
 
 /// Only inspect captures near a title bar. The target application still owns
 /// the entire gesture, including a drag off the button or a cancelled press.
+pub static CLOSING: AtomicBool = AtomicBool::new(false);
 pub static CAPTIONS: AtomicBool = AtomicBool::new(false);
 
 fn in_button(r: RECT, p: POINT) -> bool {
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
 }
 
-fn title_button(info: &TITLEBARINFOEX, p: POINT) -> Option<bool> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaptionButton {
+    Minimise,
+    Close,
+    Other,
+}
+
+fn title_button(info: &TITLEBARINFOEX, p: POINT) -> Option<CaptionButton> {
     // The screen rect is authoritative. WM_NCHITTEST can use different
     // coordinates for non-client controls on scaled monitors.
     const UNAVAILABLE: u32 = 0x1;
     const INVISIBLE: u32 = 0x8000;
-    (2..=5).find(|&i| in_button(info.rgrect[i], p)).map(|i| i == 2 && info.rgstate[i] & (UNAVAILABLE | INVISIBLE) == 0)
+    (2..=5).find(|&i| in_button(info.rgrect[i], p)).map(|i| match i {
+        _ if info.rgstate[i] & (UNAVAILABLE | INVISIBLE) != 0 => CaptionButton::Other,
+        2 => CaptionButton::Minimise,
+        5 => CaptionButton::Close,
+        _ => CaptionButton::Other,
+    })
 }
 
-fn minimise_press(w: HWND) -> bool {
+fn caption_press(w: HWND) -> CaptionButton {
+    use CaptionButton::*;
     unsafe {
         let mut p = POINT::default();
         let mut r = RECT::default();
         if w.is_invalid() || GetCursorPos(&mut p).is_err() || GetWindowRect(w, &mut r).is_err() || !in_button(r, p) {
-            return false;
+            return Other;
         }
         let dpi = GetDpiForWindow(w).max(96) as f32;
         let dx = (p.x - r.left).min(r.right - p.x) as f32 * 96.0 / dpi;
         let dy = (p.y - r.top) as f32 * 96.0 / dpi;
-        if dy > 64.0 || dx > 260.0 || !WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32).contains(WS_MINIMIZEBOX) || IsIconic(w).as_bool() {
-            return false;
+        if dy > 64.0 || dx > 260.0 || IsIconic(w).as_bool() {
+            return Other;
+        }
+        if aerolink_main(id(w)) {
+            let rtl = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32).contains(WS_EX_LAYOUTRTL);
+            return compact_button(r, p, dpi as u32, rtl);
         }
         // Bounded queries run on the WinEvent thread, never the rendering thread.
         let ask = |msg, param| {
@@ -737,25 +931,86 @@ fn minimise_press(w: HWND) -> bool {
             (SendMessageTimeoutW(w, msg, WPARAM(0), param, flags, 14, Some(&mut result)).0 != 0).then_some(result as u32)
         };
         let mut info = TITLEBARINFOEX { cbSize: size_of::<TITLEBARINFOEX>() as u32, ..Default::default() };
-        if ask(WM_GETTITLEBARINFOEX, LPARAM(&mut info as *mut _ as isize)).is_none() {
-            return false;
-        }
-        if let Some(hit) = title_button(&info, p) {
-            return hit;
+        if ask(WM_GETTITLEBARINFOEX, LPARAM(&mut info as *mut _ as isize)).is_some() {
+            if let Some(hit) = title_button(&info, p) {
+                return hit;
+            }
         }
         // Some apps paint their own controls. Only consider a client hit in
-        // the conventional minimise slot, and still require an actual minimise.
+        // the conventional slots, then wait for the real state change.
         let point = LPARAM(((p.x & 0xffff) | (p.y << 16)) as isize);
         match ask(WM_NCHITTEST, point) {
-            Some(HTMINBUTTON) => true,
-            Some(HTCLIENT) => {
+            Some(HTMINBUTTON) => Minimise,
+            Some(HTCLOSE) => Close,
+            Some(HTCLIENT) if dy <= 46.0 => {
                 let rtl = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32).contains(WS_EX_LAYOUTRTL);
                 let from_end = if rtl { p.x - r.left } else { r.right - p.x };
-                (92.0..=145.0).contains(&(from_end as f32 * 96.0 / dpi)) && dy <= 46.0
+                match from_end as f32 * 96.0 / dpi {
+                    0.0..=48.0 => Close,
+                    92.0..=145.0 => Minimise,
+                    _ => Other,
+                }
             }
-            _ => false,
+            _ => Other,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoomChange {
+    pub screen: isize,
+    pub window: isize,
+    pub owner: u32,
+    pub from: Rect,
+    pub expanding: bool,
+    pub started: Instant,
+}
+
+#[derive(Clone, Copy)]
+struct Placement {
+    window: isize,
+    screen: isize,
+    bounds: Rect,
+    maximized: bool,
+}
+
+fn placement(w: HWND) -> Option<Placement> {
+    unsafe {
+        if !CAPTIONS.load(Relaxed) || w.is_invalid() || IsIconic(w).as_bool() || !IsWindowVisible(w).as_bool() {
+            return None;
+        }
+        let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
+        if !style.contains(WS_MAXIMIZEBOX) || !(style.contains(WS_CAPTION) || style.contains(WS_THICKFRAME)) {
+            return None;
+        }
+        let mut bounds = RECT::default();
+        DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut bounds as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+        let screen = id_of(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST));
+        Some(Placement { window: id(w), screen, bounds: from(bounds), maximized: IsZoomed(w).as_bool() })
+    }
+}
+
+/// IsZoomed can flip before DWM publishes the new frame, especially in
+/// Explorer. Read it again shortly after the event, without waiting for paint.
+pub fn zoom_target(change: ZoomChange) -> Option<Rect> {
+    let h = hwnd(change.window);
+    let p = placement(h)?;
+    (p.screen == change.screen && p.maximized == change.expanding && pid(h) == change.owner).then_some(p.bounds)
+}
+
+fn zoom_changed(w: HWND, started: Instant) -> Option<ZoomChange> {
+    // A drag out of a maximised window belongs to the pointer. Likewise a
+    // minimise followed by a restore must never replay as a resize.
+    if DRAGGING.get() == id(w) || id(w) != foreground() {
+        return None;
+    }
+    let current = placement(w);
+    let old = PLACEMENT.replace(current)?;
+    let new = current?;
+    if old.window != new.window || old.screen != new.screen || old.maximized == new.maximized {
+        return None;
+    }
+    Some(ZoomChange { screen: new.screen, window: new.window, owner: pid(w), from: old.bounds, expanding: new.maximized, started })
 }
 
 /// Report `Change::Moved` as well.
@@ -765,10 +1020,24 @@ const MOVES: Duration = Duration::from_millis(50);
 
 thread_local! {
     static POST: RefCell<Option<Post<Change>>> = const { RefCell::new(None) };
-    static CAPTURE: Cell<Option<(isize, isize)>> = const { Cell::new(None) };
-    static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
+    static CAPTURE: Cell<Option<(isize, isize, CaptionButton)>> = const { Cell::new(None) };
+    static PLACEMENT: Cell<Option<Placement>> = const { Cell::new(None) };
+    static DRAGGING: Cell<isize> = const { Cell::new(0) };
+    static FOLLOWED: Cell<Option<(isize, HWINEVENTHOOK)>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+static WATCHER: AtomicU32 = AtomicU32::new(0);
+const RECHECK: u32 = WM_APP + 1;
+
+/// A foreground handoff can skip a WinEvent when a transient window
+/// disappears. Reconcile from the shell's activation and list notifications.
+pub fn reconcile_foreground() {
+    let thread = WATCHER.load(Relaxed);
+    if thread != 0 && (CAPTIONS.load(Relaxed) || FOLLOW.load(Relaxed)) {
+        let _ = unsafe { PostThreadMessageW(thread, RECHECK, WPARAM(0), LPARAM(0)) };
+    }
 }
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
@@ -779,52 +1048,102 @@ pub fn watch(post: Post<Change>) {
         }
         let what = match ev {
             EVENT_SYSTEM_CAPTURESTART => {
-                if !CAPTIONS.load(Relaxed) {
+                if !CAPTIONS.load(Relaxed) && !CLOSING.load(Relaxed) {
                     return;
                 }
                 let root = unsafe { GetAncestor(h, GA_ROOT) };
-                if !minimise_press(root) {
-                    return;
+                match caption_press(root) {
+                    CaptionButton::Close if CLOSING.load(Relaxed) => {
+                        CAPTURE.set(Some((id(h), id(root), CaptionButton::Close)));
+                        Change::ClosePress(id(root))
+                    }
+                    CaptionButton::Minimise if CAPTIONS.load(Relaxed) && WINDOW_STYLE(unsafe { GetWindowLongW(root, GWL_STYLE) } as u32).contains(WS_MINIMIZEBOX) => {
+                        CAPTURE.set(Some((id(h), id(root), CaptionButton::Minimise)));
+                        Change::Caption(id(root), true)
+                    }
+                    _ => return,
                 }
-                CAPTURE.set(Some((id(h), id(root))));
-                Change::Caption(id(root), true)
             }
             EVENT_SYSTEM_CAPTUREEND => {
-                let Some((child, root)) = CAPTURE.get() else { return };
+                let Some((child, root, button)) = CAPTURE.get() else { return };
                 if child != id(h) {
                     return;
                 }
                 CAPTURE.set(None);
-                Change::Caption(root, false)
+                if button == CaptionButton::Close {
+                    Change::CloseRelease(root)
+                } else {
+                    Change::Caption(root, false)
+                }
             }
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
                 Change::Foreground
             }
             // It may be on another screen now, which changes the list.
-            EVENT_SYSTEM_MOVESIZEEND => Change::List,
-            EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => Change::Visibility(id(h), ev == EVENT_SYSTEM_MINIMIZESTART),
+            EVENT_SYSTEM_MOVESIZESTART => {
+                DRAGGING.set(id(h));
+                Change::DragStart(id(h))
+            }
+            EVENT_SYSTEM_MOVESIZEEND => {
+                DRAGGING.set(0);
+                if id(h) == foreground() {
+                    PLACEMENT.set(placement(h));
+                }
+                Change::List
+            }
+            EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => {
+                if ev == EVENT_SYSTEM_MINIMIZEEND && id(h) == foreground() {
+                    PLACEMENT.set(placement(h));
+                } else if PLACEMENT.get().is_some_and(|p| p.window == id(h)) {
+                    PLACEMENT.set(None);
+                }
+                Change::Visibility(id(h), ev == EVENT_SYSTEM_MINIMIZESTART)
+            }
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
-                if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
+                if unsafe { GetAncestor(h, GA_ROOT) } != h {
                     return;
                 }
-                MOVED.set(Some(now));
-                Change::Moved
+                // Detect the state edge before throttling ordinary movement.
+                if let Some(change) = zoom_changed(h, now) {
+                    Change::Zoom(change)
+                } else {
+                    if !FOLLOW.load(Relaxed) || MOVED.get().is_some_and(|t| now - t < MOVES) {
+                        return;
+                    }
+                    MOVED.set(Some(now));
+                    Change::Moved
+                }
+            }
+            EVENT_OBJECT_HIDE => {
+                // Closing this window hides it to the tray without destroying
+                // its HWND. Refresh ownership before it can be shown again.
+                if !aerolink_main(id(h)) {
+                    return;
+                }
+                Change::List
             }
             EVENT_OBJECT_SHOW => {
-                match class(h).as_str() {
-                    "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
-                    ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
-                    _ => return,
+                let name = class(h);
+                if name == ISLAND && is_bubble(h) {
+                    return tell(Change::Bubble(id(h)));
                 }
-                // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
-                let now = Instant::now();
-                if SHOWN.get().is_some_and(|t| now - t < MOVES) {
-                    return;
+                if !matches!(name.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                    let style = WINDOW_STYLE(unsafe { GetWindowLongW(h, GWL_STYLE) } as u32);
+                    if !CAPTIONS.load(Relaxed) || style.contains(WS_CHILD) || !style.contains(WS_MINIMIZEBOX) {
+                        return;
+                    }
+                    Change::Appeared(id(h), Instant::now())
+                } else {
+                    // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
+                    let now = Instant::now();
+                    if SHOWN.get().is_some_and(|t| now - t < MOVES) {
+                        return;
+                    }
+                    SHOWN.set(Some(now));
+                    Change::Taskbar
                 }
-                SHOWN.set(Some(now));
-                Change::Taskbar
             }
             _ => Change::List,
         };
@@ -840,14 +1159,19 @@ pub fn watch(post: Post<Change>) {
     /// Places are reported for everything that moves, the pointer included, so listen to one thread only.
     fn follow(h: HWND) {
         unsafe {
-            if let Some(old) = FOLLOWED.take() {
+            if let Some((_, old)) = FOLLOWED.take() {
                 let _ = UnhookWinEvent(old);
             }
-            if FOLLOW.load(Relaxed) {
+            PLACEMENT.set(placement(h));
+            DRAGGING.set(0);
+            if FOLLOW.load(Relaxed) || CAPTIONS.load(Relaxed) {
                 let thread = GetWindowThreadProcessId(h, None);
                 if thread != 0 {
                     let e = EVENT_OBJECT_LOCATIONCHANGE;
-                    FOLLOWED.set(Some(SetWinEventHook(e, e, None, Some(hook), 0, thread, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)));
+                    let listener = SetWinEventHook(e, e, None, Some(hook), 0, thread, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                    if !listener.is_invalid() {
+                        FOLLOWED.set(Some((id(h), listener)));
+                    }
                 }
             }
         }
@@ -858,17 +1182,26 @@ pub fn watch(post: Post<Change>) {
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-            (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+            (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE),
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
         follow(GetForegroundWindow());
+        WATCHER.store(GetCurrentThreadId(), Relaxed);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
-            DispatchMessageW(&m);
+            if m.hwnd.is_invalid() && m.message == RECHECK {
+                let h = GetForegroundWindow();
+                if !h.is_invalid() && FOLLOWED.get().is_none_or(|(w, _)| w != id(h)) {
+                    follow(h);
+                }
+            } else {
+                DispatchMessageW(&m);
+            }
         }
+        WATCHER.store(0, Relaxed);
     });
 }
 
@@ -916,17 +1249,38 @@ mod tests {
     }
 
     #[test]
+    fn aerolink_uses_two_adjacent_client_buttons_at_physical_dpi() {
+        use CaptionButton::*;
+        for (dpi, slot) in [(96, 44), (120, 55), (144, 66), (192, 88)] {
+            let r = RECT { left: -1600, top: 100, right: -225, bottom: 1050 };
+            for rtl in [false, true] {
+                let hit = |x, y| compact_button(r, POINT { x: if rtl { r.left + x } else { r.right - 1 - x }, y: r.top + y }, dpi, rtl);
+                assert_eq!(hit(0, 0), Close);
+                assert_eq!(hit(slot - 1, slot - 1), Close);
+                assert_eq!(hit(slot, 1), Minimise);
+                assert_eq!(hit(slot * 2 - 1, slot - 1), Minimise);
+                assert_eq!(hit(slot * 2, 1), Other);
+                assert_eq!(hit(slot, slot), Other);
+                assert_eq!(hit(-1, 0), Other);
+            }
+        }
+    }
+
+    #[test]
     fn caption_hit_uses_physical_button_edges_even_on_a_negative_monitor() {
+        use CaptionButton::*;
         let mut title = TITLEBARINFOEX::default();
         title.rgrect[2] = RECT { left: -197, top: 0, right: -137, bottom: 38 };
         title.rgrect[3] = RECT { left: -137, top: 0, right: -77, bottom: 38 };
         title.rgrect[5] = RECT { left: -77, top: 0, right: -17, bottom: 38 };
-        for (x, y, hit) in [(-197, 0, Some(true)), (-138, 37, Some(true)), (-137, 0, Some(false)), (-77, 10, Some(false)), (-180, 38, None)] {
+        for (x, y, hit) in [(-197, 0, Some(Minimise)), (-138, 37, Some(Minimise)), (-137, 0, Some(Other)), (-77, 10, Some(Close)), (-180, 38, None)] {
             assert_eq!(title_button(&title, POINT { x, y }), hit);
         }
         for disabled in [0x1, 0x8000] {
             title.rgstate[2] = disabled;
-            assert_eq!(title_button(&title, POINT { x: -162, y: 18 }), Some(false));
+            assert_eq!(title_button(&title, POINT { x: -162, y: 18 }), Some(Other));
+            title.rgstate[5] = disabled;
+            assert_eq!(title_button(&title, POINT { x: -31, y: 18 }), Some(Other));
         }
     }
     #[test]

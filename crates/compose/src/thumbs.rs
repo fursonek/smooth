@@ -1,4 +1,8 @@
 //! Live pictures of other windows, drawn by the window manager on top of everything else in ours.
+mod rim;
+mod zoom;
+use crate::Gfx;
+use rim::Rim;
 use smooth_shapes::{geom::Projection, rect, Rect};
 use std::ffi::c_void;
 use std::time::Duration;
@@ -8,6 +12,7 @@ use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows_numerics::Matrix3x2;
+pub use zoom::ZoomScene;
 
 type Shared = unsafe extern "system" fn(HWND, HWND, u32, *const DWM_THUMBNAIL_PROPERTIES, *mut c_void, *mut *mut c_void, *mut isize) -> HRESULT;
 
@@ -56,9 +61,20 @@ pub struct Thumbs {
     /// The last list applied on the current tree, including windows DWM refused to register.
     wanted: Vec<(isize, Rect)>,
     moving: Option<Moving>,
+    desktop: Option<(zoom::Registration, zoom::Registration)>,
+}
+
+#[derive(Clone, Copy)]
+pub struct DockPicture {
+    pub source: isize,
+    pub crop: Rect,
+    pub radius: f32,
+    pub bands: i32,
+    pub scale: f32,
 }
 
 struct Moving {
+    rim: Option<Rim>,
     page: IDCompositionVisual2,
     source: isize,
     bands: Vec<Band>,
@@ -81,12 +97,15 @@ impl Drop for Band {
 }
 
 impl Moving {
-    fn new(t: &Tree, win: HWND, source: isize, crop: Rect, radius: f32, count: i32) -> Result<Self> {
+    fn new(t: &Tree, win: HWND, gfx: &Gfx, picture: DockPicture, count: i32) -> Result<Self> {
+        let DockPicture { source, crop, radius, scale, .. } = picture;
         unsafe {
             let page = t.dev.CreateVisual()?;
             page.SetOpacityMode(DCOMPOSITION_OPACITY_MODE_LAYER)?;
             let mut bands = Vec::with_capacity(count as usize);
             let height = crop.h as i32;
+            // A device without D2D surface support can still project the window.
+            let rim = Rim::new(t, gfx, crop, radius.min((height / count) as f32 * 0.5), scale).ok();
             for i in 0..count {
                 // Share one source row across joins to cover sub-pixel rounding.
                 let start = i * height / count;
@@ -100,11 +119,15 @@ impl Moving {
                 child.SetClip(&rounded_edges(t, size, if i == 0 { r } else { 0.0 }, if i + 1 == count { r } else { 0.0 })?)?;
                 let (content, id) = shared_picture(t, win, HWND(source as _), source_rect, true).ok_or_else(|| Error::from(E_FAIL))?;
                 let band = Band { id, page: child, size, range: (start as f32 / crop.h, end as f32 / crop.h) };
-                band.page.AddVisual(&content.cast::<IDCompositionVisual2>()?, false, None)?;
+                let content = content.cast::<IDCompositionVisual2>()?;
+                band.page.AddVisual(&content, false, None)?;
+                if let Some(ref rim) = rim {
+                    let _ = rim.attach(t, &band.page, &content, start as f32);
+                }
                 page.AddVisual(&band.page, true, None)?;
                 bands.push(band);
             }
-            Ok(Self { page, source, bands, attached: false })
+            Ok(Self { rim, page, source, bands, attached: false })
         }
     }
 }
@@ -146,7 +169,7 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
 
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![], moving: None }
+        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![], moving: None, desktop: None }
     }
     /// Whether the composition device, if created, is still valid.
     pub fn healthy(&self) -> bool {
@@ -155,6 +178,7 @@ impl Thumbs {
     // Detached pictures and in-flight strips belong to this device too.
     fn discard_tree(&mut self) {
         self.moving = None;
+        self.desktop = None;
         self.tree = None;
     }
     fn tree(&mut self) -> Option<&Tree> {
@@ -241,9 +265,8 @@ impl Thumbs {
             }
         }
     }
-    /// Allocate the picture while a caption button is held. It stays detached,
-    /// so holding the button or cancelling never covers the real application.
-    pub fn prepare(&mut self, source: isize, crop: Rect, radius: f32, bands: i32) -> bool {
+    fn prepare(&mut self, gfx: &Gfx, picture: DockPicture) -> bool {
+        let DockPicture { crop, bands, .. } = picture;
         if crop.w <= 0.0 || crop.h <= 0.0 {
             return false;
         }
@@ -251,24 +274,72 @@ impl Thumbs {
         let win = self.win;
         let Some(t) = self.tree() else { return false };
         let count = bands.clamp(1, (crop.h as i32).clamp(1, 32));
-        let create = |n| Moving::new(t, win, source, crop, radius, n);
+        let create = |n| Moving::new(t, win, gfx, picture, n);
         self.moving = create(count).or_else(|err| if count > 1 { create(1) } else { Err(err) }).ok();
         self.moving.is_some()
     }
 
+    /// Present the still frame behind the source before it can disappear.
+    /// The first animation commit replaces only the transforms of these rows.
+    pub fn prime(&mut self, gfx: &Gfx, picture: DockPicture, window: Rect) -> Result<()> {
+        if !self.prepare(gfx, picture) {
+            return Err(E_FAIL.into());
+        }
+        let (Some(m), Some(t)) = (&mut self.moving, &self.tree) else { return Err(E_FAIL.into()) };
+        unsafe {
+            for band in &m.bands {
+                let (top, bottom) = band.range;
+                let matrix = Matrix3x2 { M11: window.w / band.size.0, M22: (bottom - top) * window.h / band.size.1, M31: window.x, M32: window.y + top * window.h, ..Default::default() };
+                band.page.SetTransform2(&matrix)?;
+            }
+            t.host.AddVisual(&m.page, false, None)?;
+            m.attached = true;
+            t.dev.Commit()
+        }
+    }
+
+    /// When the source owns its native transitions, keep the desktop behind
+    /// the moving picture alive, excluding just that window. Only the work
+    /// area is replaced; the real taskbar and its icons stay in front.
+    pub fn isolate(&mut self, source: isize, area: (i32, i32), work: Rect) -> Result<()> {
+        if self.desktop.is_some() {
+            return Ok(());
+        }
+        let win = self.win;
+        let t = self.tree().ok_or_else(|| Error::from(E_FAIL))?;
+        unsafe {
+            let base = t.dev.CreateVisual()?;
+            base.SetClip2(&windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F { left: work.x, top: work.y, right: work.right(), bottom: work.bottom() })?;
+            let desktop = zoom::attach_desktop(t, &base, win, HWND(source as _), area)?;
+            // TRUE with no reference inserts behind an already primed picture.
+            t.host.AddVisual(&base, true, None)?;
+            self.desktop = Some(desktop);
+        }
+        Ok(())
+    }
+
+    pub fn wait_for_frame(&self) -> Result<()> {
+        let t = self.tree.as_ref().ok_or_else(|| Error::from(E_FAIL))?;
+        unsafe { t.dev.WaitForCommitCompletion() }
+    }
+
     /// One compositor transaction moves all strips together. A reversal reuses the
     /// existing picture, with no second snapshot of a partially restored window.
-    pub fn animate(&mut self, source: isize, crop: Rect, time: Duration, radius: f32, bands: i32, sample: impl Fn(f32, f32, f32) -> Projection) -> bool {
+    pub fn animate(&mut self, gfx: &Gfx, picture: DockPicture, time: Duration, sample: impl Fn(f32, f32, f32) -> Projection, light: impl Fn(f32) -> (f32, f32)) -> bool {
         if time.is_zero() {
             return false;
         }
-        let reuse = self.moving.as_ref().is_some_and(|m| m.source == source);
-        if !reuse && !self.prepare(source, crop, radius, bands) {
+        let reuse = self.moving.as_ref().is_some_and(|m| m.source == picture.source);
+        if !reuse && !self.prepare(gfx, picture) {
             return false;
         }
         let play = |this: &mut Self| -> Result<()> {
             let (Some(m), Some(t)) = (&mut this.moving, &this.tree) else { return Err(E_FAIL.into()) };
             project(t, m, time, &sample)?;
+            if let Some(rim) = &m.rim {
+                let track = std::array::from_fn(|i| light(i as f32 / (SAMPLES - 1) as f32));
+                let _ = rim.play(t, time.as_secs_f64(), track);
+            }
             unsafe {
                 if !m.attached {
                     t.host.AddVisual(&m.page, false, None)?;
@@ -281,7 +352,7 @@ impl Thumbs {
             return true;
         }
         // On constrained compositors a single perspective plane is still usable.
-        if self.moving.as_ref().is_some_and(|m| m.bands.len() > 1) && self.prepare(source, crop, radius, 1) && play(self).is_ok() {
+        if self.moving.as_ref().is_some_and(|m| m.bands.len() > 1) && self.prepare(gfx, DockPicture { bands: 1, ..picture }) && play(self).is_ok() {
             return true;
         }
         self.stop_animation();
@@ -298,15 +369,12 @@ impl Thumbs {
                 let k = time.as_secs_f32().recip();
                 a.AddCubic(0.0, 1.0, 0.0, -3.0 * k * k, 2.0 * k * k * k)?;
                 a.End(time.as_secs_f64(), 0.0)?;
-                m.page.cast::<IDCompositionVisual3>()?.SetOpacity(&a)?;
+                let layer = if self.desktop.is_some() { &t.host } else { &m.page };
+                layer.cast::<IDCompositionVisual3>()?.SetOpacity(&a)?;
                 t.dev.Commit()
             }
         };
         !time.is_zero() && fade().is_ok()
-    }
-
-    pub fn animating(&self) -> bool {
-        self.moving.as_ref().is_some_and(|m| m.attached)
     }
 
     pub fn stop_animation(&mut self) {

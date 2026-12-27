@@ -60,6 +60,35 @@ impl Carrier {
     }
 }
 
+/// An app appears as its slot opens. Keep the lens on the parent and
+/// animate just the artwork, starting an exit from its current position.
+pub fn task_change(v: &SpriteVisual, entering: bool, up: f32, springy: bool, time: Duration) -> Result<()> {
+    let c = v.Compositor()?;
+    let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.24, Y: 0.0 }, Vector2 { X: 0.28, Y: 1.0 })?;
+    let track = |name: &HSTRING, keys: &[(f32, f32)]| -> Result<()> {
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        for &(t, value) in keys {
+            a.InsertKeyFrameWithEasingFunction(t, value, &ease)?;
+        }
+        a.SetDuration(span(time))?;
+        v.StartAnimation(name, &a)
+    };
+    let size = |keys: &[(f32, f32)]| -> Result<()> {
+        track(h!("Scale.X"), keys)?;
+        track(h!("Scale.Y"), keys)
+    };
+    if entering {
+        let lift = if springy { 1.0 } else { 0.0 };
+        track(h!("Offset.Y"), &[(0.0, 6.0 * up), (0.52, -3.3 * up * lift), (1.0, 0.0)])?;
+        size(&[(0.0, 0.65), (0.58, 1.0 + 0.045 * lift), (1.0, 1.0)])?;
+        track(h!("Opacity"), &[(0.0, 0.0), (0.56, 1.0), (1.0, 1.0)])
+    } else {
+        track(h!("Offset.Y"), &[(1.0, 6.0 * up)])?;
+        size(&[(1.0, 0.54)])?;
+        track(h!("Opacity"), &[(1.0, 0.0)])
+    }
+}
+
 /// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.
 /// The centre point of the visual is where it stands.
 pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
@@ -91,6 +120,26 @@ pub fn dip(v: &Visual, down: f32, on: Option<Spring>) -> Result<()> {
     a.SetInitialVelocity(down * s.omega * 1.7)?;
     v.StartAnimation(h!("Offset.Y"), &a)?;
     scale(v, None, 1.0, on, Duration::ZERO)
+}
+
+/// Inner artwork only: layout, pointer targets and the magnification lens
+/// stay put while momentum spreads away from the landing slot.
+pub fn ripple(v: &SpriteVisual, slot: i32, up: f32, time: Duration) -> Result<()> {
+    let distance = slot.unsigned_abs() as usize;
+    let Some(&falloff) = [1.0, 0.70, 0.41, 0.20].get(distance) else { return Ok(()) };
+    let c = v.Compositor()?;
+    let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.24, Y: 0.0 }, Vector2 { X: 0.35, Y: 1.0 })?;
+    let axis = |name: &HSTRING, amplitude: f32, keys: &[(f32, f32)]| -> Result<()> {
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        for &(at, level) in keys {
+            a.InsertKeyFrameWithEasingFunction(at, amplitude * level, &ease)?;
+        }
+        a.SetDelayTime(span(time.mul_f32(distance as f32 * 0.105)))?;
+        a.SetDuration(span(time))?;
+        v.StartAnimation(name, &a)
+    };
+    axis(h!("Offset.X"), slot.signum() as f32 * up.abs() * falloff * 4.1, &[(0.22, 1.0), (0.51, -0.31), (0.75, 0.10), (1.0, 0.0)])?;
+    axis(h!("Offset.Y"), up * falloff * 8.6, &[(0.085, 0.22), (0.31, -1.0), (0.55, 0.19), (0.73, -0.21), (0.88, 0.04), (1.0, 0.0)])
 }
 
 /// Round light, fading towards its rim.

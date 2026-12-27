@@ -1040,6 +1040,10 @@ impl App {
             }
         };
         match k {
+            Key::Closing(h) => self.prepare_close(h, false),
+            Key::MinimiseButton(h, down) => self.caption_minimise(h, down),
+            Key::CloseButton(h, true) => self.prepare_close(h, true),
+            Key::CloseButton(h, false) => self.release_close(h),
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
@@ -1155,7 +1159,7 @@ impl App {
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
-                    wins::close(h);
+                    self.request_close(h);
                     self.st.wins.retain(|x| x.hwnd != h);
                     self.st.switch.retain(|x| *x != h);
                     self.switch_all.retain(|x| *x != h);

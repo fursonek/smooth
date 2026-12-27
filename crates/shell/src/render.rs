@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island, WindowMotion};
+use smooth_core::config::{Agents, CloseMotion, Config, Island, WindowMotion};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -92,7 +92,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "settings-motion" => {
-            st.cfg.look.windows = WindowMotion::Peel;
+            st.cfg.look.windows = WindowMotion::Sweep;
+            st.cfg.look.close = CloseMotion::Wave;
             st.cfg.look.independent_windows = true;
             What::Settings(Page::Look)
         }
