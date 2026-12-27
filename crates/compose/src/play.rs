@@ -241,6 +241,9 @@ impl Touch {
         visual.SetOpacity(0.0)?;
         Ok(Touch { visual, size })
     }
+    pub fn tint(&self, col: Color) -> Result<()> {
+        self.visual.SetBrush(&light(&self.visual.Compositor()?, col)?)
+    }
     /// Light up around a point and go out again.
     pub fn at(&self, x: f32, y: f32, time: Duration) -> Result<()> {
         if time.is_zero() {
