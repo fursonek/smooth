@@ -307,6 +307,7 @@ The pill still comes out for notifications, codes and the volume. = Pilulka se d
 Islands = Ostrůvky
 Drag islands along the bar to arrange them. = Přetahováním ostrůvků po liště je uspořádáte.
 Magnify icons = Zvětšovat ikony při najetí
+Combine windows of an app = Sdružovat okna aplikace
 Middle-click to close an app = Zavřít aplikaci prostředním tlačítkem
 Closes all its windows instead of opening a new one = Zavře všechna její okna místo otevření nového
 App icon size = Velikost ikon aplikací

@@ -309,6 +309,7 @@ The pill still comes out for notifications, codes and the volume. = 收到通知
 Islands = 任务栏组件
 Drag islands along the bar to arrange them. = 在任务栏上拖动组件即可调整顺序。
 Magnify icons = 放大图标
+Combine windows of an app = 合并应用的窗口
 Middle-click to close an app = 中键点击关闭应用
 Closes all its windows instead of opening a new one = 关闭该应用的所有窗口
 App icon size = 应用图标大小

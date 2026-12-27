@@ -309,6 +309,7 @@ The pill still comes out for notifications, codes and the volume. = La píldora 
 Islands = Islas
 Drag islands along the bar to arrange them. = Arrastra las islas a lo largo de la barra para ordenarlas.
 Magnify icons = Ampliar iconos
+Combine windows of an app = Agrupar las ventanas de una aplicación
 Middle-click to close an app = Clic central para cerrar una aplicación
 Closes all its windows instead of opening a new one = Cierra todas sus ventanas en lugar de abrir una nueva
 App icon size = Tamaño de los iconos de aplicaciones

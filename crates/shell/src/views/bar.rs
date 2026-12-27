@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Combine, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -474,19 +474,34 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
-            let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            // One button per window: a title instead of a count, and keys of its own so that its icon does not glide with the others of the app.
+            let one = t.windows.len() == 1 && st.cfg.bar.combine == Combine::Never;
+            let label = t.windows.first().and_then(|h| st.wins.iter().find(|w| w.hwnd == *h)).filter(|_| one).map_or_else(|| st.app_name(&t.id), |w| w.title.clone());
+            let open = if t.windows.is_empty() || one { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
+            let sprite = |what: &str| match t.windows.first().filter(|_| one) {
+                Some(h) => format!("{what}{h}"),
+                None => format!("{what}{}", t.id),
+            };
+            let s = ui.spot(
+                r.center(38.0, 34.0),
+                &format!("{label}{open}"),
+                11.0,
+                match t.windows.first().filter(|_| one) {
+                    Some(h) => Act::One(t.id.clone(), *h),
+                    None => Act::App(t.id.clone()),
+                },
+            );
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = Some(name.clone());
+            s.tip = Some(label);
             s.drag = Some(t.id.clone());
-            s.pic = s.drag.clone();
+            s.pic = Some(sprite(""));
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             let draw = match ui.st.icon(key) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
+            ui.out.sprites.push(Sprite { key: sprite(""), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
                 let w = if on {
                     16.0
@@ -502,7 +517,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: sprite("dot:"), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }

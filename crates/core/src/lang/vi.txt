@@ -310,6 +310,7 @@ The pill still comes out for notifications, codes and the volume. = Nút trung t
 Islands = Tiện ích
 Drag islands along the bar to arrange them. = Kéo các tiện ích dọc thanh ứng dụng để sắp xếp.
 Magnify icons = Phóng to biểu tượng
+Combine windows of an app = Gộp các cửa sổ của một ứng dụng
 Middle-click to close an app = Nhấp chuột giữa để đóng ứng dụng
 Closes all its windows instead of opening a new one = Đóng tất cả các cửa sổ của nó thay vì mở một cửa sổ mới
 App icon size = Kích thước biểu tượng ứng dụng

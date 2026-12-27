@@ -36,8 +36,8 @@ pub enum Grab {
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
-    /// An app being moved along the bar.
-    App(String, isize),
+    /// An app being moved along the bar, and the picture of the button it was taken by.
+    App(String, isize, Option<String>),
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -135,7 +135,8 @@ impl App {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
-                        self.grab = Grab::App(key, h);
+                        let held = self.screens[n].surface(Slot::Bar(Island::Apps)).and_then(|s| s.page.spot(place).and_then(|p| p.pic.clone()));
+                        self.grab = Grab::App(key, h, held);
                         self.drag_app(n, x);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
@@ -462,6 +463,8 @@ impl App {
                         self.act(act, at);
                     }
                     Button::Middle => match spot.act {
+                        Act::One(_, h) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseWindow(h), at),
+                        Act::One(id, _) => self.act(Act::NewWindow(id), at),
                         Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::App(id) => self.act(Act::NewWindow(id), at),
                         Act::Window(w) => self.act(Act::CloseWindow(w), at),
@@ -474,7 +477,7 @@ impl App {
                 self.feel(n, slot, place, None);
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
-            Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::App(id, ..) => self.drop_app(n, &id),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -498,7 +501,7 @@ impl App {
                 }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
-            Grab::App(id, win) => {
+            Grab::App(id, win, ..) => {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
                 }
@@ -561,17 +564,28 @@ impl App {
     }
 
     fn drag_app(&mut self, n: usize, x: f32) {
-        let Grab::App(id, _) = &self.grab else { return };
-        let id = id.clone();
+        let Grab::App(id, _, held) = &self.grab else { return };
+        let (id, held) = (id.clone(), held.clone());
         let scale = self.screens[n].scale;
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
-            s.page.held = Some(id.clone());
-            s.page.carry(&id, x - s.rect.x, scale)
+            s.page.held = held.clone();
+            match &held {
+                Some(key) => s.page.carry(key, x - s.rect.x, scale),
+                None => Ok(()),
+            }
         });
-        // The others make room.
+        // The others make room. Several buttons can share an app, so the one in hand is known by its picture,
+        // which a repaint does not change.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
-        let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
+        let mut centres: Vec<(String, f32)> = Vec::new();
+        let mut from = None;
+        for p in s.page.out.spots.iter().filter(|p| p.drag.is_some()) {
+            if p.pic == held {
+                from = Some(centres.len());
+            }
+            centres.push((p.drag.clone().unwrap_or_default(), p.r.cx() + s.rect.x));
+        }
+        let Some(from) = from else { return };
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
         if to != from {
             let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
@@ -1062,9 +1076,9 @@ impl App {
                 self.focus_tray = true;
             }
             Key::App(n, new) => {
-                // Counted along the bar of the main screen, whatever the others show.
+                // Counted by app along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };
-                if let Some(id) = self.st.tasks_on(at.monitor).get(n).map(|t| t.id.clone()) {
+                if let Some(id) = self.st.apps_on(at.monitor).get(n).map(|t| t.id.clone()) {
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
                 }
             }

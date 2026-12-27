@@ -49,6 +49,18 @@ pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Tas
     own.filter(|t| !t.windows.is_empty() || pins && t.pinned).collect()
 }
 
+/// One button per window, in the order of `tasks`: every window of an app where its button was, and an app without
+/// windows still one button.
+pub fn uncombined(tasks: &[Task]) -> Vec<Task> {
+    tasks
+        .iter()
+        .flat_map(|t| match t.windows.as_slice() {
+            [] => vec![Task { id: t.id.clone(), windows: vec![], pinned: t.pinned }],
+            w => w.iter().map(|h| Task { id: t.id.clone(), windows: vec![*h], pinned: false }).collect(),
+        })
+        .collect()
+}
+
 /// Pins first and in their order, then the rest as it was. For when the pins become known after the open windows.
 pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
@@ -234,6 +246,16 @@ mod tests {
         assert_eq!(match_app("", r"C:\Steam\steamapps\common\World\steamworld.exe", &apps), None, "a game is not Steam");
         assert_eq!(match_app("", r"C:\Steam\steamreport.exe", &apps), None, "next to the app, not below it");
         assert_eq!(match_app("", r"C:\P\Other\gopher.exe", &apps), None, "too short a name to go by");
+    }
+    #[test]
+    fn uncombined_gives_every_window_its_own_button() {
+        let t = |id: &str, windows: &[isize], pinned| Task { id: id.into(), windows: windows.to_vec(), pinned };
+        let tasks = [t("a", &[1, 2], true), t("b", &[], true), t("c", &[3], false)];
+        let own = uncombined(&tasks);
+        assert_eq!(own.iter().map(|t| format!("{}{:?}", t.id, t.windows)).collect::<Vec<_>>(), ["a[1]", "a[2]", "b[]", "c[3]"]);
+        assert!(own[..2].iter().all(|t| !t.pinned && t.id == "a"), "a window button is not the pin");
+        assert_eq!(&own[2], &tasks[1], "an app without windows keeps its button");
+        assert_eq!(uncombined(&[]), Vec::<Task>::new());
     }
     #[test]
     fn pins_that_cannot_be_started_are_exchanged() {

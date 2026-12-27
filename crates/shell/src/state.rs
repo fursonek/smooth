@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Combine, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -156,6 +156,8 @@ pub enum Act {
     Toggle(What),
     Close,
     App(String),
+    /// A button of one window, under the setting that gives every window its own: that app, that window.
+    One(String, isize),
     Windows(String),
     Launch(String),
     Admin(String),
@@ -576,10 +578,19 @@ impl State {
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
-        if !self.own_only(monitor) {
-            return self.tasks.clone();
+        if self.cfg.bar.combine == Combine::Never {
+            smooth_core::tasks::uncombined(&self.apps_on(monitor))
+        } else {
+            self.apps_on(monitor)
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+    }
+    /// One button per app of that screen, whatever the setting that gives every window a button.
+    pub fn apps_on(&self, monitor: isize) -> Vec<Task> {
+        if !self.own_only(monitor) {
+            self.tasks.clone()
+        } else {
+            smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+        }
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
@@ -686,6 +697,14 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+        // Never combining counts buttons on that screen after its own filter.
+        st.cfg.bar.combine = Combine::Never;
+        st.cfg.bar.all_screens = true;
+        st.cfg.bar.apps_on = AppsOn::Everywhere;
+        assert_eq!(shown(&st, 2), "pin0 a1 a1 b1");
+        // Win+1 to 9 still counts one button per app.
+        let by_app = |st: &State, m| st.apps_on(m).iter().map(|t| format!("{}{}", t.id, t.windows.len())).collect::<Vec<_>>().join(" ");
+        assert_eq!(by_app(&st, 2), "pin0 a2 b1");
     }
     #[test]
     fn a_holiday_lasts_all_day() {

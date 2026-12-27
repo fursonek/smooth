@@ -26,6 +26,10 @@ choice!(
     Hide { Never, Covered, Always }
 );
 choice!(
+    /// Whether the windows of one app share a button.
+    Combine { Always, Never }
+);
+choice!(
     /// Which limit of an account stands for all of them.
     Number { Fullest, Session, Week }
 );
@@ -197,6 +201,7 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    pub combine: Combine,
     pub labels: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -349,6 +354,7 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            combine: Combine::Always,
             labels: true,
             disk: DiskShows::Free,
             pins: None,
@@ -480,6 +486,13 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn combining_is_on_unless_the_config_says_otherwise() {
+        assert_eq!(Config::parse("[bar]\nmagnify = false").bar.combine, Combine::Always);
+        let c = Config::parse("[bar]\ncombine = \"never\"");
+        assert_eq!(c.bar.combine, Combine::Never);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.combine, Combine::Never);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

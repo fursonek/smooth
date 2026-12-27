@@ -307,6 +307,7 @@ The pill still comes out for notifications, codes and the volume. = La pilule r�
 Islands = Îlots
 Drag islands along the bar to arrange them. = Faites glisser les îlots sur la barre pour les organiser.
 Magnify icons = Agrandir les icônes
+Combine windows of an app = Regrouper les fenêtres d’une application
 Middle-click to close an app = Clic molette pour fermer une app
 Closes all its windows instead of opening a new one = Ferme toutes ses fenêtres au lieu d'en ouvrir une nouvelle
 App icon size = Taille des icônes d'apps

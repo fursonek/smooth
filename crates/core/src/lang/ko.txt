@@ -308,6 +308,7 @@ The pill still comes out for notifications, codes and the volume. = 알림, 코�
 Islands = 섬
 Drag islands along the bar to arrange them. = 바에서 섬을 끌어 순서를 바꾸세요.
 Magnify icons = 아이콘 확대
+Combine windows of an app = 앱의 창 그룹화
 Middle-click to close an app = 가운데 버튼으로 클릭해 앱 닫기
 Closes all its windows instead of opening a new one = 새 창을 여는 대신 앱의 모든 창을 닫습니다.
 App icon size = 앱 아이콘 크기

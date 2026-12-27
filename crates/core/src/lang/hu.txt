@@ -307,6 +307,7 @@ The pill still comes out for notifications, codes and the volume. = A pirula íg
 Islands = Szigetek
 Drag islands along the bar to arrange them. = Húzd a szigeteket a sáv mentén a rendezéshez.
 Magnify icons = Ikonok nagyítása
+Combine windows of an app = Egy alkalmazás ablakainak egyesítése
 Middle-click to close an app = Alkalmazás bezárása középső kattintással
 Closes all its windows instead of opening a new one = Minden ablakát bezárja új megnyitása helyett
 App icon size = Alkalmazásikonok mérete
