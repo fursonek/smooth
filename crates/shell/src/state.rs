@@ -112,6 +112,8 @@ pub enum Field {
     /// A file or address with limits.
     Limits,
     Name,
+    Greeting(usize),
+    Quotes,
     Font,
     Filter,
     /// The search in what was copied.
@@ -166,6 +168,7 @@ pub enum Act {
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
+    ChooseProfilePicture,
     ResetIcon(String),
     CloseApp(String),
     EndTask(String),

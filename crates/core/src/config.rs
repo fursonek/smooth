@@ -16,6 +16,8 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(GreetingMode { Timed, Profile, Quote });
+choice!(ProfileIcon { Person, Sun, Moon });
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -150,6 +152,11 @@ pub struct General {
     /// `auto`, or the code of one of the languages in `i18n`.
     pub language: String,
     pub name: String,
+    pub greeting: GreetingMode,
+    pub greetings: [String; 4],
+    pub profile_icon: ProfileIcon,
+    pub profile_picture: String,
+    pub quotes: String,
     pub size: Size,
     pub replace_taskbar: bool,
     pub win_key: bool,
@@ -307,6 +314,11 @@ impl Default for General {
         Self {
             language: crate::i18n::AUTO.into(),
             name: String::new(),
+            greeting: GreetingMode::Timed,
+            greetings: Default::default(),
+            profile_icon: ProfileIcon::Person,
+            profile_picture: String::new(),
+            quotes: String::new(),
             size: Size::Normal,
             replace_taskbar: true,
             win_key: true,
@@ -551,6 +563,16 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn greeting_defaults_and_is_kept() {
+        let old = Config::parse("[general]\nname = \"ola\"\n");
+        assert_eq!((old.general.greeting, old.general.profile_icon, old.general.profile_picture.as_str()), (GreetingMode::Timed, ProfileIcon::Person, ""));
+        let c = Config::parse("[general]\ngreeting = \"quote\"\nprofile_icon = \"moon\"\ngreetings = [\"Chào\", \"\", \"\", \"\"]\nquotes = \"Một | Hai\"\n");
+        assert_eq!((c.general.greeting, c.general.profile_icon), (GreetingMode::Quote, ProfileIcon::Moon));
+        assert_eq!((c.general.greetings[0].as_str(), c.general.quotes.as_str()), ("Chào", "Một | Hai"));
+        let roundtrip = Config::parse(&toml::to_string(&c).unwrap());
+        assert_eq!(roundtrip.general, c.general);
     }
     #[test]
     fn values_are_clamped() {

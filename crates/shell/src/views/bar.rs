@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, GreetingMode, Island, ProfileIcon};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -78,6 +78,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Pill if st.pill() == Pill::Idle && st.cfg.general.greeting == GreetingMode::Quote => Some(quote(st).1),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -526,19 +527,89 @@ pub fn doing(p: Phase) -> &'static str {
         Phase::Working | Phase::Idle => tr("At work"),
     }
 }
-pub fn greeting(st: &State) -> String {
-    let hello = match minutes(st.now) / 60 {
-        5..=11 => tr("Good morning"),
-        12..=17 => tr("Good afternoon"),
-        18..=22 => tr("Good evening"),
+pub fn default_greeting(i: usize) -> &'static str {
+    match i {
+        0 => tr("Good morning"),
+        1 => tr("Good afternoon"),
+        2 => tr("Good evening"),
         _ => tr("Good night"),
-    };
-    let name = if st.cfg.general.name.is_empty() { st.user.split(' ').next().unwrap_or("") } else { &st.cfg.general.name };
+    }
+}
+fn period(st: &State) -> usize {
+    match minutes(st.now) / 60 {
+        5..=11 => 0,
+        12..=17 => 1,
+        18..=22 => 2,
+        _ => 3,
+    }
+}
+fn display_name(st: &State) -> &str {
+    if st.cfg.general.name.is_empty() {
+        st.user.split(' ').next().unwrap_or("")
+    } else {
+        &st.cfg.general.name
+    }
+}
+pub fn greeting(st: &State) -> String {
+    let hour = period(st);
+    let custom = st.cfg.general.greetings[hour].trim();
+    let hello = if custom.is_empty() { default_greeting(hour) } else { custom };
+    let name = display_name(st);
     if name.is_empty() {
         hello.into()
     } else {
         format!("{hello}, {name}")
     }
+}
+const QUOTES_EN: [(&str, &str); 7] = [
+    ("Be the change that you wish to see in the world.", "Mahatma Gandhi"),
+    ("A journey of a thousand miles begins with a single step.", "Lao Tzu"),
+    ("It always seems impossible until it is done.", "Nelson Mandela"),
+    ("The best way to predict the future is to invent it.", "Alan Kay"),
+    ("Well done is better than well said.", "Benjamin Franklin"),
+    ("Nothing in life is to be feared, it is only to be understood.", "Marie Curie"),
+    ("We cannot solve our problems with the same thinking we used when we created them.", "Albert Einstein"),
+];
+const QUOTES_VI: [(&str, &str); 7] = [
+    ("Hãy trở thành sự thay đổi mà bạn muốn thấy ở thế giới.", "Mahatma Gandhi"),
+    ("Hành trình vạn dặm bắt đầu từ một bước chân.", "Lão Tử"),
+    ("Điều luôn có vẻ không thể làm được, cho đến khi nó được hoàn thành.", "Nelson Mandela"),
+    ("Cách tốt nhất để dự đoán tương lai là tạo ra nó.", "Alan Kay"),
+    ("Làm tốt còn hơn nói hay.", "Benjamin Franklin"),
+    ("Không có gì trên đời đáng sợ; chỉ có điều cần được hiểu.", "Marie Curie"),
+    ("Chúng ta không thể giải quyết vấn đề bằng chính cách suy nghĩ đã tạo ra nó.", "Albert Einstein"),
+];
+/// The quote on show: (text on the pill, full text with its author for the tooltip).
+fn pick_quote(custom: &str, day: i64) -> (String, String) {
+    let custom: Vec<_> = custom.split(['|', '\n']).map(str::trim).filter(|q| !q.is_empty()).collect();
+    if !custom.is_empty() {
+        let text = custom[day.rem_euclid(custom.len() as i64) as usize].to_string();
+        return (text.clone(), text);
+    }
+    let quotes = if smooth_core::i18n::language_code() == "vi" { &QUOTES_VI } else { &QUOTES_EN };
+    let (q, a) = quotes[day.rem_euclid(quotes.len() as i64) as usize];
+    (q.into(), format!("{q} — {a}"))
+}
+fn quote(st: &State) -> (String, String) {
+    pick_quote(&st.cfg.general.quotes, st.today().days())
+}
+fn avatar(ui: &mut Ui, r: Rect, st: &State) {
+    const D: f32 = 26.0;
+    let a = rect(r.x, r.y + (r.h - D) / 2.0, D, D);
+    let picture = st.cfg.general.profile_picture.trim();
+    if !picture.is_empty() {
+        if let Some(b) = st.icon(&format!("{}{picture}", crate::icons::FACE)) {
+            ui.p.image(&b, a, D / 2.0, 1.0);
+            return;
+        }
+    }
+    ui.p.circle(a.cx(), a.cy(), D / 2.0, ui.c.track);
+    let glyph = match st.cfg.general.profile_icon {
+        ProfileIcon::Person => g::PERSON,
+        ProfileIcon::Sun => g::SUN,
+        ProfileIcon::Moon => g::NIGHT,
+    };
+    ui.p.icon(glyph, a, 16.0, ui.c.text);
 }
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State) -> Color {
@@ -557,9 +628,31 @@ fn pill(f: &mut Flow, st: &State) {
     match st.pill() {
         Pill::Idle => {
             f.gap(18.0);
-            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
-            f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
+            match st.cfg.general.greeting {
+                GreetingMode::Timed => {
+                    f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
+                    f.gap(9.0);
+                    f.text(&greeting(st), 13.5, 600, c.text);
+                }
+                GreetingMode::Profile => {
+                    f.gap(3.0);
+                    f.add(26.0, |ui, r| avatar(ui, r, st));
+                    f.gap(9.0);
+                    let name = display_name(st);
+                    if name.is_empty() {
+                        f.text(&greeting(st), 13.5, 600, c.text);
+                    } else {
+                        f.text(name, 13.5, 600, c.text);
+                    }
+                }
+                GreetingMode::Quote => {
+                    f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
+                    f.gap(9.0);
+                    let text = quote(st).0;
+                    let w = f.sh.measure(&text, 13.0, 500, None).0.ceil().clamp(1.0, 280.0);
+                    f.add(w + 1.0, |ui, r| ui.text(&text, r, 13.0, 500, c.text));
+                }
+            }
             f.gap(20.0);
         }
         Pill::Agents => {
@@ -784,5 +877,15 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn daily_quote_uses_custom_lines_or_falls_back() {
+        assert_eq!(super::pick_quote(" Một | Hai |  | Ba ", 0).0, "Một");
+        assert_eq!(super::pick_quote(" Một | Hai |  | Ba ", 4).0, "Hai");
+        assert_eq!(super::pick_quote("Một\nHai", 1).0, "Hai");
+        let builtin = super::pick_quote("", 0);
+        assert!(builtin.1.contains(&builtin.0) && builtin.1.contains(&builtin.0));
+        assert!(!super::pick_quote("", -1).0.is_empty());
     }
 }

@@ -1163,9 +1163,14 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
-            Msg::ChosenIcon(id, path) => self.set(move |c| {
-                c.bar.icons.insert(id.clone(), path.clone());
+            Msg::ChosenIcon(Some(id), path) => self.set(|c| {
+                c.bar.icons.insert(id, path);
             }),
+            Msg::ChosenIcon(None, path) => {
+                let key = format!("{}{path}", crate::icons::FACE);
+                st.icons.borrow_mut().remove(&key);
+                self.set(|c| c.general.profile_picture = path);
+            }
             Msg::Picked(p) => self.picked(p),
         }
     }
@@ -1736,8 +1741,11 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::Quotes, &c.general.quotes)] {
                     self.st.drafts.insert(f, TextBox::new(t));
+                }
+                for (i, text) in c.general.greetings.iter().enumerate() {
+                    self.st.drafts.insert(Field::Greeting(i), TextBox::new(text));
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();

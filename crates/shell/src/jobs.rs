@@ -66,7 +66,7 @@ pub enum Msg {
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
-    ChosenIcon(String, String),
+    ChosenIcon(Option<String>, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -528,8 +528,8 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
     });
 }
 
-/// Let the user choose a picture for an app.
-pub fn choose_icon(link: &Link, id: String) {
+/// Let the user choose a picture for an app, or for their profile if there is no app id.
+pub fn choose_icon(link: &Link, id: Option<String>) {
     let link = link.clone();
     thread("icon", move || {
         if let Some(p) = crate::pick::file() {

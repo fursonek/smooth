@@ -1,5 +1,5 @@
 //! Settings. Each page is a list of rows; every change applies at once.
-use super::bar::{limit, utc};
+use super::bar::{default_greeting, limit, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
@@ -206,6 +206,32 @@ fn rows(l: &mut List, p: Page) {
             let widest = all.iter().map(|l| l.name()).chain([tr("Auto")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
             l.select(tr("Language"), "", label, widest, Menu::Language);
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
+            l.pick(
+                tr("Greeting"),
+                tr("What the pill shows when it is idle"),
+                picks!(cfg.general.greeting, general.greeting; tr("By time") => GreetingMode::Timed, tr("Picture and name") => GreetingMode::Profile, tr("Daily quote") => GreetingMode::Quote),
+            );
+            match cfg.general.greeting {
+                GreetingMode::Timed => {
+                    for (i, title) in ["Morning greeting", "Afternoon greeting", "Evening greeting", "Night greeting"].into_iter().enumerate() {
+                        l.field(tr(title), tr("Leave empty for the default"), Field::Greeting(i), default_greeting(i));
+                    }
+                }
+                GreetingMode::Profile => {
+                    l.pick(
+                        tr("Profile icon"),
+                        "",
+                        picks!(cfg.general.profile_icon, general.profile_icon; tr("Person icon") => ProfileIcon::Person, tr("Sun icon") => ProfileIcon::Sun, tr("Moon icon") => ProfileIcon::Moon),
+                    );
+                    l.button(tr("Profile picture"), tr("A PNG, JPG or logo; it replaces the icon"), tr("Choose"), Act::ChooseProfilePicture);
+                    if !cfg.general.profile_picture.is_empty() {
+                        l.button(tr("Profile picture"), &cfg.general.profile_picture, tr("Remove"), Act::Set(Rc::new(|c| c.general.profile_picture.clear())));
+                    }
+                }
+                GreetingMode::Quote => {
+                    l.field(tr("Your quotes"), tr("Separate with |; empty uses built-in quotes"), Field::Quotes, "");
+                }
+            }
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
