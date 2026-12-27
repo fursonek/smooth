@@ -286,6 +286,7 @@ Calm = Tranquilo
 Speed = Velocidad
 Relaxed = Lenta
 Snappy = Rápida
+Open apps from their icon = Abrir las aplicaciones desde su icono
 Scroll long titles = Desplazar títulos largos
 Colour from the album cover = Color de la portada del álbum
 Animation effects are switched off in Windows, so everything appears at once here too. = Los efectos de animación están desactivados en Windows, así que aquí también todo aparece de golpe.

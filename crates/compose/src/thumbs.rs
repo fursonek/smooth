@@ -1,6 +1,8 @@
 //! Live pictures of other windows, drawn by the window manager on top of everything else in ours.
+use smooth_motion::{Animated, Spring};
 use smooth_shapes::{rect, Rect};
 use std::ffi::c_void;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
@@ -54,6 +56,8 @@ pub struct Thumbs {
     shown: Vec<Pic>,
     /// The last list applied on the current tree, including windows DWM refused to register.
     wanted: Vec<(isize, Rect)>,
+    /// A window on its way out of its icon.
+    flying: Option<(isize, IDCompositionVisual2)>,
 }
 
 struct Pic {
@@ -93,7 +97,7 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
 
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![] }
+        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![], flying: None }
     }
     /// Whether the composition device, if created, is still valid.
     pub fn healthy(&self) -> bool {
@@ -114,6 +118,7 @@ impl Thumbs {
     }
     /// Drop the composition device so the next preview builds a fresh one after a display or DWM reset.
     pub fn recover(&mut self) {
+        self.land();
         self.clear();
         self.tree = None;
     }
@@ -183,6 +188,60 @@ impl Thumbs {
             }
         }
     }
+    /// Let the picture of a window grow from `icon` to its place, `whole`, of which only `seen` is
+    /// visible. Stays there until `land`. How long until it is there.
+    pub fn fly(&mut self, source: isize, icon: Rect, whole: Rect, seen: Rect, radius: f32, on: Spring) -> Option<Duration> {
+        self.land();
+        let (win, source) = (self.win, HWND(source as _));
+        let t = self.tree()?;
+        let size = unsafe {
+            let id = DwmRegisterThumbnail(win, source).ok()?;
+            let size = DwmQueryThumbnailSourceSize(id);
+            let _ = DwmUnregisterThumbnail(id);
+            size.ok().filter(|s| s.cx > 0 && s.cy > 0)?
+        };
+        // The size may be with the invisible edges or without them. A program that does not know about
+        // the scale of the screen has a smaller picture.
+        let near = |w: f32| (w - size.cx as f32).abs() < 32.0;
+        let k = if near(seen.w) || near(whole.w) { 1.0 } else { seen.w / size.cx as f32 };
+        let part = seen.offset(-whole.x, -whole.y).scale(1.0 / k);
+        let (v, id) = live(t, win, source, part)?;
+        let small = k * (icon.w / seen.w.max(1.0)).min(icon.h / seen.h.max(1.0));
+        let start = (icon.cx() - part.w / 2.0 * small, icon.cy() - part.h / 2.0 * small);
+        let run = || unsafe {
+            let page = place(t, &v, seen, k, (part.w, part.h), radius)?;
+            let m = t.dev.CreateMatrixTransform()?;
+            for (row, col, a, b) in [(0, 0, small, k), (1, 1, small, k), (2, 0, start.0, seen.x), (2, 1, start.1, seen.y)] {
+                m.SetMatrixElement(row, col, &along(&t.dev, on, a, b)?)?;
+            }
+            page.SetTransform(&m)?;
+            t.dev.Commit()?;
+            Ok::<_, Error>(page)
+        };
+        match run() {
+            Ok(page) => self.flying = Some((id, page)),
+            Err(_) => {
+                unsafe {
+                    let _ = DwmUnregisterThumbnail(id);
+                }
+                self.recover();
+                return None;
+            }
+        }
+        let (now, mut way) = (Instant::now(), Animated::new(0.0));
+        way.go(now, 1.0, Some(on));
+        Some(way.left(now, 0.0012))
+    }
+    pub fn land(&mut self) {
+        let Some((id, page)) = self.flying.take() else { return };
+        unsafe {
+            let _ = DwmUnregisterThumbnail(id);
+            if let Some(t) = &self.tree {
+                let _ = t.host.RemoveVisual(&page);
+                let _ = t.dev.Commit();
+            }
+        }
+    }
     fn drop_pic(&self, p: Pic) {
         unsafe {
             let _ = DwmUnregisterThumbnail(p.id);
@@ -205,21 +264,9 @@ impl Thumbs {
             let k = (at.w / w).min(at.h / h).min(1.0);
             let q = at.center((w * k).round(), (h * k).round());
             let q = rect(q.x.round(), q.y.round(), q.w, q.h);
-            let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
             if rounded {
-                if let (Some(f), Some(t)) = (shared(), self.tree()) {
-                    const ENABLE_3D: u32 = 0x400_0000;
-                    let p = DWM_THUMBNAIL_PROPERTIES {
-                        dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | ENABLE_3D,
-                        rcDestination: whole,
-                        rcSource: whole,
-                        opacity: 255,
-                        fVisible: true.into(),
-                        ..Default::default()
-                    };
-                    let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
-                    if f(win, source, 2, &p, t.dev.as_raw(), &mut v, &mut id).is_ok() && !v.is_null() {
-                        let v = IUnknown::from_raw(v);
+                if let Some(t) = self.tree() {
+                    if let Some((v, id)) = live(t, win, source, rect(0.0, 0.0, w, h)) {
                         if let Ok(page) = place(t, &v, q, k, (w, h), radius) {
                             let _ = DwmUnregisterThumbnail(plain);
                             return Some(Pic { source: src, at, fills: q, k, id, page: Some(page) });
@@ -233,6 +280,42 @@ impl Thumbs {
             Some(p)
         }
     }
+}
+
+/// The picture of a part of a window as something that can be moved, and what to give back when it is done.
+fn live(t: &Tree, win: HWND, source: HWND, part: Rect) -> Option<(IUnknown, isize)> {
+    const ENABLE_3D: u32 = 0x400_0000;
+    let (w, h) = (part.w as i32, part.h as i32);
+    let p = DWM_THUMBNAIL_PROPERTIES {
+        dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | ENABLE_3D,
+        rcDestination: RECT { left: 0, top: 0, right: w, bottom: h },
+        rcSource: RECT { left: part.x as i32, top: part.y as i32, right: part.x as i32 + w, bottom: part.y as i32 + h },
+        opacity: 255,
+        fVisible: true.into(),
+        ..Default::default()
+    };
+    let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
+    unsafe { (shared()?(win, source, 2, &p, t.dev.as_raw(), &mut v, &mut id).is_ok() && !v.is_null()).then(|| (IUnknown::from_raw(v), id)) }
+}
+
+const STEP: f32 = 1.0 / 60.0;
+/// The curve that has the place and the speed of a spring at `t` and one step later, as its four factors.
+fn bend(on: Spring, a: f32, b: f32, t: f32) -> [f32; 4] {
+    let ((x, v), (y, u)) = (on.sample(a, 0.0, b, t), on.sample(a, 0.0, b, t + STEP));
+    let d = (y - x) / STEP;
+    [x, v, (3.0 * d - 2.0 * v - u) / STEP, (v + u - 2.0 * d) / (STEP * STEP)]
+}
+/// The way of a spring from `a` to `b`, for the compositor to run on its own.
+fn along(dev: &IDCompositionDesktopDevice, on: Spring, a: f32, b: f32) -> Result<IDCompositionAnimation> {
+    let way = unsafe { dev.CreateAnimation()? };
+    let steps = (on.settle(0.0005) / STEP).ceil() as u32;
+    for i in 0..steps {
+        let t = i as f32 * STEP;
+        let [x, v, p, q] = bend(on, a, b, t);
+        unsafe { way.AddCubic(t as f64, x, v, p, q)? };
+    }
+    unsafe { way.End((steps as f32 * STEP) as f64, b)? };
+    Ok(way)
 }
 
 impl Pic {
@@ -285,6 +368,7 @@ fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32
 
 impl Drop for Thumbs {
     fn drop(&mut self) {
+        self.land();
         self.clear();
     }
 }
@@ -299,6 +383,21 @@ mod tests {
         assert_eq!(after_commit(true, true), Recovery::Done);
         assert_eq!(after_commit(false, false), Recovery::Rebuild);
         assert_eq!(after_commit(false, true), Recovery::Plain);
+    }
+
+    #[test]
+    fn a_window_flies_the_way_of_the_spring() {
+        for zeta in [0.6, 0.86, 1.0] {
+            let on = Spring::new(26.0, zeta);
+            for i in 0..40 {
+                let [x, v, p, q] = bend(on, 1800.0, 700.0, i as f32 * STEP);
+                for part in [0.0, 0.3, 0.7, 1.0] {
+                    let s = part * STEP;
+                    let there = on.sample(1800.0, 0.0, 700.0, i as f32 * STEP + s).0;
+                    assert!((x + s * (v + s * (p + s * q)) - there).abs() < 0.5, "zeta {zeta}, step {i}, {part}");
+                }
+            }
+        }
     }
 
     #[test]

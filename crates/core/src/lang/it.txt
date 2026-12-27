@@ -283,6 +283,7 @@ Calm = Calmo
 Speed = Velocità
 Relaxed = Lenta
 Snappy = Rapida
+Open apps from their icon = Apri le app dalla loro icona
 Scroll long titles = Scorri titoli lunghi
 Colour from the album cover = Colore dalla copertina dell'album
 Animation effects are switched off in Windows, so everything appears at once here too. = Gli effetti animati sono disattivati in Windows, quindi qui appare tutto subito.

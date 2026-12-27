@@ -286,6 +286,7 @@ Calm = 平稳
 Speed = 速度
 Relaxed = 舒缓
 Snappy = 快速
+Open apps from their icon = 从图标中打开应用
 Scroll long titles = 滚动显示长标题
 Colour from the album cover = 从专辑封面提取颜色
 Animation effects are switched off in Windows, so everything appears at once here too. = Windows 已关闭动画效果，Smooth 也将直接显示内容。

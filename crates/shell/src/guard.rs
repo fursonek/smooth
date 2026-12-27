@@ -1,6 +1,6 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
 //! Windows taskbar comes back.
-use smooth_platform::{taskbar, util};
+use smooth_platform::{opening, taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::time::Duration;
@@ -41,6 +41,7 @@ pub fn watch(pid: u32) {
         let _ = CloseHandle(p);
         (code, util::now() - started)
     };
+    opening::rescue();
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
         taskbar::restore();

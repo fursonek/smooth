@@ -176,6 +176,8 @@ pub struct Look {
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    /// New windows come out of the icon of their app.
+    pub open_from_icon: bool,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -330,6 +332,7 @@ impl Default for Look {
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            open_from_icon: true,
             marquee: true,
             album_colour: true,
         }

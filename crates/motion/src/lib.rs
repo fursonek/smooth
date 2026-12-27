@@ -179,6 +179,10 @@ impl Motion {
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0)
     }
+    /// A window coming out of its icon. Nobody waits long for a program.
+    pub fn open(&self) -> Option<Spring> {
+        self.spring(26.0, 0.86)
+    }
     /// Selection rings, dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)

@@ -287,6 +287,7 @@ Calm = Êm dịu
 Speed = Tốc độ
 Relaxed = Thư giãn
 Snappy = Nhanh
+Open apps from their icon = Mở ứng dụng từ biểu tượng
 Scroll long titles = Cuộn tiêu đề dài
 Colour from the album cover = Màu sắc từ bìa album
 Animation effects are switched off in Windows, so everything appears at once here too. = Hiệu ứng hoạt ảnh đang tắt trong Windows nên ở đây mọi thứ cũng xuất hiện ngay lập tức.

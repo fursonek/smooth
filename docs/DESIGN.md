@@ -74,6 +74,10 @@ For the same reason a spring from a value to the same value is not started at al
 
 If Windows is set to show no animations, values jump and only short fades remain.
 
+New windows come out of their icon. Windows does not ask where from, so Explorer is asked to hide the window, the way it hides those on other
+virtual desktops, its live picture comes out of the icon on a spring, and then the window is shown below it (`platform/opening.rs`). It is
+never hidden for more than a second, and if we end in the middle of it, the guard shows it.
+
 ## Painting
 
 A view is a function `fn(&mut Ui)`. It draws itself and, in the same pass, records what it is made of: clickable spots with their action and

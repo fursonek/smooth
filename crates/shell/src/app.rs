@@ -42,6 +42,8 @@ pub enum Tick {
     /// Something the pill shows has run out.
     Pill,
     Windows,
+    /// The window that comes out of its icon has arrived.
+    Opened,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -345,6 +347,7 @@ impl App {
         a.take_over();
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
+        os::opening::watch(a.link.post(Msg::Opening));
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
@@ -485,9 +488,26 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// Nobody sees this new window yet: let it come out of its icon.
+    fn open_window(&mut self, h: isize) {
+        // The icon may be as new as the window.
+        self.windows();
+        let dirty = std::mem::take(&mut self.dirty);
+        self.refresh(dirty);
+        let monitor = self.st.wins.iter().find(|w| w.hwnd == h).map(|w| w.monitor);
+        let own = self.screens.iter().position(|s| Some(s.m.id) == monitor);
+        // The icon on its own screen, or on another one if there is none.
+        let icon = self.st.owner.get(&h).and_then(|id| own.map(|i| &self.screens[i]).into_iter().chain(&self.screens).find_map(|s| s.icon(id)));
+        match own.zip(icon).and_then(|(i, icon)| self.screens[i].open_window(h, icon, self.motion)) {
+            Some(time) => self.at(Tick::Opened, Instant::now() + time),
+            None => os::opening::release(),
+        }
+    }
+
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        os::opening::WANTED.store(bar && self.st.cfg.look.open_from_icon && !self.motion.reduced, Relaxed);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -597,6 +617,7 @@ impl App {
                 self.windows();
                 self.look_around();
             }
+            Tick::Opened => os::opening::release(),
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
                     let ours = self.screens.iter().any(|s| s.input == p.holder);
@@ -981,6 +1002,8 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
+            Msg::Opening(os::opening::Step::Held(h)) => self.open_window(h),
+            Msg::Opening(os::opening::Step::Shown) => self.screens.iter_mut().for_each(Overlay::landed),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);

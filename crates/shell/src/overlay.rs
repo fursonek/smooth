@@ -536,6 +536,26 @@ impl Overlay {
         let r = if st.cfg.bar.edge == Edge::Bottom { rect(r.x, r.y, r.w, self.ctx.h - r.y) } else { rect(r.x, 0.0, r.w, r.bottom()) };
         Some(px(r, self.scale).offset(self.m.x as f32, self.m.y as f32))
     }
+    /// The icon of an app on the bar, on the desktop.
+    pub fn icon(&self, id: &str) -> Option<Rect> {
+        let apps = self.surface(Slot::Bar(Island::Apps))?;
+        let r = apps.page.out.sprites.iter().find(|s| s.key == id)?.r;
+        Some(px(r.offset(apps.rect.x, apps.rect.y), self.scale).offset(self.m.x as f32, self.m.y as f32))
+    }
+    /// Let the picture of a window grow out of its icon to where the window is. How long that takes.
+    pub fn open_window(&mut self, h: isize, icon: Rect, motion: Motion) -> Option<Duration> {
+        if self.side == Side::Gone {
+            return None;
+        }
+        let (whole, seen, maximized) = smooth_platform::wins::frame(h)?;
+        let here = |r: Rect| r.offset(-self.m.x as f32, -self.m.y as f32);
+        let corners = if maximized { 0.0 } else { 8.0 * self.m.scale };
+        self.thumbs.fly(h, here(icon), here(whole), here(seen), corners, motion.open()?)
+    }
+    /// The window itself is there.
+    pub fn landed(&mut self) {
+        self.thumbs.land();
+    }
     /// Drop the thumbnail composition device after a display or graphics reset and refresh any open preview.
     pub fn recover_thumbs(&mut self) {
         self.thumbs.recover();
