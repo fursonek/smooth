@@ -928,6 +928,14 @@ impl Overlay {
             win::raise(self.input);
         }
     }
+    pub fn behind(&self, popup: isize) {
+        if self.side != Side::Gone {
+            win::behind(self.show, popup);
+            win::behind(self.input, popup);
+        } else if !self.kept_off {
+            win::behind(self.input, popup);
+        }
+    }
 }
 
 impl Drop for Overlay {

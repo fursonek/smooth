@@ -367,9 +367,35 @@ pub fn visible(h: isize, on: bool) {
         let _ = ShowWindow(hwnd(h), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
     }
 }
+static TRAY_POPUP: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Remember the active tray popup so `raise` does not jump back over it.
+pub fn set_tray_popup(popup: isize) {
+    TRAY_POPUP.store(popup, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn raise(h: isize) {
+    let popup = TRAY_POPUP.load(std::sync::atomic::Ordering::Relaxed);
+    if popup != 0 && smooth_platform::wins::exists(popup) {
+        behind(h, popup);
+        return;
+    }
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
+/// Place a bar window behind a tray app's popup. Drops `WS_EX_TOPMOST` while the popup is open,
+/// and avoids passing a topmost `popup` as `hWndInsertAfter` (which would re-promote `h` back to
+/// topmost right before apps like Monitorian clear `Topmost` after `Activate()`).
+pub fn behind(h: isize, popup: isize) {
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        let _ = SetWindowPos(hwnd(h), Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+        let p_ex = WINDOW_EX_STYLE(GetWindowLongW(hwnd(popup), GWL_EXSTYLE) as u32);
+        if !p_ex.contains(WS_EX_TOPMOST) {
+            let _ = SetWindowPos(hwnd(h), Some(hwnd(popup)), 0, 0, 0, 0, flags);
+        }
     }
 }
 pub fn destroy(h: isize) {

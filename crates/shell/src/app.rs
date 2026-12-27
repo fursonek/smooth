@@ -1904,8 +1904,14 @@ impl App {
         self.tray_menu.as_ref().is_some_and(|m| matches!(m.focus, MenuFocus::Waiting) || wins::menu_of(m.pid, |h| self.st.wins.iter().any(|w| w.hwnd == h)))
     }
     fn clear_tray_menu(&mut self) {
-        self.tray_menu = None;
+        let was = self.tray_menu.take();
         self.cancel(Tick::TrayMenu);
+        win::set_tray_popup(0);
+        if was.is_some() {
+            for s in &self.screens {
+                s.raise();
+            }
+        }
     }
 
     fn tray_foreground(&mut self, settled: bool) {
@@ -1922,7 +1928,14 @@ impl App {
             tray_menu::Action::KeepWaiting => {}
             tray_menu::Action::TrackOwner => {
                 menu.focus = MenuFocus::App;
+                let input = menu.input;
                 self.cancel(Tick::TrayMenu);
+                win::set_tray_popup(front);
+                for s in &self.screens {
+                    if s.input == input {
+                        s.behind(front);
+                    }
+                }
             }
             tray_menu::Action::WaitForExit => self.later(Tick::TrayMenu, 120),
             tray_menu::Action::Clear => self.clear_tray_menu(),
