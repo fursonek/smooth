@@ -102,6 +102,19 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::BarScreen => {
+            // The screens by the names Windows gives them, with the one being edited marked.
+            let current = st.edited_screen();
+            let mut v: Vec<Option<Item>> = st.monitors.iter().map(|m| {
+                let key = st.screen_key(m.id);
+                let glyph = if key == current { g::CHECK } else { NONE };
+                Some(Item { glyph, label: key.clone(), act: Act::BarScreen(key), bad: false })
+            }).collect();
+            if v.is_empty() {
+                v.push(i(g::CHECK, &current, Act::BarScreen(current.clone())));
+            }
+            v
+        }
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {

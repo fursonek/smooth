@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{screen_key, Agents, BarSettings, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -493,7 +493,7 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.bar_ids().into_iter().any(|id| self.st.bar_for(id).order().iter().any(measured));
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -564,10 +564,15 @@ impl App {
                     _ => None,
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-                let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let shows_disk = |b: BarSettings<'_>| b.order().contains(&Island::Disk);
+                let disk_bar = bar && self.st.bar_ids().into_iter().any(|id| shows_disk(self.st.bar_for(id)));
+                let disk_activity = widget == Some(Island::Disk) || bar && self.st.bar_ids().into_iter().any(|id| {
+                    let b = self.st.bar_for(id);
+                    shows_disk(b) && b.disk() == DiskShows::Activity
+                });
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
-                    disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
+                    disk_activity,
                     top: match widget {
                         Some(Island::Memory) => Some(true),
                         Some(Island::Cpu) => Some(false),
@@ -674,7 +679,8 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
-                self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+                let on_bar = self.st.bar_ids().into_iter().any(|id| self.st.bar_for(id).order().contains(&Island::Ai));
+                self.after(Tick::Limits, if on_bar { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -1231,7 +1237,10 @@ impl App {
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
-        for m in self.monitors() {
+        // The screens with a bar, by the names Windows gives them; the settings speak of these.
+        let monitors = self.monitors();
+        self.st.monitors = monitors.clone();
+        for m in monitors {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
         }
         for s in &self.screens {
@@ -1345,12 +1354,15 @@ impl App {
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
-        let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        let replace = self.st.cfg.general.replace_taskbar && !self.run.trial;
+        let mut follow = false;
         for s in &mut self.screens {
+            let bar = self.st.bar_for(s.m.id);
+            follow |= bar.hide() == Hide::Covered;
+            let on = bar.reserve_space() && bar.hide() == Hide::Never && replace;
             s.reserve(&self.st, on);
         }
+        wins::FOLLOW.store(follow, Relaxed);
     }
 
     pub fn refresh_apps(&mut self) {
@@ -1452,7 +1464,7 @@ impl App {
         self.reached.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
+            if self.st.bar_for(s.m.id).hide() == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
@@ -1505,7 +1517,7 @@ impl App {
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let away = full || self.st.bar_for(id).hide() == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
@@ -1556,7 +1568,7 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.bar_for(s.m.id).edge() == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
@@ -1626,16 +1638,17 @@ impl App {
             Some(p) => p.monitor,
             None => self.here(),
         });
+        let floating = self.st.bar_for(monitor).floating_panels();
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start if floating => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !floating || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -2124,7 +2137,29 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        // How the bar is on every screen, as each screen sees it.
+        type Snap = (Edge, Vec<Island>, bool, Hide, bool, f32, bool, bool, bool, DiskShows);
+        let keys: Vec<String> = if self.st.monitors.is_empty() {
+            vec![self.st.main_screen()]
+        } else {
+            self.st.monitors.iter().map(|m| screen_key(&m.name)).collect()
+        };
+        let snap = |c: &Config, key: &str| -> Snap {
+            let b = c.bar.on(key);
+            (b.edge(), b.order().to_vec(), b.floating_panels(), b.hide(), b.reserve_space(), b.icon_size(), b.magnify(), b.middle_click_closes(), b.labels(), b.disk())
+        };
+        let before: Vec<Snap> = keys.iter().map(|k| snap(&was, k)).collect();
+        let after: Vec<Snap> = keys.iter().map(|k| snap(&now, k)).collect();
+        let changed = |f: &dyn Fn(&Snap, &Snap) -> bool| before.iter().zip(&after).any(|(a, b)| f(a, b));
+        let (edge, order, hide, reserve) = (
+            changed(&|a, b| a.0 != b.0),
+            changed(&|a, b| a.1 != b.1),
+            changed(&|a, b| a.3 != b.3),
+            changed(&|a, b| a.4 != b.4),
+        );
+        let (icon_size, magnify, disk) = (changed(&|a, b| a.5 != b.5), changed(&|a, b| a.6 != b.6), changed(&|a, b| a.9 != b.9));
+        let any_disk = after.iter().any(|b| b.1.contains(&Island::Disk));
+        if was.general.size != now.general.size || was.bar.all_screens != now.bar.all_screens || edge {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
@@ -2134,9 +2169,9 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications)
         };
-        if g(&was) != g(&now) {
+        if g(&was) != g(&now) || hide || reserve {
             self.take_over();
             self.look_around();
         }
@@ -2176,10 +2211,10 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
+        if (order || disk) && any_disk {
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons || magnify || icon_size {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;

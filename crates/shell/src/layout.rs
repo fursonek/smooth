@@ -16,7 +16,8 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let order = &st.cfg.bar.order;
+    let bar = st.bar_for(ctx.monitor);
+    let order = bar.order();
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
@@ -61,7 +62,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     // Like everything next to a panel, it leaves when there is no room for both.
     placed.extend(corner.filter(|c| placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x)));
-    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    let bottom = bar.edge() == Edge::Bottom;
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
@@ -78,12 +79,13 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
-    let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
+    let bar = st.bar_for(ctx.monitor);
+    let gap = if bar.magnify() { 16.0 } else { 10.0 };
     let inset = MARGIN + bar::pill_height(st) + gap;
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
-    let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - inset - h } else { inset };
+    let y = if bar.edge() == Edge::Bottom { ctx.h - inset - h } else { inset };
     rect(x, y, w, h)
 }
 
@@ -91,12 +93,12 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
     let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
+    let y = if st.bar_for(ctx.monitor).edge() == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
-    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    let bottom = st.bar_for(ctx.monitor).edge() == Edge::Bottom;
     if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
         return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
     }
@@ -238,6 +240,41 @@ mod tests {
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
         }
+    }
+    #[test]
+    fn a_screen_keeps_its_own_bar() {
+        use smooth_core::config::BarScreen;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let mon = |id: isize, name: &str, primary: bool| smooth_platform::util::Monitor { id, name: name.into(), x: 0, y: 0, w: 1920, h: 1080, scale: 1.0, primary };
+        st.monitors = vec![mon(1, r"\\.\DISPLAY1", true), mon(2, r"\\.\DISPLAY2", false)];
+        st.main = 1;
+        st.cfg.bar.screens.insert(
+            "DISPLAY2".into(),
+            BarScreen {
+                edge: Some(Edge::Top),
+                order: Some(vec![Island::Status, Island::Pill, Island::Apps]),
+                magnify: Some(false),
+                ..Default::default()
+            },
+        );
+        let main = islands(&st, &sh, &mut ctx, None);
+        ctx.monitor = 2;
+        let second = islands(&st, &sh, &mut ctx, None);
+        // The main bar stays at the bottom with all its islands.
+        assert!(main.iter().any(|(i, _)| *i == Island::Cpu));
+        assert!(main.iter().all(|(_, r)| r.y > ctx.h - 200.0), "{main:?}");
+        // The second screen has its own order at the top, and only the islands it keeps.
+        assert_eq!(second.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [Island::Status, Island::Pill, Island::Apps]);
+        assert!(second.iter().all(|(_, r)| r.bottom() < 100.0), "{second:?}");
+        // A popover stays clear of the bar on each screen, and keeps the gap of its own bar.
+        let (r, r2) = (popover(&st, ctx, rect(902.0, 20.0, 36.0, 32.0), (640.0, 615.0)), popover(&st, Ctx { monitor: 1, ..ctx }, rect(902.0, 1033.0, 36.0, 32.0), (640.0, 615.0)));
+        assert_eq!(r.y, MARGIN + bar::PILL_H + 10.0);
+        assert_eq!(r2.bottom(), ctx.h - MARGIN - bar::PILL_H - 16.0);
+        // A menu at the edge of a screen opens towards that screen's bar.
+        let (top, bottom) = (at(&st, ctx, 960.0, 2.0, (200.0, 300.0)), at(&st, Ctx { monitor: 1, ..ctx }, 960.0, 1078.0, (200.0, 300.0)));
+        assert_eq!(top.y, STRIP + 4.0);
+        assert_eq!(bottom.bottom(), ctx.h - STRIP - 4.0);
     }
     #[test]
     fn panels_and_menus_stay_on_the_screen() {

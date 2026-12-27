@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{screen_key, Agents, AppsOn, BarSettings, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -66,6 +66,8 @@ pub enum Menu {
     File(String),
     Bar,
     Power,
+    /// The screens to choose from for the bar settings.
+    BarScreen,
     /// The languages to choose from.
     Language,
     Stash(u64),
@@ -125,7 +127,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
-    IconSize,
+    /// The screen whose icon size is being changed, by its system name.
+    IconSize(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,6 +228,8 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    /// Edit the bar settings of this screen in Settings.
+    BarScreen(String),
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
@@ -432,6 +437,10 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// All screens Windows reports, with their system names (`\\.\DISPLAY1`).
+    pub monitors: Vec<os::util::Monitor>,
+    /// Which screen the bar settings page is editing; `None` follows the main one.
+    pub bar_screen: Option<String>,
     pub claude_ready: bool,
     pub autostart: bool,
 }
@@ -512,10 +521,44 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            monitors: vec![],
+            bar_screen: None,
             claude_ready: false,
             autostart: false,
         }
     }
+    /// The system name of a screen (`DISPLAY1`, `DISPLAY2`), without the device prefix.
+    pub fn screen_key(&self, monitor: isize) -> String {
+        self.monitors.iter().find(|m| m.id == monitor).map_or_else(|| "DISPLAY1".into(), |m| screen_key(&m.name))
+    }
+    /// The screen whose bar settings are the main ones: where a bar is the main one, or the primary screen.
+    pub fn main_screen(&self) -> String {
+        self.monitors
+            .iter()
+            .find(|m| m.id == self.main)
+            .or_else(|| self.monitors.iter().find(|m| m.primary))
+            .or_else(|| self.monitors.first())
+            .map_or_else(|| "DISPLAY1".into(), |m| screen_key(&m.name))
+    }
+    /// The screen the bar settings page is editing now.
+    pub fn edited_screen(&self) -> String {
+        let valid = |key: &str| self.monitors.iter().any(|m| screen_key(&m.name) == key);
+        self.bar_screen.as_deref().filter(|key| valid(key)).map_or_else(|| self.main_screen(), str::to_owned)
+    }
+    /// The bar settings that apply on a screen.
+    pub fn bar_for(&self, monitor: isize) -> BarSettings<'_> {
+        let key = self.screen_key(monitor);
+        self.cfg.bar.on(&key)
+    }
+    /// The screens whose bar settings can matter: every screen Windows reports, or the main one when none are known.
+    pub fn bar_ids(&self) -> Vec<isize> {
+        if self.monitors.is_empty() {
+            vec![self.main]
+        } else {
+            self.monitors.iter().map(|m| m.id).collect()
+        }
+    }
+
     pub fn today(&self) -> Date {
         Date::of(self.now)
     }
@@ -686,6 +729,52 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn bar_settings_belong_to_a_screen() {
+        use smooth_core::config::{Edge, Hide};
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let mon = |id: isize, name: &str, primary: bool| os::util::Monitor { id, name: name.into(), x: 0, y: 0, w: 1920, h: 1080, scale: 1.0, primary };
+        st.monitors = vec![mon(1, r"\\.\DISPLAY1", true), mon(2, r"\\.\DISPLAY2", false)];
+        st.main = 1;
+        // Without screens known yet, everything speaks of the main one.
+        assert_eq!((st.screen_key(1).as_str(), st.screen_key(2).as_str()), ("DISPLAY1", "DISPLAY2"));
+        assert_eq!((st.main_screen().as_str(), st.edited_screen().as_str()), ("DISPLAY1", "DISPLAY1"));
+        assert_eq!(st.bar_ids(), vec![1, 2]);
+        // A screen's changes apply there only.
+        st.cfg.bar.edge = Edge::Bottom;
+        st.cfg.bar.set_icon_size("DISPLAY2", "DISPLAY1", 20.0);
+        st.cfg.bar.change_order(r"\\.\DISPLAY2", "DISPLAY1", |o| o.retain(|i| *i != Island::Cpu));
+        st.cfg.bar.screens.get_mut("DISPLAY2").unwrap().hide = Some(Hide::Always);
+        assert_eq!(st.bar_for(1).edge(), Edge::Bottom);
+        assert_eq!(st.bar_for(1).icon_size(), st.cfg.bar.icon_size);
+        assert!(st.bar_for(1).order().contains(&Island::Cpu));
+        assert_eq!(st.bar_for(1).hide(), Hide::Never);
+        assert_eq!(st.bar_for(2).icon_size(), 20.0);
+        assert!(!st.bar_for(2).order().contains(&Island::Cpu));
+        assert!(st.bar_for(2).order().contains(&Island::Disk));
+        assert_eq!(st.bar_for(2).hide(), Hide::Always);
+        st.cfg.bar.edge = Edge::Top;
+        assert_eq!((st.bar_for(1).edge(), st.bar_for(2).edge()), (Edge::Top, Edge::Top));
+        // The page follows the screen it was pointed at, and falls back to the main one.
+        st.bar_screen = Some("DISPLAY2".into());
+        assert_eq!(st.edited_screen(), "DISPLAY2");
+        st.bar_screen = Some("DISPLAY9".into());
+        assert_eq!(st.edited_screen(), "DISPLAY1");
+        // The main screen is the one with the main bar, else the primary one.
+        st.main = 2;
+        assert_eq!(st.main_screen(), "DISPLAY2");
+        st.main = 9;
+        st.monitors[0].primary = false;
+        st.monitors[1].primary = true;
+        assert_eq!(st.main_screen(), "DISPLAY2");
+        // A single unknown screen still has somewhere to keep its settings.
+        st.monitors.clear();
+        st.bar_screen = None;
+        st.main = 7;
+        assert_eq!((st.screen_key(7).as_str(), st.main_screen().as_str(), st.edited_screen().as_str()), ("DISPLAY1", "DISPLAY1", "DISPLAY1"));
+        assert_eq!(st.bar_ids(), vec![7]);
+        assert_eq!((st.bar_for(7).edge(), st.bar_for(7).icon_size(), st.bar_for(7).order()), (st.cfg.bar.edge, st.cfg.bar.icon_size, st.cfg.bar.order.as_slice()));
     }
     #[test]
     fn a_holiday_lasts_all_day() {
