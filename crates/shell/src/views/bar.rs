@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, CpuShows, Detail, DiskShows, GpuShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -90,7 +90,19 @@ fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
-        Island::Cpu => percent(s.cpu),
+        Island::Cpu => match (st.cfg.bar.cpu, s.cpu_mhz) {
+            (CpuShows::Both, Some(mhz)) => format!("{}  {:.1} GHz", percent(s.cpu), mhz as f32 / 1000.0),
+            _ => percent(s.cpu),
+        },
+        Island::Gpu => match st.cfg.bar.gpu {
+            GpuShows::Usage => s.gpu.map_or_else(|| tr("Not available").to_string(), percent),
+            GpuShows::Memory => s.vram_used.map_or_else(|| tr("Not available").to_string(), bytes),
+            GpuShows::Both => {
+                let pct = s.gpu.map_or_else(|| "—".to_string(), percent);
+                let mem = s.vram_used.map_or_else(|| "—".to_string(), bytes);
+                format!("{pct}  {mem}")
+            }
+        },
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
@@ -133,6 +145,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         }),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
+        Island::Gpu => w("GPU"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
@@ -337,6 +350,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.icon(g::CPU, 15.0, c.dim);
             f.gap(7.0);
             f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            if st.cfg.bar.cpu == CpuShows::Both {
+                if let Some(mhz) = st.stats.cpu_mhz {
+                    f.gap(6.0);
+                    f.sized(&format!("{:.1} GHz", mhz as f32 / 1000.0), "8.8 GHz", 12.5, 400, c.dim);
+                }
+            }
             f.gap(8.0);
             f.add(52.0, |ui, r| {
                 let mut h: Vec<f32> = st.cpu.iter().copied().collect();
@@ -345,6 +364,36 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
+        }
+        Island::Gpu => {
+            let s = &st.stats;
+            let show_pct = matches!(st.cfg.bar.gpu, GpuShows::Usage | GpuShows::Both);
+            let show_mem = matches!(st.cfg.bar.gpu, GpuShows::Memory | GpuShows::Both);
+            f.icon(g::SPEED, 15.0, c.dim);
+            f.gap(7.0);
+            if show_pct {
+                let txt = s.gpu.map_or_else(|| "—".to_string(), percent);
+                f.sized(&txt, "88%", 13.0, 600, if s.gpu.is_some() { c.text } else { c.dim });
+            }
+            if show_pct && show_mem {
+                f.gap(6.0);
+            }
+            if show_mem {
+                let txt = s.vram_used.map_or_else(|| "—".to_string(), bytes);
+                f.sized(&txt, "88.8 GB", 12.5, if show_pct { 400 } else { 600 }, if show_pct || s.vram_used.is_none() { c.dim } else { c.text });
+            }
+            if show_pct {
+                if let Some(load) = s.gpu {
+                    f.gap(8.0);
+                    f.add(52.0, |ui, r| {
+                        let mut h: Vec<f32> = st.gpu.iter().copied().collect();
+                        while h.len() < 30 {
+                            h.insert(0, 0.0);
+                        }
+                        ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, load), true);
+                    });
+                }
+            }
         }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();
