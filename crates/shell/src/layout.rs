@@ -59,6 +59,9 @@ pub fn islands_on_screen(
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
+
+    // Smooth-Custom: use saved positions when available.
+    // ShowDesktop is treated like any other movable island.
     let mut placed = if let Some(positions) =
         st.cfg.bar.screen_positions.get(screen_name)
     {
@@ -115,6 +118,7 @@ pub fn islands_on_screen(
         };
         placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
     }
+    // Like everything next to a panel, it leaves when there is no room for both.
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
@@ -166,7 +170,7 @@ mod tests {
     use super::*;
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
@@ -253,10 +257,63 @@ mod tests {
         }
     }
     #[test]
+    fn show_desktop_can_be_positioned_freely() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+
+        // ShowDesktop can be placed anywhere in the order.
+        st.cfg.bar.order = vec![
+            Island::Apps,
+            Island::ShowDesktop,
+            Island::Pill,
+            Island::Status,
+        ];
+
+        let placed = islands(&st, &sh, &mut ctx, None);
+
+        let kinds: Vec<Island> = placed.iter()
+            .map(|(i, _)| *i)
+            .collect();
+
+        assert_eq!(
+            kinds,
+            st.cfg.bar.order,
+            "ShowDesktop should follow the configured order"
+        );
+
+        // All islands must stay inside the screen.
+        for (_, r) in &placed {
+            assert!(r.x >= 0.0);
+            assert!(r.right() <= ctx.w);
+        }
+
+        // Islands must not overlap.
+        for pair in placed.windows(2) {
+            assert!(
+                pair[0].1.right() <= pair[1].1.x,
+                "Islands overlap"
+            );
+        }
+
+        // Opening a panel should not remove ShowDesktop.
+        let grown = islands(
+            &st,
+            &sh,
+            &mut ctx,
+            Some((Island::Pill, (400.0, 500.0))),
+        );
+
+        assert!(
+            grown.iter().any(|(i, _)| *i == Island::ShowDesktop),
+            "ShowDesktop disappeared when a panel opened"
+        );
+    }
+    #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
-        st.cfg.bar.order = Island::ALL.to_vec();
+        // One that may stand apart from the row has a test of its own.
+        st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::ShowDesktop).collect();
         for w in [1920.0, 1366.0, 1080.0, 800.0] {
             let mut ctx = screen(w, 900.0).0;
             let v = islands(&st, &sh, &mut ctx, None);
