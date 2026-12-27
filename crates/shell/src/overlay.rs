@@ -421,16 +421,17 @@ impl Overlay {
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
-                (Some(s), Some(p)) => {
+                (Some(s), Some(mut p)) => {
+                    p.from = layout::anchored(&p.what, p.from, &places);
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
-                (None, Some(p)) => {
+                (None, Some(mut p)) => {
                     let r = rect_of(&p);
-                    let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
+                    let mut s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
@@ -439,6 +440,11 @@ impl Overlay {
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
                     s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    let target = layout::anchored(&p.what, p.from, &places);
+                    if target != p.from {
+                        p.from = target;
+                        s.update(&cx, &p.what, rect_of(&p), 0, motion.panel())?;
+                    }
                     *slot = Some(s);
                 }
                 (Some(_), None) => {

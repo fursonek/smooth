@@ -1,5 +1,5 @@
 //! Where the islands of one screen go.
-use crate::state::State;
+use crate::state::{State, What};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
@@ -74,6 +74,17 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
     placed.into_iter().map(place).collect()
+}
+
+/// Opening a panel closes the previous one, which can move its island once the bar settles.
+pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
+    let island = match what {
+        What::Weather => Some(Island::Status),
+        // More Apps opens from the exact button, not the whole island.
+        What::Widget(i) if *i != Island::Apps => Some(*i),
+        _ => None,
+    };
+    island.and_then(|i| places.iter().find(|(k, _)| *k == i).map(|(_, r)| *r)).unwrap_or(from)
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -239,6 +250,26 @@ mod tests {
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
         }
     }
+    #[test]
+    fn panels_follow_their_island_when_the_bar_settles() {
+        let sh = shared();
+        let (mut ctx, st) = screen(1920.0, 1080.0);
+        let grown = islands(&st, &sh, &mut ctx, Some((Island::Pill, (640.0, 615.0))));
+        let settled = islands(&st, &sh, &mut ctx, None);
+        let at = |places: &[(Island, Rect)], i| places.iter().find(|p| p.0 == i).unwrap().1;
+        let (stale, status) = (at(&grown, Island::Status), at(&settled, Island::Status));
+        assert_ne!(stale, status, "an open panel moves the status island");
+        assert_eq!(anchored(&What::Weather, stale, &settled), status);
+        let widget = Island::Cpu;
+        let (old, new) = (at(&grown, widget), at(&settled, widget));
+        assert_ne!(old, new, "an open panel moves the widget island");
+        assert_eq!(anchored(&What::Widget(widget), old, &settled), new);
+        let without: Vec<_> = settled.iter().copied().filter(|i| i.0 != Island::Status).collect();
+        assert_eq!(anchored(&What::Weather, stale, &without), stale);
+        let button = rect(902.0, 1033.0, 36.0, 32.0);
+        assert_eq!(anchored(&What::Widget(Island::Apps), button, &settled), button);
+    }
+
     #[test]
     fn panels_and_menus_stay_on_the_screen() {
         let (ctx, st) = screen(1366.0, 768.0);
