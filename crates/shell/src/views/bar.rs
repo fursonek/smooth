@@ -90,7 +90,7 @@ fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
-        Island::Cpu => percent(s.cpu),
+        Island::Cpu => s.gpu.map_or_else(|| percent(s.cpu), |gpu| format!("{} {} · {} {}", tr("CPU"), percent(s.cpu), tr("GPU"), percent(gpu))),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
@@ -345,6 +345,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
+            if let Some(gpu) = st.stats.gpu {
+                f.gap(10.0);
+                f.text(tr("GPU"), 11.0, 600, c.dim);
+                f.gap(5.0);
+                f.sized(&percent(gpu), "88%", 13.0, 600, c.text);
+            }
         }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();

@@ -1,4 +1,5 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
+mod gpu;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -25,6 +26,8 @@ pub struct Disk {
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
+    pub gpu: Option<f32>,
+    pub top_gpu: Vec<(String, f32)>,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -42,6 +45,7 @@ pub struct Process {
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
+    gpu: gpu::Monitor,
     net: Option<(u64, u64, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
@@ -64,6 +68,15 @@ fn cpu_times() -> (u64, u64) {
 }
 
 impl Sampler {
+    /// Collect app counters only for the open processor panel.
+    pub fn graphics(&mut self, visible: bool, rank: bool) -> Option<f32> {
+        self.gpu.read(visible, rank)
+    }
+
+    pub fn top_gpu(&self, n: usize) -> Vec<(String, f32)> {
+        self.gpu.sample.ranking(n)
+    }
+
     pub fn sample(&mut self, disks: bool, disk_activity: bool) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
@@ -87,7 +100,16 @@ impl Sampler {
         } else {
             self.drives.clear();
         }
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
+        Stats {
+            gpu: None,
+            top_gpu: vec![],
+            cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 },
+            mem_used: m.ullTotalPhys - m.ullAvailPhys,
+            mem_total: m.ullTotalPhys,
+            disks: list,
+            down,
+            up,
+        }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -127,6 +149,8 @@ impl Sampler {
             let mut more = Process32FirstW(s, &mut e).is_ok();
             while more {
                 let pid = e.th32ProcessID;
+                // A protected client can still have a display name in the snapshot.
+                self.gpu.sample.name(pid, || crate::util::text(&e.szExeFile));
                 if let Some(p) = (pid > 4).then(|| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()).flatten() {
                     let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
                     let _ = GetProcessMemoryInfo(p, &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
@@ -139,6 +163,7 @@ impl Sampler {
                     let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
                     seen.insert(pid, (created, used));
                     if !exe.is_empty() {
+                        self.gpu.sample.name(pid, || exe.clone());
                         let entry = by_exe.entry(exe).or_insert((0.0, 0));
                         entry.0 += cpu;
                         entry.1 += c.PrivateUsage as u64;
