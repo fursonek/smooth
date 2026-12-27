@@ -817,6 +817,7 @@ impl App {
             }
             _ if self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
+            VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k == VK_RIGHT) => return,
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
                 let n = self.st.results.len().min(crate::views::start::ROWS);
@@ -864,6 +865,29 @@ impl App {
             VK_DOWN => self.go(0.0, 1.0),
             _ => {}
         }
+    }
+    fn search_side(&mut self, right: bool) -> bool {
+        let Some((n, slot)) = self.front() else { return false };
+        let Some(s) = self.screens[n].surface(slot) else { return false };
+        let order = s.page.order();
+        let open = order.iter().position(|p| s.page.spot(*p).is_some_and(|spot| opens_result(&spot.act, spot.role, self.st.selected)));
+        let Some(open) = open else { return false };
+        let focus = self.focus.filter(|f| f.1 == slot).and_then(|f| order.iter().position(|p| *p == f.2));
+        if right {
+            // Preserve editing within the query and collapsing an existing selection.
+            if focus.is_none() && !self.st.drafts.get(&Field::Search).is_some_and(at_end) {
+                return false;
+            }
+            if focus.is_none_or(|i| i < open) {
+                self.focus_on(n, slot, order[open]);
+            }
+        } else if focus.is_some_and(|i| i >= open) {
+            self.show_focus(None);
+            self.set_field(Some(Field::Search));
+        } else {
+            return false;
+        }
+        true
     }
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
@@ -1289,6 +1313,15 @@ impl App {
     }
 }
 
+fn at_end(t: &TextBox) -> bool {
+    t.anchor == t.caret && t.caret == t.len()
+}
+
+// The result and the Open button have the same action, but different roles.
+fn opens_result(act: &Act, role: Role, selected: usize) -> bool {
+    role == Role::Button && matches!(act, Act::Result(i) if *i == selected)
+}
+
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
@@ -1325,6 +1358,19 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn right_enters_the_selected_results_actions_only_after_editing() {
+        let mut t = TextBox::new("докер");
+        assert!(at_end(&t));
+        t.go(Move::Left, false);
+        assert!(!at_end(&t));
+        t.go(Move::End, true);
+        assert!(!at_end(&t));
+        assert!(!opens_result(&Act::Result(1), Role::Radio(true), 1));
+        assert!(!opens_result(&Act::Result(0), Role::Button, 1));
+        assert!(opens_result(&Act::Result(1), Role::Button, 1));
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {
