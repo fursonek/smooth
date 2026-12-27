@@ -7,6 +7,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Clip {
@@ -20,8 +21,11 @@ pub enum Clip {
 struct Open;
 impl Open {
     fn new(owner: isize) -> Option<Open> {
+        Open::within(owner, 8)
+    }
+    fn within(owner: isize, tries: u32) -> Option<Open> {
         // Another program may be holding it for a moment.
-        for _ in 0..8 {
+        for _ in 0..tries {
             if unsafe { OpenClipboard(Some(crate::util::hwnd(owner))) }.is_ok() {
                 return Some(Open);
             }
@@ -85,14 +89,22 @@ unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
 }
 
 pub fn read(owner: isize) -> Option<Clip> {
-    read_changed(owner, &mut 0)
+    let _open = Open::new(owner)?;
+    read_open()
+}
+
+/// A window for a thread to read with. Windows lets everyone in who names the same window, or none at
+/// all, and whoever closes the clipboard first closes it for the others too.
+pub fn reader() -> isize {
+    unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) }.map_or(0, crate::util::id)
 }
 
 /// Several notifications may refer to the same clipboard contents. Check while
 /// open, before copying or decoding a potentially large bitmap. Zero is unknown.
+/// Nobody tells twice, so this waits up to two seconds for its turn: not for the thread with the windows.
 pub fn read_changed(owner: isize, last: &mut u32) -> Option<Clip> {
     unsafe {
-        let _open = Open::new(owner)?;
+        let _open = Open::within(owner, 400)?;
         let sequence = GetClipboardSequenceNumber();
         if sequence != 0 && sequence == *last {
             return None;
