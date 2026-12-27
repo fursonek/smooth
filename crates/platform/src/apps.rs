@@ -57,6 +57,31 @@ fn own_targets(v: Vec<(App, bool)>) -> Vec<App> {
         .collect()
 }
 
+/// Localized Control Panel entries are shell objects, not AppsFolder launch IDs.
+pub fn control_panel() -> Result<Vec<(String, String)>> {
+    // SAFETY: called on the COM-initialized app discovery thread. The enumerator
+    // fills one owned item at a time. take frees the returned display names.
+    unsafe {
+        let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_ControlPanelFolder, KF_FLAG_DEFAULT, None)?;
+        let list: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+        let mut out = vec![];
+        loop {
+            let mut one = [None];
+            let mut count = 0;
+            if list.Next(&mut one, Some(&mut count)).is_err() || count == 0 {
+                break;
+            }
+            let Some(item) = one[0].take() else { continue };
+            let Ok(name) = item.GetDisplayName(SIGDN_NORMALDISPLAY).map(take) else { continue };
+            let Ok(path) = item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING).map(take) else { continue };
+            if !name.trim().is_empty() && path.starts_with("::{") {
+                out.push((name, format!("shell:{path}")));
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// Everything in the Start menu's app list.
 pub fn installed() -> Vec<App> {
     let read = || -> Result<Vec<(App, bool)>> {

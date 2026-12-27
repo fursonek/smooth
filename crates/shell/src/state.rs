@@ -356,6 +356,7 @@ pub struct State {
     pub user: String,
 
     pub apps: Vec<os::apps::App>,
+    pub control_panel: Vec<(String, String)>,
     pub wins: Vec<os::wins::Win>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
@@ -448,6 +449,7 @@ impl State {
             now,
             user: String::new(),
             apps: vec![],
+            control_panel: vec![],
             wins: vec![],
             owner: Default::default(),
             names: Default::default(),

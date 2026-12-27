@@ -113,7 +113,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
     for a in &st.apps {
-        if let Some(s) = search::score(q, &a.name) {
+        if let Some(s) = search::score(q, &a.name).max(search::target_score(q, &a.target)) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             v.push(app_hit(st, &a.id, s + known));
@@ -143,8 +143,32 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         }
     }
     for (name, url, glyph) in PAGES {
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
+        let aliases: &[&str] = match *url {
+            "ms-settings:appsfeatures" => &["add or remove programs", "uninstall apps"],
+            "ms-settings:display" => &["screen resolution", "display settings", "multiple monitors"],
+            "ms-settings:windowsupdate" => &["check for updates"],
+            "ms-settings:network" => &["network settings"],
+            "ms-settings:printers" => &["add a printer"],
+            "ms-settings:personalization-background" => &["desktop background"],
+            "ms-settings:about" => &["device specifications"],
+            _ => &[],
+        };
+        let alias = aliases.iter().filter_map(|a| search::score(q, a)).max();
+        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)).max(alias) {
             v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
+        }
+    }
+    for (name, target) in &st.control_panel {
+        // Keep the localized display name. English aliases also work on non-English systems.
+        let mut score = search::score(q, name);
+        if target.ends_with("{1206F5F1-0569-412C-8FEC-3204630DFB70}") {
+            for alias in ["Credential Manager", "Credentials Manager", "Windows credentials", "Web credentials"] {
+                score = score.max(search::score(q, alias));
+            }
+        }
+        if let Some(s) = score {
+            let icon = IconRef::App(target.trim_start_matches("shell:").into());
+            v.push(hit(name, tr("Windows settings"), icon, tr("Settings"), Act::Url(target.clone()), s - 50));
         }
     }
     for w in &st.wins {
@@ -186,10 +210,70 @@ mod tests {
         st
     }
     #[test]
+    fn executable_names_beat_partial_names_and_preserve_app_actions() {
+        let mut st = state();
+        for (id, name, target) in
+            [("git", "Git CMD", r"C:\Git\git-cmd.exe"), ("prompt", "Command Prompt", r"C:\Windows\System32\cmd.exe"), ("events", "Event Viewer", r"C:\Windows\System32\eventvwr.msc")]
+        {
+            st.apps.push(smooth_platform::apps::App { id: id.into(), name: name.into(), target: target.into(), ..Default::default() });
+        }
+        for q in ["cmd", "CMD.EXE", "command prompt"] {
+            let hits = results(&st, q);
+            assert!(matches!(&hits[0].act, Act::Launch(id) if id == "prompt"));
+            assert!(hits[0].more.iter().any(|a| matches!(&a.2, Act::Admin(id) if id == "prompt")));
+        }
+        assert_eq!(results(&st, "eventvwr")[0].title, "Event Viewer");
+        assert_eq!(results(&st, "eventvwr.msc")[0].title, "Event Viewer");
+        assert_eq!(results(&st, "git cmd")[0].title, "Git CMD");
+        assert!(search::target_score("Windows", r"C:\Windows\system32\cmd.exe").is_none());
+        assert!(search::target_score("cmd", r"C:\test\cmd.txt").is_none());
+    }
+
+    #[test]
+    fn control_panel_outranks_an_open_browser_search() {
+        let mut st = state();
+        let path = "shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}\\0\\::{1206F5F1-0569-412C-8FEC-3204630DFB70}";
+        st.control_panel.push(("Credential Manager".into(), path.into()));
+        st.wins.push(smooth_platform::wins::Win { hwnd: 2, title: "credentials manager - Google - Brave".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 1 });
+        for q in ["credential manager", "credentials manager", "windows credentials"] {
+            let hits = results(&st, q);
+            assert!(matches!(&hits[0].act, Act::Url(u) if u == path));
+            assert_eq!(hits.iter().filter(|h| h.title == "Credential Manager").count(), 1);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the Windows desktop app catalog and Credential Manager"]
+    fn local_windows_catalog() {
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+        // SAFETY: this dedicated test thread owns its COM initialization.
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+        let mut st = state();
+        st.apps = smooth_platform::apps::installed();
+        st.control_panel = smooth_platform::apps::control_panel().unwrap();
+        // Verify that Windows can resolve the exact launch target without opening it.
+        let hits = results(&st, "credentials manager");
+        if let Act::Url(url) = &hits[0].act {
+            use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
+            let _: IShellItem = unsafe { SHCreateItemFromParsingName(&windows::core::HSTRING::from(url), None) }.unwrap();
+        }
+        unsafe { CoUninitialize() };
+        println!("{} apps, {} controls", st.apps.len(), st.control_panel.len());
+        for q in ["cmd", "cmd.exe", "regedit", "services.msc", "credentials manager", "device manager", "power options"] {
+            let hits = results(&st, q);
+            println!("{q}: {}", hits[0].title);
+        }
+        assert!(matches!(&results(&st, "cmd")[0].act, Act::Launch(id) if st.app(id).unwrap().target.to_ascii_lowercase().ends_with(r"\cmd.exe")));
+        assert!(matches!(&results(&st, "credentials manager")[0].act, Act::Url(u) if u.ends_with("{1206F5F1-0569-412C-8FEC-3204630DFB70}")));
+    }
+
+    #[test]
     fn the_obvious_answer_comes_first() {
         let st = state();
         let first = |q: &str| results(&st, q)[0].title.clone();
         assert_eq!(first("notep"), "Notepad");
+        assert!(matches!(&results(&st, "add or remove programs")[0].act, Act::Url(u) if u == "ms-settings:appsfeatures"));
+        assert!(matches!(&results(&st, "check for updates")[0].act, Act::Url(u) if u == "ms-settings:windowsupdate"));
         assert_eq!(first("2+2*3"), "8");
         assert_eq!(first("timer 10"), "Timer 10m");
         assert_eq!(first("таймер 10"), "Timer 10m");

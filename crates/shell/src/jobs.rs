@@ -44,6 +44,7 @@ pub enum Msg {
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
+    ControlPanel(Vec<(String, String)>),
     /// Installed apps changed on this computer.
     AppsChanged,
     /// What is pinned to the Windows taskbar.
@@ -247,6 +248,11 @@ pub fn apps(link: &Link) {
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
             link.send(Msg::Apps(v));
+            if let Ok(items) = os::apps::control_panel() {
+                if APPS.load(SeqCst) == turn {
+                    link.send(Msg::ControlPanel(items));
+                }
+            }
         }
     });
 }

@@ -20,6 +20,20 @@ pub fn fold(c: char) -> char {
     }
 }
 
+/// Search a shortcut by its executable or management console, never its parent folders.
+/// Only the existing app ID is launched, never the text the user typed.
+pub fn target_score(query: &str, target: &str) -> Option<i32> {
+    let name = target.rsplit(['/', '\\']).next()?;
+    let (stem, extension) = name.rsplit_once('.')?;
+    if !["exe", "msc", "cpl"].iter().any(|ext| extension.eq_ignore_ascii_case(ext)) {
+        return None;
+    }
+    if query.eq_ignore_ascii_case(stem) || query.eq_ignore_ascii_case(name) {
+        return Some(1000);
+    }
+    (query.len() >= 2 && name.get(..query.len()).is_some_and(|s| s.eq_ignore_ascii_case(query))).then_some(700)
+}
+
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
     let name: Vec<char> = name.chars().collect();
