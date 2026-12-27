@@ -7,6 +7,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use smooth_platform::wins;
 
 struct Item {
     glyph: char,
@@ -62,6 +63,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 // Explorer is also the desktop.
                 if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
                     v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
+                }
+                // A restart would start it again without its arguments and not as administrator.
+                let elevated = st.wins.iter().any(|w| st.owner.get(&w.hwnd).map(|o| o == id).unwrap_or(false) && wins::elevated(w.pid));
+                if !game && !elevated {
+                    v.push(i(g::RESTART, tr("Restart"), Act::RestartApp(id.clone())));
                 }
             }
             v
