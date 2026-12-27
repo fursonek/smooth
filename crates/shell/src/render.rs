@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Island, WindowMotion};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [shadow=0.45] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -40,6 +40,9 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if let Some(strength) = val("shadow").and_then(|s| s.parse::<f32>().ok()).filter(|s| s.is_finite()) {
+            st.cfg.look.shadow = strength.clamp(0.0, 1.0);
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -68,7 +71,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, scale, name == "settings-motion")?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -88,6 +91,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "settings-motion" => {
+            st.cfg.look.windows = WindowMotion::Peel;
+            st.cfg.look.independent_windows = true;
+            What::Settings(Page::Look)
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -395,16 +403,17 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+    let shadow = st.cfg.look.shadow * if st.pal.dark { 0.018 } else { 0.007 };
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
     p.stroke(r, radius, 1.0, st.pal.rim);
 }
 
 /// One view the way the compositor would show it.
-pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
+fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, motion: bool) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
         let mut ui = Ui::new(p, st, ctx);
@@ -433,7 +442,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
-            p.inner(rect(r.x, r.y, r.w, h), |p| {
+            // In the motion example start at the shadow slider, above the window controls.
+            let scroll = if motion { (h - r.h).clamp(0.0, 210.0) } else { 0.0 };
+            p.inner(rect(r.x, r.y - scroll, r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
@@ -449,7 +460,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, motion: bool) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
@@ -472,13 +483,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
                     glass(p, st, r, views::radius(&what, r.h));
-                    view(p, st, ctx, &what, r);
+                    view(p, st, ctx, &what, r, false);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
                 glass(p, st, r, views::radius(x, r.h));
-                view(p, st, ctx, x, r);
+                view(p, st, ctx, x, r, motion);
             }
         }
     })?;

@@ -241,6 +241,27 @@ impl Touch {
         visual.SetOpacity(0.0)?;
         Ok(Touch { visual, size })
     }
+    /// A small pool of accent light follows the moment a window meets the dock.
+    /// Its peak is delayed on the way in and immediate on the way out.
+    pub fn dock(&self, icon: Rect, minimise: bool, time: Duration) -> Result<()> {
+        let v = &self.visual;
+        v.SetOffset(Vector3 { X: icon.cx() - self.size.0 / 2.0, Y: icon.cy() - self.size.1 / 2.0, Z: 0.0 })?;
+        let peak = if minimise { (time.as_secs_f32() * 0.88).max(0.022) } else { 0.026 };
+        let end = peak + 0.175;
+        let (start, p) = ((peak - 0.100).max(0.0) / end, peak / end);
+        let duration = Duration::from_secs_f32(end);
+        shine(v, &[(start, 0.0), (p, 0.78), (p + 0.44 * (1.0 - p), 0.25), (1.0, 0.0)], duration)?;
+        for (axis, from, to) in [(h!("Scale.X"), 0.38, 1.27), (h!("Scale.Y"), 0.65, 0.84)] {
+            let a = v.Compositor()?.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrame(start, from)?;
+            a.InsertKeyFrame(p, 0.89)?;
+            a.InsertKeyFrame(1.0, to)?;
+            a.SetDuration(span(duration))?;
+            v.StartAnimation(axis, &a)?;
+        }
+        Ok(())
+    }
+
     /// Light up around a point and go out again.
     pub fn at(&self, x: f32, y: f32, time: Duration) -> Result<()> {
         if time.is_zero() {
