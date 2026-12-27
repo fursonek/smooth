@@ -22,6 +22,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
+        Page::Screens => (g::SCREEN, tr("Screens")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -195,6 +196,60 @@ pub fn island_name(i: Island) -> &'static str {
     }
 }
 
+fn screens(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    l.toggle(tr("Use multiple screens"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+    if !cfg.bar.all_screens {
+        return;
+    }
+    let visible = st.visible_screens();
+    for (i, m) in st.displays.iter().enumerate() {
+        let number = m.name.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let title = if m.primary { tr("Main screen {}") } else { tr("Screen {}") };
+        let title = title.replace("{}", number);
+        let resolution = format!("{} × {}", m.w, m.h);
+        let on = visible.contains(&i);
+        let key = m.key.clone();
+        if on && visible.len() == 1 {
+            l.row(&title, tr("At least one screen needs a bar"), 0.0);
+        } else {
+            l.switch(&title, &format!("{} · {resolution}", tr("Show the bar")), on, Act::Set(Rc::new(move |c| c.bar.screens.entry(key.clone()).or_default().disabled = on)));
+        }
+        if !on {
+            continue;
+        }
+        let hide = cfg.bar.hide_on(&m.key);
+        let choices = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("Always"), Hide::Always)];
+        l.choose(
+            tr("Hide by itself"),
+            "",
+            &choices.map(|(name, value)| {
+                let key = m.key.clone();
+                (name.into(), hide == value, Act::Set(Rc::new(move |c| c.bar.screens.entry(key.clone()).or_default().hide = Some(value))))
+            }),
+        );
+        let key = m.key.clone();
+        let games = cfg.step_aside_on(&key);
+        l.switch(tr("Step aside for games"), "", games, Act::Set(Rc::new(move |c| c.bar.screens.entry(key.clone()).or_default().step_aside = Some(!games))));
+        if cfg.bar.screens.get(&m.key).is_some_and(|s| s.hide.is_some() || s.step_aside.is_some()) {
+            let key = m.key.clone();
+            l.button(
+                tr("Use shared settings"),
+                "",
+                tr("Reset"),
+                Act::Set(Rc::new(move |c| {
+                    if let Some(s) = c.bar.screens.get_mut(&key) {
+                        s.hide = None;
+                        s.step_aside = None;
+                    }
+                })),
+            );
+        }
+        l.a.cut_top(12.0);
+    }
+}
+
 fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -237,10 +292,11 @@ fn rows(l: &mut List, p: Page) {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }
         }
+        Page::Screens => screens(l),
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
-            l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+            l.button(tr("Screens"), "", tr("Choose"), Act::Open(What::Settings(Page::Screens)));
             if cfg.bar.all_screens {
                 l.pick(
                     tr("Open apps"),

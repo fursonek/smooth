@@ -188,6 +188,7 @@ pub fn system_look() -> SystemLook {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
     pub id: isize,
+    pub key: String,
     pub name: String,
     pub x: i32,
     pub y: i32,
@@ -196,6 +197,25 @@ pub struct Monitor {
     pub scale: f32,
     pub primary: bool,
 }
+/// Display numbers and HMONITORs can change after a restart. Store only a
+/// local digest of the active device interface, with a display-name fallback.
+fn display_key(device: &[u16]) -> String {
+    const INTERFACE_NAME: u32 = 1;
+    let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+    for index in 0..16 {
+        if !unsafe { EnumDisplayDevicesW(PCWSTR(device.as_ptr()), index, &mut d, INTERFACE_NAME) }.as_bool() {
+            break;
+        }
+        if d.StateFlags.contains(DISPLAY_DEVICE_ACTIVE) && d.DeviceID[0] != 0 {
+            let hash = sha256(text(&d.DeviceID).to_ascii_lowercase().as_bytes());
+            if !hash.is_empty() {
+                return hash;
+            }
+        }
+    }
+    text(device)
+}
+
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
         unsafe {
@@ -209,6 +229,7 @@ pub fn monitors() -> Vec<Monitor> {
                 out.push(Monitor {
                     id: m.0 as isize,
                     name: text(&i.szDevice),
+                    key: display_key(&i.szDevice),
                     x: r.left,
                     y: r.top,
                     w: r.right - r.left,
@@ -223,6 +244,13 @@ pub fn monitors() -> Vec<Monitor> {
     let mut v: Vec<Monitor> = vec![];
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut v as *mut _ as isize));
+    }
+    // Some virtual displays share a device path. Their Windows names are distinct.
+    let keys: Vec<_> = v.iter().map(|m| m.key.clone()).collect();
+    for m in &mut v {
+        if keys.iter().filter(|key| **key == m.key).nth(1).is_some() {
+            m.key = m.name.clone();
+        }
     }
     v.sort_by_key(|m| (!m.primary, m.x, m.y));
     v

@@ -398,7 +398,7 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
 mod tests {
     use super::*;
     fn screen(id: isize, name: &str, primary: bool) -> crate::util::Monitor {
-        crate::util::Monitor { id, name: name.into(), x: 0, y: 0, w: 1920, h: 1200, scale: 1.0, primary }
+        crate::util::Monitor { id, key: name.into(), name: name.into(), x: 0, y: 0, w: 1920, h: 1200, scale: 1.0, primary }
     }
     #[test]
     fn the_laptop_panel_need_not_be_the_main_screen() {

@@ -87,6 +87,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        "settings-screens" => {
+            for (id, w, h) in [(1, 2560, 1440), (2, 1920, 1080)] {
+                st.displays.push(os::util::Monitor { id, key: id.to_string(), name: format!("DISPLAY{id}"), x: if id == 1 { 0 } else { 2560 }, y: 0, w, h, scale: 1.0, primary: id == 1 });
+            }
+            let second = st.cfg.bar.screens.entry("2".into()).or_default();
+            second.hide = Some(smooth_core::config::Hide::Covered);
+            second.step_aside = Some(false);
+            What::Settings(Page::Screens)
+        }
         "bar" => return Some(vec![]),
         "home" => What::Home,
         "month" => {

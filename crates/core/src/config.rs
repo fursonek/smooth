@@ -186,7 +186,9 @@ pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
-    /// Only with a bar on every screen.
+    /// Overrides keyed by the display interface, so rearranging screens keeps their settings.
+    pub screens: BTreeMap<String, ScreenBar>,
+    /// Only with more than one bar.
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
@@ -208,7 +210,37 @@ pub struct Bar {
     pub tray_pins: Vec<String>,
 }
 
+/// Missing values follow the shared settings, including subsequent changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenBar {
+    pub disabled: bool,
+    pub hide: Option<Hide>,
+    pub step_aside: Option<bool>,
+}
+
 impl Bar {
+    pub fn hide_on(&self, key: &str) -> Hide {
+        self.screens.get(key).and_then(|s| s.hide).unwrap_or(self.hide)
+    }
+
+    /// Screens are in desktop order, main screen first. If all enabled screens were
+    /// unplugged, keep the main bar usable without overwriting the saved choices.
+    pub fn visible_screens(&self, keys: &[&str]) -> Vec<usize> {
+        let mut visible = Vec::new();
+        if self.all_screens {
+            for (i, key) in keys.iter().enumerate() {
+                if !self.screens.get(*key).is_some_and(|s| s.disabled) {
+                    visible.push(i);
+                }
+            }
+        }
+        if visible.is_empty() && !keys.is_empty() {
+            visible.push(0);
+        }
+        visible
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -342,6 +374,7 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
+            screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
@@ -405,6 +438,10 @@ impl Ai {
     }
 }
 impl Config {
+    pub fn step_aside_on(&self, key: &str) -> bool {
+        self.bar.screens.get(key).and_then(|s| s.step_aside).unwrap_or(self.games.step_aside)
+    }
+
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
         let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
@@ -480,6 +517,38 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn screen_choices_follow_the_display_and_survive_a_restart() {
+        let mut c = Config::parse("[bar]\nhide = 'covered'\n[games]\nstep_aside = false");
+        assert_eq!(c.bar.hide_on("desk"), Hide::Covered);
+        assert!(!c.step_aside_on("desk"));
+        c.bar.screens.insert("desk".into(), ScreenBar { disabled: false, hide: Some(Hide::Never), step_aside: Some(true) });
+        c.bar.screens.entry("tv".into()).or_default().disabled = true;
+        let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        c.bar.hide = Hide::Always;
+        assert_eq!(c.bar.hide_on("desk"), Hide::Never);
+        assert_eq!(c.bar.hide_on("tv"), Hide::Always);
+        assert!(c.step_aside_on("desk"));
+        assert!(!c.step_aside_on("tv"));
+        assert_eq!(c.bar.visible_screens(&["tv", "desk"]), [1]);
+        assert_eq!(c.bar.visible_screens(&["desk", "tv", "new"]), [0, 2]);
+        c.bar.screens.remove("desk");
+        assert_eq!(c.bar.hide_on("desk"), Hide::Always);
+        assert!(!c.step_aside_on("desk"));
+    }
+
+    #[test]
+    fn unplugging_the_last_enabled_screen_keeps_one_bar() {
+        let mut b = Bar::default();
+        b.screens.entry("main".into()).or_default().disabled = true;
+        assert_eq!(b.visible_screens(&["main", "second"]), [1]);
+        assert_eq!(b.visible_screens(&["main"]), [0]);
+        assert_eq!(b.visible_screens(&["main", "second"]), [1]);
+        b.all_screens = false;
+        assert_eq!(b.visible_screens(&["main", "second"]), [0]);
+        assert!(b.visible_screens(&[]).is_empty());
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

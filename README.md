@@ -90,8 +90,10 @@ Each of these can be handed back to Windows in the settings.
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
 
-To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
-whether each shows all open apps or only those with a window on that screen.
+In *Settings → Screens*, choose which screens show a bar and how each bar hides or steps aside for games.
+*Reset* makes a screen follow the shared choices in *Bar* and *General* again. Turn off *Use multiple screens* to keep only
+the main bar. If you unplug the last screen with a bar, Smooth temporarily shows one on the main screen.
+With multiple bars, *Settings → Bar → Open apps* chooses whether each shows all open apps or only those with a window on that screen.
 
 Turn on *Settings → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.

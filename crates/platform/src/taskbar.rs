@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn strip_rect_and_work_area_check_top_and_bottom() {
-        let m = crate::util::Monitor { id: 1, name: String::new(), x: -1920, y: 120, w: 1920, h: 1200, scale: 1.0, primary: false };
+        let m = crate::util::Monitor { id: 1, key: String::new(), name: String::new(), x: -1920, y: 120, w: 1920, h: 1200, scale: 1.0, primary: false };
         let bottom = strip_rect(&m, false, 60);
         assert_eq!((bottom.left, bottom.top, bottom.right, bottom.bottom), (-1920, 1260, 0, 1320));
         let top = strip_rect(&m, true, 60);

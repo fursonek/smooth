@@ -78,6 +78,7 @@ pub enum Page {
     General,
     Look,
     Bar,
+    Screens,
     Home,
     Search,
     Alerts,
@@ -88,7 +89,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Screens, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -432,6 +433,8 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// All connected displays, including those without a bar.
+    pub displays: Vec<os::util::Monitor>,
     pub claude_ready: bool,
     pub autostart: bool,
 }
@@ -512,6 +515,7 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            displays: vec![],
             claude_ready: false,
             autostart: false,
         }
@@ -569,9 +573,17 @@ impl State {
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
+    pub fn visible_screens(&self) -> Vec<usize> {
+        let keys: Vec<_> = self.displays.iter().map(|m| m.key.as_str()).collect();
+        self.cfg.bar.visible_screens(&keys)
+    }
+
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {
         let b = &self.cfg.bar;
+        if !self.displays.is_empty() && self.displays.iter().filter(|m| !b.screens.get(&m.key).is_some_and(|s| s.disabled)).nth(1).is_none() {
+            return false;
+        }
         b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
     }
     /// The app buttons of one screen.
