@@ -8,7 +8,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_compose::painter::reads_rtl;
+use smooth_compose::painter::starts_rtl;
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::{rtl, tr};
@@ -692,7 +692,7 @@ impl App {
         let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
         // The text begins at the edge where reading does.
         let left = if rtl() { r.right() - sh.measure(&shown, size, 400, None).0 } else { r.x };
-        t.place(sh.char_at(&shown, size, 400, x - left, rtl() && reads_rtl(&shown)), select);
+        t.place(sh.char_at(&shown, size, 400, x - left, starts_rtl(&shown)), select);
         self.dirty |= topic::EDIT;
     }
     /// Typing into a field; `true` when it changed the text.
@@ -701,9 +701,9 @@ impl App {
         let t = self.st.drafts.entry(f).or_default();
         let before = t.text.clone();
         match k {
-            // Where the layout and the text run from right to left, what comes next is on the left.
+            // In a text that is read from right to left, what comes next is on the left.
             VK_LEFT | VK_RIGHT => t.go(
-                match ((k == VK_RIGHT) != (rtl() && reads_rtl(&t.text)), ctrl) {
+                match ((k == VK_RIGHT) != (f != Field::WifiPassword && starts_rtl(&t.text)), ctrl) {
                     (true, false) => Move::Right,
                     (true, true) => Move::WordRight,
                     (false, false) => Move::Left,

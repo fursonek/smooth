@@ -39,7 +39,14 @@ type Key = (u32, u16, Align, bool, bool, bool);
 /// Whether a text has letters that are written from right to left. It is then read that way as a whole, also when it begins
 /// with a name in Latin letters. Digits alone say nothing: `482 913` must not become `913 482`.
 pub fn reads_rtl(s: &str) -> bool {
-    s.chars().any(|c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}') && c.is_alphabetic())
+    s.chars().any(rtl_letter)
+}
+/// The same for a text somebody types: its first letter decides, so that it does not turn around while more is written.
+pub fn starts_rtl(s: &str) -> bool {
+    s.chars().find(|c| c.is_alphabetic()).is_some_and(rtl_letter)
+}
+fn rtl_letter(c: char) -> bool {
+    matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}') && c.is_alphabetic()
 }
 
 /// The sign that points the other way, for those that mean "back" or "further".
@@ -180,15 +187,17 @@ impl Shared {
         unsafe {
             let f = self.format(size, weight, Align::Left, false, false, rtl)?;
             let l = self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, w, 1e5)?;
+            // It fits, so a rounding must not end it with an ellipsis.
+            l.SetTrimming(&DWRITE_TRIMMING::default(), None)?;
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
             Ok(l)
         }
     }
     /// How far from the left edge of the text the caret stands behind so many characters. `rtl`: how the text is read.
     pub fn caret_at(&self, text: &str, size: f32, weight: u16, at: usize, rtl: bool) -> f32 {
-        if rtl && at >= text.chars().count() {
-            // Digits run the other way, but what follows them goes to the left of them.
-            return 0.0;
+        // The ends are at the edges, also when the first or the last word runs the other way.
+        if at == 0 || at >= text.chars().count() {
+            return if (at == 0) == rtl { self.measure(text, size, weight, None).0 } else { 0.0 };
         }
         // Behind the character before it, as that is where the next one goes.
         let before: usize = text.chars().take(at).map(char::len_utf16).sum();
@@ -200,10 +209,37 @@ impl Shared {
             Err(_) => 0.0,
         }
     }
+    /// Where the characters from `from` to `to` are: left and right edges, counted from the left edge of the text. There are
+    /// several pieces where words run in both directions.
+    pub fn pieces(&self, text: &str, size: f32, weight: u16, (from, to): (usize, usize), rtl: bool) -> Vec<(f32, f32)> {
+        let units = |n: usize| text.chars().take(n).map(char::len_utf16).sum::<usize>();
+        let (at, end) = (units(from), units(to));
+        if at >= end {
+            return vec![];
+        }
+        // Never more pieces than characters.
+        let mut found = vec![DWRITE_HIT_TEST_METRICS::default(); end - at];
+        let mut n = 0;
+        let hit = self.line(text, size, weight, rtl).and_then(|l| unsafe { l.HitTestTextRange(at as u32, (end - at) as u32, 0.0, 0.0, Some(&mut found), &mut n) });
+        if hit.is_err() {
+            return vec![];
+        }
+        let mut all: Vec<_> = found.iter().take(n as usize).map(|m| (m.left, m.left + m.width)).collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Pieces that touch are one.
+        all.dedup_by(|next, last| {
+            let touch = next.0 <= last.1 + 0.5;
+            if touch {
+                last.1 = last.1.max(next.1);
+            }
+            touch
+        });
+        all
+    }
     /// Which character is at `x`, counted from the left edge of the text.
     pub fn char_at(&self, text: &str, size: f32, weight: u16, x: f32, rtl: bool) -> usize {
-        if rtl && x <= 0.0 {
-            return text.chars().count();
+        if x <= 0.0 || x >= self.measure(text, size, weight, None).0 {
+            return if (x <= 0.0) == rtl { text.chars().count() } else { 0 };
         }
         unsafe {
             let (mut trail, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
@@ -459,6 +495,16 @@ impl<'a> Painter<'a> {
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
+    /// What is typed into a field, whole and from the side where the layout begins. It is laid out just as `caret_at` and
+    /// `pieces` see it, so a space at the end counts too.
+    pub fn typed(&self, s: &str, a: Rect, size: f32, weight: u16, col: Color, rtl: bool) {
+        let (Some(b), Ok(l)) = (self.brush(col), self.gfx.shared.line(s, size, weight, rtl)) else { return };
+        let at = self.at(rect(a.x, a.y, self.measure(s, size, weight), a.h));
+        unsafe {
+            let _ = l.SetMaxHeight(at.h);
+            self.dc.DrawTextLayout(v2(at.x, at.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        }
+    }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
         self.gfx.shared.measure(s, size, weight, None).0
     }
@@ -583,6 +629,39 @@ mod tests {
         }
         for s in ["", "Settings", "482 913", "-5°", "٣٤", "Привет", "日本語"] {
             assert!(!reads_rtl(s), "{s}");
+        }
+    }
+    #[test]
+    fn the_first_letter_says_how_a_typed_text_is_read() {
+        for s in ["مرحبا Smooth بك", "10 دقائق", "\"نعم\" yes", "שלום"] {
+            assert!(starts_rtl(s), "{s}");
+        }
+        for s in ["", "13:00", "Smooth مرحبا", "••••", "٣٤"] {
+            assert!(!starts_rtl(s), "{s}");
+        }
+    }
+    #[test]
+    fn a_selection_in_two_directions_has_pieces() {
+        let sh = Shared::new(&unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }.unwrap()).unwrap();
+        let text = "مرحبا Smooth بك";
+        let w = sh.measure(text, 13.0, 400, None).0;
+        let pieces = |from, to| sh.pieces(text, 13.0, 400, (from, to), true);
+        // From inside the first word to inside of "Smooth": the end of the one, a gap, and the beginning of the other.
+        let two = pieces(2, 9);
+        assert_eq!(two.len(), 2, "{two:?}");
+        assert!(two[0].1 < two[1].0 && two[1].1 < w, "{two:?}");
+        let whole = pieces(0, 15);
+        assert!(whole.len() == 1 && whole[0].0.abs() < 1.0 && (whole[0].1 - w).abs() < 1.0, "{whole:?} of {w}");
+        assert_eq!((pieces(1, 4).len(), pieces(7, 10).len(), pieces(3, 3).len()), (1, 1, 0));
+        // A space at the end has its place too.
+        let (word, spaced) = (sh.measure("مرحبا", 13.0, 400, None).0, sh.measure("مرحبا ", 13.0, 400, None).0);
+        assert!((spaced - word - sh.caret_at("مرحبا ", 13.0, 400, 5, true)).abs() < 1.0 && spaced > word + 1.0);
+        // Both ends of a text are at its edges, whichever way the words there run.
+        for (s, rtl) in [("Smooth مرحبا", false), ("مرحبا Smooth", true), ("10 دقائق", true)] {
+            let (n, w) = (s.chars().count(), sh.measure(s, 13.0, 400, None).0);
+            let ends = if rtl { [w, 0.0] } else { [0.0, w] };
+            assert_eq!([0, n].map(|i| sh.caret_at(s, 13.0, 400, i, rtl)), ends, "{s}");
+            assert_eq!(ends.map(|x| sh.char_at(s, 13.0, 400, x, rtl)), [0, n], "{s}");
         }
     }
     #[test]

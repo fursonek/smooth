@@ -1,6 +1,7 @@
 //! The controls. A view is a function that draws itself and says what can be clicked;
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
+use smooth_compose::painter::starts_rtl;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
 use smooth_core::color::{Color, Palette};
 use smooth_core::{rect, Rect};
@@ -356,36 +357,29 @@ impl<'a, 'p> Ui<'a, 'p> {
         if shown.is_empty() {
             self.text(placeholder, a, size, 400, self.c.faint);
         }
+        let (sh, rtl) = (self.p.shared(), starts_rtl(&shown));
         // From where the text begins in the field, which is the right edge in a mirrored layout.
-        let (sh, rtl) = (self.p.shared(), self.p.rtl(&shown));
-        let x = |at: usize| {
-            let left = sh.caret_at(&shown, size, 400, at, rtl);
-            if self.p.mirrored() {
-                self.p.measure(&shown, size, 400) - left
-            } else {
-                left
-            }
+        let width = self.p.mirrored().then(|| self.p.measure(&shown, size, 400));
+        let left = sh.caret_at(&shown, size, 400, if on { t.display_caret() } else { t.caret }, rtl);
+        let caret = width.map_or(left, |w| w - left);
+        let pieces = |range: (usize, usize)| {
+            let all = sh.pieces(&shown, size, 400, range, rtl).into_iter();
+            all.map(|(l, r)| width.map_or((l, r), |w| (w - r, w - l))).collect::<Vec<_>>()
         };
-        let between = |a: usize, b: usize| (x(a).min(x(b)), x(a).max(x(b)));
-        let caret = x(if on { t.display_caret() } else { t.caret });
-        let preedit = on.then(|| t.preedit_range()).flatten().map(|(l, r)| between(l, r));
-        let marked = if preedit.is_some() {
-            None
-        } else {
-            let m = t.selection();
-            (m.0 != m.1).then(|| between(m.0, m.1))
-        };
+        let preedit = on.then(|| t.preedit_range()).flatten();
+        let marked = if on && preedit.is_none() { pieces(t.selection()) } else { vec![] };
+        let preedit = preedit.map(pieces).unwrap_or_default();
         // Keep the caret in view.
         let shift = (caret - a.w + 4.0).max(0.0);
         self.out.edits.push((f, rect(a.x - shift, a.y, a.w + shift, a.h), size));
         self.p.clip(a.inset(-1.0, 0.0));
-        if let Some((l, r)) = marked.filter(|_| on) {
+        for (l, r) in marked {
             self.p.fill(rect(a.x + l - shift, a.cy() - size * 0.75, r - l, size * 1.5), 4.0, self.c.accent.alpha(0.35));
         }
         if !shown.is_empty() {
-            self.text(&shown, rect(a.x - shift, a.y, a.w + shift + 1000.0, a.h), size, 400, self.c.text);
+            self.p.typed(&shown, rect(a.x - shift, a.y, a.w, a.h), size, 400, self.c.text, rtl);
         }
-        if let Some((l, r)) = preedit {
+        for (l, r) in preedit {
             let y = a.cy() + size * 0.65;
             self.p.fill(rect(a.x + l - shift, y, (r - l).max(2.0), 1.5), 0.75, self.c.accent.alpha(0.85));
         }
