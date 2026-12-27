@@ -456,6 +456,14 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// The picture of an app button, on the bar and among those that do not fit.
+pub fn app_icon(st: &State, id: &str) -> Drawn {
+    match st.icon(st.cfg.bar.icons.get(id).map_or(id, |k| k)) {
+        Some(b) => Drawn::Icon(b, 1.0),
+        None => Drawn::Letter(st.app_name(id)),
+    }
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
@@ -477,16 +485,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
             let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = Some(name.clone());
+            s.tip = Some(name);
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
-            let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-            let draw = match ui.st.icon(key) {
-                Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
-            };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
+            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw: app_icon(st, &t.id), magnify: true });
             if !t.windows.is_empty() {
                 let w = if on {
                     16.0

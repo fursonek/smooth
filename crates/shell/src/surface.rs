@@ -500,7 +500,7 @@ impl Page {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
                         }
                     }
-                    if self.held.as_deref() != Some(&s.key) {
+                    if fresh || self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
                     }
                     if fresh && !first {
@@ -528,10 +528,10 @@ impl Page {
         self.out.sprites = list;
         Ok(())
     }
-    /// Put a held sprite under the pointer.
-    pub fn carry(&self, key: &str, x: f32, k: f32) -> Result<()> {
+    /// Put a held sprite under the pointer; without `y` it stays on its line.
+    pub fn carry(&self, key: &str, x: f32, y: Option<f32>, k: f32) -> Result<()> {
         if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
-            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (s.r.y * k).round(), None)?;
+            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (y.map_or(s.r.y, |y| y - s.r.h / 2.0) * k).round(), None)?;
         }
         Ok(())
     }

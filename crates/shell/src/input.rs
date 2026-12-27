@@ -11,7 +11,7 @@ use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item};
+use smooth_core::layout::{drop_index, move_item, nearest};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -36,7 +36,7 @@ pub enum Grab {
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
-    /// An app being moved along the bar.
+    /// An app being moved along the bar, or among those that do not fit.
     App(String, isize),
     Island(Island),
     /// A window hanging on the pointer by its picture.
@@ -131,12 +131,16 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
-                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
-                        let place = *place;
+                    (slot, Some(key)) if far > APP_DRAG => {
+                        let (slot, place) = (*slot, *place);
                         self.hide_tip();
-                        self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        self.feel(n, slot, place, None);
+                        if slot == Slot::Pop {
+                            // Its place is about to belong to another one.
+                            self.point(n, None);
+                        }
                         self.grab = Grab::App(key, h);
-                        self.drag_app(n, x);
+                        self.drag_app(n, x, y);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
@@ -171,7 +175,7 @@ impl App {
                 let (f, slot) = (*f, *slot);
                 self.place_caret(n, slot, f, x, true);
             }
-            Grab::App(..) => self.drag_app(n, x),
+            Grab::App(..) => self.drag_app(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -560,29 +564,56 @@ impl App {
         }
     }
 
-    fn drag_app(&mut self, n: usize, x: f32) {
+    /// Along the bar, among the apps that do not fit on it, and from one to the other: they share one order.
+    fn drag_app(&mut self, n: usize, x: f32, y: f32) {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
-        let scale = self.screens[n].scale;
-        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
-            s.page.held = Some(id.clone());
-            s.page.carry(&id, x - s.rect.x, scale)
-        });
+        let (bar, screen) = (Slot::Bar(Island::Apps), &self.screens[n]);
+        let more = screen.surface(Slot::Pop).is_some_and(|s| s.what == What::Widget(Island::Apps));
+        let centres = |slot: Slot| -> Vec<(String, (f32, f32))> {
+            let Some(s) = screen.surface(slot) else { return vec![] };
+            s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, (p.r.cx() + s.rect.x, p.r.cy() + s.rect.y)))).collect()
+        };
+        let home = if more && centres(Slot::Pop).iter().any(|c| c.0 == id) { Slot::Pop } else { bar };
+        // Between the two it stays where it was.
+        let over = match screen.hit(&self.st, x, y) {
+            Some((s, _)) if more && (s == bar || s == Slot::Pop) => s,
+            _ => home,
+        };
+        let there = centres(over);
+        let points: Vec<_> = there.iter().map(|c| c.1).collect();
+        let from = there.iter().position(|c| c.0 == id);
+        let to = match from {
+            Some(from) if over == bar => Some(drop_index(&points.iter().map(|p| p.0).collect::<Vec<_>>(), from, x)),
+            _ => nearest(&points, x, y),
+        };
+        let scale = screen.scale;
+        for slot in [bar, Slot::Pop] {
+            let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| {
+                s.page.held = (slot == over).then(|| id.clone());
+                // Outside of the glass it could not be seen.
+                let y = (slot == Slot::Pop).then(|| (y - s.rect.y).clamp(18.0, (s.rect.h - 18.0).max(18.0)));
+                let x = if slot == Slot::Pop { (x - s.rect.x).clamp(18.0, (s.rect.w - 18.0).max(18.0)) } else { x - s.rect.x };
+                if slot == over {
+                    let _ = s.page.carry(&id, x, y, scale);
+                }
+            });
+        }
+        if over != home {
+            self.screens[n].magnify((over == bar).then_some(x), self.motion);
+        }
         // The others make room.
-        let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
-        let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
-        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
-        if to != from {
-            let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
-            if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
-                move_item(&mut self.st.order, a, b);
-                self.windows();
-            }
+        let Some(to) = to.filter(|to| from != Some(*to)) else { return };
+        let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
+        if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &there[to].0)) {
+            move_item(&mut self.st.order, a, b);
+            self.windows();
         }
     }
     fn drop_app(&mut self, n: usize, _id: &str) {
-        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
+        for slot in [Slot::Bar(Island::Apps), Slot::Pop] {
+            let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.page.held = None);
+        }
         self.dirty |= topic::APPS;
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {

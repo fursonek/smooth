@@ -76,6 +76,12 @@ pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {
     i
 }
 
+/// The centre closest to a point.
+pub fn nearest(centres: &[(f32, f32)], x: f32, y: f32) -> Option<usize> {
+    let far = |c: &(f32, f32)| (c.0 - x).hypot(c.1 - y);
+    (0..centres.len()).min_by(|a, b| far(&centres[*a]).total_cmp(&far(&centres[*b])))
+}
+
 pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize) {
     if from != to && from < v.len() && to < v.len() {
         let x = v.remove(from);
@@ -172,6 +178,14 @@ mod tests {
         let mut v = vec![1, 2, 3, 4];
         move_item(&mut v, 0, 2);
         assert_eq!(v, [2, 3, 1, 4]);
+    }
+    #[test]
+    fn a_grid_gives_the_closest_place() {
+        let c = [(50.0, 50.0), (134.0, 50.0), (50.0, 136.0)];
+        assert_eq!(nearest(&c, 95.0, 60.0), Some(1));
+        assert_eq!(nearest(&c, 60.0, 100.0), Some(2));
+        assert_eq!(nearest(&c, 900.0, -40.0), Some(1), "also from outside");
+        assert_eq!(nearest(&[], 0.0, 0.0), None);
     }
     #[test]
     fn input_bounds_tightly_wraps_active_regions() {
