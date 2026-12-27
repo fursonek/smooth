@@ -124,6 +124,7 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::RestartApp(id) => self.restart(&id),
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
@@ -473,6 +474,43 @@ impl App {
         self.starts(&id);
         util::thread("launch", move || {
             apps::launch(&id, admin);
+        });
+    }
+    /// Close the program and open it again. The way it was started (its arguments, its
+    /// elevation) cannot be kept, so a program run as administrator is not offered this.
+    fn restart(&mut self, id: &str) {
+        // Windows of every monitor: the program is to end, not a card on one of them.
+        let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).map(|o| o == id).unwrap_or(false)).map(|w| w.pid).collect();
+        pids.sort_unstable();
+        pids.dedup();
+        if pids.is_empty() {
+            return self.launch(id.to_string(), false);
+        }
+        self.expect();
+        self.close(false);
+        let id = id.to_string();
+        util::thread("restart", move || {
+            for p in &pids {
+                if wins::elevated(*p) {
+                    return; // Ending it needs permission, and starting it again would not be as administrator.
+                }
+            }
+            let mut windows = Vec::new();
+            for w in wins::Lister::default().list() {
+                if w.exe.eq_ignore_ascii_case(&id) {
+                    windows.push(w.hwnd);
+                }
+            }
+            for h in windows {
+                wins::close(h);
+            }
+            // Most programs end when their window is closed. Whoever stays is asked harder.
+            for p in &pids {
+                if !wins::wait_exit(*p, Duration::from_secs(5)) && !wins::end_task(*p) {
+                    return;
+                }
+            }
+            apps::launch(&id, false);
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {

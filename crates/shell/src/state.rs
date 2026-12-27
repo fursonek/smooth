@@ -169,6 +169,7 @@ pub enum Act {
     ResetIcon(String),
     CloseApp(String),
     EndTask(String),
+    RestartApp(String),
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
