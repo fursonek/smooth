@@ -101,6 +101,8 @@ pub enum Role {
     Radio(bool),
     Slider,
     Field,
+    /// Read-only information for screen readers and keyboard scrolling; not clickable.
+    Text,
 }
 
 #[derive(Clone)]
@@ -243,6 +245,14 @@ impl<'a, 'p> Ui<'a, 'p> {
             pic: None,
         });
         self.out.spots.last_mut().unwrap()
+    }
+    /// Declare a read-only area for screen readers and keyboard scrolling without making it clickable.
+    pub fn info(&mut self, r: Rect, label: &str, detail: String) -> &mut Spot {
+        let s = self.spot(r, label, 12.0, Act::None);
+        s.role = Role::Text;
+        s.detail = detail;
+        s.glow = None;
+        s
     }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);

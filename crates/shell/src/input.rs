@@ -958,6 +958,9 @@ impl App {
         let Some((w, slot, p)) = self.focus else { return };
         let Some(n) = self.index(w) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, p).map(|(s, r)| (s.clone(), r)) else { return };
+        if s.role == Role::Text {
+            return;
+        }
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
         let act = if menu { s.alt } else { s.act };
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
@@ -1274,6 +1277,7 @@ impl App {
                 self.dirty |= topic::EDIT;
                 self.edited(*f);
             }
+            (_, Act::None) if s.role == Role::Text => {}
             _ => self.act(s.act, At { monitor: self.screens[n].m.id, slot, from: r, x: r.x, y: r.bottom() }),
         }
     }

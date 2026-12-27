@@ -273,7 +273,7 @@ pub(super) fn device_battery_glyph(d: &Peripheral) -> char {
 }
 
 fn device_battery_text(d: &Peripheral) -> String {
-    d.percent.map_or_else(|| if d.level.is_empty() { d.detail.clone() } else { d.level.clone() }, smooth_core::i18n::percent)
+    d.level_label().unwrap_or_else(|| d.detail.clone())
 }
 
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
@@ -863,6 +863,23 @@ mod tests {
         assert!(label.contains("Headphones") && label.contains("Mouse"));
         assert!(size(&st, &sh, ctx, Island::Batteries).0 > one + 20.0);
         assert_ne!(device_battery_glyph(&st.device_batteries()[0]), device_battery_glyph(&st.device_batteries()[1]));
+    }
+
+    #[test]
+    fn device_battery_text_prefers_level_text_and_keeps_detail_fallback() {
+        use super::*;
+        let xinput = Peripheral { name: "Xbox".into(), kind: DeviceKind::Gamepad, percent: Some(60), level: "Medium".into(), live: true, ..Default::default() };
+        let empty = Peripheral { name: "Xbox".into(), kind: DeviceKind::Gamepad, percent: Some(5), level: "Empty".into(), live: true, ..Default::default() };
+        let detail_only = Peripheral { name: "Earbuds".into(), kind: DeviceKind::Headset, detail: "L 40%, R 80%".into(), live: true, ..Default::default() };
+        let numeric = Peripheral { name: "Mouse".into(), kind: DeviceKind::Mouse, percent: Some(93), live: true, ..Default::default() };
+        assert_eq!(device_battery_text(&xinput), "Medium");
+        assert_eq!(device_battery_text(&empty), "Empty");
+        assert_eq!(device_battery_text(&detail_only), "L 40%, R 80%");
+        assert_eq!(device_battery_text(&numeric), "93%");
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.peripheral_batteries = Some(vec![xinput, detail_only]);
+        assert_eq!(detail(&st, Island::Batteries), "Xbox · Medium, Earbuds · L 40%, R 80%");
     }
 
     #[test]

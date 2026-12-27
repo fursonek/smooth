@@ -1,7 +1,7 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Out, Role, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
@@ -37,6 +37,10 @@ fn strip(i: i32, total: f32, k: f32) -> (f32, f32) {
     // A hair less than whole pixels, as layers round up.
     (y, (tile - 0.01 / k).min(total - y).max(1.0))
 }
+fn hit_in(spots: &[Spot], x: f32, y: f32) -> Option<usize> {
+    spots.iter().rposition(|s| s.role != Role::Text && s.r.contains(x, y))
+}
+
 fn tile(k: f32) -> f32 {
     (TILE * k).round() / k
 }
@@ -622,9 +626,9 @@ impl Page {
     pub fn hit(&self, x: f32, y: f32) -> Option<Place> {
         if let Some(b) = self.body.as_ref().filter(|b| b.area.contains(x, y)) {
             let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
-            return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(Place::Body);
+            return hit_in(&b.out.spots, bx, by).map(Place::Body);
         }
-        self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
+        hit_in(&self.out.spots, x, y).map(Place::Chrome)
     }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
@@ -903,5 +907,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn hit_testing_skips_read_only_text_spots() {
+        let spot = |r, role| Spot {
+            r,
+            act: crate::state::Act::None,
+            alt: crate::state::Act::None,
+            label: String::new(),
+            detail: String::new(),
+            role,
+            glow: None,
+            value: 0.0,
+            tip: None,
+            drag: None,
+            take: None,
+            pic: None,
+        };
+        let spots = [spot(rect(0.0, 0.0, 200.0, 40.0), Role::Button), spot(rect(0.0, 0.0, 200.0, 40.0), Role::Text), spot(rect(0.0, 50.0, 200.0, 40.0), Role::Text)];
+        assert_eq!(hit_in(&spots, 10.0, 10.0), Some(0));
+        assert_eq!(hit_in(&spots, 10.0, 60.0), None);
     }
 }

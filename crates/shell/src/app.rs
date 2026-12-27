@@ -556,8 +556,8 @@ impl App {
     }
 
     fn wants_batteries(&self) -> bool {
-        matches!(self.panel(), Some(What::Quick(Quick::Power) | What::Widget(Island::Batteries)))
-            || self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here && s.island(Island::Batteries).is_some())
+        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        wants_batteries(self.panel(), bar, &self.st.cfg.bar.order)
     }
 
     fn tick(&mut self, t: Tick) {
@@ -2295,6 +2295,10 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+fn wants_batteries(panel: Option<&What>, bar: bool, order: &[Island]) -> bool {
+    matches!(panel, Some(What::Quick(Quick::Power) | What::Widget(Island::Batteries))) || bar && order.contains(&Island::Batteries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2352,5 +2356,20 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn battery_refresh_tracks_configured_island_and_open_panels() {
+        let with_island = [Island::Status, Island::Pill, Island::Apps, Island::Batteries];
+        let without_island = [Island::Status, Island::Pill, Island::Apps];
+        // Still refreshes when configured on a visible bar even if layout crowded the island out.
+        assert!(wants_batteries(None, true, &with_island));
+        assert!(!wants_batteries(None, true, &without_island));
+        // Stops when no bar is visible and no battery panel is open.
+        assert!(!wants_batteries(None, false, &with_island));
+        assert!(!wants_batteries(Some(&What::Quick(Quick::Sound)), false, &with_island));
+        // Open battery panels always refresh regardless of bar visibility or island config.
+        assert!(wants_batteries(Some(&What::Quick(Quick::Power)), false, &without_island));
+        assert!(wants_batteries(Some(&What::Widget(Island::Batteries)), false, &without_island));
     }
 }

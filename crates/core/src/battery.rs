@@ -27,6 +27,17 @@ pub struct Peripheral {
     pub live: bool,
 }
 
+impl Peripheral {
+    /// Display text for the battery level, preferring coarse text over illustrative numbers.
+    pub fn level_label(&self) -> Option<String> {
+        let level = self.level.trim();
+        if !level.is_empty() {
+            return Some(level.to_string());
+        }
+        self.percent.map(crate::i18n::percent)
+    }
+}
+
 #[derive(Deserialize)]
 struct Snapshot {
     version: u32,
@@ -68,10 +79,11 @@ fn readings(devices: Vec<Reading>) -> Vec<Peripheral> {
             let live = d.connected.unwrap_or(true) && !d.asleep && (d.live.unwrap_or(true) || (percent.is_none() && d.charging));
             let charging = live && d.charging;
             let detail = if live { d.detail } else { String::new() };
-            if d.name.trim().is_empty() || (percent.is_none() && d.level.is_empty() && detail.is_empty() && !charging) {
+            let level = d.level.trim().to_string();
+            if d.name.trim().is_empty() || (percent.is_none() && level.is_empty() && detail.is_empty() && !charging) {
                 return None;
             }
-            Some(Peripheral { name: d.name, kind: d.kind, percent, level: d.level, detail, charging, live })
+            Some(Peripheral { name: d.name, kind: d.kind, percent, level, detail, charging, live })
         })
         .collect()
 }
@@ -114,5 +126,22 @@ mod tests {
         assert_eq!(devices[2].kind, DeviceKind::Other);
         assert!(poll(b"[]").unwrap().is_empty());
         assert!(poll(b"bad JSON").is_none());
+    }
+
+    #[test]
+    fn level_label_prefers_nonempty_text_over_illustrative_percent() {
+        let medium = Peripheral { name: "Xbox".into(), kind: DeviceKind::Gamepad, percent: Some(60), level: "Medium".into(), live: true, ..Default::default() };
+        let empty = Peripheral { name: "Xbox".into(), kind: DeviceKind::Gamepad, percent: Some(5), level: "Empty".into(), live: true, ..Default::default() };
+        let numeric = Peripheral { name: "Mouse".into(), kind: DeviceKind::Mouse, percent: Some(81), level: "   ".into(), live: true, ..Default::default() };
+        let detail_only = Peripheral { name: "Earbuds".into(), kind: DeviceKind::Headset, detail: "L 40%, R 80%".into(), live: true, ..Default::default() };
+        assert_eq!(medium.level_label().as_deref(), Some("Medium"));
+        assert_eq!(empty.level_label().as_deref(), Some("Empty"));
+        assert_eq!(numeric.level_label().as_deref(), Some("81%"));
+        assert_eq!(detail_only.level_label(), None);
+
+        let devices = poll(br#"[{"name":"Blank","percent":-1,"levelText":"   "},{"name":"Trimmed","percent":60,"levelText":" Medium "}]"#).unwrap();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].level, "Medium");
+        assert_eq!(devices[0].percent, Some(60));
     }
 }

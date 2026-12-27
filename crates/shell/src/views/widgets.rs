@@ -564,18 +564,8 @@ pub(super) fn battery_rows_height(st: &State) -> f32 {
 pub(super) fn battery_rows(ui: &mut Ui, mut a: Rect) {
     let c = ui.c;
     for d in ui.st.device_batteries() {
-        let mut r = a.cut_top(BATTERY_ROW).inset(12.0, 2.0);
-        let col = if d.live { c.text } else { c.dim };
-        let glyph = device_battery_glyph(d);
-        ui.p.icon(glyph, r.cut_left(20.0), 17.0, col);
-        r.cut_left(12.0);
-        let percent = d.percent.map(smooth_core::i18n::percent);
-        let level = percent.as_deref().unwrap_or(&d.level);
-        if !level.is_empty() {
-            let width = (ui.p.measure(level, 12.5, 600) + 10.0).min(r.w / 3.0);
-            ui.right(level, r.cut_right(width), 12.5, 600, col);
-            r.cut_right(8.0);
-        }
+        let row = a.cut_top(BATTERY_ROW).inset(12.0, 2.0);
+        let level = d.level_label().unwrap_or_default();
         let sub = if !d.live {
             tr("Last known")
         } else if !d.detail.is_empty() {
@@ -585,6 +575,17 @@ pub(super) fn battery_rows(ui: &mut Ui, mut a: Rect) {
         } else {
             ""
         };
+        ui.info(row, &d.name, battery_row_status(d, &level));
+        let mut r = row;
+        let col = if d.live { c.text } else { c.dim };
+        let glyph = device_battery_glyph(d);
+        ui.p.icon(glyph, r.cut_left(20.0), 17.0, col);
+        r.cut_left(12.0);
+        if !level.is_empty() {
+            let width = (ui.p.measure(&level, 12.5, 600) + 10.0).min(r.w / 3.0);
+            ui.right(&level, r.cut_right(width), 12.5, 600, col);
+            r.cut_right(8.0);
+        }
         if sub.is_empty() {
             ui.text(&d.name, r, 13.0, 600, col);
         } else {
@@ -592,6 +593,22 @@ pub(super) fn battery_rows(ui: &mut Ui, mut a: Rect) {
             ui.text(sub, rect(r.x, r.y + 21.0, r.w, 16.0), 11.5, 400, c.dim);
         }
     }
+}
+
+fn battery_row_status(d: &smooth_core::battery::Peripheral, level: &str) -> String {
+    let mut parts = Vec::new();
+    if !level.is_empty() {
+        parts.push(level);
+    }
+    if d.live && !d.detail.is_empty() {
+        parts.push(d.detail.as_str());
+    }
+    if d.charging {
+        parts.push(tr("Charging"));
+    } else if !d.live {
+        parts.push(tr("Last known"));
+    }
+    parts.join(", ")
 }
 
 #[cfg(test)]
@@ -659,5 +676,47 @@ mod tests {
         st.cfg.home.media = true;
         ctx.h = 300.0;
         assert_eq!(size(&st, ctx, &what).1, 210.0);
+    }
+
+    #[test]
+    fn battery_rows_declare_read_only_spots_with_status() {
+        use smooth_core::battery::{DeviceKind, Peripheral};
+        use windows::Win32::System::WinRT::*;
+        std::thread::spawn(|| {
+            let mut st = example();
+            st.peripheral_batteries = Some(vec![
+                Peripheral { name: "Xbox".into(), kind: DeviceKind::Gamepad, percent: Some(60), level: "Medium".into(), charging: true, live: true, ..Default::default() },
+                Peripheral { name: "Earbuds".into(), kind: DeviceKind::Headset, detail: "L 40%, R 80%".into(), charging: true, live: true, ..Default::default() },
+                Peripheral { name: "Mouse".into(), kind: DeviceKind::Mouse, percent: Some(81), live: false, ..Default::default() },
+            ]);
+            let h = battery_rows_height(&st);
+            let _queue = unsafe {
+                RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+                CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap()
+            };
+            let gfx = smooth_compose::Gfx::new().unwrap();
+            let mut out = Out::default();
+            gfx.offscreen(340, h.ceil() as u32, 1.0, |p| {
+                let mut ui = Ui::new(p, &st, Ctx { w: 1280.0, h: 800.0, monitor: 1, apps: 0 });
+                let area = ui.p.area();
+                battery_rows(&mut ui, area);
+                out = ui.out;
+            })
+            .unwrap();
+            assert_eq!(out.spots.len(), 3);
+            for s in &out.spots {
+                assert_eq!(s.role, Role::Text);
+                assert!(matches!(s.act, Act::None));
+                assert!(matches!(s.alt, Act::None));
+                assert_eq!(s.glow, None);
+            }
+            assert_eq!((out.spots[0].label.as_str(), out.spots[0].detail.as_str()), ("Xbox", "Medium, Charging"));
+            assert_eq!((out.spots[1].label.as_str(), out.spots[1].detail.as_str()), ("Earbuds", "L 40%, R 80%, Charging"));
+            assert_eq!((out.spots[2].label.as_str(), out.spots[2].detail.as_str()), ("Mouse", "81%, Last known"));
+            assert!(out.spots[0].r.bottom() <= out.spots[1].r.y);
+            assert!(out.spots[1].r.bottom() <= out.spots[2].r.y);
+        })
+        .join()
+        .unwrap();
     }
 }

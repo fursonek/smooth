@@ -303,21 +303,30 @@ fn property<T: RuntimeType + 'static>(props: &IMapView<HSTRING, IInspectable>, k
     props.Lookup(key).ok()?.cast::<IReference<T>>().ok()?.Value().ok()
 }
 
+fn in_family(category: &str, root: &str) -> bool {
+    let mut parts = category.split('.');
+    root.split('.').all(|expected| parts.next().is_some_and(|actual| actual.eq_ignore_ascii_case(expected))) && parts.all(|p| !p.is_empty())
+}
+
+fn category_kind(category: &str) -> Option<DeviceKind> {
+    const FAMILIES: &[(&[&str], DeviceKind)] = &[
+        (&["Input.Mouse", "Input.Mice"], DeviceKind::Mouse),
+        (&["Input.Keyboard", "Input.Keyboards"], DeviceKind::Keyboard),
+        (&["Input.Touchpad", "Input.Touchpads", "Input.Digitizer.Touchpad", "Input.Digitizer.Touchpads"], DeviceKind::Touchpad),
+        (&["Input.Gaming.Headset", "Input.Gaming.Headsets"], DeviceKind::Headset),
+        (&["Input.Gaming"], DeviceKind::Gamepad),
+        (&["Audio.Speaker", "Audio.Speakers"], DeviceKind::Speaker),
+        (&["Audio.Headphone", "Audio.Headphones", "Audio.Headset", "Audio.Headsets", "Communication.Headset", "Communication.Headsets"], DeviceKind::Headset),
+        (&["Communication.Phone", "Communication.Phones"], DeviceKind::Phone),
+    ];
+    FAMILIES.iter().find_map(|(roots, kind)| roots.iter().any(|root| in_family(category, root)).then_some(*kind))
+}
+
 fn bluetooth_kind(props: &IMapView<HSTRING, IInspectable>) -> Option<DeviceKind> {
     let value = props.Lookup(AEP_CATEGORY).ok()?.cast::<IPropertyValue>().ok()?;
     let mut categories = Array::new();
     value.GetStringArray(&mut categories).ok()?;
-    categories.iter().find_map(|c| match c.to_string().as_str() {
-        "Input.Mouse" => Some(DeviceKind::Mouse),
-        "Input.Keyboard" => Some(DeviceKind::Keyboard),
-        "Input.Touchpad" | "Input.Digitizer.Touchpad" => Some(DeviceKind::Touchpad),
-        "Input.Gaming" => Some(DeviceKind::Gamepad),
-        "Audio.Speaker" | "Audio.Speakers" => Some(DeviceKind::Speaker),
-        "Audio.Headphones" => Some(DeviceKind::Headset),
-        c if c.starts_with("Communication.Headset") => Some(DeviceKind::Headset),
-        c if c.starts_with("Communication.Phone") => Some(DeviceKind::Phone),
-        _ => None,
-    })
+    categories.iter().find_map(|c| category_kind(&c.to_string()))
 }
 
 fn address(text: &str) -> Option<u64> {
@@ -521,6 +530,49 @@ fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aep_categories_match_families_without_unrelated_prefixes() {
+        for (category, expected) in [
+            ("Input.Gaming.Gamepad", Some(DeviceKind::Gamepad)),
+            ("Input.Gaming.Controller", Some(DeviceKind::Gamepad)),
+            ("Input.Gaming", Some(DeviceKind::Gamepad)),
+            ("Input.Gaming.Headset", Some(DeviceKind::Headset)),
+            ("Audio.Headphone", Some(DeviceKind::Headset)),
+            ("Audio.Headphones", Some(DeviceKind::Headset)),
+            ("Audio.Headphone.OverEar", Some(DeviceKind::Headset)),
+            ("Audio.Headset", Some(DeviceKind::Headset)),
+            ("Audio.Headsets", Some(DeviceKind::Headset)),
+            ("Communication.Headset.Bluetooth", Some(DeviceKind::Headset)),
+            ("Audio.Speaker", Some(DeviceKind::Speaker)),
+            ("Audio.Speakers.Bluetooth", Some(DeviceKind::Speaker)),
+            ("Input.Mouse", Some(DeviceKind::Mouse)),
+            ("Input.Mouse.Bluetooth", Some(DeviceKind::Mouse)),
+            ("Input.Mice", Some(DeviceKind::Mouse)),
+            ("Input.Keyboard", Some(DeviceKind::Keyboard)),
+            ("Input.Keyboards.Wireless", Some(DeviceKind::Keyboard)),
+            ("Input.Touchpad", Some(DeviceKind::Touchpad)),
+            ("Input.Digitizer.Touchpad.Precision", Some(DeviceKind::Touchpad)),
+            ("Communication.Phone.Mobile", Some(DeviceKind::Phone)),
+            ("Communication.Phones", Some(DeviceKind::Phone)),
+            ("audio.headphone", Some(DeviceKind::Headset)),
+            ("Input.GamingAudio", None),
+            ("Input.Mousepad", None),
+            ("Input.KeyboardDock", None),
+            ("Input.Digitizer.Pen", None),
+            ("Audio.Speakerphone", None),
+            ("Audio.HeadphoneAmp", None),
+            ("Audio.Microphone", None),
+            ("Communication.HeadsetAdapter", None),
+            ("Communication.PhoneBook", None),
+            ("Imaging.Camera", None),
+            ("Input.Mouse.", None),
+            ("Input.Mouse..Optical", None),
+            ("", None),
+        ] {
+            assert_eq!(category_kind(category), expected, "{category}");
+        }
+    }
 
     #[test]
     fn bluetooth_batteries_follow_the_physical_device() {

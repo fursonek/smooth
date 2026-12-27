@@ -1,5 +1,5 @@
 //! What screen readers and other tools see: every screen is a small tree of groups with buttons,
-//! switches, sliders and fields in them.
+//! switches, sliders, fields and read-only text in them.
 //!
 //! The answers come from a copy of what is shown, made after every repaint, so a question never
 //! has to wait for the program or look into it halfway through a change.
@@ -329,6 +329,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                     Some(Role::Radio(_)) => UIA_RadioButtonControlTypeId,
                     Some(Role::Slider) => UIA_SliderControlTypeId,
                     Some(Role::Field) => UIA_EditControlTypeId,
+                    Some(Role::Text) => UIA_TextControlTypeId,
                 }
                 .0,
             ),
@@ -467,5 +468,36 @@ mod tests {
             }
         }
         assert_eq!(decode(0), None);
+    }
+
+    #[test]
+    fn read_only_text_nodes_expose_text_semantics_without_action_patterns() {
+        let win = 0x1234;
+        let id = encode(Slot::Pop, Place::Body(0));
+        let node = Node {
+            id,
+            parent: 1,
+            name: "Controller, Medium, Charging".into(),
+            role: Some(Role::Text),
+            r: Rect { x: 0.0, y: 0.0, w: 200.0, h: 40.0 },
+            value: 0.0,
+            text: None,
+            secret: false,
+            hidden: false,
+        };
+        SNAPS.with_borrow_mut(|s| {
+            s.insert(win, Rc::new(Snap { origin: (0, 0), nodes: vec![node], focus: 0 }));
+        });
+        let item: IRawElementProviderSimple = Item { win, id }.into();
+        let control_type = unsafe { item.GetPropertyValue(UIA_ControlTypePropertyId) }.unwrap();
+        assert_eq!(i32::try_from(&control_type).unwrap(), UIA_TextControlTypeId.0);
+        let focusable = unsafe { item.GetPropertyValue(UIA_IsKeyboardFocusablePropertyId) }.unwrap();
+        assert!(bool::try_from(&focusable).unwrap());
+        let name = unsafe { item.GetPropertyValue(UIA_NamePropertyId) }.unwrap();
+        assert_eq!(BSTR::try_from(&name).unwrap().to_string(), "Controller, Medium, Charging");
+        for pattern in [UIA_InvokePatternId, UIA_TogglePatternId, UIA_SelectionItemPatternId, UIA_RangeValuePatternId, UIA_ValuePatternId] {
+            assert!(unsafe { item.GetPatternProvider(pattern) }.is_err(), "{pattern:?}");
+        }
+        SNAPS.with_borrow_mut(|s| s.remove(&win));
     }
 }
