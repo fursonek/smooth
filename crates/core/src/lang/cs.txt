@@ -164,6 +164,7 @@ Devices = Zařízení
 Bluetooth is off = Bluetooth je vypnutý
 No paired devices = Žádná spárovaná zařízení
 Charging = Nabíjení
+Last known = Posledn? zn?m? hodnota
 Plugged in = Připojeno k napájení
 On battery = Na baterii
 Mode = Režim

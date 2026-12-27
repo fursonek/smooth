@@ -164,6 +164,7 @@ Devices = Eszközök
 Bluetooth is off = A Bluetooth ki van kapcsolva
 No paired devices = Nincsenek párosított eszközök
 Charging = Töltés
+Last known = Utols? ismert ?rt?k
 Plugged in = Csatlakoztatva a hálózathoz
 On battery = Akkumulátorról
 Mode = Mód

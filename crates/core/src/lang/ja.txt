@@ -166,6 +166,7 @@ Devices = デバイス
 Bluetooth is off = Bluetoothはオフです
 No paired devices = ペアリング済みのデバイスはありません
 Charging = 充電中
+Last known = ?????
 Plugged in = 電源に接続中
 On battery = バッテリー駆動中
 Mode = モード

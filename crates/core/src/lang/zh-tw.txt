@@ -166,6 +166,7 @@ Devices = 裝置
 Bluetooth is off = 藍牙已關閉
 No paired devices = 沒有已配對的裝置
 Charging = 充電中
+Last known = ??????
 Plugged in = 已接上電源
 On battery = 使用電池中
 Mode = 電源模式

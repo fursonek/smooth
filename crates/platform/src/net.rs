@@ -1,5 +1,6 @@
 //! Connection, Wi-Fi networks, Bluetooth.
 use crate::Post;
+use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -7,9 +8,11 @@ use windows::core::*;
 use windows::Devices::Bluetooth::*;
 use windows::Devices::Enumeration::*;
 use windows::Devices::Radios::*;
+use windows::Foundation::IReference;
 use windows::Networking::Connectivity::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
+use windows_collections::{IIterable, IMapView};
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Wifi {
@@ -284,49 +287,107 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
     Some(format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{s}</name><SSIDConfig><SSID><name>{s}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>{mode}</connectionMode><MSM><security><authEncryption><authentication>{auth_name}</authentication><encryption>{enc_name}</encryption><useOneX>false</useOneX></authEncryption>{key}</security></MSM></WLANProfile>"))
 }
 
-fn paired() -> Vec<Bluetooth> {
-    const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
-    const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
-    let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
-        let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
-        Ok(all
-            .into_iter()
-            .filter_map(|d| {
-                let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
-            })
-            .collect())
-    };
-    let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
-    for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
-        match out.iter_mut().find(|o| o.name == d.name) {
-            Some(o) => o.connected |= d.connected,
-            None => out.push(d),
-        }
+const AEP_CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+const AEP_CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
+const AEP_ADDRESS: &HSTRING = h!("System.Devices.Aep.DeviceAddress");
+const DEVICE_CONTAINER: &HSTRING = h!("System.Devices.ContainerId");
+const DEVICE_PRESENT: &HSTRING = h!("System.Devices.Present");
+const DEVICE_PROBLEM: &HSTRING = h!("System.Devices.DeviceHasProblem");
+const DEVICE_CONNECTED: &HSTRING = h!("{83DA6326-97A6-4088-9453-A1923F573B29} 15");
+const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
+
+fn property<T: RuntimeType + 'static>(props: &IMapView<HSTRING, IInspectable>, key: &HSTRING) -> Option<T> {
+    props.Lookup(key).ok()?.cast::<IReference<T>>().ok()?.Value().ok()
+}
+
+fn address(text: &str) -> Option<u64> {
+    let hex = text.replace([':', '-'], "");
+    if hex.len() != 12 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
     }
-    // Battery levels hang on a driver-level device with a similar name.
-    if out.iter().any(|d| d.connected) {
-        let levels = || -> Result<Vec<(String, u8)>> {
-            let props: windows_collections::IIterable<HSTRING> = vec![BATTERY.clone()].into();
-            let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(h!("System.Devices.DeviceInstanceId:~<\"BTH\""), &props, DeviceInformationKind::Device)?.join()?;
-            Ok(all
-                .into_iter()
-                .filter_map(|d| {
-                    let v = d.Properties().ok()?.Lookup(BATTERY).ok()?.cast::<windows::Foundation::IReference<u8>>().ok()?.Value().ok()?;
-                    Some((d.Name().ok()?.to_string(), v))
-                })
-                .collect())
-        };
-        for (name, v) in levels().unwrap_or_default() {
-            if let Some(d) = out.iter_mut().find(|d| d.connected && name.starts_with(&d.name)) {
-                d.battery = Some(v.min(100));
+    u64::from_str_radix(&hex, 16).ok().filter(|v| *v != 0)
+}
+
+#[derive(Default)]
+struct BluetoothLevels {
+    containers: HashMap<u64, GUID>,
+    levels: HashMap<GUID, (bool, u8)>,
+}
+
+fn bluetooth_levels() -> Result<BluetoothLevels> {
+    let props: IIterable<HSTRING> = [DEVICE_CONTAINER, DEVICE_PRESENT, DEVICE_PROBLEM, DEVICE_CONNECTED, BATTERY].into_iter().cloned().collect::<Vec<_>>().into();
+    let nodes = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(h!("System.Devices.DeviceInstanceId:~<\"BTH\""), &props, DeviceInformationKind::Device)?.join()?;
+    let mut out = BluetoothLevels::default();
+    for node in nodes {
+        let (Ok(id), Ok(props)) = (node.Id(), node.Properties()) else { continue };
+        let id = id.to_string().to_ascii_uppercase();
+        let Some((bus, rest)) = id.split_once('\\') else { continue };
+        if !matches!(bus, "BTHENUM" | "BTHLE" | "BTHLEDEVICE") || property(&props, DEVICE_PRESENT) == Some(false) || property(&props, DEVICE_PROBLEM) == Some(true) {
+            continue;
+        }
+        let Some(container) = property(&props, DEVICE_CONTAINER).filter(|c| *c != GUID::zeroed()) else { continue };
+        if let Some(addr) = rest.strip_prefix("DEV_").and_then(|r| r.split('\\').next()).and_then(address) {
+            out.containers.insert(addr, container);
+        }
+        // Windows sometimes supplies 0 or 255 for an unreported level.
+        if let Some(percent @ 1..=100) = property::<u8>(&props, BATTERY) {
+            let connected = property(&props, DEVICE_CONNECTED).unwrap_or(false);
+            let reading = out.levels.entry(container).or_insert((connected, percent));
+            // A headset's hands-free node can still hold its reading while A2DP is in use.
+            if connected && !reading.0 {
+                *reading = (connected, percent);
             }
         }
     }
-    out.retain(|d| !d.name.is_empty());
+    Ok(out)
+}
+
+pub(crate) fn paired() -> Vec<Bluetooth> {
+    let ask = |selector: Result<HSTRING>| -> Result<_> {
+        let props: IIterable<HSTRING> = [AEP_CONNECTED, AEP_CONTAINER, AEP_ADDRESS].into_iter().cloned().collect::<Vec<_>>().into();
+        DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&selector?, &props, DeviceInformationKind::AssociationEndpoint)?.join()
+    };
+    let classic = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true));
+    let le = ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true));
+    let mut endpoints = Vec::new();
+    for node in classic.into_iter().chain(le).flatten() {
+        let (Ok(name), Ok(props)) = (node.Name(), node.Properties()) else { continue };
+        if name.is_empty() {
+            continue;
+        }
+        let connected = property(&props, AEP_CONNECTED).unwrap_or(false);
+        let container = property(&props, AEP_CONTAINER).filter(|c| *c != GUID::zeroed());
+        let addr = property::<HSTRING>(&props, AEP_ADDRESS).and_then(|s| address(&s.to_string()));
+        endpoints.push((container, addr, Bluetooth { name: name.to_string(), connected, battery: None }));
+    }
+    let levels = if endpoints.iter().any(|(_, _, d)| d.connected) { bluetooth_levels().unwrap_or_default() } else { BluetoothLevels::default() };
+    merge_bluetooth(endpoints, &levels)
+}
+
+fn merge_bluetooth(endpoints: Vec<(Option<GUID>, Option<u64>, Bluetooth)>, levels: &BluetoothLevels) -> Vec<Bluetooth> {
+    let mut out = Vec::<(Option<GUID>, Option<u64>, Bluetooth)>::new();
+    for (container, addr, mut device) in endpoints {
+        let pnp_container = addr.and_then(|a| levels.containers.get(&a).copied());
+        if device.connected {
+            device.battery = pnp_container.into_iter().chain(container).find_map(|c| levels.levels.get(&c)).map(|(_, p)| *p);
+        }
+        let container = pnp_container.or(container);
+        if let Some((c, a, existing)) = out.iter_mut().find(|(c, a, _)| (container.is_some() && *c == container) || (addr.is_some() && *a == addr)) {
+            *c = c.or(container);
+            *a = a.or(addr);
+            existing.connected |= device.connected;
+            existing.battery = existing.battery.or(device.battery);
+        } else {
+            out.push((container, addr, device));
+        }
+    }
+    let mut out: Vec<_> = out.into_iter().map(|(_, _, d)| d).collect();
     out.sort_by_key(|d| (!d.connected, d.name.to_lowercase()));
     out
+}
+
+pub(crate) fn bluetooth_on() -> bool {
+    radio(RadioKind::Bluetooth).and_then(|r| r.State().ok()) == Some(RadioState::On)
 }
 
 pub fn start(post: Post<Net>) -> Sender<Cmd> {
@@ -411,8 +472,10 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
             }
             net.scanning = pending.is_some();
-            if devices {
-                net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
+            if net.bluetooth != Some(true) {
+                net.devices.clear();
+            } else if devices {
+                net.devices = paired();
             }
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());
@@ -435,6 +498,18 @@ fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_batteries_follow_the_physical_device() {
+        let first = GUID::from_u128(1);
+        let second = GUID::from_u128(2);
+        let addr = address("12:34:56:78:9a:bc");
+        let device = |connected| Bluetooth { name: "Controller".into(), connected, battery: None };
+        let endpoints = vec![(Some(first), None, device(false)), (None, addr, device(true)), (Some(second), None, device(true)), (None, None, device(true))];
+        let levels = BluetoothLevels { containers: HashMap::from([(addr.unwrap(), first)]), levels: HashMap::from([(first, (false, 31)), (second, (true, 82))]) };
+        let devices = merge_bluetooth(endpoints, &levels);
+        assert_eq!(devices.into_iter().map(|d| d.battery).collect::<Vec<_>>(), [Some(31), Some(82), None]);
+    }
 
     #[test]
     fn read_again_only_when_our_adapter_finishes_scanning() {

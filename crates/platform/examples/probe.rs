@@ -76,6 +76,7 @@ fn main() {
                 let _ = tx.send(power::Cmd::Refresh);
                 wait(2500);
             }
+            "batteries" => println!("{:?}", peripherals::read()),
             "stats" => {
                 let mut s = stats::Sampler::default();
                 s.sample(true, true);

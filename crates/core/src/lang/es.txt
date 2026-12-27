@@ -166,6 +166,7 @@ Devices = Dispositivos
 Bluetooth is off = El Bluetooth está desactivado
 No paired devices = No hay dispositivos emparejados
 Charging = Cargando
+Last known = ?ltimo nivel conocido
 Plugged in = Conectado a la corriente
 On battery = Con batería
 Mode = Modo

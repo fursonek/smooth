@@ -227,8 +227,11 @@ pub fn volume_glyph(st: &State) -> char {
     }
 }
 pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
-    let i = (b.percent as usize + 5) / 10;
-    if b.plugged {
+    battery_level_glyph(b.percent, b.plugged)
+}
+pub fn battery_level_glyph(percent: u8, powered: bool) -> char {
+    let i = (percent as usize + 5) / 10;
+    if powered {
         g::CHARGING[i.min(10)]
     } else {
         g::BATTERY[i.min(10)]

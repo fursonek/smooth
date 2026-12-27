@@ -167,6 +167,7 @@ Devices = Thiết bị
 Bluetooth is off = Bluetooth đã tắt
 No paired devices = Chưa ghép nối thiết bị nào
 Charging = Đang sạc
+Last known = M?c g?n nh?t
 Plugged in = Đã cắm nguồn
 On battery = Đang dùng pin
 Mode = Chế độ

@@ -62,6 +62,13 @@ permission, and a click opens that thread. Off until you switch it on under *Not
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
 
+**Quick settings → Power** shows batteries for connected Bluetooth devices that report a level to Windows. For 2.4 GHz
+receivers, controllers, and earbuds with device-specific protocols, Smooth can also use
+[BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor). Run BatteryHub to share its status snapshot with
+Smooth, or place its portable `BatteryHub.exe` beside `smooth.exe` so Smooth can request readings directly. Set
+`SMOOTH_BATTERYHUB` to the absolute path to the executable if you keep it elsewhere. Smooth refreshes the readings every
+30 seconds while the Power panel is open.
+
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,

@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_glyph, battery_level_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
@@ -60,7 +60,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
-        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Power => PAD * 2.0 + 48.0 + power_height(st) + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -315,8 +315,21 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
 }
 
 fn power(ui: &mut Ui, mut a: Rect) {
-    let (st, c) = (ui.st, ui.c);
     head(ui, &mut a, tr("Power"), None);
+    ui.button(a.cut_bottom(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
+    a.cut_bottom(8.0);
+    ui.out.body = Some((a, power_height(ui.st)));
+}
+
+fn power_height(st: &State) -> f32 {
+    let battery = if st.battery.is_some() { 76.0 } else { 0.0 };
+    let mode = if st.mode.is_some() { 80.0 } else { 0.0 };
+    let devices = if st.peripheral_batteries.is_empty() { 0.0 } else { 40.0 + st.peripheral_batteries.len() as f32 * 46.0 };
+    battery + mode + 28.0 + st.plans.len() as f32 * 42.0 + devices
+}
+
+fn power_body(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
     if let Some(b) = &st.battery {
         let mut r = a.cut_top(64.0);
         a.cut_top(12.0);
@@ -347,8 +360,39 @@ fn power(ui: &mut Ui, mut a: Rect) {
         let r = a.cut_top(42.0).inset(0.0, 2.0);
         choice(ui, r, &p.name, p.active, Act::Plan(p.id));
     }
-    a.cut_top(8.0);
-    ui.button(a.cut_top(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
+    if !st.peripheral_batteries.is_empty() {
+        a.cut_top(12.0);
+        ui.text(tr("Devices"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        for d in &st.peripheral_batteries {
+            let mut r = a.cut_top(46.0).inset(12.0, 2.0);
+            let col = if d.live { c.text } else { c.dim };
+            let glyph = battery_level_glyph(d.percent.unwrap_or(0), d.charging);
+            ui.p.icon(glyph, r.cut_left(20.0), 17.0, col);
+            r.cut_left(12.0);
+            let percent = d.percent.map(smooth_core::i18n::percent);
+            let level = percent.as_deref().unwrap_or(&d.level);
+            if !level.is_empty() {
+                let width = (ui.p.shared().measure(level, 12.5, 600, None).0 + 10.0).min(r.w / 3.0);
+                ui.right(level, r.cut_right(width), 12.5, 600, col);
+                r.cut_right(8.0);
+            }
+            let sub = if !d.live {
+                tr("Last known")
+            } else if !d.detail.is_empty() {
+                &d.detail
+            } else if d.charging {
+                tr("Charging")
+            } else {
+                ""
+            };
+            if sub.is_empty() {
+                ui.text(&d.name, r, 13.0, 600, col);
+            } else {
+                ui.text(&d.name, rect(r.x, r.y + 2.0, r.w, 20.0), 13.0, 600, col);
+                ui.text(sub, rect(r.x, r.y + 21.0, r.w, 16.0), 11.5, 400, c.dim);
+            }
+        }
+    }
 }
 
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
@@ -432,6 +476,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
             a.cut_top(4.0);
             sessions(ui, a);
         }
+        Quick::Power => power_body(ui, a),
         Quick::Main if st.mixer => sessions(ui, a),
         _ => {}
     }

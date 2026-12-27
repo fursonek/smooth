@@ -163,6 +163,7 @@ Devices = Устройства
 Bluetooth is off = Bluetooth выключен
 No paired devices = Нет сопряжённых устройств
 Charging = Зарядка
+Last known = ????????? ????????? ???????
 Plugged in = Подключено к сети
 On battery = От батареи
 Mode = Режим

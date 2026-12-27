@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
@@ -66,6 +66,7 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    PeripheralBatteries,
     Weather,
     Calendars,
     Github,
@@ -128,6 +129,7 @@ pub struct Services {
     pub notes: Option<Sender<notify::Cmd>>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
+    pub peripheral_batteries: SyncSender<()>,
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
     pub loader: Loader,
@@ -270,6 +272,7 @@ impl App {
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
+            peripheral_batteries: os::peripherals::start(link.post(Msg::PeripheralBatteries)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
@@ -653,6 +656,12 @@ impl App {
                 let _ = self.to.net.send(cmd);
                 self.after(Tick::Rescan, 10_000);
             }
+            Tick::PeripheralBatteries => {
+                if self.panel() == Some(&What::Quick(Quick::Power)) {
+                    let _ = self.to.peripheral_batteries.try_send(());
+                    self.after(Tick::PeripheralBatteries, 30_000);
+                }
+            }
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
                     jobs::weather(&self.link, t);
@@ -961,6 +970,12 @@ impl App {
                 if st.net != n {
                     st.net = n;
                     self.dirty |= topic::NET;
+                }
+            }
+            Msg::PeripheralBatteries(devices) => {
+                if st.peripheral_batteries != devices {
+                    st.peripheral_batteries = devices;
+                    self.dirty |= topic::POWER;
                 }
             }
             Msg::Screens(v) => {
@@ -1691,6 +1706,7 @@ impl App {
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
+        self.cancel(Tick::PeripheralBatteries);
         self.st.mixer = false;
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
@@ -1720,6 +1736,10 @@ impl App {
                     Quick::Main => {
                         let _ = self.to.net.send(net::Cmd::Refresh);
                     }
+                    Quick::Power => {
+                        self.st.peripheral_batteries.clear();
+                        self.after(Tick::PeripheralBatteries, 0);
+                    }
                     _ => {}
                 }
             }
@@ -1747,6 +1767,7 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.cancel(Tick::PeripheralBatteries);
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
