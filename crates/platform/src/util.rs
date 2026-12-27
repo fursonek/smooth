@@ -4,6 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows::Win32::Security::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::*;
@@ -185,6 +187,11 @@ pub fn system_look() -> SystemLook {
     }
 }
 
+/// Whether Windows reports an available touch digitizer.
+pub fn has_touchscreen() -> bool {
+    unsafe { GetSystemMetrics(SM_MAXIMUMTOUCHES) > 0 }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
     pub id: isize,
@@ -327,6 +334,45 @@ pub fn user_name() -> String {
     std::env::var("USERNAME").unwrap_or_default()
 }
 
+/// The cached picture Windows uses for the current account, if it has one.
+pub fn account_picture() -> Option<PathBuf> {
+    let sid = current_user_sid()?;
+    let key = format!(r"Software\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{sid}");
+    account_picture_from(|size| reg_text(HKEY_CURRENT_USER, &key, size))
+}
+
+fn account_picture_from(read: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    const SIZES: &[&str] = &["Image1200", "Image1080", "Image448", "Image424", "Image240", "Image208", "Image200", "Image192", "Image48", "Image40", "Image32"];
+    SIZES.iter().find_map(|size| {
+        let path = PathBuf::from(read(size)?);
+        path.is_file().then_some(path)
+    })
+}
+
+fn current_user_sid() -> Option<String> {
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        let result = (|| {
+            let mut size = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut size);
+            if size == 0 {
+                return None;
+            }
+            let mut buffer = vec![0usize; (size as usize).div_ceil(size_of::<usize>())];
+            GetTokenInformation(token, TokenUser, Some(buffer.as_mut_ptr().cast()), size, &mut size).ok()?;
+            let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
+            let mut sid = PWSTR::null();
+            ConvertSidToStringSidW(user.User.Sid, &mut sid).ok()?;
+            let value = sid.to_string().ok();
+            let _ = LocalFree(Some(HLOCAL(sid.0 as _)));
+            value
+        })();
+        let _ = CloseHandle(token);
+        result
+    }
+}
+
 pub mod session {
     //! Lock, sleep, sign out, restart, shut down.
     use windows::core::*;
@@ -388,6 +434,33 @@ pub fn give_back() {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn account_picture_uses_the_largest_cached_image_that_exists() {
+        let dir = std::env::temp_dir().join(format!("smooth-account-picture-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&dir).unwrap();
+        let large = dir.join("large.jpg");
+        let small = dir.join("small.jpg");
+        std::fs::write(&large, []).unwrap();
+        std::fs::write(&small, []).unwrap();
+
+        let read = |size: &str| match size {
+            "Image448" => Some(large.to_string_lossy().into_owned()),
+            "Image192" => Some(small.to_string_lossy().into_owned()),
+            _ => None,
+        };
+        assert_eq!(super::account_picture_from(read), Some(large.clone()));
+        std::fs::remove_file(&large).unwrap();
+        let read = |size: &str| match size {
+            "Image448" => Some(large.to_string_lossy().into_owned()),
+            "Image192" => Some(small.to_string_lossy().into_owned()),
+            _ => None,
+        };
+        assert_eq!(super::account_picture_from(read), Some(small));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn knows_the_language_of_windows() {
         let name = super::ui_language();

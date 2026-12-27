@@ -415,8 +415,25 @@ mod tests {
     }
     #[test]
     fn the_system_language_and_the_choice() {
+        let _g = alone();
         assert_eq!(["ru-RU", "pl", "PL_pl", "en-US", "plt-MG", ""].map(detect), ["ru", "pl", "pl", "en", "en", "en"]);
         assert_eq!([resolve("auto", "pl"), resolve("ru", "pl"), resolve("klingon", "pl"), resolve("klingon", "klingon"), resolve("en", "pl")], ["pl", "ru", "pl", "en", "en"]);
+        for locale in locales() {
+            assert_eq!(resolve("auto", locale.code), locale.code, "auto: {}", locale.code);
+            assert_eq!(resolve(locale.code, "en"), locale.code, "choice: {}", locale.code);
+            set_language(resolve(locale.code, "en"));
+            assert_eq!(language_code(), locale.code, "active: {}", locale.code);
+            assert!(known("Settings"), "Settings: {}", locale.code);
+        }
+        set_language("en");
+    }
+    #[test]
+    fn spanish_quick_add_examples_read_naturally() {
+        let _g = alone();
+        set_language("es");
+        assert_eq!(tr("Add to today: lunch 13:00"), "Añadir hoy: almuerzo 13:00");
+        assert_eq!(tr("Add to this day: lunch 13:00"), "Añadir para este día: almuerzo 13:00");
+        set_language("en");
     }
     #[test]
     fn every_name_of_a_language_in_windows() {

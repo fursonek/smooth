@@ -23,6 +23,7 @@ cargo test --workspace
 ```
 
 - Logic belongs in `core`, with a test. A bug that can be tested gets a test that failed before the fix.
+- Keep profile rules, clipboard retention and exclusions, touch scaling, and per-monitor overrides covered by focused tests when changing their behavior.
 - A change to a view comes with a picture: `smooth --render home out.png`, dark and light, and once with `de` or `ru`, whose texts are
   longer. It also says which texts did not fit.
 - Nothing may run while nothing happens. After a change to timers or animations, look at the processor time of an idle copy.
@@ -47,6 +48,22 @@ everything the others have. At the top of a file:
 
 Look at the result with `smooth --render settings-general out.png de`, and at narrow places such as `quick`, `home`, `settings-bar` and `settings-ai`.
 The command names the texts that were cut.
+
+To render the key views and every settings page in every registered language, build Smooth and run:
+
+```
+cargo build --bin smooth
+powershell -ExecutionPolicy Bypass -File .\scripts\validate-locales.ps1
+```
+
+The script saves the pictures and a CSV of clipped text in a temporary folder and fails if a view cannot be rendered or any text does not fit,
+except for the deliberately long sample clipboard item. Review those images when changing translations or layouts. The language tests also verify
+that every registered locale can be selected and that `Auto` resolves against each supported system language; changing the setting in Smooth
+applies it immediately.
+
+CI also cross-checks every workspace target for Windows ARM64 without producing or publishing an ARM64 executable. To run that check locally,
+install the target with `rustup target add aarch64-pc-windows-msvc`, then run
+`cargo check --workspace --all-targets --locked --target aarch64-pc-windows-msvc`.
 
 ## Making a release
 

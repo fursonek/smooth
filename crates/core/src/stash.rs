@@ -252,6 +252,12 @@ impl Stash {
         self.items = keep;
         images(&gone)
     }
+    /// Expire old unpinned items and return the number removed plus their image files.
+    pub fn expire_before(&mut self, cutoff: i64) -> (usize, Vec<String>) {
+        let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.items).into_iter().partition(|i| !i.pinned && i.at < cutoff);
+        self.items = keep;
+        (gone.len(), images(&gone))
+    }
     /// What fits a query, pinned ones first, then the newest. Every word has to be in there somewhere.
     pub fn find(&self, query: &str, sort: Sort) -> Vec<u64> {
         let words: Vec<String> = query.split_whitespace().map(|w| w.chars().map(fold).collect()).collect();
@@ -318,6 +324,20 @@ mod tests {
         s.items[0].pinned = true;
         s.clear();
         assert_eq!(s.items.len(), 1);
+    }
+    #[test]
+    fn retention_expires_only_old_unpinned_items_and_reports_images() {
+        let mut s = Stash::default();
+        s.push(text("old"), 10, None);
+        s.push(image("old-picture"), 10, Some(SHOT));
+        s.push(text("pinned"), 10, None);
+        s.items[0].pinned = true;
+        s.push(text("recent"), 80, None);
+
+        let (removed, pictures) = s.expire_before(50);
+        assert_eq!(removed, 2);
+        assert_eq!(pictures, ["old-picture.png"]);
+        assert_eq!(s.items.iter().map(|i| i.line()).collect::<Vec<_>>(), ["recent", "pinned"]);
     }
     #[test]
     fn texts_do_not_push_pictures_out() {

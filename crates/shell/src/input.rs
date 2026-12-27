@@ -594,11 +594,21 @@ impl App {
         self.dirty |= topic::VIEW;
         // The first island to the right of the pointer comes after it.
         let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
-        let mut order = self.st.cfg.bar.order.clone();
+        let name = self.screens[n].m.name.clone();
+        let override_order = self.st.cfg.bar.monitors.get(&name).map(|bar| bar.order.clone());
+        let mut order = override_order.clone().unwrap_or_else(|| self.st.cfg.bar.order.clone());
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
         order.insert(at, i);
-        if order != self.st.cfg.bar.order {
+        if let Some(previous) = override_order {
+            if previous != order {
+                self.set(|c| {
+                    if let Some(bar) = c.bar.monitors.get_mut(&name) {
+                        bar.order = order;
+                    }
+                });
+            }
+        } else if order != self.st.cfg.bar.order {
             self.set(|c| c.bar.order = order);
         }
     }

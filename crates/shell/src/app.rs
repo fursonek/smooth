@@ -129,7 +129,7 @@ pub struct Services {
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,
-    pub clips: Sender<()>,
+    pub clips: Sender<Vec<String>>,
     pub loader: Loader,
 }
 impl Services {
@@ -256,6 +256,7 @@ impl App {
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
+        st.account_picture = util::account_picture().map(|p| p.to_string_lossy().into_owned());
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
@@ -337,6 +338,7 @@ impl App {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
         }
+        a.expire_stash();
         a.look();
         a.windows();
         a.build()?;
@@ -548,6 +550,13 @@ impl App {
             Tick::Minute => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
+                let picture = util::account_picture().map(|p| p.to_string_lossy().into_owned());
+                if self.st.account_picture != picture {
+                    self.st.account_picture = picture;
+                    self.dirty |= topic::VIEW;
+                }
+                self.update_automatic_profile();
+                self.expire_stash();
                 self.power();
                 self.screen_time();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
@@ -752,7 +761,7 @@ impl App {
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
-                    let _ = self.to.clips.send(());
+                    let _ = self.to.clips.send(self.st.cfg.feeds.clip_excluded_apps.clone());
                 }
             }
             Ev::Settings(what) => {
@@ -912,6 +921,37 @@ impl App {
             self.dirty |= topic::APPS;
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
+        self.update_automatic_profile();
+    }
+
+    fn update_automatic_profile(&mut self) {
+        let now = self.st.now.rem_euclid(86_400);
+        let minute = (now / 60) as u16;
+        let executable = self.st.wins.iter().find(|w| w.hwnd == self.st.active).map_or("", |w| w.exe.as_str());
+        let title = self.st.events.iter().find(|e| e.start <= self.st.now && self.st.now < e.end).map(|e| e.title.as_str());
+        let target = if self.st.cfg.profiles.automatic {
+            self.st.cfg.automatic_profile(minute, executable, title).map(str::to_owned)
+        } else {
+            (!self.st.cfg.profiles.selected.is_empty()).then(|| self.st.cfg.profiles.selected.clone())
+        };
+        let Some(target) = target else { return };
+        if self.st.cfg.profiles.active != target {
+            self.set(|cfg| {
+                cfg.select_profile(&target, false);
+            });
+        }
+    }
+
+    fn expire_stash(&mut self) {
+        let age = match self.st.cfg.feeds.clip_retention {
+            smooth_core::config::ClipRetention::UntilDeleted => return,
+            smooth_core::config::ClipRetention::Day => 86_400,
+            smooth_core::config::ClipRetention::Week => 7 * 86_400,
+        };
+        let (removed, pictures) = self.st.stash.expire_before(util::now() - age);
+        if removed > 0 {
+            self.forget_pictures(pictures);
+        }
     }
 
     pub fn message(&mut self, m: Msg) {
@@ -1106,6 +1146,7 @@ impl App {
             Msg::Events(v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
+                self.update_automatic_profile();
             }
             Msg::Github(v) => {
                 st.github = v;
@@ -1231,7 +1272,9 @@ impl App {
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
-        for m in self.monitors() {
+        let monitors = self.monitors();
+        self.st.monitor_names = monitors.iter().map(|m| (m.id, m.name.clone())).collect();
+        for m in monitors {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
         }
         for s in &self.screens {
@@ -1346,9 +1389,13 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        let covered = c.bar.hide == Hide::Covered || c.bar.monitors.values().any(|bar| bar.hide == Hide::Covered);
+        wins::FOLLOW.store(covered, Relaxed);
         for s in &mut self.screens {
+            let bar = self.st.monitor_bar(s.m.id);
+            let hide = bar.map_or(c.bar.hide, |bar| bar.hide);
+            let reserve = bar.map_or(c.bar.reserve_space, |bar| bar.reserve_space);
+            let on = reserve && hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
             s.reserve(&self.st, on);
         }
     }
@@ -1452,7 +1499,8 @@ impl App {
         self.reached.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
+            let hide = self.st.monitor_bar(s.m.id).map_or(self.st.cfg.bar.hide, |bar| bar.hide);
+            if hide == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
@@ -1505,7 +1553,8 @@ impl App {
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let hide = self.st.monitor_bar(id).map_or(self.st.cfg.bar.hide, |bar| bar.hide);
+            let away = full || hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
@@ -1556,7 +1605,8 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        let edge = self.st.monitor_bar(s.m.id).map_or(self.st.cfg.bar.edge, |bar| bar.edge);
+        (util::monitor_at(x, y) == s.m.id).then_some(if edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
@@ -1736,8 +1786,18 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
-                    self.st.drafts.insert(f, TextBox::new(t));
+                for (f, t) in [
+                    (Field::Name, c.general.name.clone()),
+                    (Field::Font, c.look.font.clone()),
+                    (Field::Github, c.feeds.github.clone()),
+                    (Field::ProfileName, String::new()),
+                    (Field::ProfileApp, c.profiles.foreground_app.executable.clone()),
+                    (Field::ProfileCalendar, c.profiles.calendar.title.clone()),
+                    (Field::ProfileScheduleFrom, smooth_core::config::format_clock_minute(c.profiles.schedule.from)),
+                    (Field::ProfileScheduleUntil, smooth_core::config::format_clock_minute(c.profiles.schedule.until)),
+                    (Field::ClipExcludeApp, String::new()),
+                ] {
+                    self.st.drafts.insert(f, TextBox::new(&t));
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
@@ -2107,6 +2167,7 @@ impl App {
     pub fn set(&mut self, f: impl FnOnce(&mut Config)) {
         let was = self.st.cfg.clone();
         f(&mut self.st.cfg);
+        self.st.cfg.sync_active_profile();
         self.st.cfg.repair();
         let now = self.st.cfg.clone();
         if was == now {
@@ -2124,7 +2185,12 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size
+            || was.general.touch != now.general.touch
+            || was.bar.edge != now.bar.edge
+            || was.bar.all_screens != now.bar.all_screens
+            || was.bar.monitors != now.bar.monitors
+        {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
@@ -2136,7 +2202,7 @@ impl App {
             let g = &c.general;
             (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
-        if g(&was) != g(&now) {
+        if g(&was) != g(&now) || was.bar.monitors != now.bar.monitors {
             self.take_over();
             self.look_around();
         }
@@ -2151,6 +2217,9 @@ impl App {
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
+        }
+        if was.feeds.clip_retention != now.feeds.clip_retention {
+            self.expire_stash();
         }
         if now.reads_notifications() != self.to.notes.is_some() {
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
@@ -2183,6 +2252,7 @@ impl App {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;
+        self.update_automatic_profile();
     }
 
     pub fn save(&mut self) {

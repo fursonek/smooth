@@ -590,6 +590,33 @@ impl App {
                     });
                 }
             }
+            Field::ProfileName => {
+                if text.is_empty() {
+                    return;
+                }
+                clear(self);
+                self.set_field(None);
+                self.set(|c| {
+                    c.add_profile(&text);
+                });
+            }
+            Field::ClipExcludeApp => {
+                let Some(app) = smooth_core::config::normalize_executable(&text) else {
+                    self.say(tr("Enter an executable name"), "");
+                    return;
+                };
+                clear(self);
+                self.set_field(None);
+                self.set(|c| {
+                    if !c.feeds.clip_excluded_apps.iter().any(|x| x.eq_ignore_ascii_case(&app)) {
+                        c.feeds.clip_excluded_apps.push(app);
+                    }
+                });
+            }
+            Field::ProfileApp | Field::ProfileCalendar | Field::ProfileScheduleFrom | Field::ProfileScheduleUntil => {
+                self.commit_field();
+                self.set_field(None);
+            }
             Field::Limits => {
                 // Explorer copies paths in quotes.
                 let from = text.trim().trim_matches('"').to_string();
@@ -621,6 +648,21 @@ impl App {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::ProfileApp => self.set(|c| c.profiles.foreground_app.executable = t),
+            Field::ProfileCalendar => self.set(|c| c.profiles.calendar.title = t),
+            Field::ProfileScheduleFrom | Field::ProfileScheduleUntil => {
+                let Some(minute) = smooth_core::config::parse_clock_minute(&t) else {
+                    self.say(tr("Enter a time from 00:00 to 23:59"), &t);
+                    return;
+                };
+                self.set(|c| {
+                    if f == Field::ProfileScheduleFrom {
+                        c.profiles.schedule.from = minute;
+                    } else {
+                        c.profiles.schedule.until = minute;
+                    }
+                });
             }
             _ => {}
         }

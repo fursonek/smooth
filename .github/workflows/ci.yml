@@ -31,6 +31,20 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked --keep-going
       - run: cargo test --workspace --locked
 
+  arm64-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-pc-windows-msvc
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: arm64-check-${{ hashFiles('Cargo.lock') }}
+      - run: cargo check --workspace --all-targets --locked --target aarch64-pc-windows-msvc
+
   release:
     runs-on: windows-latest
     steps:

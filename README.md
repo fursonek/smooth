@@ -62,6 +62,12 @@ permission, and a click opens that thread. Off until you switch it on under *Not
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
 
+**Profiles** save the bar, theme and notification settings together. Choose one manually, or optionally switch by the app in
+front, a calendar event or a local-time schedule. **Display settings** can override the bar edge, app visibility, hiding and
+island order on each monitor. Under **Settings → Privacy**, clipboard history can expire after a day or a week, and excluded
+apps are filtered before Smooth reads clipboard contents. **Settings → General → Touch controls** can enlarge the interface
+automatically on touch-capable devices or be switched on and off manually.
+
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
@@ -117,8 +123,10 @@ Download `smooth.exe` from the [latest release](https://github.com/fursonek/smoo
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
 smooth.exe              the real thing
-smooth.exe --install    copies it to your programs, with a shortcut
+smooth.exe --install    copies it to your programs, with a shortcut, and starts it at sign-in
 ```
+
+The first installation starts Smooth when you sign in to Windows. You can turn this off under *Settings → General → Start with Windows*.
 
 The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
@@ -163,8 +171,10 @@ else talks to the network only once you switch it on:
 | AI plan limits | the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
-pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
-leaves out what password managers mark as private. AI plan limits come from files T3 Code, the Claude app and Codex keep on
+pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, has
+optional one-day or one-week retention for unpinned items, and leaves out what password managers mark as private. Apps you
+exclude in *Settings → Privacy* are filtered before their clipboard contents are read. Start shows the account picture Windows
+has cached locally, if one is available; Smooth does not sign in to Microsoft or contact it to retrieve a picture. AI plan limits come from files T3 Code, the Claude app and Codex keep on
 your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
 signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
@@ -192,7 +202,10 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
   Alt+Tab behave as usual there.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
-- Not tried at all: touch screens, input method editors, games in exclusive full screen, ARM64.
+- Touch scaling and automatic touch-device detection are implemented, but have not been validated on physical touch hardware.
+- Input method editor support exists in the input path, but has not been validated with physical IME workflows. Exclusive
+  full-screen games have not been tested.
+- CI cross-checks all targets for `aarch64-pc-windows-msvc`; ARM64 is not a released or hardware-tested runtime target.
 
 ## The code
 

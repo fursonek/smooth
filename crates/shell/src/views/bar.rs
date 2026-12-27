@@ -234,6 +234,26 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
         g::BATTERY[i.min(10)]
     }
 }
+pub fn battery_color(c: &Palette, b: &smooth_platform::power::Battery) -> Color {
+    let percent = b.percent.min(100);
+    if percent == 100 {
+        c.good
+    } else if b.charging || b.plugged {
+        c.accent
+    } else {
+        match percent {
+            51..=99 => c.good,
+            41..=50 => c.warn,
+            31..=40 => c.warn.mix(c.bad, 0.2),
+            21..=30 => c.warn.mix(c.bad, 0.45),
+            11..=20 => c.warn.mix(c.bad, 0.75),
+            6..=10 => c.bad,
+            2..=5 => c.bad.mix(c.text, 0.15),
+            1 => c.bad.mix(c.text, 0.3),
+            _ => c.bad.mix(c.text, 0.45),
+        }
+    }
+}
 
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
@@ -305,7 +325,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
                 if let Some(b) = &st.battery {
                     f.gap(8.0);
-                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
+                    f.icon(battery_glyph(b), 17.0, battery_color(&c, b));
                     f.gap(3.0);
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
@@ -784,5 +804,25 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn battery_color_tracks_charge_thresholds_and_power_state() {
+        use smooth_platform::power::Battery;
+
+        let palette = smooth_core::color::Palette::new(true, smooth_core::color::rgb(0x4488ff), 0.7);
+        let battery = |percent, charging, plugged| Battery { percent, charging, plugged, saver: false, minutes: None };
+
+        assert_eq!(super::battery_color(&palette, &battery(100, false, true)), palette.good);
+        assert_eq!(super::battery_color(&palette, &battery(99, true, true)), palette.accent);
+        assert_eq!(super::battery_color(&palette, &battery(51, false, false)), palette.good);
+        assert_eq!(super::battery_color(&palette, &battery(50, false, false)), palette.warn);
+        assert_eq!(super::battery_color(&palette, &battery(40, false, false)), palette.warn.mix(palette.bad, 0.2));
+        assert_eq!(super::battery_color(&palette, &battery(30, false, false)), palette.warn.mix(palette.bad, 0.45));
+        assert_eq!(super::battery_color(&palette, &battery(20, false, false)), palette.warn.mix(palette.bad, 0.75));
+        assert_eq!(super::battery_color(&palette, &battery(10, false, false)), palette.bad);
+        assert_eq!(super::battery_color(&palette, &battery(5, false, false)), palette.bad.mix(palette.text, 0.15));
+        assert_eq!(super::battery_color(&palette, &battery(1, false, false)), palette.bad.mix(palette.text, 0.3));
+        assert_eq!(super::battery_color(&palette, &battery(0, false, false)), palette.bad.mix(palette.text, 0.45));
     }
 }

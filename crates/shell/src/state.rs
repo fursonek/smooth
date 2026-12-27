@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, MonitorBar};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -61,6 +61,8 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    AppLayout,
+    AppScope,
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -85,10 +87,13 @@ pub enum Page {
     Ai,
     Feeds,
     Privacy,
+    Profiles,
+    Screens,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::Profiles, Page::Screens, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,6 +118,12 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    ProfileName,
+    ProfileApp,
+    ProfileCalendar,
+    ProfileScheduleFrom,
+    ProfileScheduleUntil,
+    ClipExcludeApp,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -354,11 +365,13 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    pub account_picture: Option<String>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
+    pub monitor_names: HashMap<isize, String>,
     pub names: HashMap<String, String>,
     pub active: isize,
     pub attention: HashSet<isize>,
@@ -447,9 +460,11 @@ impl State {
             accent,
             now,
             user: String::new(),
+            account_picture: None,
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
+            monitor_names: Default::default(),
             names: Default::default(),
             active: 0,
             attention: Default::default(),
@@ -569,10 +584,13 @@ impl State {
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
+    pub fn monitor_bar(&self, monitor: isize) -> Option<&MonitorBar> {
+        self.monitor_names.get(&monitor).and_then(|name| self.cfg.bar.monitors.get(name))
+    }
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {
-        let b = &self.cfg.bar;
-        b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
+        let apps_on = self.monitor_bar(monitor).map_or(self.cfg.bar.apps_on, |b| b.apps_on);
+        self.cfg.bar.all_screens && (apps_on == AppsOn::Own || apps_on == AppsOn::MainAndOwn && monitor != self.main)
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
@@ -683,6 +701,11 @@ mod tests {
         assert_eq!(windows(&st, "b", 2), [12], "better the one elsewhere than a second one");
         st.cfg.bar.apps_on = AppsOn::Own;
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a1 b1".into(), "a1".into()));
+        st.monitor_names.insert(2, r"\\.\DISPLAY2".into());
+        st.cfg.bar.monitors.insert(r"\\.\DISPLAY2".into(), smooth_core::config::MonitorBar { apps_on: AppsOn::Everywhere, ..smooth_core::config::MonitorBar::capture(&st.cfg.bar) });
+        assert_eq!(shown(&st, 2), "pin0 a2 b1", "a monitor override takes precedence");
+        st.cfg.bar.monitors.get_mut(r"\\.\DISPLAY2").unwrap().apps_on = AppsOn::Own;
+        assert_eq!(shown(&st, 2), "a1");
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");

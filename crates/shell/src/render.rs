@@ -98,7 +98,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
-        "start" => What::Start,
+        "start" | "start-list" | "start-details" | "start-system" | "start-system-details" => {
+            st.cfg.search.app_layout = match name {
+                "start-list" => smooth_core::config::AppLayout::List,
+                "start-details" | "start-system-details" => smooth_core::config::AppLayout::Details,
+                _ => smooth_core::config::AppLayout::Tiles,
+            };
+            if name == "start-system" || name == "start-system-details" {
+                st.cfg.search.app_scope = smooth_core::config::AppScope::System;
+                st.apps.push(os::apps::App { id: r"{System}\services.msc".into(), name: "Services".into(), ..Default::default() });
+                st.apps.push(os::apps::App { id: r"{System}\dfrgui.exe".into(), name: "Defragment and Optimize Drives".into(), ..Default::default() });
+            }
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -207,6 +219,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
+        "menu-app-layout" => What::Menu(Menu::AppLayout),
+        "menu-app-filter" => What::Menu(Menu::AppScope),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),

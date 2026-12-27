@@ -29,6 +29,8 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
+        Page::Profiles => (g::APPS, tr("Profiles")),
+        Page::Screens => (g::APPS, tr("Display")),
         Page::About => (g::INFO, tr("About")),
     }
 }
@@ -195,6 +197,16 @@ pub fn island_name(i: Island) -> &'static str {
     }
 }
 
+fn profile_choices(cfg: &Config, target: &str, apply: fn(&mut Config, String)) -> Vec<(String, bool, Act)> {
+    let mut choices = vec![(tr("Off").to_string(), target.is_empty(), Act::Set(Rc::new(move |c| apply(c, String::new()))))];
+    choices.extend(cfg.profiles.items.iter().map(|profile| {
+        let id = profile.id.clone();
+        let name = profile.name.clone();
+        (name, target == id, Act::Set(Rc::new(move |c| apply(c, id.clone()))))
+    }));
+    choices
+}
+
 fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -207,6 +219,7 @@ fn rows(l: &mut List, p: Page) {
             l.select(tr("Language"), "", label, widest, Menu::Language);
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
+            l.pick(tr("Touch controls"), "", picks!(cfg.general.touch, general.touch; tr("Automatic") => TouchMode::Auto, tr("On") => TouchMode::On, tr("Off") => TouchMode::Off));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
@@ -260,6 +273,7 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
+            l.button(tr("Display"), "", tr("Open"), Act::Open(What::Settings(Page::Screens)));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
@@ -462,9 +476,178 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
+            let retentions = [(tr("Until I delete them").to_string(), ClipRetention::UntilDeleted), (plural(1, "day", "days"), ClipRetention::Day), (plural(7, "day", "days"), ClipRetention::Week)];
+            l.choose(
+                tr("Keep copies"),
+                "",
+                &retentions.into_iter().map(|(name, retention)| (name, cfg.feeds.clip_retention == retention, Act::Set(Rc::new(move |c| c.feeds.clip_retention = retention)))).collect::<Vec<_>>(),
+            );
+            for app in &cfg.feeds.clip_excluded_apps {
+                let gone = app.clone();
+                l.button(app, "", tr("Remove"), Act::Set(Rc::new(move |c| c.feeds.clip_excluded_apps.retain(|x| x != &gone))));
+            }
+            l.field(tr("Exclude an app"), "", Field::ClipExcludeApp, "chrome.exe");
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
+        }
+        Page::Profiles => {
+            l.section(tr("Profiles"));
+            for profile in &cfg.profiles.items {
+                let id = profile.id.clone();
+                l.button(
+                    &profile.name,
+                    "",
+                    tr("Choose"),
+                    Act::Set(Rc::new(move |c| {
+                        c.select_profile(&id, true);
+                        c.profiles.automatic = false;
+                    })),
+                );
+                let id = profile.id.clone();
+                l.button(&profile.name, "", tr("Remove"), Act::Set(Rc::new(move |c| c.profiles.items.retain(|p| p.id != id))));
+            }
+            l.field(tr("Profile"), "", Field::ProfileName, "Work");
+            l.button(tr("Profile"), "", tr("Save"), Act::Submit(Field::ProfileName));
+            l.toggle(tr("Automatic switching"), "", cfg.profiles.automatic, |c| c.profiles.automatic ^= true);
+            if !cfg.profiles.items.is_empty() {
+                l.section(tr("App"));
+                l.field(tr("App"), "", Field::ProfileApp, "game.exe");
+                let app_targets = profile_choices(cfg, &cfg.profiles.foreground_app.profile, |c, id| c.profiles.foreground_app.profile = id);
+                l.choose(tr("Profile"), "", &app_targets);
+                l.toggle(tr("Enable app rule"), "", cfg.profiles.foreground_app.enabled, |c| c.profiles.foreground_app.enabled ^= true);
+                l.section(tr("Calendar"));
+                l.field(tr("Calendar"), "", Field::ProfileCalendar, "Meeting");
+                let calendar_targets = profile_choices(cfg, &cfg.profiles.calendar.profile, |c, id| c.profiles.calendar.profile = id);
+                l.choose(tr("Profile"), "", &calendar_targets);
+                l.toggle(tr("Enable calendar rule"), "", cfg.profiles.calendar.enabled, |c| c.profiles.calendar.enabled ^= true);
+                l.section(tr("Time"));
+                l.field(tr("From"), "", Field::ProfileScheduleFrom, "09:00");
+                l.field(tr("Until"), "", Field::ProfileScheduleUntil, "17:00");
+                let schedule_targets = profile_choices(cfg, &cfg.profiles.schedule.profile, |c, id| c.profiles.schedule.profile = id);
+                l.choose(tr("Profile"), "", &schedule_targets);
+                l.toggle(tr("Enable schedule rule"), "", cfg.profiles.schedule.enabled, |c| c.profiles.schedule.enabled ^= true);
+            }
+        }
+        Page::Screens => {
+            let Some(name) = st.monitor_names.get(&l.ui.ctx.monitor).cloned() else {
+                l.note(tr("No active display was found."));
+                return;
+            };
+            l.section(tr("Display"));
+            l.note(&name);
+            let enabled = cfg.bar.monitors.contains_key(&name);
+            let toggle_name = name.clone();
+            l.switch(
+                tr("Use settings for this screen"),
+                "",
+                enabled,
+                Act::Set(Rc::new(move |c| {
+                    if enabled {
+                        c.bar.monitors.remove(&toggle_name);
+                    } else {
+                        let snapshot = MonitorBar::capture(&c.bar);
+                        c.bar.monitors.insert(toggle_name.clone(), snapshot);
+                    }
+                })),
+            );
+            if let Some(monitor) = cfg.bar.monitors.get(&name) {
+                let edge = [
+                    (
+                        tr("Bottom").to_string(),
+                        monitor.edge == Edge::Bottom,
+                        Act::Set(Rc::new({
+                            let name = name.clone();
+                            move |c| {
+                                if let Some(bar) = c.bar.monitors.get_mut(&name) {
+                                    bar.edge = Edge::Bottom;
+                                }
+                            }
+                        })),
+                    ),
+                    (
+                        tr("Top").to_string(),
+                        monitor.edge == Edge::Top,
+                        Act::Set(Rc::new({
+                            let name = name.clone();
+                            move |c| {
+                                if let Some(bar) = c.bar.monitors.get_mut(&name) {
+                                    bar.edge = Edge::Top;
+                                }
+                            }
+                        })),
+                    ),
+                ];
+                l.choose(tr("Place on the screen"), "", &edge);
+                let apps_on = [
+                    (tr("All").to_string(), monitor.apps_on == AppsOn::Everywhere, AppsOn::Everywhere),
+                    (tr("All on main").to_string(), monitor.apps_on == AppsOn::MainAndOwn, AppsOn::MainAndOwn),
+                    (tr("Only its own").to_string(), monitor.apps_on == AppsOn::Own, AppsOn::Own),
+                ]
+                .map(|(label, selected, value)| {
+                    let name = name.clone();
+                    (
+                        label,
+                        selected,
+                        Act::Set(Rc::new(move |c| {
+                            if let Some(bar) = c.bar.monitors.get_mut(&name) {
+                                bar.apps_on = value;
+                            }
+                        })),
+                    )
+                });
+                l.choose(tr("Open apps"), "", &apps_on);
+                let hide = [
+                    (tr("Never").to_string(), monitor.hide == Hide::Never, Hide::Never),
+                    (tr("When in the way").to_string(), monitor.hide == Hide::Covered, Hide::Covered),
+                    (tr("Always").to_string(), monitor.hide == Hide::Always, Hide::Always),
+                ]
+                .map(|(label, selected, value)| {
+                    let name = name.clone();
+                    (
+                        label,
+                        selected,
+                        Act::Set(Rc::new(move |c| {
+                            if let Some(bar) = c.bar.monitors.get_mut(&name) {
+                                bar.hide = value;
+                            }
+                        })),
+                    )
+                });
+                l.choose(tr("Hide by itself"), tr("Touch the screen edge to bring it back"), &hide);
+                if monitor.hide == Hide::Never {
+                    let name = name.clone();
+                    l.switch(
+                        tr("Keep space for the bar"),
+                        tr("Maximised windows end above it"),
+                        monitor.reserve_space,
+                        Act::Set(Rc::new(move |c| {
+                            if let Some(bar) = c.bar.monitors.get_mut(&name) {
+                                bar.reserve_space = !bar.reserve_space;
+                            }
+                        })),
+                    );
+                }
+                l.section(tr("Islands"));
+                for island in Island::ALL.iter().copied().filter(|island| !island.fixed()) {
+                    let on = monitor.order.contains(&island);
+                    let name = name.clone();
+                    l.switch(
+                        island_name(island),
+                        "",
+                        on,
+                        Act::Set(Rc::new(move |c| {
+                            if let Some(bar) = c.bar.monitors.get_mut(&name) {
+                                if on {
+                                    bar.order.retain(|item| *item != island);
+                                } else {
+                                    bar.order.push(island);
+                                }
+                            }
+                        })),
+                    );
+                }
+            }
         }
         Page::About => {
             l.section(smooth_core::APP);

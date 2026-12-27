@@ -3,6 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::{AppLayout, AppScope};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -78,6 +79,31 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::AppLayout => {
+            let current = st.cfg.search.app_layout;
+            [AppLayout::Tiles, AppLayout::Details]
+                .into_iter()
+                .map(|layout| {
+                    let chosen = if layout == AppLayout::Tiles { current == AppLayout::Tiles } else { current != AppLayout::Tiles };
+                    let act = Act::Set(std::rc::Rc::new(move |cfg| cfg.search.app_layout = layout));
+                    i(if chosen { g::CHECK } else { NONE }, if layout == AppLayout::Tiles { tr("Tiles") } else { tr("Details") }, act)
+                })
+                .collect()
+        }
+        Menu::AppScope => AppScope::ALL
+            .iter()
+            .copied()
+            .map(|scope| {
+                let label = match scope {
+                    AppScope::Apps => tr("Apps"),
+                    AppScope::Desktop => tr("Desktop"),
+                    AppScope::Store => tr("Microsoft Store"),
+                    AppScope::System => tr("System tools"),
+                };
+                let act = Act::Set(std::rc::Rc::new(move |cfg| cfg.search.app_scope = scope));
+                i(if st.cfg.search.app_scope == scope { g::CHECK } else { NONE }, label, act)
+            })
+            .collect(),
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
