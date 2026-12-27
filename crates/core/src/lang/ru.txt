@@ -170,6 +170,7 @@ Plan = План
 Power settings = Настройки питания
 Connected = Подключено
 Connect = Соединить
+Disconnect = Отключить
 Password = Пароль
 Paired = Сопряжено
 Play through = Вывод звука

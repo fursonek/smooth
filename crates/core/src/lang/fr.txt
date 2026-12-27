@@ -171,6 +171,7 @@ Plan = Plan d'alimentation
 Power settings = Paramètres d'alimentation
 Connected = Connecté
 Connect = Connecter
+Disconnect = Déconnecter
 Password = Mot de passe
 Paired = Associé
 Play through = Sortie audio

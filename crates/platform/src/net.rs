@@ -24,6 +24,7 @@ pub struct Wifi {
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Bluetooth {
+    pub audio: Option<GUID>,
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
@@ -46,6 +47,8 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    pub pending: Option<GUID>,
+    pub bt_error: Option<GUID>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -57,6 +60,8 @@ pub enum Cmd {
     Devices,
     WifiPower(bool),
     BluetoothPower(bool),
+    Audio(GUID, bool),
+    Verify(GUID, bool, u8),
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
     Check(String, u8, bool),
@@ -284,26 +289,45 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
     Some(format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{s}</name><SSIDConfig><SSID><name>{s}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>{mode}</connectionMode><MSM><security><authEncryption><authentication>{auth_name}</authentication><encryption>{enc_name}</encryption><useOneX>false</useOneX></authEncryption>{key}</security></MSM></WLANProfile>"))
 }
 
+// A headset may keep its LE companion connected after its audio link closes.
+// Never transfer a control to another device just because their names match.
+fn merge_le(out: &mut Vec<Bluetooth>, d: Bluetooth) {
+    match out.iter_mut().find(|o| match d.audio {
+        Some(id) => o.audio == Some(id),
+        None => o.name == d.name,
+    }) {
+        Some(o) if o.audio.is_none() => o.connected |= d.connected,
+        Some(_) => {}
+        None => out.push(d),
+    }
+}
+
 fn paired() -> Vec<Bluetooth> {
+    const CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
+    let filters = crate::bt_audio::filters();
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
     let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), CONTAINER.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
                 let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
+                let audio = d
+                    .Properties()
+                    .ok()?
+                    .Lookup(CONTAINER)
+                    .ok()
+                    .and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok())
+                    .filter(|id| filters.iter().any(|(key, _)| key == id));
+                Some(Bluetooth { audio, name: d.Name().ok()?.to_string(), connected: on, battery: None })
             })
             .collect())
     };
     let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
     for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
-        match out.iter_mut().find(|o| o.name == d.name) {
-            Some(o) => o.connected |= d.connected,
-            None => out.push(d),
-        }
+        merge_le(&mut out, d);
     }
     // Battery levels hang on a driver-level device with a similar name.
     if out.iter().any(|d| d.connected) {
@@ -361,6 +385,24 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                     // An answer can arrive just after its timeout, even during another scan.
                     if let Some(done) = pending.take_if(|s| s.notice.until == until) {
                         done.wlan.read(&mut net);
+                    }
+                }
+                Cmd::Audio(id, target) if net.pending.is_none() => {
+                    net.bt_error = None;
+                    net.pending = Some(id);
+                    post(net.clone());
+                    let sent = crate::bt_audio::request(id, target);
+                    later(&own, 600, Cmd::Verify(id, target, if sent { 14 } else { 2 }));
+                }
+                Cmd::Verify(id, target, remaining) if net.pending == Some(id) => {
+                    net.devices = paired();
+                    if net.devices.iter().any(|d| d.audio == Some(id) && d.connected == target) {
+                        net.pending = None;
+                    } else if remaining == 0 {
+                        net.pending = None;
+                        net.bt_error = Some(id);
+                    } else {
+                        later(&own, 800, Cmd::Verify(id, target, remaining - 1));
                     }
                 }
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
@@ -437,6 +479,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn le_companion_does_not_mask_audio_disconnect() {
+        let headset = Bluetooth { name: "Headset".into(), audio: Some(GUID::from_u128(1)), ..Default::default() };
+        let mut devices = vec![headset.clone()];
+        merge_le(&mut devices, Bluetooth { connected: true, ..headset.clone() });
+        merge_le(&mut devices, Bluetooth { connected: true, audio: None, ..headset.clone() });
+        assert_eq!(devices, [headset.clone()]);
+        merge_le(&mut devices, Bluetooth { connected: true, audio: Some(GUID::from_u128(2)), ..headset });
+        assert_eq!(devices.len(), 2);
+        assert!(devices[1].connected);
+    }
+
+    #[test]
     fn read_again_only_when_our_adapter_finishes_scanning() {
         let (tx, rx) = channel();
         let n = Notice { interface: GUID::from_u128(1), until: Instant::now(), tx };
@@ -505,4 +559,22 @@ mod tests {
             assert!(profile_for("home", "", auth, DOT11_CIPHER_ALGO_CCMP).is_none());
         }
     }
+}
+
+#[test]
+#[ignore = "read-only check requiring paired Bluetooth audio hardware"]
+fn probe_audio() {
+    use windows::Win32::System::Com::*;
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+    }
+    let devices = paired();
+    let mut total = 0;
+    for d in devices {
+        let n = d.audio.map(crate::bt_audio::probe).unwrap_or(0);
+        println!("connected={} audio={} controls={}", d.connected, d.audio.is_some(), n);
+        total += n;
+    }
+    unsafe { CoUninitialize() };
+    assert!(total > 0);
 }

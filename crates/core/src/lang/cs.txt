@@ -171,6 +171,7 @@ Plan = Plán
 Power settings = Nastavení napájení
 Connected = Připojeno
 Connect = Připojit
+Disconnect = Odpojit
 Password = Heslo
 Paired = Spárované
 Play through = Přehrávat přes

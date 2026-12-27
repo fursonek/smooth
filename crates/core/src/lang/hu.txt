@@ -171,6 +171,7 @@ Plan = Terv
 Power settings = Energiabeállítások
 Connected = Csatlakozva
 Connect = Csatlakozás
+Disconnect = Leválasztás
 Password = Jelszó
 Paired = Párosítva
 Play through = Lejátszás itt:

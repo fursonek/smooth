@@ -173,6 +173,7 @@ Plan = プラン
 Power settings = 電源の設定
 Connected = 接続済み
 Connect = 接続
+Disconnect = 切断
 Password = パスワード
 Paired = ペアリング済み
 Play through = 出力先

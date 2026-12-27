@@ -173,6 +173,7 @@ Plan = 電源計劃
 Power settings = 電源設定
 Connected = 已連線
 Connect = 連線
+Disconnect = 中斷連線
 Password = 密碼
 Paired = 已配對
 Play through = 播放裝置

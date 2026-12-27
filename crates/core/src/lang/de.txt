@@ -171,6 +171,7 @@ Plan = Energieplan
 Power settings = Energieeinstellungen
 Connected = Verbunden
 Connect = Verbinden
+Disconnect = Trennen
 Password = Passwort
 Paired = Gekoppelt
 Play through = Ausgabegerät

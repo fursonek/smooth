@@ -173,6 +173,7 @@ Plan = Plan
 Power settings = Güç ayarları
 Connected = Bağlı
 Connect = Bağlan
+Disconnect = Bağlantıyı kes
 Password = Parola
 Paired = Eşleştirildi
 Play through = Ses çıkışı

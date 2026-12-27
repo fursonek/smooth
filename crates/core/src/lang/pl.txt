@@ -170,6 +170,7 @@ Plan = Plan
 Power settings = Ustawienia zasilania
 Connected = Połączono
 Connect = Połącz
+Disconnect = Rozłącz
 Password = Hasło
 Paired = Sparowane
 Play through = Odtwarzaj przez

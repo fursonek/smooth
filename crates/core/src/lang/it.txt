@@ -170,6 +170,7 @@ Plan = Piano
 Power settings = Impostazioni alimentazione
 Connected = Connesso
 Connect = Connetti
+Disconnect = Disconnetti
 Password = Password
 Paired = Associato
 Play through = Riproduci tramite
