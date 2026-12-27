@@ -3,7 +3,7 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
-use smooth_core::date::{clock, countdown, minutes};
+use smooth_core::date::{countdown, minutes, part, Part};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
@@ -404,15 +404,26 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
-    for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
+    let times: Vec<(bool, String)> = list
+        .iter()
+        .take(4)
+        .map(|(start, end, _, _, own)| match part(*start, *end, st.day) {
+            Part::Whole => (true, tr("All day").into()),
+            // One of your own without a time is kept at midnight.
+            Part::From(0) if own.is_some() => (true, tr("All day").into()),
+            Part::From(m) => (false, st.clock(m)),
+            Part::Until(m) => (false, format!("– {}", st.clock(m))),
+        })
+        .collect();
+    // The titles stay in line, also behind a long time.
+    let wide = times.iter().map(|t| ui.p.measure(&t.1, 12.5, 600) + 8.0).fold(62.0, f32::max);
+    for (i, ((_, end, title, place, own), (all_day, when))) in list.iter().zip(&times).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
-        let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
-        let past = if all_day { st.day < today } else { *end.max(start) < st.now };
+        let past = st.day < today || !all_day && *end < st.now;
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
         r.cut_left(18.0);
-        let when = if all_day { tr("All day").to_string() } else { clock(minutes(*start), st.h24()) };
-        ui.text(&when, r.cut_left(62.0), 12.5, 600, c.dim);
+        ui.text(when, r.cut_left(wide), 12.5, 600, c.dim);
         if let Some(k) = own {
             ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));
         }

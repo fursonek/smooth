@@ -78,6 +78,24 @@ pub fn minutes(secs: i64) -> i64 {
     secs.rem_euclid(DAY) / 60
 }
 
+/// Which part of a day something takes, with minutes after midnight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Whole,
+    From(i64),
+    /// It began on a day before.
+    Until(i64),
+}
+/// `start` and `end` are local seconds of something that touches this day.
+pub fn part(start: i64, end: i64, day: Date) -> Part {
+    let (a, b) = (day.at(0), day.add(1).at(0));
+    match (start <= a, end >= b) {
+        (true, true) => Part::Whole,
+        (true, false) if start < a => Part::Until(minutes(end)),
+        _ => Part::From(minutes(start)),
+    }
+}
+
 /// `2026-12-25 140322`, for the names of files.
 pub fn stamp(secs: i64) -> String {
     let s = secs.rem_euclid(DAY);
@@ -139,6 +157,21 @@ mod tests {
         assert_eq!(Date::new(2026, 12, 24).week_start(false), Date::new(2026, 12, 20));
         assert_eq!(Date::new(2026, 1, 31).add_months(1), Date::new(2026, 2, 28));
         assert_eq!(Date::new(2026, 1, 15).add_months(-1), Date::new(2025, 12, 15));
+    }
+    #[test]
+    fn a_night_shift_ends_the_next_day() {
+        let d = Date::new(2026, 12, 24);
+        let (ten, six) = (d.at(22 * 60), d.add(1).at(6 * 60));
+        assert_eq!((part(ten, six, d), part(ten, six, d.add(1))), (Part::From(22 * 60), Part::Until(6 * 60)));
+        // Over a weekend only the days between are taken as a whole.
+        let end = d.add(2).at(12 * 60 + 30);
+        assert_eq!([0, 1, 2].map(|i| part(ten, end, d.add(i))), [Part::From(22 * 60), Part::Whole, Part::Until(12 * 60 + 30)]);
+        // From midnight to midnight is the whole day, and what ends there takes nothing of the next one.
+        assert_eq!(part(d.at(0), d.add(1).at(0), d), Part::Whole);
+        assert_eq!(part(ten, d.add(1).at(0), d), Part::From(22 * 60));
+        // At midnight, for an hour or for no time at all.
+        assert_eq!((part(d.at(0), d.at(60), d), part(d.at(0), d.at(0), d)), (Part::From(0), Part::From(0)));
+        assert_eq!(part(d.at(15 * 60), d.at(15 * 60), d), Part::From(15 * 60));
     }
     #[test]
     fn formats() {
