@@ -224,6 +224,7 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    WindowsDark(bool),
     Autostart(bool),
     Claude(Claude),
     /// Ask for a new version now.
@@ -434,12 +435,15 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Whether Windows itself uses dark mode (both system shell and apps).
+    pub win_dark: bool,
 }
 
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
+        let win_dark = look.dark;
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
@@ -514,6 +518,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            win_dark,
         }
     }
     pub fn today(&self) -> Date {

@@ -228,6 +228,15 @@ fn rows(l: &mut List, p: Page) {
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+            l.section(tr("Windows theme"));
+            let win_dark = st.win_dark;
+            l.switch(tr("Dark mode"), tr("Switches Windows system and apps"), win_dark, Act::WindowsDark(!win_dark));
+            let scheduled = cfg.look.dark_schedule.enabled;
+            l.toggle(tr("Schedule"), tr("Turns Windows dark mode on and off automatically"), scheduled, |c| c.look.dark_schedule.enabled ^= true);
+            if scheduled {
+                time_picker(l, tr("Turn on at"), cfg.look.dark_schedule.dark_from, true);
+                time_picker(l, tr("Turn off at"), cfg.look.dark_schedule.light_from, false);
+            }
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
@@ -520,6 +529,56 @@ fn accent(l: &mut List) {
             _ => hex,
         };
         l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+    }
+}
+
+fn time_picker(l: &mut List, title: &str, minute: i64, is_dark_from: bool) {
+    let h24 = l.ui.st.h24();
+    let total = minute.rem_euclid(1440);
+    let (h, m) = (total / 60, total % 60);
+    let hour_label = if h24 { format!("{h:02}") } else { format!("{}", if h % 12 == 0 { 12 } else { h % 12 }) };
+    let min_label = format!("{m:02}");
+    let ampm = if h < 12 { "AM" } else { "PM" };
+    let ctl_w = if h24 { 192.0 } else { 246.0 };
+    let Some(q) = l.row(title, "", ctl_w) else { return };
+    let c = l.ui.c;
+    let y = q.cy() - 15.0;
+    let mut x = q.right() - ctl_w;
+    let set_time = |next: i64| -> Act {
+        Act::Set(Rc::new(move |cfg: &mut Config| {
+            if is_dark_from {
+                cfg.look.dark_schedule.dark_from = next;
+            } else {
+                cfg.look.dark_schedule.light_from = next;
+            }
+        }))
+    };
+    let step = |ui: &mut Ui, x: f32, label: &str, tip: &str, act: Act| {
+        let r = rect(x, y, 28.0, 30.0);
+        ui.p.fill(r, 10.0, c.track);
+        ui.center(label, r, 15.0, 600, c.text);
+        let s = ui.spot(r, tip, 10.0, act);
+        s.detail = title.into();
+    };
+    // Hour stepper: [−] 19 [+]
+    step(l.ui, x, "−", &format!("− {}", tr("Hour")), set_time(DarkSchedule::shift_hour(total, -1)));
+    x += 28.0;
+    l.ui.center(&hour_label, rect(x, y, 32.0, 30.0), 13.5, 600, c.text);
+    x += 32.0;
+    step(l.ui, x, "+", &format!("+ {}", tr("Hour")), set_time(DarkSchedule::shift_hour(total, 1)));
+    x += 28.0;
+    l.ui.center(":", rect(x, y, 16.0, 30.0), 14.0, 600, c.dim);
+    x += 16.0;
+    // Minute stepper: [−] 00 [+]
+    step(l.ui, x, "−", &format!("− {}", tr("Minute")), set_time(DarkSchedule::shift_minute(total, -1)));
+    x += 28.0;
+    l.ui.center(&min_label, rect(x, y, 32.0, 30.0), 13.5, 600, c.text);
+    x += 32.0;
+    step(l.ui, x, "+", &format!("+ {}", tr("Minute")), set_time(DarkSchedule::shift_minute(total, 1)));
+    x += 28.0;
+    if !h24 {
+        x += 8.0;
+        l.ui.button(rect(x, y, 46.0, 30.0), None, ampm, Kind::Normal, set_time(DarkSchedule::toggle_ampm(total))).detail = title.into();
     }
 }
 

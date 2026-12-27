@@ -164,10 +164,67 @@ pub struct General {
     pub updates: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DarkSchedule {
+    /// Automatically switch Windows between dark and light mode on a schedule.
+    pub enabled: bool,
+    /// Minutes after midnight when dark mode turns on (0..1440).
+    pub dark_from: i64,
+    /// Minutes after midnight when dark mode turns off (0..1440).
+    pub light_from: i64,
+}
+
+impl Default for DarkSchedule {
+    fn default() -> Self {
+        Self { enabled: false, dark_from: 19 * 60, light_from: 7 * 60 }
+    }
+}
+
+impl DarkSchedule {
+    /// Whether Windows should be in dark mode at `minute` after midnight.
+    /// Returns `None` when disabled or when start and end times are equal.
+    pub fn is_dark(&self, minute: i64) -> Option<bool> {
+        if !self.enabled {
+            return None;
+        }
+        let m = minute.rem_euclid(1440);
+        let d = self.dark_from.rem_euclid(1440);
+        let l = self.light_from.rem_euclid(1440);
+        if d == l {
+            return None;
+        }
+        Some(if d > l { m >= d || m < l } else { m >= d && m < l })
+    }
+
+    /// Shift the hour component by `delta` (wrapping 0..24), preserving minutes.
+    pub fn shift_hour(minute: i64, delta: i64) -> i64 {
+        let m = minute.rem_euclid(1440);
+        (m / 60 + delta).rem_euclid(24) * 60 + m % 60
+    }
+
+    /// Shift the minute component by `delta` (wrapping 0..60), preserving the hour.
+    pub fn shift_minute(minute: i64, delta: i64) -> i64 {
+        let m = minute.rem_euclid(1440);
+        (m / 60) * 60 + (m % 60 + delta).rem_euclid(60)
+    }
+
+    /// Flip between AM and PM (add/subtract 12 hours modulo 24 h).
+    pub fn toggle_ampm(minute: i64) -> i64 {
+        (minute + 720).rem_euclid(1440)
+    }
+
+    pub fn repair(&mut self) {
+        self.dark_from = self.dark_from.rem_euclid(1440);
+        self.light_from = self.light_from.rem_euclid(1440);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
     pub theme: Theme,
+    pub dark_schedule: DarkSchedule,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
@@ -324,6 +381,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
+            dark_schedule: DarkSchedule::default(),
             glass: Glass::Live,
             tint: 0.62,
             accent: String::new(),
@@ -460,6 +518,7 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        self.look.dark_schedule.repair();
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
@@ -557,5 +616,40 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+
+    #[test]
+    fn dark_schedule_overnight_and_daytime() {
+        let off = DarkSchedule::default();
+        assert_eq!(off.is_dark(20 * 60), None);
+        let night = DarkSchedule { enabled: true, dark_from: 19 * 60, light_from: 7 * 60 };
+        assert_eq!(night.is_dark(0), Some(true));
+        assert_eq!(night.is_dark(6 * 60 + 59), Some(true));
+        assert_eq!(night.is_dark(7 * 60), Some(false));
+        assert_eq!(night.is_dark(18 * 60 + 59), Some(false));
+        assert_eq!(night.is_dark(19 * 60), Some(true));
+        assert_eq!(night.is_dark(23 * 60 + 59), Some(true));
+        let day = DarkSchedule { enabled: true, dark_from: 8 * 60, light_from: 20 * 60 };
+        assert_eq!(day.is_dark(7 * 60 + 59), Some(false));
+        assert_eq!(day.is_dark(8 * 60), Some(true));
+        assert_eq!(day.is_dark(19 * 60 + 59), Some(true));
+        assert_eq!(day.is_dark(20 * 60), Some(false));
+        let same = DarkSchedule { enabled: true, dark_from: 12 * 60, light_from: 12 * 60 };
+        assert_eq!(same.is_dark(12 * 60), None);
+    }
+
+    #[test]
+    fn dark_schedule_steppers_wrap_and_round_trip() {
+        assert_eq!(DarkSchedule::shift_hour(23 * 60 + 30, 1), 30);
+        assert_eq!(DarkSchedule::shift_hour(30, -1), 23 * 60 + 30);
+        assert_eq!(DarkSchedule::shift_minute(19 * 60 + 59, 1), 19 * 60);
+        assert_eq!(DarkSchedule::shift_minute(19 * 60, -1), 19 * 60 + 59);
+        assert_eq!(DarkSchedule::toggle_ampm(7 * 60 + 15), 19 * 60 + 15);
+        assert_eq!(DarkSchedule::toggle_ampm(19 * 60 + 15), 7 * 60 + 15);
+        let mut c = Config::default();
+        c.look.dark_schedule = DarkSchedule { enabled: true, dark_from: -60, light_from: 1500 };
+        c.repair();
+        assert_eq!((c.look.dark_schedule.dark_from, c.look.dark_schedule.light_from), (23 * 60, 60));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 }

@@ -167,15 +167,41 @@ pub fn typed_languages() -> Vec<String> {
     let n = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(Some(&mut all)) };
     all.iter().take(n.max(0) as usize).map(|k| language_name(k.0 as usize as u16)).collect()
 }
+const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+/// Whether Windows uses dark mode for both the shell and apps. `None` if they differ or cannot be read.
+pub fn windows_dark() -> Option<bool> {
+    let sys = reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "SystemUsesLightTheme")?;
+    let apps = reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "AppsUseLightTheme")?;
+    (sys == apps).then_some(sys == 0)
+}
+
+/// Switch Windows between dark and light mode for both the shell and apps, and notify running programs.
+/// Returns `Ok(true)` when at least one setting changed.
+pub fn set_windows_dark(dark: bool) -> Result<bool> {
+    let want = u32::from(!dark);
+    let sys_changed = reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "SystemUsesLightTheme") != Some(want);
+    let apps_changed = reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "AppsUseLightTheme") != Some(want);
+    if !sys_changed && !apps_changed {
+        return Ok(false);
+    }
+    reg_set_u32(HKEY_CURRENT_USER, PERSONALIZE, "SystemUsesLightTheme", want)?;
+    reg_set_u32(HKEY_CURRENT_USER, PERSONALIZE, "AppsUseLightTheme", want)?;
+    unsafe {
+        let mut ignored = 0usize;
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w!("ImmersiveColorSet").as_ptr() as isize), SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 1000, Some(&mut ignored));
+    }
+    Ok(true)
+}
+
 pub fn system_look() -> SystemLook {
-    const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
         let mut anim = BOOL(1);
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default());
         let h24 = reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sShortTime").is_none_or(|f| f.contains('H'));
         SystemLook {
-            dark: reg_u32(HKEY_CURRENT_USER, P, "SystemUsesLightTheme") != Some(1),
-            transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
+            dark: reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "SystemUsesLightTheme") != Some(1),
+            transparency: reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
             language: smooth_core::i18n::detect(&ui_language()),

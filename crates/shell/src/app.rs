@@ -233,6 +233,8 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Last dark/light state requested by the schedule, so manual overrides hold until the next boundary.
+    scheduled_dark: Option<bool>,
     quit: bool,
 }
 
@@ -330,8 +332,10 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            scheduled_dark: None,
             quit: false,
         };
+        a.st.win_dark = util::windows_dark().unwrap_or(a.st.look.dark);
         a.tidy();
         if a.st.stash.forget_codes() {
             a.unsaved.stash = true;
@@ -547,6 +551,7 @@ impl App {
         match t {
             Tick::Minute => {
                 self.st.now = util::local_now();
+                self.apply_dark_schedule(false);
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
@@ -761,16 +766,22 @@ impl App {
                     self.wallpaper();
                 }
                 let look = util::system_look();
+                let win_dark = util::windows_dark().unwrap_or(look.dark);
                 if look != self.st.look {
                     self.st.look = look;
+                    self.st.win_dark = win_dark;
                     self.look();
                     self.restyle();
                     self.wallpaper();
+                } else if win_dark != self.st.win_dark {
+                    self.st.win_dark = win_dark;
+                    self.dirty |= topic::VIEW;
                 }
                 self.after(Tick::Display, 400);
             }
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
+                self.scheduled_dark = None;
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
@@ -1167,6 +1178,14 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::WindowsDarkFailed(err) => {
+                self.st.look = util::system_look();
+                self.st.win_dark = util::windows_dark().unwrap_or(self.st.look.dark);
+                self.look();
+                self.restyle();
+                self.dirty |= topic::VIEW;
+                self.say(tr("Windows did not allow it"), &err);
+            }
         }
     }
 
@@ -1198,6 +1217,44 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+    }
+    /// Switch Windows dark/light mode immediately and broadcast the change.
+    pub fn set_windows_dark(&mut self, dark: bool) {
+        if self.run.hands_off {
+            return;
+        }
+        self.st.win_dark = dark;
+        self.st.look.dark = dark;
+        if self.st.cfg.look.theme == Theme::Auto {
+            self.look();
+            self.restyle();
+        } else {
+            self.dirty |= topic::VIEW;
+        }
+        let link = self.link.clone();
+        util::thread("theme", move || {
+            if let Err(e) = util::set_windows_dark(dark) {
+                link.send(Msg::WindowsDarkFailed(e.message()));
+            }
+        });
+    }
+    /// Apply the scheduled Windows dark/light theme.
+    /// When `force` is false, only fires when crossing a schedule boundary so manual toggles hold like Android.
+    fn apply_dark_schedule(&mut self, force: bool) {
+        if self.run.hands_off {
+            return;
+        }
+        let minute = smooth_core::date::minutes(self.st.now);
+        let want = self.st.cfg.look.dark_schedule.is_dark(minute);
+        if !force && want == self.scheduled_dark {
+            return;
+        }
+        self.scheduled_dark = want;
+        let Some(dark) = want else { return };
+        if util::windows_dark() == Some(dark) {
+            return;
+        }
+        self.set_windows_dark(dark);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1739,6 +1796,7 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
+                self.st.win_dark = util::windows_dark().unwrap_or(self.st.look.dark);
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
             }
@@ -2121,6 +2179,9 @@ impl App {
             self.look();
             if was.look.glass != now.look.glass {
                 self.wallpaper();
+            }
+            if was.look.dark_schedule != now.look.dark_schedule {
+                self.apply_dark_schedule(true);
             }
             self.after(Tick::Restyle, 25);
         }
