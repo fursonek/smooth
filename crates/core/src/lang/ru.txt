@@ -169,6 +169,7 @@ Mode = Режим
 Plan = План
 Power settings = Настройки питания
 Connected = Подключено
+Battery saver = Экономия заряда
 Connect = Соединить
 Password = Пароль
 Paired = Сопряжено

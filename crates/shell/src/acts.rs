@@ -278,6 +278,11 @@ impl App {
                 }
                 self.dirty |= topic::NET;
             }
+            Act::BatterySaver(on) => {
+                power::set_saver(on);
+                self.st.battery = power::battery();
+                self.dirty |= topic::VIEW | topic::POWER;
+            }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);

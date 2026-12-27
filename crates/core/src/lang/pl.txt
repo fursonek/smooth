@@ -169,6 +169,7 @@ Mode = Tryb
 Plan = Plan
 Power settings = Ustawienia zasilania
 Connected = Połączono
+Battery saver = Oszczędzanie baterii
 Connect = Połącz
 Password = Hasło
 Paired = Sparowane

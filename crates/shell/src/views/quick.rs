@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
@@ -60,7 +60,9 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
-        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Power => {
+            PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 + 50.0 + 8.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0
+        }
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -231,7 +233,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
     if let Some(b) = &st.battery {
-        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
+        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(b, &c));
         foot.cut_left(6.0);
         let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
         ui.text(&(smooth_core::i18n::percent(b.percent) + &left), foot, 12.5, 400, c.dim);
@@ -335,6 +337,11 @@ fn power(ui: &mut Ui, mut a: Rect) {
             b.minutes.map_or(tr("On battery").to_string(), |m| tr("{} left").replace("{}", &smooth_core::i18n::span(m as i64 * 60)))
         };
         ui.text(&sub, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
+        a.cut_top(12.0);
+        let r = a.cut_top(50.0).inset(0.0, 2.0);
+        ui.text(tr("Battery saver"), r.inset(14.0, 0.0), 13.5, 400, c.text);
+        ui.toggle(r, 14.0, 12.0, b.saver, tr("Battery saver"), Act::BatterySaver(!b.saver));
+        a.cut_top(8.0);
     }
     if let Some(m) = st.mode {
         ui.text(tr("Mode"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
@@ -489,5 +496,38 @@ mod tests {
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
+    }
+
+    #[test]
+    fn power_panel_has_a_battery_saver_toggle() {
+        use windows::Win32::System::WinRT::*;
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(300) });
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        let mut spots = vec![];
+        gfx.offscreen(500, 700, 1.0, |p| {
+            p.inner(rect(0.0, 0.0, 500.0, 700.0), |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                draw(&mut ui, Quick::Power);
+                spots = ui.out.spots.iter().map(|s| (s.label.clone(), s.act.clone())).collect();
+            })
+        })
+        .unwrap();
+        assert!(spots.iter().any(|(l, a)| l == "Battery saver" && matches!(a, Act::BatterySaver(true))));
+        st.battery = Some(smooth_platform::power::Battery { saver: true, ..st.battery.unwrap() });
+        let mut spots = vec![];
+        gfx.offscreen(500, 700, 1.0, |p| {
+            p.inner(rect(0.0, 0.0, 500.0, 700.0), |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                draw(&mut ui, Quick::Power);
+                spots = ui.out.spots.iter().map(|s| (s.label.clone(), s.act.clone())).collect();
+            })
+        })
+        .unwrap();
+        assert!(spots.iter().any(|(l, a)| l == "Battery saver" && matches!(a, Act::BatterySaver(false))));
     }
 }

@@ -172,6 +172,7 @@ Mode = 模式
 Plan = 电源计划
 Power settings = 电源设置
 Connected = 已连接
+Battery saver = 节电模式
 Connect = 连接
 Password = 密码
 Paired = 已配对

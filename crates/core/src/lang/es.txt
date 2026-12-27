@@ -172,6 +172,7 @@ Mode = Modo
 Plan = Plan
 Power settings = Configuración de energía
 Connected = Conectado
+Battery saver = Ahorro de batería
 Connect = Conectar
 Password = Contraseña
 Paired = Emparejado

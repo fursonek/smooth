@@ -170,6 +170,7 @@ Mode = Mód
 Plan = Terv
 Power settings = Energiabeállítások
 Connected = Csatlakozva
+Battery saver = Akkumulátorkímélés
 Connect = Csatlakozás
 Password = Jelszó
 Paired = Párosítva

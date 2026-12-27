@@ -170,6 +170,7 @@ Mode = Režim
 Plan = Plán
 Power settings = Nastavení napájení
 Connected = Připojeno
+Battery saver = Úsporný režim
 Connect = Připojit
 Password = Heslo
 Paired = Spárované

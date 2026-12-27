@@ -173,6 +173,7 @@ Mode = Chế độ
 Plan = Chế độ nguồn
 Power settings = Cài đặt nguồn
 Connected = Đã kết nối
+Battery saver = Tiết kiệm pin
 Connect = Kết nối
 Password = Mật khẩu
 Paired = Đã ghép nối

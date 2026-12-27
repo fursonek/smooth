@@ -1,5 +1,6 @@
 //! Battery, power modes and plans, screen brightness.
 use crate::Post;
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
@@ -20,6 +21,65 @@ pub struct Battery {
     pub saver: bool,
     pub minutes: Option<u32>,
 }
+// WNF state names Windows Settings uses for Energy Saver / Battery Saver.
+const WNF_STATE: u64 = 0x41C6013D_A3BC2075;
+const WNF_STATE_V2: u64 = 0x41C6013D_A3BDC875;
+const WNF_OVERRIDE: u64 = 0x41C6013D_A3BC3075;
+
+unsafe extern "system" {
+    fn NtQueryWnfStateData(name: *const u64, ty: *const c_void, scope: *const c_void, stamp: *mut u32, data: *mut c_void, size: *mut u32) -> i32;
+    fn RtlPublishWnfStateData(name: u64, ty: *const c_void, data: *const c_void, size: u32, scope: *const c_void) -> i32;
+}
+
+unsafe fn wnf_saver() -> Option<bool> {
+    let mut data = [0u32; 2];
+    let mut size = size_of::<[u32; 2]>() as u32;
+    let mut stamp = 0u32;
+    let ok = NtQueryWnfStateData(&WNF_STATE_V2, std::ptr::null(), std::ptr::null(), &mut stamp, data.as_mut_ptr().cast(), &mut size) == 0 && size >= 4;
+    if ok {
+        return Some(data[0] != 0);
+    }
+    size = size_of::<[u32; 2]>() as u32;
+    let ok = NtQueryWnfStateData(&WNF_STATE, std::ptr::null(), std::ptr::null(), &mut stamp, data.as_mut_ptr().cast(), &mut size) == 0 && size >= 4;
+    ok.then_some(data[0] & 2 != 0)
+}
+
+/// Whether Battery Saver / Energy Saver is engaged.
+pub fn saver_on() -> bool {
+    unsafe { wnf_saver() }.unwrap_or_else(|| unsafe {
+        let mut s = SYSTEM_POWER_STATUS::default();
+        GetSystemPowerStatus(&mut s).is_ok() && (s.SystemStatusFlag == 1 || windows::System::Power::PowerManager::EnergySaverStatus().is_ok_and(|v| v == windows::System::Power::EnergySaverStatus::On))
+    })
+}
+
+fn saver_threshold() -> Option<u32> {
+    const SUB: windows_core::GUID = windows_core::GUID::from_u128(0xde830923_a562_41af_a086_e3a2c6bad2da);
+    const LEVEL: windows_core::GUID = windows_core::GUID::from_u128(0xe69653ca_cf7f_4f05_aa73_cb833fa90ad4);
+    unsafe {
+        let mut scheme = std::ptr::null_mut();
+        if PowerGetActiveScheme(None, &mut scheme).is_err() || scheme.is_null() {
+            return None;
+        }
+        let mut value = 0u32;
+        let ok = PowerReadDCValueIndex(None, Some(&*scheme), Some(&SUB), Some(&LEVEL), &mut value) == 0;
+        let _ = LocalFree(Some(HLOCAL(scheme as _)));
+        ok.then_some(value)
+    }
+}
+
+/// Turn Battery Saver / Energy Saver on or off without changing the automatic threshold setting.
+pub fn set_saver(on: bool) {
+    unsafe {
+        let mut s = SYSTEM_POWER_STATUS::default();
+        if GetSystemPowerStatus(&mut s).is_err() {
+            return;
+        }
+        let automatic = s.ACLineStatus != 1 && saver_threshold().is_some_and(|t| u32::from(s.BatteryLifePercent) <= t);
+        let value = if on == automatic { 2u32 } else { u32::from(on) };
+        let _ = RtlPublishWnfStateData(WNF_OVERRIDE, std::ptr::null(), &value as *const u32 as _, size_of::<u32>() as u32, std::ptr::null());
+    }
+}
+
 pub fn battery() -> Option<Battery> {
     let mut s = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut s).ok()? };
@@ -28,7 +88,7 @@ pub fn battery() -> Option<Battery> {
         percent: s.BatteryLifePercent,
         charging: s.BatteryFlag & 8 != 0,
         plugged: s.ACLineStatus == 1,
-        saver: s.SystemStatusFlag == 1,
+        saver: saver_on(),
         minutes: (s.BatteryLifeTime != u32::MAX).then_some(s.BatteryLifeTime / 60),
     })
 }
@@ -396,6 +456,7 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     fn screen(id: isize, name: &str, primary: bool) -> crate::util::Monitor {
         crate::util::Monitor { id, name: name.into(), x: 0, y: 0, w: 1920, h: 1200, scale: 1.0, primary }

@@ -171,6 +171,7 @@ Mode = 모드
 Plan = 전원 관리 옵션
 Power settings = 전원 설정
 Connected = 연결됨
+Battery saver = 배터리 절약
 Connect = 연결
 Password = 암호
 Paired = 페어링됨

@@ -4,7 +4,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
@@ -234,6 +234,21 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
         g::BATTERY[i.min(10)]
     }
 }
+pub fn battery_color(b: &smooth_platform::power::Battery, c: &Palette) -> Color {
+    if b.saver {
+        if c.dark {
+            rgb(0xfacc15)
+        } else {
+            rgb(0xca8a04)
+        }
+    } else if b.charging || b.percent == 100 {
+        c.good
+    } else if b.percent <= 10 && !b.plugged {
+        c.bad
+    } else {
+        c.text
+    }
+}
 
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
@@ -305,7 +320,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
                 if let Some(b) = &st.battery {
                     f.gap(8.0);
-                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
+                    f.icon(battery_glyph(b), 17.0, battery_color(b, &c));
                     f.gap(3.0);
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
@@ -784,5 +799,19 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn battery_colour_shows_saver_and_full_charge() {
+        use super::*;
+        let c = Palette::new(true, rgb(0x7aa2f7), 0.6);
+        let bat = |percent, saver| smooth_platform::power::Battery { percent, charging: false, plugged: false, saver, minutes: None };
+        assert_eq!(battery_color(&bat(40, true), &c), rgb(0xfacc15));
+        assert_eq!(battery_color(&bat(100, true), &c), rgb(0xfacc15));
+        assert_eq!(battery_color(&bat(100, false), &c), c.good);
+        let charging = smooth_platform::power::Battery { percent: 99, charging: true, plugged: true, saver: false, minutes: None };
+        assert_eq!(battery_color(&charging, &c), c.good);
+        assert_eq!(battery_color(&bat(8, false), &c), c.bad);
+        assert_eq!(battery_color(&bat(40, false), &c), c.text);
     }
 }
