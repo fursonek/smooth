@@ -577,10 +577,7 @@ impl App {
                 }
             }
             Field::Calendar => {
-                let url = text.replacen("webcal://", "https://", 1);
-                if url.starts_with("http://") {
-                    self.say(tr("Only addresses that start with https:// work"), "");
-                } else if url.starts_with("https://") {
+                if let Some(url) = smooth_core::feeds::calendar(&text) {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| {
@@ -588,6 +585,8 @@ impl App {
                             c.feeds.calendars.push(url)
                         }
                     });
+                } else if !text.is_empty() {
+                    self.say(tr("Only addresses that start with https:// work"), "");
                 }
             }
             Field::Limits => {

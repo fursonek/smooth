@@ -96,6 +96,13 @@ pub fn weather(json: &str) -> Option<Weather> {
     })
 }
 
+/// The address to fetch a calendar from. `webcal` is what links call it that are meant for a calendar program.
+pub fn calendar(typed: &str) -> Option<String> {
+    let (scheme, rest) = typed.trim().split_once("://")?;
+    let secure = ["https", "webcal", "webcals"].iter().any(|s| scheme.eq_ignore_ascii_case(s));
+    (secure && !rest.is_empty()).then(|| format!("https://{rest}"))
+}
+
 /// The public contributions calendar of a GitHub profile: `(date, level 0-4, count)`, oldest first.
 pub fn contributions(html: &str) -> Vec<(Date, u8, u32)> {
     let attr = |tag: &str, k: &str| -> Option<String> {
@@ -139,6 +146,16 @@ pub fn vdf<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn calendar_addresses() {
+        for t in ["https://a.example/B.ics?k=C", "webcal://a.example/B.ics?k=C", "webcals://a.example/B.ics?k=C", "Webcal://a.example/B.ics?k=C", " HTTPS://a.example/B.ics?k=C "] {
+            assert_eq!(calendar(t).as_deref(), Some("https://a.example/B.ics?k=C"), "{t}");
+        }
+        assert_eq!(calendar("https://a.example/?next=webcal://b").as_deref(), Some("https://a.example/?next=webcal://b"));
+        for t in ["", "http://a.example/b.ics", "a.example/b.ics", "https://", "webcal:// ", "ftp://a.example"] {
+            assert_eq!(calendar(t), None, "{t}");
+        }
+    }
     #[test]
     fn picks_a_london() {
         let t = towns(
