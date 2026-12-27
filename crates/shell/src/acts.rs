@@ -241,6 +241,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
+                // The one for a to-do may have to leave.
+                self.set_field(None);
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
             }
