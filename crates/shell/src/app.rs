@@ -46,6 +46,7 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    DragHover,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -172,6 +173,7 @@ pub struct App {
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
+    pub drag_hover: smooth_core::drag_hover::Hover,
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
     pub pointer: Option<(isize, f32, f32)>,
@@ -292,6 +294,7 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
+            drag_hover: Default::default(),
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -612,6 +615,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::DragHover => self.drag_ready(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);

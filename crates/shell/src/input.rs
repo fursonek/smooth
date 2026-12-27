@@ -9,6 +9,7 @@ use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island};
+use smooth_core::drag_hover::Target;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -1229,26 +1230,86 @@ impl App {
 
     // Dragging from other programs.
 
-    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
-        let Some(n) = self.index(h) else { return };
-        match at {
-            Some((sx, sy)) => {
-                self.last = (sx, sy);
-                self.at_the_edge(n);
-                let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
-                    (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
-                    if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
-                        self.open_soft(What::Home, m, r);
-                    }
-                }
-                self.cancel(Tick::Unhover);
-            }
-            None => self.after(Tick::Unhover, 350),
+    fn drag_target(&self, n: usize, hit: Option<(Slot, Option<Place>)>) -> Option<(Target, Rect)> {
+        if self.shown.menu.is_some() || (self.shown.panel.is_some() && !self.soft) {
+            return None;
+        }
+        let (slot, place) = hit?;
+        let (spot, r) = self.screens[n].spot(slot, place?)?;
+        match (&spot.act, slot) {
+            (Act::App(id), Slot::Bar(Island::Apps)) if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) => Some((Target::App(id.clone()), r)),
+            (Act::Window(w), Slot::Pop) if matches!(self.panel(), Some(What::Windows(id)) if self.st.owner.get(w) == Some(id)) => Some((Target::Preview(*w), r)),
+            _ => None,
         }
     }
+
+    pub fn drag_ready(&mut self) {
+        let Some(h) = self.drag_hover.input() else { return };
+        let Some(n) = self.index(h) else {
+            self.drag_hover = Default::default();
+            return;
+        };
+        let screen = &self.screens[n];
+        let (sx, sy) = util::cursor();
+        let (x, y) = screen.desktop_point(sx, sy);
+        let target = self.drag_target(n, screen.hit(&self.st, x, y));
+        if !self.drag_hover.ready(target.as_ref().map(|(t, _)| (h, t.clone())), Instant::now()) {
+            return;
+        }
+        let Some((target, r)) = target else { return };
+        let monitor = screen.m.id;
+        let w = match target {
+            Target::Preview(w) => w,
+            Target::App(id) => {
+                let windows = self.st.windows_on(&id, monitor);
+                match windows.as_slice() {
+                    [] => return,
+                    [one] => one.hwnd,
+                    _ => return self.open_soft(What::Windows(id), monitor, r),
+                }
+            }
+        };
+        if self.soft {
+            self.close(false);
+        }
+        if wins::exists(w) && wins::foreground() != w {
+            wins::activate(w);
+        }
+    }
+
+    fn end_drag_hover(&mut self) {
+        self.cancel(Tick::DragHover);
+        self.drag_hover = Default::default();
+    }
+
+    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32, bool)>) {
+        let Some((sx, sy, keep)) = at else {
+            self.end_drag_hover();
+            self.after(Tick::Unhover, 350);
+            return;
+        };
+        let Some(n) = self.index(h) else { return };
+        self.last = (sx, sy);
+        self.at_the_edge(n);
+        self.hide_tip();
+        let (x, y) = self.screens[n].desktop_point(sx, sy);
+        let hit = self.screens[n].hit(&self.st, x, y);
+        let target = self.drag_target(n, hit).map(|(t, _)| (h, t));
+        self.cancel(Tick::DragHover);
+        if let Some(at) = self.drag_hover.track(target, Instant::now()) {
+            self.at(Tick::DragHover, at);
+        }
+        let on_pill = matches!(hit, Some((Slot::Bar(Island::Pill), _)));
+        if keep && on_pill && (self.shown.panel.is_none() || self.soft && matches!(self.panel(), Some(What::Windows(_)))) && self.st.cfg.home.stash {
+            (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
+            if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
+                self.open_soft(What::Home, m, r);
+            }
+        }
+        self.cancel(Tick::Unhover);
+    }
     pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+        self.end_drag_hover();
         use smooth_core::stash::StashKind;
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
