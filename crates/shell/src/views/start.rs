@@ -1,6 +1,8 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::applist::{self, Row};
+use smooth_core::config::AppsAs;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
@@ -12,6 +14,9 @@ const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
+/// All apps as a list: a letter, and an app or a folder.
+const LETTER: f32 = 30.0;
+const APP: f32 = 42.0;
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
@@ -26,6 +31,21 @@ fn listed(st: &State) -> &[smooth_platform::apps::App] {
         &st.apps
     } else {
         &[]
+    }
+}
+/// The same as a list, if it is to be one.
+fn rows(st: &State) -> Vec<Row> {
+    if st.cfg.search.apps_as == AppsAs::Grid {
+        return vec![];
+    }
+    let apps: Vec<(&str, &str)> = listed(st).iter().map(|a| (a.name.as_str(), a.folder.as_str())).collect();
+    applist::rows(&apps, &st.open_folders)
+}
+fn row_height(r: &Row) -> f32 {
+    if matches!(r, Row::Letter(_)) {
+        LETTER
+    } else {
+        APP
     }
 }
 fn searching(st: &State) -> bool {
@@ -61,7 +81,11 @@ pub fn draw(ui: &mut Ui) {
     let list = 30.0
         + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
         + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
-        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
+        + match st.cfg.search.apps_as {
+            _ if listed(st).is_empty() => 0.0,
+            AppsAs::Grid => 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE,
+            AppsAs::List => 34.0 + rows(st).iter().map(row_height).sum::<f32>(),
+        };
     ui.out.body = Some((a, list));
 
     let me = foot.cut_left(260.0);
@@ -129,9 +153,39 @@ pub fn body(ui: &mut Ui) {
     if !listed(st).is_empty() {
         ui.text(tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     }
+    if st.cfg.search.apps_as == AppsAs::List {
+        return list(ui, a);
+    }
     for row in listed(st).chunks(COLS) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
             tile(ui, r, &app.id);
+        }
+    }
+}
+
+fn list(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    for row in rows(st) {
+        let r = a.cut_top(row_height(&row)).inset(2.0, 1.0);
+        let (pic, text) = (rect(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0), rect(r.x + 48.0, r.y, r.w - 60.0, r.h));
+        match row {
+            Row::Letter(l) => ui.text(&l.to_string(), r.inset(18.0, 0.0), 12.5, 600, c.faint),
+            Row::Folder { name, count, open } => {
+                ui.spot(r, &name, 12.0, Act::StartFolder(name.clone())).role = Role::Toggle(open);
+                ui.p.icon(g::FOLDER, pic, 20.0, c.accent);
+                ui.p.icon(if open { g::UP } else { g::DOWN }, rect(r.right() - 34.0, r.y, 24.0, r.h), 11.0, c.dim);
+                ui.right(&count.to_string(), rect(r.right() - 84.0, r.y, 46.0, r.h), 12.0, 400, c.faint);
+                ui.text(&name, rect(text.x, r.y, text.w - 80.0, r.h), 13.0, 400, c.text);
+            }
+            Row::App { at, inside } => {
+                let app = &listed(st)[at];
+                let by = if inside { 32.0 } else { 0.0 };
+                let r = rect(r.x + by, r.y, r.w - by, r.h);
+                ui.spot(r, &app.name, 12.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+                let key = st.cfg.bar.icons.get(&app.id).unwrap_or(&app.id);
+                ui.picture(&IconRef::App(key.clone()), rect(pic.x + by, pic.y, pic.w, pic.h));
+                ui.text(&app.name, rect(text.x + by, r.y, text.w - by, r.h), 13.0, 400, c.text);
+            }
         }
     }
 }

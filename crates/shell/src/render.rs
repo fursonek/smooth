@@ -99,6 +99,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-list" => {
+            st.cfg.search.apps_as = smooth_core::config::AppsAs::List;
+            (st.cfg.search.recent, st.cfg.bar.start_pins) = (false, Some(vec![st.apps[0].id.clone()]));
+            for i in [1, 2, 3] {
+                st.apps[i].folder = "Accessories".into();
+            }
+            st.open_folders.insert("Accessories".into());
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

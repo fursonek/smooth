@@ -240,6 +240,12 @@ impl App {
                 self.st.day = d;
                 self.dirty |= topic::VIEW;
             }
+            Act::StartFolder(name) => {
+                if !self.st.open_folders.remove(&name) {
+                    self.st.open_folders.insert(name);
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::Month => {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;

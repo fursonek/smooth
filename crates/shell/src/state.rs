@@ -163,6 +163,8 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    /// Open or close a folder in the list of all apps.
+    StartFolder(String),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -356,6 +358,8 @@ pub struct State {
     pub user: String,
 
     pub apps: Vec<os::apps::App>,
+    /// The folders that are open in the list of all apps.
+    pub open_folders: std::collections::BTreeSet<String>,
     pub wins: Vec<os::wins::Win>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
@@ -448,6 +452,7 @@ impl State {
             now,
             user: String::new(),
             apps: vec![],
+            open_folders: Default::default(),
             wins: vec![],
             owner: Default::default(),
             names: Default::default(),

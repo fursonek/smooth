@@ -27,6 +27,8 @@ pub struct App {
     pub target: String,
     /// The folder of a package or a game.
     pub place: String,
+    /// The folder it is in, in the Start menu of Windows.
+    pub folder: String,
     pub remove: Remove,
 }
 
@@ -55,6 +57,34 @@ fn own_targets(v: Vec<(App, bool)>) -> Vec<App> {
             a
         })
         .collect()
+}
+
+/// The folders of the Start menu. The app list of Windows does not tell them, only the shortcuts it is made of.
+fn folders() -> std::collections::HashMap<String, String> {
+    let known = |id| unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) }.map(|p| PathBuf::from(take(p)));
+    // As Windows shows it, which can be in another language than on the disk.
+    let shown = |p: &Path| item(&p.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(take).ok();
+    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<(String, Option<String>)>) {
+        for f in std::fs::read_dir(at).into_iter().flatten().flatten() {
+            let p = f.path();
+            if f.file_type().is_ok_and(|t| t.is_dir()) {
+                if depth < 5 && !skip.contains(&p) {
+                    // Windows shows one level: what is in a folder of a folder is in the first one.
+                    let name = folder.map(str::to_string).or_else(|| shown(&p));
+                    walk(&p, name.as_deref(), depth + 1, shown, skip, out);
+                }
+            } else if p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+                out.extend(shown(&p).map(|n| (n, folder.map(str::to_string))));
+            }
+        }
+    }
+    // What starts with Windows is not in its list.
+    let skip: Vec<PathBuf> = [FOLDERID_Startup, FOLDERID_CommonStartup].into_iter().filter_map(|id| known(id).ok()).collect();
+    let mut out = vec![];
+    for root in [FOLDERID_CommonPrograms, FOLDERID_Programs].into_iter().filter_map(|id| known(id).ok()) {
+        walk(&root, None, 0, &shown, &skip, &mut out);
+    }
+    smooth_core::applist::homes(out)
 }
 
 /// Everything in the Start menu's app list.
@@ -91,6 +121,10 @@ pub fn installed() -> Vec<App> {
         let t = a.target.to_lowercase();
         !(t.starts_with("http") || a.id.starts_with("http") || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"].iter().any(|e| t.ends_with(e)))
     });
+    let folders = folders();
+    for a in v.iter_mut().filter(|a| !a.id.contains('!')) {
+        a.folder = folders.get(&a.name.to_lowercase()).cloned().unwrap_or_default();
+    }
     let entries = Entries::new(entries());
     let windows = std::env::var("SystemRoot").unwrap_or_default().to_lowercase() + "\\";
     for a in v.iter_mut().filter(|a| !a.id.contains('!')) {
