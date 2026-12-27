@@ -155,6 +155,7 @@ pub enum Act {
     Open(What),
     Toggle(What),
     Close,
+    SwitchKbd,
     App(String),
     Windows(String),
     Launch(String),
@@ -382,6 +383,8 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    /// Two-letter code of the active keyboard layout when multiple layouts are installed.
+    pub kbd_lang: Option<String>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -472,6 +475,7 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            kbd_lang: None,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
