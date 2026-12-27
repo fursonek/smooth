@@ -669,7 +669,7 @@ impl App {
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
-                    self.after(Tick::Github, 60 * 60_000);
+                    self.after(Tick::Github, if self.st.cfg.bar.order.contains(&Island::Github) { 30_000 } else { 15 * 60_000 });
                 }
             }
             Tick::Limits => {
@@ -1108,8 +1108,10 @@ impl App {
                 self.dirty |= topic::AGENDA;
             }
             Msg::Github(v) => {
-                st.github = v;
-                self.dirty |= topic::GITHUB;
+                if st.github != v {
+                    st.github = v;
+                    self.dirty |= topic::GITHUB;
+                }
             }
             Msg::Limits(accounts, found) => {
                 if st.found.codex_since != found.codex_since {
