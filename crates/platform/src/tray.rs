@@ -25,6 +25,8 @@ pub struct Icon {
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
+    /// Cached on registration so drawing the Bluetooth panel needs no process queries.
+    pub clasp: bool,
     callback: u32,
     version: u32,
 }
@@ -46,6 +48,28 @@ impl Icon {
             self.hwnd == hwnd && self.uid == uid
         }
     }
+}
+
+/// Clasp registers icon 1 from its per-user installation. A matching
+/// filename elsewhere or a tooltip containing "Clasp" is not sufficient.
+fn clasp_path(root: &std::path::Path, path: &str) -> bool {
+    root.is_absolute() && root.join(r"Programs\Clasp\Clasp.exe").to_str().is_some_and(|p| p.eq_ignore_ascii_case(path))
+}
+
+pub fn is_clasp(icon: &Icon) -> bool {
+    if icon.uid != 1 || icon.hidden || icon.callback == 0 {
+        return false;
+    }
+    let Some(root) = std::env::var_os("LOCALAPPDATA") else { return false };
+    crate::util::process_path(owner_pid(icon)).is_some_and(|path| clasp_path(root.as_ref(), &path))
+}
+
+#[test]
+fn clasp_requires_the_installed_path() {
+    let root = std::path::Path::new(r"C:\Local");
+    assert!(clasp_path(root, r"c:\local\Programs\Clasp\CLASP.exe"));
+    assert!(!clasp_path(root, r"C:\Downloads\Clasp.exe"));
+    assert!(!clasp_path(root, r"C:\Local\Programs\Clasp\Clasp.exe.bak"));
 }
 
 fn pin_key(r: &Request, by_guid: bool) -> String {
@@ -191,6 +215,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             }
             if r.flags & NIF_STATE.0 != 0 && r.mask & NIS_HIDDEN.0 != 0 {
                 o.hidden = r.state & NIS_HIDDEN.0 != 0;
+            }
+            if r.what == ADD || o.hwnd != before.hwnd || o.hidden != before.hidden || o.callback != before.callback {
+                o.clasp = is_clasp(o);
             }
             Some(before != list[i] || at.is_none())
         }

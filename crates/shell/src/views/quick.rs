@@ -298,6 +298,26 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+/// Reuse the tray tooltip for status. No extra Bluetooth scan or timer.
+fn clasp_row(ui: &mut Ui, a: &mut Rect, tip: &str) {
+    let row = a.cut_top(54.0);
+    ui.card(row);
+    let mut r = row.inset(12.0, 0.0);
+    let button = r.cut_right(78.0);
+    ui.button(button.center(button.w, 32.0), None, tr("Open"), Kind::Normal, Act::Clasp);
+    r.cut_right(6.0);
+    ui.p.icon(g::HEADPHONES, r.cut_left(24.0), 18.0, ui.c.dim);
+    r.cut_left(8.0);
+    let status = tip.trim().replace(['\r', '\n'], " ");
+    if status.is_empty() || status == "Clasp" {
+        ui.text("Clasp", r, 13.0, 600, ui.c.text);
+    } else {
+        ui.text("Clasp", rect(r.x, r.cy() - 19.0, r.w, 20.0), 13.0, 600, ui.c.text);
+        ui.text(&status, rect(r.x, r.cy() + 1.0, r.w, 18.0), 11.0, 400, ui.c.dim);
+    }
+    a.cut_top(8.0);
+}
+
 fn bluetooth(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let on = st.net.bluetooth.unwrap_or(false);
@@ -305,6 +325,9 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     let foot = a.cut_bottom(36.0);
     ui.button(foot, Some(g::ADD), tr("Devices"), Kind::Normal, Act::Url("ms-settings:bluetooth".into()));
     a.cut_bottom(10.0);
+    if let Some(icon) = st.tray.iter().find(|icon| icon.clasp) {
+        clasp_row(ui, &mut a, &icon.tip);
+    }
     if !on {
         ui.empty(a, g::BLUETOOTH, tr("Bluetooth is off"), "");
     } else if st.net.devices.is_empty() {

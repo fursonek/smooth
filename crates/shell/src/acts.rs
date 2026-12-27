@@ -331,6 +331,13 @@ impl App {
                 self.dirty |= topic::POWER;
             }
 
+            Act::Clasp => {
+                // Icon order may have changed since the Bluetooth panel was drawn.
+                if let Some(index) = self.st.tray.iter().position(tray::is_clasp) {
+                    self.close(false);
+                    self.tray_icon(index, at, tray::Click::Left);
+                }
+            }
             Act::Tray(i) => {
                 let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());
                 if !again {

@@ -215,6 +215,7 @@ pub enum Act {
     MuteApp(String, bool),
     Mode(os::power::Mode),
     Plan(u128),
+    Clasp,
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),

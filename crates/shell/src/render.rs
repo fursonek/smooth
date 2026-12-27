@@ -193,6 +193,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
         }
+        "bluetooth-clasp" => {
+            let mut icon = os::tray::Icon::default();
+            icon.clasp = true;
+            icon.tip = "AirPods  ·  L 80%  ·  R 75%  ·  Case 60%".into();
+            st.tray.push(icon);
+            What::Quick(Quick::Bluetooth)
+        }
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "mixer" | "mixer-empty" => {
             st.mixer = true;
