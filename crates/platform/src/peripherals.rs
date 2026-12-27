@@ -82,7 +82,7 @@ pub fn read() -> Vec<Peripheral> {
     if !net::bluetooth_on() {
         return Vec::new();
     }
-    net::paired().into_iter().filter_map(|d| Some(Peripheral { name: d.name, percent: Some(d.battery?), live: true, ..Default::default() })).collect()
+    net::paired().into_iter().filter_map(|d| Some(Peripheral { name: d.name, kind: d.kind, percent: Some(d.battery?), live: true, ..Default::default() })).collect()
 }
 
 pub fn start(post: Post<Vec<Peripheral>>) -> SyncSender<()> {

@@ -33,6 +33,8 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+const BATTERY_REFRESH: Duration = Duration::from_secs(30);
+
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
@@ -173,6 +175,7 @@ pub struct App {
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
+    batteries_due: Instant,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -295,6 +298,7 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
+            batteries_due: Instant::now(),
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -512,6 +516,11 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        if self.wants_batteries() {
+            self.at(Tick::PeripheralBatteries, self.batteries_due);
+        } else {
+            self.cancel(Tick::PeripheralBatteries);
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -544,6 +553,11 @@ impl App {
                 }
             }
         }
+    }
+
+    fn wants_batteries(&self) -> bool {
+        matches!(self.panel(), Some(What::Quick(Quick::Power) | What::Widget(Island::Batteries)))
+            || self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here && s.island(Island::Batteries).is_some())
     }
 
     fn tick(&mut self, t: Tick) {
@@ -657,9 +671,14 @@ impl App {
                 self.after(Tick::Rescan, 10_000);
             }
             Tick::PeripheralBatteries => {
-                if self.panel() == Some(&What::Quick(Quick::Power)) {
+                if self.wants_batteries() {
+                    let now = Instant::now();
+                    if now >= self.batteries_due + BATTERY_REFRESH && self.st.peripheral_batteries.take().is_some() {
+                        self.dirty |= topic::PERIPHERALS;
+                    }
                     let _ = self.to.peripheral_batteries.try_send(());
-                    self.after(Tick::PeripheralBatteries, 30_000);
+                    self.batteries_due = now + BATTERY_REFRESH;
+                    self.at(Tick::PeripheralBatteries, self.batteries_due);
                 }
             }
             Tick::Weather => {
@@ -973,9 +992,9 @@ impl App {
                 }
             }
             Msg::PeripheralBatteries(devices) => {
-                if st.peripheral_batteries != devices {
-                    st.peripheral_batteries = devices;
-                    self.dirty |= topic::POWER;
+                if st.peripheral_batteries.as_ref() != Some(&devices) {
+                    st.peripheral_batteries = Some(devices);
+                    self.dirty |= topic::PERIPHERALS;
                 }
             }
             Msg::Screens(v) => {
@@ -1706,7 +1725,6 @@ impl App {
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
-        self.cancel(Tick::PeripheralBatteries);
         self.st.mixer = false;
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
@@ -1736,10 +1754,6 @@ impl App {
                     Quick::Main => {
                         let _ = self.to.net.send(net::Cmd::Refresh);
                     }
-                    Quick::Power => {
-                        self.st.peripheral_batteries.clear();
-                        self.after(Tick::PeripheralBatteries, 0);
-                    }
                     _ => {}
                 }
             }
@@ -1767,7 +1781,6 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
-        self.cancel(Tick::PeripheralBatteries);
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;

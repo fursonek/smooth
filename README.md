@@ -67,7 +67,8 @@ receivers, controllers, and earbuds with device-specific protocols, Smooth can a
 [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor). Run BatteryHub to share its status snapshot with
 Smooth, or place its portable `BatteryHub.exe` beside `smooth.exe` so Smooth can request readings directly. Set
 `SMOOTH_BATTERYHUB` to the absolute path to the executable if you keep it elsewhere. Smooth refreshes the readings every
-30 seconds while the Power panel is open.
+30 seconds while the Power panel or the **Device batteries** island is visible. Enable the island under **Settings → Bar → Islands**.
+It shows each device with an icon and its battery level. Click the island for device names and charging details.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 

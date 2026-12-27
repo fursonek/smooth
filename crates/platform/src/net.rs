@@ -1,5 +1,6 @@
 //! Connection, Wi-Fi networks, Bluetooth.
 use crate::Post;
+use smooth_core::battery::DeviceKind;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use windows::core::*;
 use windows::Devices::Bluetooth::*;
 use windows::Devices::Enumeration::*;
 use windows::Devices::Radios::*;
-use windows::Foundation::IReference;
+use windows::Foundation::{IPropertyValue, IReference};
 use windows::Networking::Connectivity::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
@@ -30,6 +31,7 @@ pub struct Bluetooth {
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
+    pub kind: DeviceKind,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
@@ -290,6 +292,7 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
 const AEP_CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
 const AEP_CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
 const AEP_ADDRESS: &HSTRING = h!("System.Devices.Aep.DeviceAddress");
+const AEP_CATEGORY: &HSTRING = h!("System.Devices.Aep.Category");
 const DEVICE_CONTAINER: &HSTRING = h!("System.Devices.ContainerId");
 const DEVICE_PRESENT: &HSTRING = h!("System.Devices.Present");
 const DEVICE_PROBLEM: &HSTRING = h!("System.Devices.DeviceHasProblem");
@@ -298,6 +301,23 @@ const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
 
 fn property<T: RuntimeType + 'static>(props: &IMapView<HSTRING, IInspectable>, key: &HSTRING) -> Option<T> {
     props.Lookup(key).ok()?.cast::<IReference<T>>().ok()?.Value().ok()
+}
+
+fn bluetooth_kind(props: &IMapView<HSTRING, IInspectable>) -> Option<DeviceKind> {
+    let value = props.Lookup(AEP_CATEGORY).ok()?.cast::<IPropertyValue>().ok()?;
+    let mut categories = Array::new();
+    value.GetStringArray(&mut categories).ok()?;
+    categories.iter().find_map(|c| match c.to_string().as_str() {
+        "Input.Mouse" => Some(DeviceKind::Mouse),
+        "Input.Keyboard" => Some(DeviceKind::Keyboard),
+        "Input.Touchpad" | "Input.Digitizer.Touchpad" => Some(DeviceKind::Touchpad),
+        "Input.Gaming" => Some(DeviceKind::Gamepad),
+        "Audio.Speaker" | "Audio.Speakers" => Some(DeviceKind::Speaker),
+        "Audio.Headphones" => Some(DeviceKind::Headset),
+        c if c.starts_with("Communication.Headset") => Some(DeviceKind::Headset),
+        c if c.starts_with("Communication.Phone") => Some(DeviceKind::Phone),
+        _ => None,
+    })
 }
 
 fn address(text: &str) -> Option<u64> {
@@ -344,7 +364,7 @@ fn bluetooth_levels() -> Result<BluetoothLevels> {
 
 pub(crate) fn paired() -> Vec<Bluetooth> {
     let ask = |selector: Result<HSTRING>| -> Result<_> {
-        let props: IIterable<HSTRING> = [AEP_CONNECTED, AEP_CONTAINER, AEP_ADDRESS].into_iter().cloned().collect::<Vec<_>>().into();
+        let props: IIterable<HSTRING> = [AEP_CONNECTED, AEP_CONTAINER, AEP_ADDRESS, AEP_CATEGORY].into_iter().cloned().collect::<Vec<_>>().into();
         DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&selector?, &props, DeviceInformationKind::AssociationEndpoint)?.join()
     };
     let classic = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true));
@@ -358,7 +378,7 @@ pub(crate) fn paired() -> Vec<Bluetooth> {
         let connected = property(&props, AEP_CONNECTED).unwrap_or(false);
         let container = property(&props, AEP_CONTAINER).filter(|c| *c != GUID::zeroed());
         let addr = property::<HSTRING>(&props, AEP_ADDRESS).and_then(|s| address(&s.to_string()));
-        endpoints.push((container, addr, Bluetooth { name: name.to_string(), connected, battery: None }));
+        endpoints.push((container, addr, Bluetooth { name: name.to_string(), connected, battery: None, kind: bluetooth_kind(&props).unwrap_or_default() }));
     }
     let levels = if endpoints.iter().any(|(_, _, d)| d.connected) { bluetooth_levels().unwrap_or_default() } else { BluetoothLevels::default() };
     merge_bluetooth(endpoints, &levels)
@@ -377,6 +397,9 @@ fn merge_bluetooth(endpoints: Vec<(Option<GUID>, Option<u64>, Bluetooth)>, level
             *a = a.or(addr);
             existing.connected |= device.connected;
             existing.battery = existing.battery.or(device.battery);
+            if existing.kind == DeviceKind::Other {
+                existing.kind = device.kind;
+            }
         } else {
             out.push((container, addr, device));
         }
@@ -504,7 +527,7 @@ mod tests {
         let first = GUID::from_u128(1);
         let second = GUID::from_u128(2);
         let addr = address("12:34:56:78:9a:bc");
-        let device = |connected| Bluetooth { name: "Controller".into(), connected, battery: None };
+        let device = |connected| Bluetooth { name: "Controller".into(), connected, kind: DeviceKind::Gamepad, ..Default::default() };
         let endpoints = vec![(Some(first), None, device(false)), (None, addr, device(true)), (Some(second), None, device(true)), (None, None, device(true))];
         let levels = BluetoothLevels { containers: HashMap::from([(addr.unwrap(), first)]), levels: HashMap::from([(first, (false, 31)), (second, (true, 82))]) };
         let devices = merge_bluetooth(endpoints, &levels);
