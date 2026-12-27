@@ -439,6 +439,24 @@ pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, dela
     v.StartAnimation(h!("Opacity"), &a)
 }
 
+pub fn fade_out(v: &impl Interface, to: f32, time: Duration, delay: Duration) -> Result<()> {
+    let v: Visual = v.cast()?;
+    if time.is_zero() {
+        v.SetOpacity(to)?;
+        return put(&v, h!("Opacity"), to);
+    }
+    let c = v.Compositor()?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    let soft = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.85, Y: 1.0 })?;
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &soft)?;
+    a.SetDuration(span(time))?;
+    if !delay.is_zero() {
+        a.SetDelayTime(span(delay))?;
+        a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+    }
+    v.StartAnimation(h!("Opacity"), &a)
+}
+
 /// Both sides of a visual's size, each animated on its own: other movements touch only one of them.
 const SIDES: [&HSTRING; 2] = [h!("Scale.X"), h!("Scale.Y")];
 
