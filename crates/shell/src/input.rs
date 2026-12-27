@@ -52,6 +52,34 @@ const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
+/// A drag can raise a window or show a choice, never launch, minimise or close an app.
+#[derive(Debug, PartialEq)]
+enum DragTarget {
+    Window(isize),
+    Panel(What),
+}
+
+impl DragTarget {
+    fn at(st: &State, monitor: isize, what: &What, act: &Act) -> Option<Self> {
+        match (what, act) {
+            (What::Island(Island::Apps) | What::Widget(Island::Apps), Act::App(id)) => match st.windows_on(id, monitor).as_slice() {
+                [] => None,
+                [w] => Some(Self::Window(w.hwnd)),
+                _ => Some(Self::Panel(What::Windows(id.clone()))),
+            },
+            (What::Windows(id), Act::Window(w)) if st.owner.get(w) == Some(id) => Some(Self::Window(*w)),
+            (What::Island(Island::Apps), Act::Toggle(What::Widget(Island::Apps))) => Some(Self::Panel(What::Widget(Island::Apps))),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct DragHover {
+    input: isize,
+    target: Option<DragTarget>,
+}
+
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win)
@@ -59,8 +87,9 @@ impl App {
 
     pub fn input(&mut self, e: Ev) {
         match e {
-            Ev::Move(h, x, y) => self.moved(h, x, y),
-            Ev::Leave(h) => {
+            // During a drop operation OLE owns the pointer, including its leave event.
+            Ev::Move(h, x, y) if self.drag_over.is_none() => self.moved(h, x, y),
+            Ev::Leave(h) if self.drag_over.is_none() => {
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
                 if matches!(self.grab, Grab::None) && !self.run.hands_off {
                     if let Some(n) = self.index(h) {
@@ -226,6 +255,18 @@ impl App {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
+        if self.drag_over.is_some() {
+            let target = hit.and_then(|(_, slot, p)| self.drag_target(n, slot, p?)).map(|t| t.0);
+            let over = DragHover { input: win, target };
+            // DragOver repeats even for a still pointer. Arm just once per target.
+            if self.drag_over.as_ref() != Some(&over) {
+                self.cancel(Tick::DragHover);
+                if over.target.is_some() {
+                    self.after(Tick::DragHover, 450);
+                }
+                self.drag_over = Some(over);
+            }
+        }
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
@@ -266,7 +307,9 @@ impl App {
                 }
             }
         }
-        self.previews(hit, spot.map(|s| (s.act, s.tip)));
+        if self.drag_over.is_none() {
+            self.previews(hit, spot.map(|s| (s.act, s.tip)));
+        }
     }
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
@@ -1229,14 +1272,53 @@ impl App {
 
     // Dragging from other programs.
 
+    fn drag_target(&self, n: usize, slot: Slot, place: Place) -> Option<(DragTarget, Rect)> {
+        let screen = &self.screens[n];
+        let (spot, r) = screen.spot(slot, place)?;
+        Some((DragTarget::at(&self.st, screen.m.id, &screen.surface(slot)?.what, &spot.act)?, r))
+    }
+
+    /// Bring the window forward without clicking the button, which could minimise it.
+    pub fn show_drag_target(&mut self) {
+        let Some(over) = &self.drag_over else { return };
+        let Some(n) = self.index(over.input) else { return };
+        let screen = &self.screens[n];
+        let (sx, sy) = self.pointer();
+        let (x, y) = screen.desktop_point(sx, sy);
+        // The bar may have moved or a different window may now occupy the same spot.
+        let Some((slot, Some(place))) = screen.hit(&self.st, x, y) else { return };
+        let Some((target, r)) = self.drag_target(n, slot, place) else { return };
+        if over.target.as_ref() != Some(&target) || self.shown.menu.is_some() {
+            return;
+        }
+        match target {
+            DragTarget::Panel(what) => self.open_soft(what, screen.m.id, r),
+            DragTarget::Window(window) => {
+                if self.soft {
+                    self.close(false);
+                }
+                if !self.run.hands_off && wins::exists(window) {
+                    wins::activate(window);
+                }
+            }
+        }
+    }
+
     pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
         let Some(n) = self.index(h) else { return };
         match at {
-            Some((sx, sy)) => {
+            Some(at) => {
+                // OLE may keep giving the old point after the input window grows to fit previews.
+                let (sx, sy) = if self.run.hands_off { at } else { util::cursor() };
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
+                if self.drag_over.is_none() {
+                    self.hide_tip();
+                    self.drag_over = Some(DragHover { input: h, target: None });
+                }
+                self.point(n, Some((x, y)));
+                let on_pill = matches!(self.hover, Some((_, Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
@@ -1245,17 +1327,23 @@ impl App {
                 }
                 self.cancel(Tick::Unhover);
             }
-            None => self.after(Tick::Unhover, 350),
+            None if self.drag_over.as_ref().is_some_and(|d| d.input == h) => {
+                self.point(n, None);
+                self.drag_over = None;
+                self.later(Tick::Unhover, 350);
+            }
+            None => {}
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        self.dragged(h, None);
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));
         }
-        self.after(Tick::Unhover, 1200);
+        self.later(Tick::Unhover, 1200);
     }
     /// Asked for by a screen reader.
     pub fn asked(&mut self, h: isize, id: usize, what: Ask) {
@@ -1325,6 +1413,33 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_to_an_app_restores_one_window_or_offers_the_right_previews() {
+        let look = util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let apps = What::Island(Island::Apps);
+        let more = What::Widget(Island::Apps);
+        let group = What::Windows("editor".into());
+        let icon = Act::App("editor".into());
+        assert_eq!(DragTarget::at(&st, 1, &apps, &icon), None, "a closed pin is not a drop target");
+        assert_eq!(DragTarget::at(&st, 1, &apps, &Act::Toggle(more.clone())), Some(DragTarget::Panel(more.clone())));
+
+        for hwnd in [1, 2] {
+            st.owner.insert(hwnd, "editor".into());
+            st.wins.push(wins::Win { hwnd, monitor: hwnd, minimized: hwnd == 1, title: String::new(), exe: String::new(), aumid: String::new(), pid: 1 });
+        }
+        assert_eq!(DragTarget::at(&st, 1, &apps, &icon), Some(DragTarget::Panel(group.clone())));
+        assert_eq!(DragTarget::at(&st, 1, &group, &Act::Window(2)), Some(DragTarget::Window(2)));
+        assert_eq!(DragTarget::at(&st, 1, &group, &Act::CloseWindow(2)), None);
+        assert_eq!(DragTarget::at(&st, 1, &What::Home, &icon), None);
+        st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
+        assert_eq!(DragTarget::at(&st, 1, &apps, &icon), Some(DragTarget::Window(1)));
+        st.active = 2;
+        assert_eq!(DragTarget::at(&st, 2, &more, &icon), Some(DragTarget::Window(2)));
+        st.owner.remove(&2);
+        assert_eq!(DragTarget::at(&st, 2, &group, &Act::Window(2)), None, "the preview is stale");
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {

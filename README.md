@@ -26,6 +26,9 @@ Hover over a player on the bar to play, pause or skip tracks from its window pre
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.
 
+While dragging a file, pause over a running app on the bar to bring it forward. If it has several windows,
+pause over the preview you want. Keep holding the mouse button until you reach the drop area inside the app.
+
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.

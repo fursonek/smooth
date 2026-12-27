@@ -46,6 +46,8 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    /// A file has rested on an app icon or one of its window previews.
+    DragHover,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -173,6 +175,7 @@ pub struct App {
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
+    pub drag_over: Option<crate::input::DragHover>,
     /// Where it is, on which input window.
     pub pointer: Option<(isize, f32, f32)>,
     /// Where the last event had it, on the desktop.
@@ -293,6 +296,7 @@ impl App {
             used_up: HashMap::new(),
             agents_at: None,
             hover: None,
+            drag_over: None,
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
@@ -612,6 +616,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::DragHover => self.show_drag_target(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -1267,6 +1272,8 @@ impl App {
     }
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
+        self.drag_over = None;
+        self.cancel(Tick::DragHover);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
