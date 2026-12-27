@@ -129,7 +129,9 @@ impl List<'_, '_, '_> {
     }
     fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
         let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        // Without a second line only the title needs room, so the choices may take more.
+        let most = if sub.is_empty() { 0.8 } else { 0.62 };
+        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * most);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let from = self.ui.out.spots.len();
@@ -219,7 +221,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
                 tr("Background"),
-                tr("Live blurs what is behind; wallpaper costs less"),
+                "",
                 picks!(cfg.look.glass, look.glass; tr("Liquid") => Glass::Liquid, tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
             if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {

@@ -273,7 +273,6 @@ Glass = Vidro
 Theme = Tema
 Like Windows = Como o Windows
 Background = Fundo
-Live blurs what is behind; wallpaper costs less = O papel de parede pesa menos
 Liquid = Líquido
 Live = Ao vivo
 Solid = Sólido

@@ -273,7 +273,6 @@ Glass = Kính
 Theme = Chủ đề
 Like Windows = Như Windows
 Background = Nền
-Live blurs what is behind; wallpaper costs less = Hình nền nhẹ máy hơn
 Liquid = Lỏng
 Live = Làm mờ trực tiếp
 Solid = Màu đặc

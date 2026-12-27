@@ -269,7 +269,6 @@ Glass = Стекло
 Theme = Тема
 Like Windows = Как в Windows
 Background = Фон
-Live blurs what is behind; wallpaper costs less = Обои требуют меньше ресурсов
 Liquid = Жидкое
 Live = Окна позади
 Solid = Однотонный

@@ -269,7 +269,6 @@ Glass = Vetro
 Theme = Tema
 Like Windows = Come Windows
 Background = Sfondo
-Live blurs what is behind; wallpaper costs less = La sfocatura live sfoca lo sfondo; lo sfondo statico è più leggero
 Liquid = Liquido
 Live = Live
 Solid = Solido

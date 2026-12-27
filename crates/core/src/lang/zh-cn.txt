@@ -272,7 +272,6 @@ Glass = 玻璃效果
 Theme = 主题
 Like Windows = 跟随系统
 Background = 背景
-Live blurs what is behind; wallpaper costs less = 实时模糊后方内容，使用壁纸更省资源
 Liquid = 液态
 Live = 实时
 Solid = 纯色

@@ -270,7 +270,6 @@ Glass = Sklo
 Theme = Motiv
 Like Windows = Podle Windows
 Background = Pozadí
-Live blurs what is behind; wallpaper costs less = Tapeta je méně náročná
 Liquid = Tekuté
 Live = Živé
 Solid = Jednolité
