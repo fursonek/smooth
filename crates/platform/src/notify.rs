@@ -63,11 +63,15 @@ fn stamp() -> Option<(Stamp, Option<Stamp>)> {
 /// from the last time.
 fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
     const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
+    // What the sender gave apart from the text, which then only says `{name}` in that place.
+    const VALUES: &CStr = c"SELECT Key, Value FROM NotificationData WHERE NotificationId = ?1";
     let db = Db::open(&database()?)?;
     let mut out = vec![];
     for id in ids {
         let Some([xml, sender, at]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
-        let mut lines = lines(&xml);
+        // Without that table there is still the text.
+        let values: Vec<(String, String)> = db.rows(VALUES, *id as i64).unwrap_or_default().into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).map(|[k, v]| (k, v)).collect();
+        let mut lines = lines(&xml, &values);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         out.push(Note {
             id: *id,

@@ -1,7 +1,8 @@
 //! What a notification says and shows, taken from its original text (XML).
 
-/// The words in it, one entry for each piece of text that is not empty.
-pub fn lines(xml: &str) -> Vec<String> {
+/// The words in it, one entry for each piece of text that is not empty. `values` are the names and words
+/// that Windows keeps beside the text, for the places where it only says `{name}`.
+pub fn lines(xml: &str, values: &[(String, String)]) -> Vec<String> {
     let mut out = vec![];
     // Buttons and fields come after the visible part.
     let mut rest = &xml[..xml.find("</visual").unwrap_or(xml.len())];
@@ -18,6 +19,7 @@ pub fn lines(xml: &str) -> Vec<String> {
             Some(t) => t.trim().to_string(),
             None => plain(&after[..n]).trim().to_string(),
         };
+        let words = value(&words, values).unwrap_or(words);
         rest = &after[n..];
         if !words.is_empty() {
             // However a file ends its lines, XML has only one way.
@@ -25,6 +27,11 @@ pub fn lines(xml: &str) -> Vec<String> {
         }
     }
     out
+}
+/// What `{name}` stands for. A name without a value is no name, but something in braces.
+fn value(words: &str, values: &[(String, String)]) -> Option<String> {
+    let name = words.strip_prefix('{')?.strip_suffix('}')?;
+    values.iter().find(|(k, _)| k == name).map(|(_, v)| v.trim().to_string())
 }
 /// A `>` inside of quotes does not end a tag.
 fn end_of_tag(s: &str) -> Option<usize> {
@@ -152,10 +159,21 @@ mod tests {
             <image src="x"/><group><subgroup><text id='2' lang="a>b">1 &lt; 2 &#380;&#x142;&nbsp;</text></subgroup></group><text><![CDATA[a & b]]></text><text>c{end}d</text></binding></visual>
             <actions><input id="r" type="text"/><action content="x"/><text>no</text></actions></toast>"#
             .replace("{end}", "\r\n");
-        assert_eq!(lines(xml), ["Ola & Jan", "1 < 2 żł&nbsp;", "a & b", "c\nd"]);
+        assert_eq!(lines(xml, &[]), ["Ola & Jan", "1 < 2 żł&nbsp;", "a & b", "c\nd"]);
         for x in ["", "<text", "<text>", "<text>ą", "<texts>a</texts>", "<text a=\"", "<toast><visual/></toast>", "&", "<text>&</text"] {
-            assert!(lines(x).iter().all(|l| l == "&"), "{x}");
+            assert!(lines(x, &[]).iter().all(|l| l == "&"), "{x}");
         }
+    }
+    #[test]
+    fn puts_the_values_in() {
+        let of = |words: &[&str]| words.iter().map(|w| format!("<text>{w}</text>")).collect::<String>();
+        let values = [("title", "Ola & {body}"), ("body", " 1 &lt; 2\r\n3 "), ("none", "")].map(|(k, v)| (k.to_string(), v.to_string()));
+        // They are not XML, and nothing in them is a name again.
+        assert_eq!(lines(&of(&["{title}", " {body} ", "{none}"]), &values), ["Ola & {body}", "1 &lt; 2\n3"]);
+        // Braces that somebody wrote stay.
+        let own = ["{other}", "{Title}", "a {title}", "{}", "{", "}"];
+        assert_eq!(lines(&of(&own), &values), own);
+        assert_eq!(lines(&of(&["{title}"]), &[]), ["{title}"]);
     }
     #[test]
     fn finds_who_wrote() {
