@@ -37,6 +37,7 @@ Copy = Másolás
 Home = Kezdőpanel
 Weather = Időjárás
 Quick settings = Gyorsbeállítások
+Input language = Beviteli nyelv
 Only addresses that start with https:// work = Csak https:// kezdetű címek működnek
 Could not connect = Nem sikerült csatlakozni
 Not connected = Nincs csatlakozva

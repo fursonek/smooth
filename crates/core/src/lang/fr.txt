@@ -37,6 +37,7 @@ Copy = Copier
 Home = Accueil
 Weather = Météo
 Quick settings = Paramètres rapides
+Input language = Langue de saisie
 Only addresses that start with https:// work = Seules les adresses en https:// fonctionnent
 Could not connect = Connexion impossible
 Not connected = Non connecté

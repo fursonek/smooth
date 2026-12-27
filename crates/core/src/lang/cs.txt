@@ -37,6 +37,7 @@ Copy = Kopírovat
 Home = Domů
 Weather = Počasí
 Quick settings = Rychlá nastavení
+Input language = Jazyk vstupu
 Only addresses that start with https:// work = Fungují pouze adresy začínající na https://
 Could not connect = Nepodařilo se připojit
 Not connected = Nepřipojeno

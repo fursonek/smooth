@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, input, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Read the input language again, once Windows has had time to change it.
+    Input,
 }
 
 struct TrayMenu {
@@ -339,6 +341,7 @@ impl App {
         }
         a.look();
         a.windows();
+        a.refresh_input();
         a.build()?;
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
@@ -714,6 +717,7 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::Input => self.refresh_input(),
         }
     }
 
@@ -912,6 +916,17 @@ impl App {
             self.dirty |= topic::APPS;
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
+        self.refresh_input();
+    }
+    /// The input language of the window that was in front last. While a panel of ours has
+    /// the keyboard that window is still the one typing will return to, so it is the one
+    /// the bar speaks for.
+    pub fn refresh_input(&mut self) {
+        let now = input::of(self.st.active);
+        if self.st.input != now {
+            self.st.input = now;
+            self.dirty |= topic::INPUT;
+        }
     }
 
     pub fn message(&mut self, m: Msg) {

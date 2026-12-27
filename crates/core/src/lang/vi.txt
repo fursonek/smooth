@@ -40,6 +40,7 @@ Copy = Sao chép
 Home = Bảng chính
 Weather = Thời tiết
 Quick settings = Cài đặt nhanh
+Input language = Ngôn ngữ nhập
 Only addresses that start with https:// work = Chỉ những địa chỉ bắt đầu bằng https:// mới hoạt động
 Could not connect = Không thể kết nối
 Not connected = Chưa kết nối

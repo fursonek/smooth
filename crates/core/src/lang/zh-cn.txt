@@ -39,6 +39,7 @@ Copy = 复制
 Home = 主页
 Weather = 天气
 Quick settings = 快捷设置
+Input language = 输入语言
 Only addresses that start with https:// work = 仅支持以 https:// 开头的地址
 Could not connect = 连接失败
 Not connected = 未连接

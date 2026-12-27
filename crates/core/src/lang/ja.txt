@@ -39,6 +39,7 @@ Copy = コピー
 Home = ホーム
 Weather = 天気
 Quick settings = クイック設定
+Input language = 入力言語
 Only addresses that start with https:// work = https:// で始まるアドレスだけ使えます
 Could not connect = 接続できませんでした
 Not connected = 未接続
