@@ -62,8 +62,8 @@ pub enum Ev {
     Ending,
     /// Another instance was started with this request.
     Call(Call),
-    /// Files or text dragged over a window; `None` when it leaves.
-    Drag(isize, Option<(i32, i32)>),
+    /// Something dragged over a window (`true` if Stash can keep it); `None` when it leaves.
+    Drag(isize, Option<(i32, i32)>, bool),
     Drop(isize, Vec<String>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
@@ -263,7 +263,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Ending);
                 return LRESULT(1);
             }
-            WM_ENDSESSION if w.0 != 0 => smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
+            WM_ENDSESSION if w.0 != 0 => {
+                smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2));
+                smooth_platform::theme::give_back(std::time::Duration::from_secs(2));
+            }
             WM_GETOBJECT => {
                 if let Some(r) = crate::uia::answer(h, w, l) {
                     return r;
@@ -342,6 +345,14 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         }
         Ok((id(show), id(input)))
     }
+}
+fn rect_matches(r: RECT, x: i32, y: i32, w: i32, h_px: i32) -> bool {
+    r.left == x && r.top == y && r.right - r.left == w && r.bottom - r.top == h_px
+}
+/// Whether a window's current screen rectangle matches `(x, y, w, h_px)`.
+pub fn matches_rect(h: isize, x: i32, y: i32, w: i32, h_px: i32) -> bool {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd(h), &mut r).is_ok() && rect_matches(r, x, y, w, h_px) }
 }
 /// Move and resize a window without activating or redrawing it.
 pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
@@ -500,6 +511,13 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rect_matches_checks_origin_and_size() {
+        let r = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+        assert!(rect_matches(r, -1920, 0, 1920, 1080));
+        assert!(!rect_matches(r, 0, 0, 1920, 1080));
+        assert!(!rect_matches(r, -1920, 0, 1024, 768));
+    }
     #[test]
     fn utf16_cursor_handles_cjk_and_surrogates() {
         assert_eq!(utf16_to_char_offset("hai'hao", 3), 3);

@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, keys, media, net, notify, power, taskbar, theme, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -45,7 +45,11 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    /// Re-apply Explorer's taskbar state after Explorer restarted.
+    CoverAgain,
     Tip,
+    /// Activate an app or window after hovering over it during a drag.
+    DragActivate,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -203,6 +207,8 @@ pub struct App {
     pub revealed: Option<isize>,
     pub game: bool,
     visible: bool,
+    /// Screen woke from display off, lock, or suspend; rebuild stale surfaces on the next `Display` tick.
+    woke: bool,
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
@@ -224,6 +230,8 @@ pub struct App {
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
     pub taking: Option<crate::clips::Taking>,
+    /// Dwell state for activating an app or window preview during an external drag.
+    pub drag_hover: smooth_core::tasks::DragHover,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
     apps_at: Option<Instant>,
@@ -312,6 +320,7 @@ impl App {
             revealed: None,
             game: false,
             visible: true,
+            woke: false,
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
@@ -325,6 +334,7 @@ impl App {
             bubble: Default::default(),
             sketch: None,
             taking: None,
+            drag_hover: smooth_core::tasks::DragHover::default(),
             reveal: false,
             apps_at: None,
             apps_again: vec![],
@@ -521,7 +531,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.brightness_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -610,8 +620,10 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover_again(),
+            Tick::Cover => taskbar::cover(),
+            Tick::CoverAgain => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::DragActivate => self.drag_activate(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -766,11 +778,20 @@ impl App {
                     self.look();
                     self.restyle();
                     self.wallpaper();
+                } else if self.st.cfg.look.theme_windows || self.st.cfg.look.sync_windows_theme {
+                    self.sync_window_theme();
+                }
+                if !self.run.trial && self.st.cfg.general.replace_taskbar {
+                    taskbar::ensure_autohide();
                 }
                 self.after(Tick::Display, 400);
             }
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
+                self.woke = true;
+                if !self.run.trial && self.st.cfg.general.replace_taskbar {
+                    taskbar::ensure_autohide();
+                }
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
@@ -781,9 +802,17 @@ impl App {
                 self.refresh_power();
             }
             Ev::Visible(on) => {
+                let was = self.visible;
                 self.screen_time();
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
+                if on && !was {
+                    self.woke = true;
+                    if !self.run.trial && self.st.cfg.general.replace_taskbar {
+                        taskbar::ensure_autohide();
+                    }
+                    self.after(Tick::Display, 600);
+                }
             }
             Ev::Power => {
                 if self.power() {
@@ -799,9 +828,12 @@ impl App {
                     s.forget_strip();
                 }
                 self.reserve();
-                self.after(Tick::Cover, 1500);
+                self.after(Tick::CoverAgain, 1500);
             }
             Ev::Strip => {
+                if !self.run.trial && self.st.cfg.general.replace_taskbar {
+                    taskbar::ensure_autohide();
+                }
                 for s in &mut self.screens {
                     s.check_strip(&self.st);
                 }
@@ -813,7 +845,7 @@ impl App {
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
-            Ev::Drag(h, at) => self.dragged(h, at),
+            Ev::Drag(h, at, storable) => self.dragged(h, at, storable),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
         }
@@ -952,8 +984,11 @@ impl App {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     st.sound = s;
                     self.dirty |= topic::SOUND;
-                    if turned && self.bubble.1.volume(Instant::now()) {
-                        self.instead_of_bubble();
+                    if turned {
+                        wins::note_volume_recent();
+                        if self.bubble.1.volume(Instant::now()) {
+                            self.instead_of_bubble(smooth_core::bubble::Kind::Volume);
+                        }
                     }
                 }
             }
@@ -963,10 +998,29 @@ impl App {
                     self.dirty |= topic::NET;
                 }
             }
-            Msg::Screens(v) => {
+            Msg::Screens((v, probed)) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
-                    st.screens = v;
-                    self.dirty |= topic::SOUND;
+                    let changed_level = v.iter().find(|s| st.screens.iter().any(|o| o.monitor == s.monitor && (o.level - s.level).abs() > 0.001)).map(|s| s.level);
+                    if st.screens.is_empty() {
+                        if let Some(first) = v.first() {
+                            st.brightness = first.level;
+                        }
+                    }
+                    if st.screens != v {
+                        st.screens = v;
+                        self.dirty |= topic::SOUND;
+                    }
+                    let now = Instant::now();
+                    if let Some(lvl) = changed_level {
+                        st.brightness = lvl;
+                        if self.bubble.1.brightness(now) {
+                            self.instead_of_bubble(smooth_core::bubble::Kind::Brightness);
+                        }
+                    } else if probed {
+                        if let Some(kind) = self.bubble.1.ongoing(now) {
+                            self.instead_of_bubble(kind);
+                        }
+                    }
                 }
             }
             Msg::Schemes((mode, plans)) => {
@@ -986,13 +1040,25 @@ impl App {
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);
+                } else {
+                    self.after(Tick::Look, 60);
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
-                if self.bubble.1.window(Instant::now()) {
-                    self.instead_of_bubble();
+                let now = Instant::now();
+                if self.bubble.1.volume_recent(now) {
+                    self.bubble.1.window(now);
+                    self.instead_of_bubble(smooth_core::bubble::Kind::Volume);
+                } else if keys::VOLUME.load(Relaxed) && !self.game {
+                    let ongoing = self.bubble.1.window(now);
+                    if matches!(ongoing, Some(smooth_core::bubble::Kind::Brightness)) {
+                        self.instead_of_bubble(smooth_core::bubble::Kind::Brightness);
+                        let _ = self.to.light.send(power::Cmd::Probe { wait: false });
+                    } else {
+                        let _ = self.to.light.send(power::Cmd::Probe { wait: ongoing.is_none() });
+                    }
                 }
             }
             Msg::Windows(wins::Change::Taskbar) => {
@@ -1198,6 +1264,13 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.sync_window_theme();
+    }
+    fn sync_window_theme(&self) {
+        let look = &self.st.cfg.look;
+        let chrome = look.theme_windows.then(|| smooth_core::theme::WindowChrome::from_palette(&self.st.pal));
+        let apps_light = smooth_core::theme::target_apps_light(look.theme, look.sync_windows_theme);
+        theme::apply(chrome, apps_light);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1255,12 +1328,21 @@ impl App {
             let now = self.monitors();
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
-        if same {
-            if self.gfx.recover() {
+        let bounds_ok = self.screens.iter().all(|s| {
+            let (bx, by, bw, bh) = s.input_bounds;
+            win::matches_rect(s.show, s.m.x, s.m.y, s.m.w, s.m.h) && win::matches_rect(s.input, s.m.x + bx, s.m.y + by, bw, bh)
+        });
+        if same && bounds_ok {
+            let woke = std::mem::take(&mut self.woke);
+            if self.gfx.recover() || woke {
                 for s in &mut self.screens {
                     s.recover_thumbs();
                 }
                 self.restyle();
+                if woke {
+                    self.wallpaper();
+                    self.look_around();
+                }
             } else {
                 for s in &mut self.screens {
                     s.check_thumbs();
@@ -1269,11 +1351,15 @@ impl App {
             for s in &mut self.screens {
                 s.check_strip(&self.st);
             }
+            if !self.run.trial && self.st.cfg.general.replace_taskbar {
+                taskbar::ensure_autohide();
+            }
             return;
         }
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        self.woke = false;
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1298,12 +1384,16 @@ impl App {
         self.look_around();
     }
 
-    /// Something other than the keys has changed the volume, and Windows is about to say so.
-    fn instead_of_bubble(&mut self) {
+    /// Something other than the volume keys has changed volume or brightness, and Windows is about to say so.
+    fn instead_of_bubble(&mut self, kind: smooth_core::bubble::Kind) {
         // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
         if keys::VOLUME.load(Relaxed) && !self.game {
+            wins::note_bubble_taken();
             wins::hide_bubble(self.bubble.0);
-            self.volume_shown();
+            match kind {
+                smooth_core::bubble::Kind::Volume => self.volume_shown(),
+                smooth_core::bubble::Kind::Brightness => self.brightness_shown(self.st.brightness),
+            }
         }
     }
     fn take_keys(&self) {
@@ -1315,6 +1405,7 @@ impl App {
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
+        wins::HIDE_BUBBLE.store(on && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
@@ -1445,26 +1536,32 @@ impl App {
 
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
+        if !self.run.trial && self.st.cfg.general.replace_taskbar {
+            taskbar::cover();
+        }
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
+        let desktop = wins::desktop_occlusion();
+        let behind_desktop = |h, m: &util::Monitor| desktop.as_ref().is_some_and(|d| d.hides(h, m));
         for s in &self.screens {
-            let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
+            let reaches = |w: &wins::Win| !w.minimized && !behind_desktop(w.hwnd, &s.m) && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
             if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
-            let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
-            if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
+            let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized && !behind_desktop(w.hwnd, &s.m)).map(|w| w.hwnd);
+            if [Some(front), top].into_iter().flatten().any(|h| !behind_desktop(h, &s.m) && wins::fullscreen(h) == Some(s.m.id)) {
                 covered.push(s.m.id);
             }
         }
         let front_is_game = !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
             let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
-            wins::fullscreen(front).is_some() && known || wins::game_running()
+            let front_fullscreen = wins::fullscreen(front).is_some_and(|id| self.screens.iter().any(|s| s.m.id == id && !behind_desktop(front, &s.m)));
+            front_fullscreen && known || wins::game_running()
         };
         let front_is_shell_overlay = self.game && !front_is_game && wins::shell_overlay(front);
         let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
@@ -1493,7 +1590,12 @@ impl App {
         }
         self.covered = covered;
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
+        if self
+            .shown
+            .panel
+            .as_ref()
+            .is_some_and(|p| matches!(p.what, What::Settings(_)) && self.screens.iter().any(|s| s.m.id == p.monitor && !behind_desktop(front, &s.m)) && wins::fullscreen(front) == Some(p.monitor))
+        {
             self.close(false);
         }
         self.aside();
@@ -1543,7 +1645,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || st.brightness_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2221,6 +2323,7 @@ impl App {
         keys::stop();
         tray::stop();
         self.screens.clear();
+        theme::give_back(Duration::from_secs(2));
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
         }

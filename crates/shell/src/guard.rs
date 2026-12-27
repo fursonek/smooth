@@ -1,6 +1,6 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
 //! Windows taskbar comes back.
-use smooth_platform::{taskbar, util};
+use smooth_platform::{taskbar, theme, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::time::Duration;
@@ -30,7 +30,8 @@ pub fn detach(pid: u32) {
 pub fn watch(pid: u32) {
     let code = unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return taskbar::restore();
+            taskbar::restore();
+            return theme::restore();
         };
         // Holds almost nothing in memory while it waits.
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
@@ -44,6 +45,7 @@ pub fn watch(pid: u32) {
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
         taskbar::restore();
+        theme::restore();
     }
     let second = Duration::from_secs(1);
     std::thread::sleep(second * 2);

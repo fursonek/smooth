@@ -162,9 +162,86 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
     (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
 }
 
+/// What the user is holding a dragged item over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DragTarget {
+    /// A running app icon on the bar: single window activates directly, multiple open previews.
+    App(String),
+    /// A specific window thumbnail inside the app preview popup.
+    Window(isize),
+}
+
+/// Tracks spring-loaded hover dwell while dragging text, files, or media over the bar.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DragHover {
+    target: Option<DragTarget>,
+    fired: bool,
+}
+
+impl DragHover {
+    pub const APP_SINGLE_MS: u64 = 450;
+    pub const APP_MULTI_MS: u64 = 380;
+    pub const WINDOW_MS: u64 = 320;
+
+    /// Update the target under the dragged pointer.
+    /// Returns `Some(delay_ms)` only when a new valid target begins dwelling.
+    pub fn hover(&mut self, next: Option<DragTarget>, windows: usize) -> Option<u64> {
+        if next == self.target {
+            return None;
+        }
+        self.fired = false;
+        let delay = match &next {
+            Some(DragTarget::App(_)) if windows > 1 => Some(Self::APP_MULTI_MS),
+            Some(DragTarget::App(_)) if windows == 1 => Some(Self::APP_SINGLE_MS),
+            Some(DragTarget::Window(_)) => Some(Self::WINDOW_MS),
+            _ => None,
+        };
+        self.target = if delay.is_some() { next } else { None };
+        delay
+    }
+
+    /// Consume the dwelling target once its timer expires. Never fires twice for the same hover.
+    pub fn fire(&mut self) -> Option<DragTarget> {
+        if self.fired {
+            return None;
+        }
+        self.fired = true;
+        self.target.clone()
+    }
+
+    /// Clear state on drag leave or drop.
+    pub fn leave(&mut self) {
+        self.target = None;
+        self.fired = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drag_hover_dwell_state_machine() {
+        let mut h = DragHover::default();
+        // Unrunning pinned app never arms a dwell timer.
+        assert_eq!(h.hover(Some(DragTarget::App("pin".into())), 0), None);
+        // Single-window app arms once; jitter on same icon does not restart timer.
+        assert_eq!(h.hover(Some(DragTarget::App("note".into())), 1), Some(DragHover::APP_SINGLE_MS));
+        assert_eq!(h.hover(Some(DragTarget::App("note".into())), 1), None);
+        // Fires once per hover.
+        assert_eq!(h.fire(), Some(DragTarget::App("note".into())));
+        assert_eq!(h.fire(), None);
+        // Multi-window app opens previews slightly sooner, then thumbnail arms window activation.
+        assert_eq!(h.hover(Some(DragTarget::App("browser".into())), 3), Some(DragHover::APP_MULTI_MS));
+        assert_eq!(h.fire(), Some(DragTarget::App("browser".into())));
+        assert_eq!(h.hover(Some(DragTarget::Window(42)), 1), Some(DragHover::WINDOW_MS));
+        assert_eq!(h.fire(), Some(DragTarget::Window(42)));
+        // Leaving resets state so returning arms cleanly again.
+        h.leave();
+        assert_eq!(h.hover(Some(DragTarget::App("note".into())), 1), Some(DragHover::APP_SINGLE_MS));
+        assert_eq!(h.hover(None, 0), None);
+        assert_eq!(h.fire(), None);
+    }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }

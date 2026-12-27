@@ -1,6 +1,6 @@
 //! Battery, power modes and plans, screen brightness.
 use crate::Post;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
 use windows::core::*;
@@ -146,6 +146,11 @@ pub struct Screen {
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
     Refresh,
+    /// Fast read of the built-in panel after Windows showed its OSD bubble.
+    /// `wait` retries once after 50 ms for drivers that ramp brightness after the bubble appears.
+    Probe {
+        wait: bool,
+    },
     Set(isize, f32),
 }
 
@@ -160,7 +165,10 @@ fn ac_plugged() -> Option<bool> {
         _ => None,
     }
 }
-fn panel_level(b: [u8; 3], plugged: Option<bool>) -> f32 {
+/// Last known built-in panel brightness (0–100), or -1 before the first read.
+static PANEL_PCT: AtomicI32 = AtomicI32::new(-1);
+
+fn panel_pct(b: [u8; 3], plugged: Option<bool>) -> i32 {
     let raw = match b[0] {
         1 => b[1],
         2 => b[2],
@@ -172,25 +180,52 @@ fn panel_level(b: [u8; 3], plugged: Option<bool>) -> f32 {
             }
         }
     };
-    raw.min(100) as f32 / 100.0
+    raw.min(100) as i32
 }
-/// The laptop's own panel.
-fn panel(set: Option<f32>) -> Option<f32> {
+#[cfg(test)]
+fn panel_level(b: [u8; 3], plugged: Option<bool>) -> f32 {
+    panel_pct(b, plugged) as f32 / 100.0
+}
+/// Fast `\\.\LCD` check for the WinEvent hook thread; returns `Some(level)` if the panel
+/// brightness changed since the last known read without mutating `PANEL_PCT`.
+pub fn panel_changed_now() -> Option<f32> {
+    let prev = PANEL_PCT.load(Ordering::Relaxed);
+    if prev < 0 {
+        return None;
+    }
+    let now = query_panel_pct()?;
+    (now != prev).then_some(now as f32 / 100.0)
+}
+fn query_panel_pct() -> Option<i32> {
     unsafe {
         let h = CreateFileW(w!(r"\\.\LCD"), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None).ok()?;
         let mut n = 0u32;
-        let r = if let Some(v) = set {
-            let v = v.clamp(0.0, 1.0);
-            let p = (v * 100.0).round() as u8;
-            let b = [3u8, p, p];
-            DeviceIoControl(h, SET, Some(b.as_ptr() as _), 3, None, 0, Some(&mut n), None).ok().map(|_| v)
-        } else {
-            let mut b = [0u8; 3];
-            DeviceIoControl(h, QUERY, None, 0, Some(b.as_mut_ptr() as _), 3, Some(&mut n), None).ok().filter(|_| n == 3).map(|_| panel_level(b, ac_plugged()))
-        };
+        let mut b = [0u8; 3];
+        let r = DeviceIoControl(h, QUERY, None, 0, Some(b.as_mut_ptr() as _), 3, Some(&mut n), None).ok().filter(|_| n == 3).map(|_| panel_pct(b, ac_plugged()));
         let _ = CloseHandle(h);
         r
     }
+}
+/// The laptop's own panel.
+fn panel(set: Option<f32>) -> Option<f32> {
+    let out = if let Some(v) = set {
+        unsafe {
+            let h = CreateFileW(w!(r"\\.\LCD"), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None).ok()?;
+            let mut n = 0u32;
+            let v = v.clamp(0.0, 1.0);
+            let p = (v * 100.0).round() as u8;
+            let b = [3u8, p, p];
+            let r = DeviceIoControl(h, SET, Some(b.as_ptr() as _), 3, None, 0, Some(&mut n), None).ok().map(|_| v);
+            let _ = CloseHandle(h);
+            r
+        }
+    } else {
+        query_panel_pct().map(|p| p as f32 / 100.0)
+    };
+    if let Some(v) = out {
+        PANEL_PCT.store((v.clamp(0.0, 1.0) * 100.0).round() as i32, Ordering::Relaxed);
+    }
+    out
 }
 /// A monitor on a cable, through DDC/CI. Each call takes tens of milliseconds.
 fn external(m: isize, set: Option<f32>) -> Option<f32> {
@@ -358,24 +393,26 @@ fn level(m: isize, own: Option<isize>, set: Option<f32>) -> Option<f32> {
     (own == Some(m)).then(|| panel(set)).flatten().or_else(|| hdr(m, set)).or_else(|| external(m, set))
 }
 
-pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
+pub fn brightness(post: Post<(Vec<Screen>, bool)>) -> Sender<Cmd> {
     let (tx, rx) = channel::<Cmd>();
     crate::util::thread("brightness", move || {
         let mut screens: Vec<Screen> = vec![];
+        let mut pending: Option<Cmd> = None;
         let own = |all: &[crate::util::Monitor]| own_panel(all, built_in_names().as_deref());
-        while let Ok(first) = rx.recv() {
+        while let Some(first) = pending.take().or_else(|| rx.recv().ok()) {
             // A dragged slider sends many values; only the last one for each screen matters.
-            let (mut look, mut set) = (false, vec![]);
+            let (mut look, mut probe, mut set) = (false, None::<bool>, vec![]);
             for c in std::iter::once(first).chain(rx.try_iter()) {
                 match c {
                     Cmd::Refresh => look = true,
+                    Cmd::Probe { wait } => probe = Some(probe.unwrap_or(false) || wait),
                     Cmd::Set(m, v) => {
                         set.retain(|s: &(isize, f32)| s.0 != m);
                         set.push((m, v.clamp(0.0, 1.0)));
                     }
                 }
             }
-            let mine = if set.is_empty() { None } else { own(&crate::util::monitors()) };
+            let mine = if set.is_empty() && probe.is_none() { None } else { own(&crate::util::monitors()) };
             for (m, v) in set {
                 if level(m, mine, Some(v)).is_some() {
                     if let Some(s) = screens.iter_mut().find(|s| s.monitor == m) {
@@ -387,7 +424,41 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
                 let all = crate::util::monitors();
                 let mine = own(&all);
                 screens = all.iter().filter_map(|m| level(m.id, mine, None).map(|level| Screen { monitor: m.id, level })).collect();
-                post(screens.clone());
+                post((screens.clone(), false));
+            } else if let Some(wait) = probe {
+                if let Some(m) = mine {
+                    let prev = screens.iter().find(|s| s.monitor == m).map(|s| s.level);
+                    let mut now = panel(None);
+                    if wait && now == prev {
+                        let mut interrupted = false;
+                        for ms in [15, 35] {
+                            match rx.recv_timeout(std::time::Duration::from_millis(ms)) {
+                                Ok(next) => {
+                                    pending = Some(next);
+                                    interrupted = true;
+                                    break;
+                                }
+                                Err(_) => {
+                                    now = panel(None);
+                                    if now != prev {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if interrupted {
+                            continue;
+                        }
+                    }
+                    if let Some(lvl) = now {
+                        if let Some(s) = screens.iter_mut().find(|s| s.monitor == m) {
+                            s.level = lvl;
+                        } else {
+                            screens.push(Screen { monitor: m, level: lvl });
+                        }
+                    }
+                }
+                post((screens.clone(), true));
             }
         }
     });

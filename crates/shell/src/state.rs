@@ -335,6 +335,7 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    Brightness,
     Toast,
     Shot,
     Code,
@@ -396,6 +397,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub brightness: f32,
+    pub brightness_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -482,6 +485,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            brightness: 0.0,
+            brightness_until: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -595,8 +600,12 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
+        let vol = self.volume_until.filter(|t| *t > now);
+        let bri = self.brightness_until.filter(|t| *t > now);
+        if vol.is_some() && vol >= bri {
             Pill::Volume
+        } else if bri.is_some() {
+            Pill::Brightness
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
@@ -712,5 +721,15 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+    #[test]
+    fn volume_and_brightness_pills_show_whichever_was_most_recent() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let now = Instant::now();
+        st.volume_until = Some(now + Duration::from_secs(2));
+        st.brightness_until = Some(now + Duration::from_secs(3));
+        assert_eq!(st.pill(), Pill::Brightness);
+        st.volume_until = Some(now + Duration::from_secs(4));
+        assert_eq!(st.pill(), Pill::Volume);
     }
 }

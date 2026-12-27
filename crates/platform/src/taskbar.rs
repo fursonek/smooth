@@ -19,6 +19,15 @@ fn note() -> PathBuf {
     data_dir().join("taskbar.txt")
 }
 
+fn is_explorer_exe(path: &str) -> bool {
+    path.to_lowercase().ends_with("\\explorer.exe")
+}
+/// Whether `h` belongs to Explorer rather than our own tray host.
+fn is_explorer_bar(h: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid != 0 && pid != unsafe { GetCurrentProcessId() } && crate::util::process_path(pid).is_some_and(|p| is_explorer_exe(&p))
+}
 /// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
 pub fn explorer_bars() -> Vec<HWND> {
     let mut out = vec![];
@@ -26,9 +35,7 @@ pub fn explorer_bars() -> Vec<HWND> {
         for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
             let mut after = None;
             while let Ok(h) = FindWindowExW(None, after, class, None) {
-                let mut pid = 0;
-                GetWindowThreadProcessId(h, Some(&mut pid));
-                if pid != GetCurrentProcessId() && crate::util::process_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\explorer.exe")) {
+                if is_explorer_bar(h) {
                     out.push(h);
                 }
                 after = Some(h);
@@ -142,19 +149,53 @@ pub fn hide() {
         cover();
     });
 }
-/// Hide what Explorer has shown again.
+fn needs_autohide(state: u32) -> bool {
+    state & ABS_AUTOHIDE == 0
+}
+/// Hide a single Explorer taskbar window immediately without calling `ABM_SETSTATE`, which
+/// can make Explorer re-evaluate and re-show secondary taskbars.
+pub fn cover_window(h: HWND) {
+    if RETURNED.load(SeqCst) || !hidden() || !unsafe { IsWindowVisible(h).as_bool() } || !is_explorer_bar(h) {
+        return;
+    }
+    unsafe {
+        // Not waiting: if Explorer hangs, the hook thread must not hang with it.
+        let _ = ShowWindowAsync(h, SW_HIDE);
+    }
+}
+/// Hide what Explorer has shown again. Checks visibility before opening the owning process so
+/// periodic safety calls cost almost nothing while the taskbar stays hidden.
 pub fn cover() {
     if RETURNED.load(SeqCst) || !hidden() {
         return;
     }
-    for h in explorer_bars() {
-        unsafe {
-            if IsWindowVisible(h).as_bool() {
-                // Not waiting: if Explorer hangs, the bar must not hang with it.
-                let _ = ShowWindowAsync(h, SW_HIDE);
+    unsafe {
+        for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
+            let mut after = None;
+            while let Ok(h) = FindWindowExW(None, after, class, None) {
+                if IsWindowVisible(h).as_bool() && is_explorer_bar(h) {
+                    // Not waiting: if Explorer hangs, the bar must not hang with it.
+                    let _ = ShowWindowAsync(h, SW_HIDE);
+                }
+                after = Some(h);
             }
         }
     }
+}
+/// Re-apply `ABS_AUTOHIDE` only if Explorer reset its taskbar state back to always-on-top,
+/// without provoking Explorer when auto-hide is already set.
+pub fn ensure_autohide() {
+    cover();
+    ask(|| {
+        if RETURNED.load(SeqCst) || !hidden() {
+            return;
+        }
+        let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32;
+        if needs_autohide(state) {
+            set_state(ABS_AUTOHIDE);
+            cover();
+        }
+    });
 }
 /// After Explorer restarted: its new taskbar knows nothing of the old one.
 pub fn cover_again() {
@@ -312,6 +353,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn needs_autohide_detects_always_on_top() {
+        assert!(needs_autohide(ABS_ALWAYSONTOP));
+        assert!(needs_autohide(0));
+        assert!(!needs_autohide(ABS_AUTOHIDE));
+        assert!(!needs_autohide(ABS_AUTOHIDE | ABS_ALWAYSONTOP));
+    }
+    #[test]
+    fn explorer_exe_matches_only_explorer_binary() {
+        assert!(is_explorer_exe(r"C:\Windows\explorer.exe"));
+        assert!(is_explorer_exe(r"c:\windows\EXPLORER.EXE"));
+        assert!(!is_explorer_exe(r"C:\Windows\fake_explorer.exe"));
+        assert!(!is_explorer_exe(r"C:\Program Files\Smooth\smooth.exe"));
+        assert!(!is_explorer_exe("explorer.exe"));
+    }
     #[test]
     fn strip_rect_and_work_area_check_top_and_bottom() {
         let m = crate::util::Monitor { id: 1, name: String::new(), x: -1920, y: 120, w: 1920, h: 1200, scale: 1.0, primary: false };
