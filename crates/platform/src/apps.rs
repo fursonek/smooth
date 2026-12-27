@@ -3,7 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
-use smooth_core::tasks::Shortcut;
+use smooth_core::tasks::{Shortcut, EXPLORER};
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -103,8 +103,24 @@ pub fn installed() -> Vec<App> {
             _ => Remove::No,
         };
     }
+    ensure_explorer(&mut v);
     v
 }
+
+// Explorer can be absent from AppsFolder. Its taskbar shortcut may give a
+// display name ("File Explorer") instead of a path, which cannot be launched.
+fn explorer_path() -> Option<String> {
+    Some(known_dir(&FOLDERID_Windows)?.join("explorer.exe").to_string_lossy().into_owned())
+}
+
+fn ensure_explorer(apps: &mut Vec<App>) {
+    if !apps.iter().any(|a| a.id.eq_ignore_ascii_case(EXPLORER)) {
+        if let Some(target) = explorer_path() {
+            apps.push(App { id: EXPLORER.into(), name: crate::wins::describe(&target), target, ..Default::default() });
+        }
+    }
+}
+
 fn removable(full: String) -> Remove {
     // Windows says no to these, although they come from the Store.
     let needed = ["Microsoft.SecHealthUI_", "Microsoft.DesktopAppInstaller_"].iter().any(|n| full.starts_with(n));
@@ -231,6 +247,9 @@ fn behind(id: &str) -> (String, String) {
 
 /// The icon of an app id or of any file. `px` is the wanted size in pixels.
 pub fn icon(id: &str, px: i32) -> Option<Pixels> {
+    if id.eq_ignore_ascii_case(EXPLORER) {
+        return icon(&explorer_path()?, px);
+    }
     if let Some(app) = id.strip_prefix(STEAM) {
         return steam_icon(app, px);
     }
@@ -350,6 +369,11 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
 }
 
 pub fn launch(id: &str, admin: bool) -> bool {
+    if id.eq_ignore_ascii_case(EXPLORER) {
+        if let Some(path) = explorer_path() {
+            return crate::util::run(&path, "", admin);
+        }
+    }
     if id.starts_with("steam:") {
         return crate::util::open(id);
     }
@@ -564,6 +588,21 @@ mod tests {
         let cmd = format!("{}\\system32\\cmd.exe", std::env::var("SystemRoot").unwrap());
         let v = own_targets(vec![(a("Build prompt", &cmd), true), (a("Mail", r"C:\B\brave.exe"), true), (a("Brave", r"C:\B\brave.exe"), false), (a("Discord", r"C:\D\Update.exe"), true)]);
         assert_eq!(v.iter().map(|a| a.target.is_empty()).collect::<Vec<_>>(), [true, true, false, false]);
+    }
+    #[test]
+    fn explorer_pin_survives_a_missing_apps_folder_entry() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let mut apps = vec![];
+        ensure_explorer(&mut apps);
+        ensure_explorer(&mut apps);
+        assert_eq!(apps.len(), 1);
+        let app = &apps[0];
+        assert!(Path::new(&app.target).is_file());
+        assert!(icon(&app.id, 48).is_some());
+        let ids = [(app.id.as_str(), app.target.as_str())];
+        let shortcut = Shortcut { id: EXPLORER.into(), program: "File Explorer".into(), ..Default::default() };
+        assert_eq!(smooth_core::tasks::mend(&[EXPLORER.into()], &[shortcut], &ids), [EXPLORER]);
+        assert_eq!(smooth_core::tasks::match_app("", &app.target, &ids), Some(0));
     }
     #[test]
     fn programs_with_and_without_an_icon() {
