@@ -551,3 +551,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Camera light = Lampka kamery
+A message, then a blinking green dot while the webcam is on = Komunikat, a potem migająca zielona kropka, gdy kamera jest włączona
+Camera in use = Kamera w użyciu

@@ -975,10 +975,7 @@ impl App {
                     self.dirty |= topic::POWER;
                 }
             }
-            Msg::InUse(v) => {
-                st.in_use = v;
-                self.dirty |= topic::PRIVACY;
-            }
+            Msg::InUse(v) => self.in_use(v),
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
@@ -1834,6 +1831,23 @@ impl App {
             }
         }
         self.dirty |= topic::NOTES;
+    }
+    /// Says so when the camera comes on. Not held back by do not disturb: that is what one wants to know.
+    fn in_use(&mut self, v: os::privacy::InUse) {
+        let came_on = self.st.in_use.camera.is_empty() && !v.camera.is_empty();
+        let app = v.camera.first().map(|p| self.st.app_name(p));
+        self.st.in_use = v;
+        self.dirty |= topic::PRIVACY;
+        let title = tr("Camera in use");
+        match app {
+            Some(app) if came_on && self.st.cfg.alerts.camera => self.say(title, &app),
+            // It went off again: the message is no longer true.
+            None if self.st.toast.as_ref().is_some_and(|t| t.note.id == 0 && t.note.title == title) => {
+                self.st.toast = None;
+                self.dirty |= topic::NOTES;
+            }
+            _ => {}
+        }
     }
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())

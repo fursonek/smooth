@@ -552,3 +552,6 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Camera light = Kamerajelző
+A message, then a blinking green dot while the webcam is on = Üzenet, majd villogó zöld pont, amíg a webkamera be van kapcsolva
+Camera in use = A kamera használatban van

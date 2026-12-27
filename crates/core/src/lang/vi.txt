@@ -555,3 +555,6 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Camera light = Đèn báo camera
+A message, then a blinking green dot while the webcam is on = Một thông báo, rồi chấm xanh nhấp nháy khi webcam đang bật
+Camera in use = Camera đang được dùng

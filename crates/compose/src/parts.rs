@@ -274,6 +274,63 @@ impl Caret {
     }
 }
 
+/// The parts of the small camera inside a `Beacon`, as shares of its width: x, y, w, h, corner.
+pub const CAMERA_MARK: [[f32; 5]; 2] = [[0.20, 0.32, 0.42, 0.36, 0.08], [0.66, 0.38, 0.15, 0.24, 0.04]];
+
+/// A round light with a camera in it, which fades down and up for as long as it is there.
+pub struct Beacon {
+    pub visual: ShapeVisual,
+    geo: CompositionEllipseGeometry,
+    camera: [CompositionRoundedRectangleGeometry; 2],
+}
+impl Beacon {
+    /// `blink`: whether it fades, or just stays lit.
+    pub fn new(gfx: &Gfx, col: Color, blink: bool) -> Result<Beacon> {
+        let c = &gfx.compositor;
+        let visual = c.CreateShapeVisual()?;
+        let geo = c.CreateEllipseGeometry()?;
+        let shape = c.CreateSpriteShapeWithGeometry(&geo)?;
+        shape.SetFillBrush(&c.CreateColorBrushWithColor(ui_color(col))?)?;
+        visual.Shapes()?.Append(&shape)?;
+        // Drawn after the dot, so on top of it, and fading with it.
+        let white = c.CreateColorBrushWithColor(ui_color(Color::WHITE))?;
+        let part = || -> Result<CompositionRoundedRectangleGeometry> {
+            let g = c.CreateRoundedRectangleGeometry()?;
+            let s = c.CreateSpriteShapeWithGeometry(&g)?;
+            s.SetFillBrush(&white)?;
+            visual.Shapes()?.Append(&s)?;
+            Ok(g)
+        };
+        let camera = [part()?, part()?];
+        if blink {
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            // Slow at both ends, so that it never snaps.
+            let soft = c.CreateCubicBezierEasingFunction(v2(0.4, 0.0), v2(0.6, 1.0))?;
+            a.InsertKeyFrame(0.0, 1.0)?;
+            a.InsertKeyFrameWithEasingFunction(0.5, 0.15, &soft)?;
+            a.InsertKeyFrameWithEasingFunction(1.0, 1.0, &soft)?;
+            a.SetDuration(span(Duration::from_millis(1600)))?;
+            a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+            visual.StartAnimation(h!("Opacity"), &a)?;
+        }
+        Ok(Beacon { visual, geo, camera })
+    }
+    /// Moving it leaves the blink running, so painting again does not start it over.
+    pub fn place(&self, r: Rect) -> Result<()> {
+        self.visual.SetOffset(v3(r.x, r.y))?;
+        self.visual.SetSize(v2(r.w, r.h))?;
+        let half = v2(r.w / 2.0, r.h / 2.0);
+        self.geo.SetCenter(half)?;
+        self.geo.SetRadius(half)?;
+        for (g, [x, y, w, h, round]) in self.camera.iter().zip(CAMERA_MARK) {
+            g.SetOffset(v2(x * r.w, y * r.h))?;
+            g.SetSize(v2(w * r.w, h * r.h))?;
+            g.SetCornerRadius(v2(round * r.w, round * r.w))?;
+        }
+        Ok(())
+    }
+}
+
 /// How far the pointer reaches: icons near it grow. One per bar.
 pub struct Lens {
     pub props: CompositionPropertySet,

@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Camera light = 摄像头指示灯
+A message, then a blinking green dot while the webcam is on = 先显示通知，摄像头开启时绿点持续闪烁
+Camera in use = 摄像头正在使用

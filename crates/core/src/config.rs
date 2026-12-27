@@ -266,6 +266,8 @@ pub struct Alerts {
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
+    /// Say when the webcam comes on, and blink a light on the bar while it is.
+    pub camera: bool,
     pub muted: Vec<String>,
 }
 
@@ -376,7 +378,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, camera: true, muted: vec![] }
     }
 }
 impl Default for Games {

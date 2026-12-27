@@ -260,6 +260,9 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+/// How wide the camera's light is.
+const BEACON: f32 = 16.0;
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -296,11 +299,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.icon(g::MIC, 13.0, c.warn);
                     f.gap(7.0);
                 }
-                if !st.in_use.camera.is_empty() {
-                    f.icon(g::CAMERA, 13.0, c.good);
-                    f.gap(7.0);
-                }
                 f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
+                if st.cfg.alerts.camera && !st.in_use.camera.is_empty() {
+                    f.gap(7.0);
+                    f.add(BEACON, |ui, r| ui.out.beacon = Some((r.center(BEACON, BEACON), c.good)));
+                }
                 f.gap(8.0);
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
                 if let Some(b) = &st.battery {

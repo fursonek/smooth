@@ -4,7 +4,7 @@ use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Beacon, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
@@ -248,6 +248,7 @@ pub struct Page {
     focus: Option<Frame>,
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
+    beacon: Option<(Color, Beacon)>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
@@ -277,6 +278,7 @@ impl Page {
             focus: None,
             caret: None,
             wave: None,
+            beacon: None,
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
@@ -404,6 +406,24 @@ impl Page {
             None => {
                 if let Some(w) = self.wave.take() {
                     self.drop_part(&w.2.visual);
+                }
+            }
+        }
+        match self.out.beacon {
+            Some((r, c)) => {
+                if self.beacon.as_ref().is_none_or(|b| b.0 != c) {
+                    if let Some(b) = self.beacon.take() {
+                        self.drop_part(&b.1.visual);
+                    }
+                    let b = Beacon::new(cx.gfx, c, !cx.motion.reduced)?;
+                    kids.InsertAtTop(&b.visual)?;
+                    self.beacon = Some((c, b));
+                }
+                self.beacon.as_ref().unwrap().1.place(px(r, k))?;
+            }
+            None => {
+                if let Some(b) = self.beacon.take() {
+                    self.drop_part(&b.1.visual);
                 }
             }
         }

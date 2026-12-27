@@ -1,8 +1,11 @@
 //! Which programs are using the microphone or the camera right now.
 use crate::audio::Ears;
 use crate::Post;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64};
 use windows::Win32::System::Threading::*;
@@ -55,6 +58,49 @@ fn using(what: &str) -> Vec<String> {
     out
 }
 
+/// Which processes stream from which camera.
+type Streams = Arc<Mutex<HashMap<String, Vec<u32>>>>;
+
+/// Newer builds of Windows 11 no longer write camera use into the registry, so ask the camera system itself.
+#[implement(IMFSensorActivitiesReportCallback)]
+struct Cameras {
+    streams: Streams,
+    changed: Box<dyn Fn()>,
+}
+impl IMFSensorActivitiesReportCallback_Impl for Cameras_Impl {
+    fn OnActivitiesReport(&self, report: Ref<IMFSensorActivitiesReport>) -> Result<()> {
+        let report = report.ok()?;
+        unsafe {
+            for i in 0..report.GetCount()? {
+                let device = report.GetActivityReport(i)?;
+                let (mut b, mut n) = ([0u16; 1024], 0u32);
+                device.GetSymbolicLink(&mut b, &mut n)?;
+                let name = String::from_utf16_lossy(&b[..(n as usize).min(b.len())]);
+                let mut on = vec![];
+                for j in 0..device.GetProcessCount()? {
+                    let p = device.GetProcessActivity(j)?;
+                    if p.GetStreamingState()?.as_bool() {
+                        on.push(p.GetProcessId()?);
+                    }
+                }
+                if let Ok(mut s) = self.streams.lock() {
+                    s.insert(name, on);
+                }
+            }
+        }
+        (self.changed)();
+        Ok(())
+    }
+}
+/// Keeps reporting for as long as what it returns is kept.
+unsafe fn cameras(streams: Streams, changed: impl Fn() + 'static) -> Result<IMFSensorActivityMonitor> {
+    MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
+    let callback: IMFSensorActivitiesReportCallback = Cameras { streams, changed: Box::new(changed) }.into();
+    let monitor = MFCreateSensorActivityMonitor(&callback)?;
+    monitor.Start()?;
+    Ok(monitor)
+}
+
 /// Reports now and on every change - sleeps in between.
 pub fn watch(post: Post<InUse>) {
     crate::util::thread("privacy", move || unsafe {
@@ -65,6 +111,9 @@ pub fn watch(post: Post<InUse>) {
         let (Ok(e), Ok(mic)) = (CreateEventW(None, false, false, None), CreateEventW(None, false, false, None)) else { return };
         // Not every version of Windows writes down who uses the microphone, so we check the sound system.
         let mut ears = Ears::new(move || drop(SetEvent(mic))).ok();
+        let Ok(cam) = CreateEventW(None, false, false, None) else { return };
+        let streams = Streams::default();
+        let _monitor = cameras(streams.clone(), move || drop(SetEvent(cam))).inspect_err(|e| eprintln!("cannot watch the cameras: {e}")).ok();
         let mut last = InUse::default();
         let mut written = true;
         loop {
@@ -72,6 +121,14 @@ pub fn watch(post: Post<InUse>) {
                 return;
             }
             let mut now = InUse { microphone: ears.as_mut().map(|e| e.recording()).unwrap_or_default(), camera: using("webcam") };
+            // Older builds only have the registry, newer ones only the monitor. A program may be in both.
+            let pids: Vec<u32> = streams.lock().map(|s| s.values().flatten().copied().collect()).unwrap_or_default();
+            for pid in pids {
+                let path = crate::util::process_path(pid).unwrap_or_else(|| "Camera".into());
+                if !now.camera.contains(&path) {
+                    now.camera.push(path);
+                }
+            }
             // Windows' own parts are not worth an alert.
             for v in [&mut now.microphone, &mut now.camera] {
                 v.retain(|p| !p.to_lowercase().contains("\\windows\\system32\\"));
@@ -80,7 +137,7 @@ pub fn watch(post: Post<InUse>) {
                 last = now.clone();
                 post(now);
             }
-            let woke = WaitForMultipleObjects(&[e, mic], false, INFINITE);
+            let woke = WaitForMultipleObjects(&[e, mic, cam], false, INFINITE);
             if woke == WAIT_FAILED {
                 return;
             }

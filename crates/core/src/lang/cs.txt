@@ -552,3 +552,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Camera light = Kontrolka kamery
+A message, then a blinking green dot while the webcam is on = Zpráva a poté blikající zelená tečka, dokud je webkamera zapnutá
+Camera in use = Kamera se používá

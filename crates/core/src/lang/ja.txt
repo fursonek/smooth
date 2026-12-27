@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Camera light = カメラのランプ
+A message, then a blinking green dot while the webcam is on = 通知の後、ウェブカメラの使用中は緑の点が点滅します
+Camera in use = カメラを使用中

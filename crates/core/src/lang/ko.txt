@@ -553,3 +553,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Camera light = 카메라 표시등
+A message, then a blinking green dot while the webcam is on = 알림이 뜬 뒤 웹캠이 켜져 있는 동안 초록 점이 깜빡입니다
+Camera in use = 카메라 사용 중

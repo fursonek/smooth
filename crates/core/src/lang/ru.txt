@@ -551,3 +551,6 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Camera light = Индикатор камеры
+A message, then a blinking green dot while the webcam is on = Сообщение, затем мигающая зелёная точка, пока веб-камера включена
+Camera in use = Камера используется

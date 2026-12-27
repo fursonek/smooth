@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Camera light = Kamera ışığı
+A message, then a blinking green dot while the webcam is on = Önce bir ileti, sonra web kamerası açıkken yanıp sönen yeşil nokta
+Camera in use = Kamera kullanımda
