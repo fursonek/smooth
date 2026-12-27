@@ -76,7 +76,7 @@ If Windows is set to show no animations, values jump and only short fades remain
 
 ### Window transitions
 
-[Dark preview](images/window-motion-dark.png) · [Light preview](images/window-motion-light.png) · [German preview](images/window-motion-de.png) · [Polish preview](images/window-motion-pl.png)
+[Window animation recording, 50 fps](images/window-motion.gif) · [Dark preview](images/window-motion-dark.png) · [Light preview](images/window-motion-light.png) · [German preview](images/window-motion-de.png) · [Polish preview](images/window-motion-pl.png)
 
 The **Shadow** slider changes the opacity of the shared shadow on existing surfaces. The nine-grid brush is built once. The light theme keeps its lighter shadow.
 
@@ -87,6 +87,12 @@ For a bar command the shell takes the last visible frame and the icon on that sc
 `core/window_motion.rs` maps each horizontal strip to two edges. Sweep draws the near edge in first. Peel moves a lit crease across the window. DirectComposition runs the transforms together, and a second click reverses the same picture from its current position.
 
 During restore, the picture covers the application while its client area is redrawn. After two matching bounds samples and a short settling period, the shell fades out the picture. The wait is bounded for windows that repaint continuously. If the foreground changes, Smooth does not try to take it back.
+
+Sweep and Peel add a moving rim and an entrance for new foreground windows. With the Springy style and one Windows 11 display, maximising and restoring can use a desktop visual that excludes the changing window. The bar stays above the moving picture. A confirmed landing can ripple the neighbouring icons. A reversal cancels the pending landing.
+
+AeroLink 2.9 has two client-drawn caption buttons and can hide to the tray. Smooth recognises its fixed-size main window by process, class and styles. If native motion cannot be suppressed and the desktop visual is available, Smooth covers the motion while the app keeps its normal permissions. Late notifications only play the end of the transition.
+
+**Closing windows** defaults to **System** separately. **Electronic** collapses the picture into a line. **Light wave** clears it from the bottom up. For an explicit close gesture Smooth holds a single in-memory copy of the visible foreground frame, subject to the window's display affinity. It plays only after the window disappears. A cancelled gesture, a minimise or a save dialog discards the frame.
 
 ## Painting
 
