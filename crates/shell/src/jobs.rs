@@ -26,6 +26,8 @@ pub enum Msg {
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
+    /// A key for the brightness was pressed that could do no more.
+    Brightness(u8),
     Sound(os::audio::Sound),
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),

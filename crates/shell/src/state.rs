@@ -335,6 +335,7 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    Light,
     Toast,
     Shot,
     Code,
@@ -396,6 +397,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// The brightness, after its keys were pressed, and until when the pill shows it.
+    pub light: Option<(f32, Instant)>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -482,6 +485,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            light: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -597,6 +601,8 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.light.is_some_and(|l| l.1 > now) {
+            Pill::Light
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot

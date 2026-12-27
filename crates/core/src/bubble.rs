@@ -36,9 +36,45 @@ impl Bubble {
     }
 }
 
+/// What to do with the little window that has just opened, which nobody can see yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Veiled {
+    /// It is about the brightness, and the pill says so already.
+    Close,
+    /// The same, but the brightness stayed as it was: a key at one of the two ends. The pill has yet to say it.
+    CloseAndSay,
+    /// Something else, such as flight mode.
+    Show,
+}
+/// `told`: how long ago the brightness has changed. `level` is in percent, `size` that of the window at 100 % scaling.
+pub fn veiled(told: Option<Duration>, level: u8, size: (f32, f32)) -> Veiled {
+    // Of the size that it has with a slider and nothing else.
+    let slider = (160.0..=220.0).contains(&size.0) && (55.0..=67.0).contains(&size.1);
+    if told.is_some_and(|t| t < TOGETHER) {
+        Veiled::Close
+    } else if slider && matches!(level, 0 | 100) {
+        Veiled::CloseAndSay
+    } else {
+        Veiled::Show
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_brightness_stays_unseen() {
+        let (slider, other) = ((192.0, 61.0), (260.0, 61.0));
+        let ago = |ms| Some(Duration::from_millis(ms));
+        assert_eq!(veiled(ago(20), 50, slider), Veiled::Close);
+        assert_eq!(veiled(ago(20), 100, slider), Veiled::Close, "said already");
+        for end in [0, 100] {
+            assert_eq!(veiled(ago(5000), end, slider), Veiled::CloseAndSay);
+            assert_eq!(veiled(None, end, other), Veiled::Show, "flight mode in full light");
+        }
+        assert_eq!(veiled(ago(5000), 50, slider), Veiled::Show);
+        assert_eq!(veiled(None, 50, other), Veiled::Show);
+    }
     fn at(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)
     }

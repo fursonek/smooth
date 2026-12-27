@@ -218,6 +218,9 @@ pub struct App {
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
     pub shots: smooth_core::stash::ShotOffers,
+    /// The last brightness that Windows told of, and when it was set here.
+    pub bright: Option<u8>,
+    pub bright_at: Option<Instant>,
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
     /// The last version of a screenshot that is being drawn on.
@@ -322,6 +325,8 @@ impl App {
             pasting: None,
             flight: None,
             shots: Default::default(),
+            bright: None,
+            bright_at: None,
             bubble: Default::default(),
             sketch: None,
             taking: None,
@@ -345,6 +350,9 @@ impl App {
         a.take_over();
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
+        if !a.run.trial {
+            smooth_platform::indicator::watch(a.link.post(Msg::Brightness));
+        }
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
@@ -519,9 +527,10 @@ impl App {
         } else if home && playing {
             self.after(Tick::Second, 1000);
         }
+        smooth_platform::indicator::replace(self.tells_brightness());
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.light.map(|l| l.1), self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -770,6 +779,7 @@ impl App {
                 self.after(Tick::Display, 400);
             }
             Ev::Display => self.after(Tick::Display, 400),
+            Ev::Brightness(v) => self.brightness(v),
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
@@ -969,6 +979,7 @@ impl App {
                     self.dirty |= topic::SOUND;
                 }
             }
+            Msg::Brightness(v) => self.brightness_shown(v),
             Msg::Schemes((mode, plans)) => {
                 if (st.mode, &st.plans) != (mode, &plans) {
                     (st.mode, st.plans) = (mode, plans);
@@ -1298,6 +1309,12 @@ impl App {
         self.look_around();
     }
 
+    /// Whether the pill shows the brightness and not Windows. One of the two is enough, as long as ours can be seen.
+    pub fn tells_brightness(&self) -> bool {
+        let pill = self.screens.iter().any(|s| s.island(Island::Pill).is_some());
+        // Whoever leaves the volume keys to Windows wants its bubble for both, as in a game.
+        pill && !self.game && !self.run.trial && self.st.cfg.general.media_keys
+    }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
         // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
@@ -1536,14 +1553,14 @@ impl App {
             }
         }
     }
-    /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
+    /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are.
     fn news(&self, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || st.light.is_some_and(|l| l.1 > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {

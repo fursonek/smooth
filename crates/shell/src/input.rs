@@ -49,6 +49,8 @@ const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+/// How long the pill shows the volume or the brightness.
+const LEVEL: Duration = Duration::from_millis(1500);
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -540,6 +542,7 @@ impl App {
                 for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
                     x.level = v;
                 }
+                self.bright_at = Some(Instant::now());
                 let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
@@ -636,8 +639,31 @@ impl App {
         self.volume_shown();
     }
     pub fn volume_shown(&mut self) {
-        self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
+        self.st.volume_until = Some(Instant::now() + LEVEL);
+        self.st.light = None;
         self.dirty |= topic::SOUND | topic::PILL;
+    }
+    /// The screen got brighter or darker. The keys for that never reach a program, but Windows tells what they did.
+    pub fn brightness(&mut self, percent: u8) {
+        let changed = self.bright.replace(percent).is_some_and(|b| b != percent);
+        smooth_platform::indicator::told(percent, changed);
+        if !changed {
+            return;
+        }
+        let ours = self.bright_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+        if ours || matches!(&self.grab, Grab::Slide(Slide::Brightness(_), ..)) {
+            return;
+        }
+        // The slider in the panel follows.
+        let _ = self.to.light.send(smooth_platform::power::Cmd::Refresh);
+        if self.tells_brightness() {
+            self.brightness_shown(percent);
+        }
+    }
+    pub fn brightness_shown(&mut self, percent: u8) {
+        self.st.light = Some((percent.min(100) as f32 / 100.0, Instant::now() + LEVEL));
+        self.st.volume_until = None;
+        self.dirty |= topic::PILL;
     }
 
     // Text.

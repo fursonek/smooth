@@ -125,7 +125,11 @@ are taken, everything else stays with Windows.
 
 Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
-somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
+somebody else's business, such as a program that sets the volume by itself.
+
+The keys for the brightness never reach a program at all. Windows only tells how bright the screen is now, and by then its bubble can be seen, for a
+moment, next to the pill. So `platform/indicator.rs` keeps that window transparent while the pill does the talking, and lets it be seen
+when it turns out to be about something else, such as flight mode. The guard makes it visible again if the program dies.
 
 ## Handing on the keyboard
 
