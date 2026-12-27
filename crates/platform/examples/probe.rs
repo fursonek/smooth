@@ -63,8 +63,18 @@ fn main() {
                 let _tx = media::start(show("track"), show("players"));
                 wait(900);
             }
+            // Count events without printing device names or network details.
+            "watch-batteries" => {
+                let tx = net::start(std::sync::Arc::new(|_| {}), std::sync::Arc::new(|_| println!("device change")));
+                let _ = tx.send(net::Cmd::WatchBatteries(true));
+                wait(5000);
+                println!("watching");
+                wait(20000);
+                let _ = tx.send(net::Cmd::WatchBatteries(false));
+                wait(1000);
+            }
             "net" => {
-                let tx = net::start(show("net"));
+                let tx = net::start(show("net"), show("device change"));
                 let _ = tx.send(net::Cmd::Scan);
                 let _ = tx.send(net::Cmd::Devices);
                 wait(4000);

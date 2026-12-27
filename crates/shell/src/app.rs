@@ -66,6 +66,7 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    BluetoothChanged,
     Weather,
     Calendars,
     Github,
@@ -266,7 +267,7 @@ impl App {
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
-            net: net::start(link.post(Msg::Net)),
+            net: net::start(link.post(Msg::Net), link.post(|()| Msg::BluetoothChanged)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
@@ -340,6 +341,9 @@ impl App {
         a.look();
         a.windows();
         a.build()?;
+        if a.st.cfg.bar.bluetooth_batteries {
+            let _ = a.to.net.send(net::Cmd::WatchBatteries(true));
+        }
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
@@ -644,6 +648,11 @@ impl App {
                     jobs::towns(&self.link, &q);
                 }
             }
+            Tick::BluetoothChanged => {
+                if self.visible && self.st.cfg.bar.bluetooth_batteries {
+                    let _ = self.to.net.send(net::Cmd::Devices);
+                }
+            }
             Tick::Rescan => {
                 let cmd = match self.panel() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
@@ -771,6 +780,9 @@ impl App {
             }
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
+                if self.st.cfg.bar.bluetooth_batteries {
+                    let _ = self.to.net.send(net::Cmd::WatchBatteries(true));
+                }
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
@@ -783,6 +795,9 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                if on && self.st.cfg.bar.bluetooth_batteries {
+                    self.after(Tick::BluetoothChanged, 0);
+                }
                 self.dirty |= topic::CLOCK;
             }
             Ev::Power => {
@@ -957,10 +972,13 @@ impl App {
                     }
                 }
             }
+            // Windows can report many endpoints for one connection.
+            Msg::BluetoothChanged => self.later(Tick::BluetoothChanged, 500),
             Msg::Net(n) => {
                 if st.net != n {
                     st.net = n;
                     self.dirty |= topic::NET;
+                    self.dismiss_missing_battery();
                 }
             }
             Msg::Screens(v) => {
@@ -1682,6 +1700,12 @@ impl App {
             }
         }
     }
+    fn dismiss_missing_battery(&mut self) {
+        if matches!(self.panel(), Some(What::Battery(name)) if crate::views::batteries::level(&self.st, name).is_none()) {
+            self.close(false);
+        }
+    }
+
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
         self.shown.panel = Some(Panel { what, monitor, from });
@@ -2114,6 +2138,10 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.bar.bluetooth_batteries != now.bar.bluetooth_batteries {
+            self.dismiss_missing_battery();
+            let _ = self.to.net.send(net::Cmd::WatchBatteries(now.bar.bluetooth_batteries));
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);

@@ -198,6 +198,7 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    pub bluetooth_batteries: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -350,6 +351,7 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            bluetooth_batteries: false,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -480,6 +482,16 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bluetooth_batteries_are_opt_in_for_existing_bars() {
+        let mut cfg = Config::parse("[bar]\nmagnify = false");
+        assert!(!cfg.bar.bluetooth_batteries);
+        cfg.bar.bluetooth_batteries = true;
+        let saved = Config::parse(&toml::to_string_pretty(&cfg).unwrap());
+        assert!(saved.bar.bluetooth_batteries);
+        assert!(!saved.bar.magnify);
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

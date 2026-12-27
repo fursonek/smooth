@@ -87,6 +87,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        "battery-bar" | "battery-hover" => {
+            st.cfg.bar.bluetooth_batteries = true;
+            st.net.bluetooth = Some(true);
+            st.net.devices =
+                [("Headphones", 80), ("Keyboard", 18), ("Travel mouse", 32)].into_iter().map(|(name, level)| os::net::Bluetooth { name: name.into(), connected: true, battery: Some(level) }).collect();
+            if name == "battery-bar" {
+                What::Island(Island::Status)
+            } else {
+                What::Battery("Travel mouse".into())
+            }
+        }
         "bar" => return Some(vec![]),
         "home" => What::Home,
         "month" => {

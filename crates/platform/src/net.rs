@@ -53,6 +53,8 @@ pub enum Cmd {
     /// Look around for Wi-Fi networks.
     Scan,
     Scanned(Instant),
+    /// Subscribe to device changes only while battery rings are enabled.
+    WatchBatteries(bool),
     /// List paired Bluetooth devices.
     Devices,
     WifiPower(bool),
@@ -284,9 +286,52 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
     Some(format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{s}</name><SSIDConfig><SSID><name>{s}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>{mode}</connectionMode><MSM><security><authEncryption><authentication>{auth_name}</authentication><encryption>{enc_name}</encryption><useOneX>false</useOneX></authEncryption>{key}</security></MSM></WLANProfile>"))
 }
 
+const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
+const DRIVERS: &HSTRING = h!("System.Devices.DeviceInstanceId:~<\"BTH\"");
+
+/// Windows reports connection changes on the paired endpoints and battery
+/// changes on their driver devices. Reuse paired() for the actual readings.
+fn watch_devices(changed: &Post<()>) -> Vec<DeviceWatcher> {
+    use windows::Foundation::TypedEventHandler;
+
+    let connect = |filter: Result<HSTRING>| {
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+        DeviceInformation::CreateWatcherAqsFilterAndAdditionalProperties(&filter?, &props)
+    };
+    let props: windows_collections::IIterable<HSTRING> = vec![BATTERY.clone()].into();
+    let drivers = DeviceInformation::CreateWatcherWithKindAqsFilterAndAdditionalProperties(DRIVERS, &props, DeviceInformationKind::Device);
+    let classic = connect(BluetoothDevice::GetDeviceSelectorFromPairingState(true));
+    let le = connect(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true));
+
+    let start = |watcher: DeviceWatcher| -> Result<DeviceWatcher> {
+        let added = changed.clone();
+        watcher.Added(&TypedEventHandler::new(move |_, _| {
+            added(());
+            Ok(())
+        }))?;
+        let updated = changed.clone();
+        // Ignore unrelated changes such as signal strength while the device is idle.
+        watcher.Updated(&TypedEventHandler::<DeviceWatcher, DeviceInformationUpdate>::new(move |_, update| {
+            if let Some(props) = update.as_ref().and_then(|u| u.Properties().ok()) {
+                if props.HasKey(CONNECTED).unwrap_or(false) || props.HasKey(BATTERY).unwrap_or(false) {
+                    updated(());
+                }
+            }
+            Ok(())
+        }))?;
+        let removed = changed.clone();
+        watcher.Removed(&TypedEventHandler::new(move |_, _| {
+            removed(());
+            Ok(())
+        }))?;
+        watcher.Start()?;
+        Ok(watcher)
+    };
+    [classic, le, drivers].into_iter().filter_map(|w| w.and_then(start).ok()).collect()
+}
+
 fn paired() -> Vec<Bluetooth> {
-    const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
-    const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
     let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
         let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
@@ -309,7 +354,7 @@ fn paired() -> Vec<Bluetooth> {
     if out.iter().any(|d| d.connected) {
         let levels = || -> Result<Vec<(String, u8)>> {
             let props: windows_collections::IIterable<HSTRING> = vec![BATTERY.clone()].into();
-            let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(h!("System.Devices.DeviceInstanceId:~<\"BTH\""), &props, DeviceInformationKind::Device)?.join()?;
+            let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(DRIVERS, &props, DeviceInformationKind::Device)?.join()?;
             Ok(all
                 .into_iter()
                 .filter_map(|d| {
@@ -319,8 +364,10 @@ fn paired() -> Vec<Bluetooth> {
                 .collect())
         };
         for (name, v) in levels().unwrap_or_default() {
-            if let Some(d) = out.iter_mut().find(|d| d.connected && name.starts_with(&d.name)) {
-                d.battery = Some(v.min(100));
+            if let Some(d) = out.iter_mut().filter(|d| d.connected && !d.name.is_empty() && name.starts_with(&d.name)).max_by_key(|d| d.name.len()) {
+                if v <= 100 {
+                    d.battery = Some(v);
+                }
             }
         }
     }
@@ -329,7 +376,7 @@ fn paired() -> Vec<Bluetooth> {
     out
 }
 
-pub fn start(post: Post<Net>) -> Sender<Cmd> {
+pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("network", move || {
@@ -349,14 +396,23 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 std::mem::forget(r);
             }
         }
+        let mut watchers: Vec<DeviceWatcher> = Vec::new();
         let mut net = Net::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
-            let devices = matches!(cmd, Cmd::Devices);
+            let devices = matches!(cmd, Cmd::Devices | Cmd::WatchBatteries(true));
             match cmd {
+                Cmd::WatchBatteries(on) => {
+                    for watcher in watchers.drain(..) {
+                        let _ = watcher.Stop();
+                    }
+                    if on {
+                        watchers = watch_devices(&changed);
+                    }
+                }
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
                     if let Some(done) = pending.take_if(|s| s.notice.until == until) {
@@ -411,7 +467,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
             }
             net.scanning = pending.is_some();
-            if devices {
+            if devices || (!watchers.is_empty() && net.bluetooth != Some(true)) {
                 net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
             }
             if last.as_ref() != Some(&net) {

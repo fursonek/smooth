@@ -39,6 +39,7 @@ pub enum What {
     Weather,
     /// The windows of one app.
     Windows(String),
+    Battery(String),
     /// One of them, taken from there by the pointer.
     Carried(isize),
     Menu(Menu),
@@ -157,6 +158,7 @@ pub enum Act {
     Close,
     App(String),
     Windows(String),
+    Battery(String),
     Launch(String),
     Admin(String),
     NewWindow(String),

@@ -63,6 +63,7 @@ impl App {
             Act::Close => self.close(true),
 
             Act::App(id) => self.app(&id, at.monitor),
+            Act::Battery(_) => self.open(What::Quick(Quick::Bluetooth), Some(at.monitor), Some(at.from)),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),

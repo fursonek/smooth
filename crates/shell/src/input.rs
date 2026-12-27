@@ -275,6 +275,14 @@ impl App {
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
+        // A preview can replace another preview, but never a panel opened by click.
+        if matches!(spot, Some((Act::Battery(_), _))) {
+            if self.soft || self.shown.panel.is_none() {
+                self.cancel(Tick::Unhover);
+                self.after(Tick::Tip, if matches!(self.panel(), Some(What::Battery(_))) { 80 } else { rest });
+            }
+            return;
+        }
         let windows = match &spot {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
@@ -289,6 +297,7 @@ impl App {
                     self.after(Tick::Tip, 60);
                 }
                 _ if over_it => self.cancel(Tick::Unhover),
+                (_, Some(What::Battery(_))) => self.after(Tick::Unhover, 400),
                 _ => self.after(Tick::Unhover, 260),
             }
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
@@ -316,6 +325,12 @@ impl App {
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
+        if let (Act::Battery(name), Slot::Bar(Island::Status)) = (&s.act, slot) {
+            if (self.soft || self.shown.panel.is_none()) && crate::views::batteries::level(&self.st, name).is_some() {
+                self.open_soft(What::Battery(name.clone()), mon, r);
+            }
+            return;
+        }
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
                 if self.soft || self.shown.panel.is_none() {
