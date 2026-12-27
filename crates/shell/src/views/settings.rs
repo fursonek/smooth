@@ -198,6 +198,11 @@ pub fn island_name(i: Island) -> &'static str {
 fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
+    // Smooth-Custom: identify the screen showing Settings.
+    let screen_name = smooth_platform::util::monitors()
+        .into_iter()
+        .find(|m| m.id == l.ui.ctx.monitor)
+        .map(|m| m.name);
     match p {
         Page::General => {
             l.section(tr("Basics"));
@@ -263,8 +268,34 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
-                let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                let Some(name) = screen_name.clone() else {
+                    continue;
+                };
+
+                let order = cfg.bar
+                    .screen_orders
+                    .get(&name)
+                    .unwrap_or(&cfg.bar.order);
+
+                let on = order.contains(&i);
+
+                l.switch(
+                    island_name(i),
+                    "",
+                    on,
+                    Act::Set(Rc::new(move |c| {
+                        let order = c.bar
+                            .screen_orders
+                            .entry(name.clone())
+                            .or_insert_with(|| c.bar.order.clone());
+
+                        if on {
+                            order.retain(|x| *x != i);
+                        } else if !order.contains(&i) {
+                            order.push(i);
+                        }
+                    })),
+                );
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
