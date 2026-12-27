@@ -361,13 +361,18 @@ pub fn github(link: &Link, user: &str) {
     if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return;
     }
+    let user = user.to_string();
     let url = format!("https://github.com/users/{user}/contributions");
     let atom_url = format!("https://github.com/{user}.atom");
     let link = link.clone();
     thread("github", move || {
+        let today = Date::from_days(os::util::local_now().div_euclid(smooth_core::date::DAY));
+        if let Some(cal) = github_via_gh(&user, today) {
+            link.send(Msg::Github(cal));
+            return;
+        }
         if let Ok(t) = os::web::get(&url) {
             let mut cal = feeds::contributions(&t);
-            let today = Date::from_days(os::util::local_now().div_euclid(smooth_core::date::DAY));
             if !cal.iter().any(|d| d.0 == today) {
                 if let Ok(atom) = os::web::get(&atom_url) {
                     let n = feeds::atom_contributions(&atom, os::util::to_local, today);
@@ -385,6 +390,25 @@ pub fn github(link: &Link, user: &str) {
             link.send(Msg::Github(cal));
         }
     });
+}
+
+fn github_via_gh(user: &str, today: Date) -> Option<Vec<(Date, u8, u32)>> {
+    use std::os::windows::process::CommandExt;
+    let from = today.add(-364);
+    let to = today.add(1);
+    let from_s = format!("{:04}-{:02}-{:02}T00:00:00Z", from.y, from.m, from.d);
+    let to_s = format!("{:04}-{:02}-{:02}T23:59:59Z", to.y, to.m, to.d);
+    let query = "query($user: String!, $from: DateTime!, $to: DateTime!) { user(login: $user) { contributionsCollection(from: $from, to: $to) { contributionCalendar { weeks { contributionDays { date contributionCount contributionLevel } } } } } }";
+    let out = std::process::Command::new("gh")
+        .args(["api", "graphql", "-f", &format!("user={user}"), "-f", &format!("from={from_s}"), "-f", &format!("to={to_s}"), "-f", &format!("query={query}")])
+        .creation_flags(0x0800_0000)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let cal = feeds::graphql_contributions(&String::from_utf8_lossy(&out.stdout));
+    (!cal.is_empty()).then_some(cal)
 }
 
 /// Where the status line command leaves what Claude Code told it.

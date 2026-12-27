@@ -122,6 +122,32 @@ pub fn contributions(html: &str) -> Vec<(Date, u8, u32)> {
     out
 }
 
+/// Parses `contributionDays` from a GitHub GraphQL `contributionsCollection.contributionCalendar` JSON response.
+pub fn graphql_contributions(json: &str) -> Vec<(Date, u8, u32)> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return Vec::new() };
+    let Some(weeks) = v.pointer("/data/user/contributionsCollection/contributionCalendar/weeks").and_then(|w| w.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for week in weeks {
+        let Some(days) = week.get("contributionDays").and_then(|d| d.as_array()) else { continue };
+        for day in days {
+            let Some(date) = day.get("date").and_then(|d| d.as_str()).and_then(Date::parse) else { continue };
+            let count = day.get("contributionCount").and_then(|c| c.as_u64()).unwrap_or(0) as u32;
+            let level = match day.get("contributionLevel").and_then(|l| l.as_str()).unwrap_or("") {
+                "FIRST_QUARTILE" => 1,
+                "SECOND_QUARTILE" => 2,
+                "THIRD_QUARTILE" => 3,
+                "FOURTH_QUARTILE" => 4,
+                _ => 0,
+            };
+            out.push((date, level, count));
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Counts public contributions on a local `day` from a GitHub user's Atom feed (`https://github.com/{user}.atom`).
 /// Used when local midnight has passed before GitHub's UTC contributions calendar rolls over.
 pub fn atom_contributions(xml: &str, to_local: impl Fn(i64) -> i64, day: Date) -> u32 {
@@ -219,6 +245,11 @@ mod tests {
         let h = r#"<td data-date="2026-12-24" id="d-0-1" data-level="3" role="x"></td><td data-date="2026-12-23" id="d-0-0" data-level="0"></td>
           <tool-tip id="t1" for="d-0-1" x>13 contributions on December 24th.</tool-tip><tool-tip for="d-0-0">No contributions on December 23rd.</tool-tip>"#;
         assert_eq!(contributions(h), [(Date::new(2026, 12, 23), 0, 0), (Date::new(2026, 12, 24), 3, 13)]);
+    }
+    #[test]
+    fn reads_graphql_contributions() {
+        let j = r#"{"data":{"user":{"contributionsCollection":{"contributionCalendar":{"weeks":[{"contributionDays":[{"date":"2026-12-27","contributionCount":6,"contributionLevel":"SECOND_QUARTILE"},{"date":"2026-12-28","contributionCount":9,"contributionLevel":"THIRD_QUARTILE"}]}]}}}}}"#;
+        assert_eq!(graphql_contributions(j), [(Date::new(2026, 12, 27), 2, 6), (Date::new(2026, 12, 28), 3, 9)]);
     }
     #[test]
     fn reads_atom_contributions() {
