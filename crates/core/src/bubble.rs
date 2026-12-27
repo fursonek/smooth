@@ -1,7 +1,7 @@
 //! The bubble Windows shows when the volume changes. Keys never get as far as Windows, but a gesture on the touchpad
 //! or a button on a headset does, and then both the bubble and the pill would have something to say.
 //!
-//! Windows shows the same one for the brightness, whose keys no program can take.
+//! Windows shows the same one for the brightness, whose keys no program can take, and for airplane mode.
 use std::time::{Duration, Instant};
 
 /// Windows uses the same window for the brightness and more. It is about the volume when that changed at the same time.
@@ -14,6 +14,7 @@ const GOES_ON: Duration = Duration::from_millis(1500);
 pub enum About {
     Volume,
     Brightness,
+    Airplane,
 }
 
 /// Which of the two comes first is up to chance, so both are remembered.
@@ -38,7 +39,9 @@ impl Bubble {
     fn take(&mut self, now: Instant) -> Option<About> {
         let within = |t: Option<Instant>, d| t.is_some_and(|t| now.saturating_duration_since(t) <= d);
         let (what, at) = self.changed?;
-        let ours = within(Some(at), TOGETHER) && within(self.window, TOGETHER) || within(self.taken, GOES_ON);
+        // Airplane mode never changes in passing, so it is worth a word with or without a window
+        let known = what == About::Airplane || within(self.window, TOGETHER);
+        let ours = within(Some(at), TOGETHER) && known || within(self.taken, GOES_ON);
         ours.then(|| {
             self.taken = Some(now);
             what
@@ -94,5 +97,15 @@ mod tests {
         // Windows thinks its window is still there and does not show it again
         assert_eq!(b.changed(Volume, at(t, 1200)), Some(Volume));
         assert_eq!(b.window(at(t, 1300)), Some(Volume));
+    }
+    #[test]
+    fn airplane_mode_needs_no_window() {
+        let t = Instant::now();
+        let mut b = Bubble::default();
+        assert_eq!(b.changed(Airplane, t), Some(Airplane));
+        assert_eq!(b.window(at(t, 900)), Some(Airplane), "the radios take a moment");
+        let mut b = Bubble::default();
+        assert_eq!((b.window(t), b.changed(Airplane, at(t, 700))), (None, Some(Airplane)));
+        assert_eq!(b.window(at(t, 4000)), None);
     }
 }

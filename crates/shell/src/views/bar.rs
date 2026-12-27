@@ -220,6 +220,7 @@ pub fn net_name(st: &State) -> &str {
         _ if !st.net.name.is_empty() => &st.net.name,
         // Not every provider says who it is
         Some(m) if m.used => tr("Mobile data"),
+        _ if st.net.airplane == Some(true) => tr("Airplane mode"),
         _ => tr("Not connected"),
     }
 }
@@ -234,7 +235,11 @@ pub fn signal_glyph(m: &Mobile) -> char {
 pub fn net_glyph(st: &State) -> char {
     let n = &st.net;
     if n.name.is_empty() {
-        g::OFFLINE
+        if n.airplane == Some(true) {
+            g::AIRPLANE
+        } else {
+            g::OFFLINE
+        }
     } else if n.wireless {
         g::WIFI[n.bars.min(4) as usize]
     } else {
@@ -761,10 +766,20 @@ fn pill(f: &mut Flow, st: &State) {
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
         }
+        Pill::Bubble(About::Airplane) => {
+            let on = st.net.airplane == Some(true);
+            f.gap(17.0);
+            f.icon(g::AIRPLANE, 16.0, if on { c.accent } else { c.dim });
+            f.gap(10.0);
+            f.text(tr("Airplane mode"), 13.0, 600, c.text);
+            f.gap(8.0);
+            f.text(if on { tr("On") } else { tr("Off") }, 12.5, 400, c.dim);
+            f.gap(18.0);
+        }
         Pill::Bubble(what) => {
             let (glyph, v) = match what {
                 About::Volume => (volume_glyph(st), if st.sound.muted { 0.0 } else { st.sound.volume }),
-                About::Brightness => (g::SUN, st.light.unwrap_or_default()),
+                _ => (g::SUN, st.light.unwrap_or_default()),
             };
             f.gap(16.0);
             f.icon(glyph, 16.0, c.text);

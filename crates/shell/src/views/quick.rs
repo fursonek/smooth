@@ -282,6 +282,10 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
+    if st.net.airplane.is_some() {
+        let (gl, l, _, act) = accessibility();
+        ui.icon_button(foot.cut_right(36.0), gl, l, act);
+    }
     if let Some(b) = &st.battery {
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
         foot.cut_left(6.0);
@@ -294,6 +298,9 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+fn accessibility() -> (char, &'static str, Option<bool>, Act) {
+    (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into()))
+}
 fn shortcuts(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
@@ -308,7 +315,8 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
         (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
-        (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
+        // A switch needs the place more than what only leads to the settings, which is at the foot then
+        st.net.airplane.map_or_else(accessibility, |on| (g::AIRPLANE, tr("Airplane mode"), Some(on), Act::Airplane(!on))),
     ];
     let mut it = tiles.into_iter();
     for _ in 0..2 {

@@ -220,6 +220,7 @@ pub enum Act {
     RefreshWifi,
     Bluetooth(bool),
     Mobile(bool),
+    Airplane(bool),
     Connect(String, bool),
     Disconnect,
     /// type with this input method

@@ -15,6 +15,7 @@ pub mod g {
     /// no network, then one to five bars
     pub const SIGNAL: [char; 6] = ['\u{E871}', '\u{E86C}', '\u{E86D}', '\u{E86E}', '\u{E86F}', '\u{E870}'];
     pub const ETHERNET: char = '\u{E839}';
+    pub const AIRPLANE: char = '\u{E709}';
     pub const OFFLINE: char = '\u{F384}';
     pub const BLUETOOTH: char = '\u{E702}';
     pub const VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];

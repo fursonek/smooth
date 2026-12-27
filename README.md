@@ -60,8 +60,8 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
-**Quick settings** hold Wi-Fi, Bluetooth, mobile data, input methods, sound output, a volume for every app, brightness
-(external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
+**Quick settings** hold Wi-Fi, Bluetooth, mobile data, airplane mode, input methods, sound output, a volume for every app,
+brightness (external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
 The headphones or speakers beside the volume are a button that changes where the sound goes.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)

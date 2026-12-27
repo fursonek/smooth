@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::bubble::About;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -288,6 +289,13 @@ impl App {
                 // The network comes back a few seconds after the radio
                 self.st.net.mobile = Some(smooth_core::mobile::Mobile { on, ..Default::default() });
                 let _ = self.to.net.send(net::Cmd::MobilePower(on));
+                self.dirty |= topic::NET;
+            }
+            Act::Airplane(on) => {
+                self.st.net.airplane = Some(on);
+                let _ = self.to.net.send(net::Cmd::Airplane(on));
+                // The tile says it already, so this is only about a bubble that may follow
+                let _ = self.bubble.1.changed(About::Airplane, Instant::now());
                 self.dirty |= topic::NET;
             }
             Act::Connect(ssid, ask) => {

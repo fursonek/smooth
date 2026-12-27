@@ -155,7 +155,7 @@ pub struct General {
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
-    /// the pill shows the brightness instead of a bubble of Windows
+    /// the pill shows brightness and airplane mode instead of a bubble of Windows
     pub bubbles: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,

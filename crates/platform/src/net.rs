@@ -1,4 +1,4 @@
-//! Connection, Wi-Fi networks, Bluetooth, mobile data.
+//! Connection, Wi-Fi networks, Bluetooth, mobile data, airplane mode.
 use crate::Post;
 use smooth_core::mobile::{sum_up, Line, Mobile};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -11,6 +11,8 @@ use windows::Devices::Radios::*;
 use windows::Networking::Connectivity::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET};
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Wifi {
@@ -42,6 +44,8 @@ pub struct Net {
     pub bluetooth: Option<bool>,
     /// None: this computer has no modem
     pub mobile: Option<Mobile>,
+    /// None: it has no radio at all
+    pub airplane: Option<bool>,
     pub networks: Vec<Wifi>,
     pub scanning: bool,
     /// Windows wants the location permission before it lists networks.
@@ -61,6 +65,7 @@ pub enum Cmd {
     WifiPower(bool),
     BluetoothPower(bool),
     MobilePower(bool),
+    Airplane(bool),
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
     Check(String, u8, bool),
@@ -75,6 +80,38 @@ fn power(kind: RadioKind, on: bool) {
     if let Some(r) = radio(kind) {
         let _ = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|a| a.join());
     }
+}
+
+/// where Windows keeps airplane mode
+const AIRPLANE: &str = r"SYSTEM\CurrentControlSet\Control\RadioManagement\SystemRadioState";
+fn airplane() -> bool {
+    crate::util::reg_u32(HKEY_LOCAL_MACHINE, AIRPLANE, "") == Some(1)
+}
+/// hear when it is switched, by whatever means
+fn watch_airplane(own: Sender<Cmd>) {
+    crate::util::thread("airplane", move || unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(AIRPLANE), None, KEY_NOTIFY, &mut k).is_err() {
+            return;
+        }
+        // Does not return before something has changed
+        while RegNotifyChangeKeyValue(k, false, REG_NOTIFY_CHANGE_LAST_SET, None, false).is_ok() && own.send(Cmd::Refresh).is_ok() {}
+        let _ = RegCloseKey(k);
+    });
+}
+/// the switch for all radios at once (not documented, so nothing is taken for granted)
+#[interface("db3afbfb-08e6-46c6-aa70-bf9a34c30ab7")]
+unsafe trait IRadioManager: IUnknown {
+    fn a(&self) -> HRESULT;
+    fn b(&self) -> HRESULT;
+    fn c(&self) -> HRESULT;
+    fn allow(&self, radios: BOOL) -> HRESULT;
+}
+const MANAGER: GUID = GUID::from_u128(0x581333f6_28db_41be_bc7a_ff201f12f3f6);
+/// how long the radios may take
+const SWITCHING: Duration = Duration::from_secs(3);
+fn fly(on: bool) -> Result<()> {
+    unsafe { CoCreateInstance::<_, IRadioManager>(&MANAGER, None, CLSCTX_ALL)?.allow((!on).into()).ok() }
 }
 
 fn status(n: &mut Net) {
@@ -384,6 +421,8 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 std::mem::forget(r);
             }
         }
+        watch_airplane(own.clone());
+        let mut asked: Option<(bool, Instant)> = None;
         let mut net = Net::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
@@ -401,6 +440,13 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
                 Cmd::MobilePower(on) => power(RadioKind::MobileBroadband, on),
+                Cmd::Airplane(on) if fly(on).is_ok() => {
+                    // The radios go one by one, and until the last has gone Windows may say otherwise
+                    asked = Some((on, Instant::now() + SWITCHING));
+                    later(&own, SWITCHING.as_millis() as u64 + 50, Cmd::Refresh);
+                }
+                // The interface has shown it as done already
+                Cmd::Airplane(_) => last = None,
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
@@ -437,6 +483,11 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             status(&mut net);
             let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
             (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
+            asked = asked.filter(|a| a.1 > Instant::now());
+            let flying = asked.map_or_else(airplane, |a| a.0);
+            // A radio that is off may be gone from the list, but the way back must not go with it
+            let any = net.airplane.is_some() || net.wifi.is_some() || net.bluetooth.is_some() || net.mobile.is_some();
+            net.airplane = (any || flying).then_some(flying);
             if net.wifi != Some(true) {
                 pending = None;
             } else if scan && pending.is_none() {

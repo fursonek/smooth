@@ -226,6 +226,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Quick(Quick::Main)
         }
+        "airplane" | "airplane-bar" => {
+            st.net = os::net::Net { airplane: Some(true), wifi: Some(false), bluetooth: Some(false), mobile: Some(Default::default()), ..Default::default() };
+            if name == "airplane-bar" {
+                return Some(vec![]);
+            }
+            What::Quick(Quick::Main)
+        }
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
@@ -250,6 +257,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "code" => {}
                     "volume" => st.bubble = Some((About::Volume, soon)),
                     "brightness" => st.bubble = Some((About::Brightness, soon)),
+                    "airplane" => (st.bubble, st.net.airplane) = (Some((About::Airplane, soon)), Some(true)),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
@@ -628,6 +636,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
         mobile: Some(smooth_core::mobile::Mobile { on: true, name: "Skyline".into(), kind: "5G", bars: 4, registered: true, connected: true, ..Default::default() }),
+        airplane: Some(false),
         failed: Some("Harbour Guest".into()),
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
     };

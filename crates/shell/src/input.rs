@@ -642,7 +642,9 @@ impl App {
         self.pill_says(About::Volume);
     }
     pub fn pill_says(&mut self, what: About) {
-        self.st.bubble = Some((what, Instant::now() + Duration::from_millis(1500)));
+        // Words take longer than a line to be read
+        let ms = if what == About::Airplane { 2500 } else { 1500 };
+        self.st.bubble = Some((what, Instant::now() + Duration::from_millis(ms)));
         self.dirty |= topic::SOUND | topic::PILL;
     }
 
