@@ -127,6 +127,18 @@ Not everything that changes the volume is a key. A gesture on the touchpad goes 
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
 somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
 
+While a program that runs as administrator is in front, Windows shows the hook nothing at all. But the Windows key is also registered as a
+hotkey, which is told in any case, and while the key is still down. A window nobody sees then takes the keyboard (`keys::step_in`), the hook
+sees the rest, and Win+E and the like are handed back to whoever was in front. `wins::foreground` answers as if nothing had happened.
+
+Should the Start menu of Windows open all the same, that menu coming to the front is reported like any other window (`wins::Change::Start`); ours then opens, Escape closes theirs, and ours asks for the keyboard until it has it (`App::claim`).
+
+## Signing in
+
+Windows holds back whatever is under `Run` in the registry until the desktop has calmed down, about twenty seconds here. So *Start with
+Windows* also makes a task of the user's own (`platform/logon.rs`), which runs at once. Both start `smooth --startup`; the second one finds
+the first and leaves. The entry under `Run` is the switch: turned off in Task Manager, it stops the task as well.
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,

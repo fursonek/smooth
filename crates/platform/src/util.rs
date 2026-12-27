@@ -262,13 +262,16 @@ pub fn reveal(path: &str) {
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
 
+/// Ask Windows for the right to bring a window forward. It is granted to whoever sent the last input. False if it takes none.
+pub fn earn_foreground() -> bool {
+    unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32) == 1 }
+}
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
     unsafe {
         // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
         // programs; then only the way Alt+Tab goes is open.
-        let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
-        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
+        if earn_foreground() {
             let _ = SetForegroundWindow(w);
         } else {
             SwitchToThisWindow(w, true);

@@ -38,6 +38,14 @@ pub fn explorer_bars() -> Vec<HWND> {
     out
 }
 
+/// Right after signing in Explorer may not be there yet, and there would be nothing to hide.
+pub fn await_explorer(time: Duration) {
+    let since = Instant::now();
+    while explorer_bars().is_empty() && since.elapsed() < time {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
 // Commands of Explorer's taskbar. Microsoft does not document the numbers. The official ways look for the first taskbar and may find
 // ours, or end in a message that no program can open this.
 const RUN: usize = 401;

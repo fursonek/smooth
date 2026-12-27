@@ -545,9 +545,10 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
             return;
         }
         *CLICKED.lock().unwrap() = Some(Clicked { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place });
-        let mut pid = 0;
-        GetWindowThreadProcessId(hwnd(i.hwnd), Some(&mut pid));
-        let _ = AllowSetForegroundWindow(pid);
+        // Whoever shows the menu has to come to the front, or it does not notice a click elsewhere and stays open. That
+        // may be another process than the one with the icon.
+        crate::util::earn_foreground();
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
         let modern = i.version >= 4;
         let send = |msg: u32| {
             let (w, l) = if modern { (((y as u16 as usize) << 16) | x as u16 as usize, ((i.uid << 16) | msg) as isize) } else { (i.uid as usize, msg as isize) };
