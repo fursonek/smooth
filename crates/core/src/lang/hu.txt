@@ -523,6 +523,7 @@ Clipboard = Vágólap
 Search what you copied = Keresés a másoltak között
 Paste = Beillesztés
 Only copy = Csak másolás
+Enlarge = Nagyítás
 Kept = Megtartva
 Draw on it = Rajzolj rá
 Drag it anywhere = Húzd bárhová

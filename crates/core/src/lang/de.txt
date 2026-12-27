@@ -523,6 +523,7 @@ Clipboard = Zwischenablage
 Search what you copied = Kopiertes durchsuchen
 Paste = Einfügen
 Only copy = Nur kopieren
+Enlarge = Vergrößern
 Kept = Angeheftet
 Draw on it = Bearbeiten
 Drag it anywhere = Überallhin ziehen

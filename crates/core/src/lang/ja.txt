@@ -525,6 +525,7 @@ Clipboard = クリップボード
 Search what you copied = コピーしたものを検索
 Paste = 貼り付け
 Only copy = コピーのみ
+Enlarge = 拡大
 Kept = ピン留め済み
 Draw on it = 書き込む
 Drag it anywhere = 好きな場所へドラッグ

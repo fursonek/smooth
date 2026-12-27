@@ -522,6 +522,7 @@ Clipboard = Appunti
 Search what you copied = Cerca negli appunti
 Paste = Incolla
 Only copy = Solo copia
+Enlarge = Ingrandisci
 Kept = Salvati
 Draw on it = Disegna sopra
 Drag it anywhere = Trascina ovunque

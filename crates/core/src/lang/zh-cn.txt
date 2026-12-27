@@ -525,6 +525,7 @@ Clipboard = 剪贴板
 Search what you copied = 搜索剪贴板历史记录
 Paste = 粘贴
 Only copy = 仅复制
+Enlarge = 放大
 Kept = 已固定
 Draw on it = 在图片上标注
 Drag it anywhere = 拖到任意位置

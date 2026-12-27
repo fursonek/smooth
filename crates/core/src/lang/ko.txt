@@ -524,6 +524,7 @@ Clipboard = 클립보드
 Search what you copied = 복사한 내용 검색
 Paste = 붙여넣기
 Only copy = 복사만 하기
+Enlarge = 크게 보기
 Kept = 보관됨
 Draw on it = 그리기
 Drag it anywhere = 원하는 곳으로 끌어다 놓기

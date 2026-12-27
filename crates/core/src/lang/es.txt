@@ -525,6 +525,7 @@ Clipboard = Portapapeles
 Search what you copied = Buscar en lo copiado
 Paste = Pegar
 Only copy = Solo copiar
+Enlarge = Ampliar
 Kept = Conservados
 Draw on it = Dibujar sobre ella
 Drag it anywhere = Arrástrala donde quieras

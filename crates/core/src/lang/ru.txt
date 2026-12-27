@@ -522,6 +522,7 @@ Clipboard = Буфер обмена
 Search what you copied = Поиск в скопированном
 Paste = Вставить
 Only copy = Только копировать
+Enlarge = Увеличить
 Kept = Сохранённые
 Draw on it = Рисовать на изображении
 Drag it anywhere = Перетащите в нужное место

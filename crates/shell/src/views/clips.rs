@@ -54,7 +54,9 @@ pub fn draw(ui: &mut Ui) {
     let n = plural(st.clips.len() as u64, "item", "items");
     let w = ui.p.measure(&n, 11.5, 400) + 4.0;
     ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
-    for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy")), ("Ctrl + P", tr("Keep")), ("Del", tr("Delete")), ("Esc", tr("Close"))] {
+    // With something typed, Space belongs to the search.
+    let space = st.draft(Field::Clips).is_empty().then(|| ("Space", if st.peek { tr("Back") } else { tr("Enlarge") }));
+    for (key, what) in space.into_iter().chain([("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy")), ("Ctrl + P", tr("Keep")), ("Del", tr("Delete")), ("Esc", tr("Close"))]) {
         let k = foot.cut_left(ui.p.measure(key, 11.0, 600) + 12.0);
         ui.p.fill(k, 6.0, c.track);
         ui.center(key, k, 11.0, 600, c.dim);
@@ -73,6 +75,11 @@ pub fn draw(ui: &mut Ui) {
             return;
         }
         return ui.empty(a, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you"));
+    }
+    if st.peek {
+        if let Some(i) = st.clips.get(st.selected).and_then(|id| st.stash.get(*id)) {
+            return closer(ui, i, a);
+        }
     }
     if grid(st) {
         ui.out.body = Some((a, st.clips.len().div_ceil(COLS) as f32 * CELL));

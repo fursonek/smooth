@@ -526,6 +526,7 @@ Clipboard = Área de transferência
 Search what you copied = Pesquisar no que você copiou
 Paste = Colar
 Only copy = Só copiar
+Enlarge = Ampliar
 Kept = Mantidos
 Draw on it = Desenhar nela
 Drag it anywhere = Arraste para onde quiser

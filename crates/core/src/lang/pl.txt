@@ -522,6 +522,7 @@ Clipboard = Schowek
 Search what you copied = Szukaj w skopiowanych
 Paste = Wklej
 Only copy = Tylko skopiuj
+Enlarge = Powiększ
 Kept = Zachowane
 Draw on it = Rysuj po tym
 Drag it anywhere = Przeciągnij, gdzie chcesz

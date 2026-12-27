@@ -523,6 +523,7 @@ Clipboard = Schránka
 Search what you copied = Hledat ve zkopírovaném
 Paste = Vložit
 Only copy = Pouze kopírovat
+Enlarge = Zvětšit
 Kept = Uložené
 Draw on it = Kreslit po tom
 Drag it anywhere = Přetáhněte kamkoli

@@ -157,6 +157,7 @@ impl App {
     }
     /// Another list: begin at its top.
     pub fn first_clip(&mut self) {
+        self.st.peek = false;
         self.st.clips.clear();
         self.list_clips();
         self.st.selected = self.st.newest();
@@ -185,6 +186,14 @@ impl App {
         let row = if grid { clips::COLS } else { 1 };
         let last = n.saturating_sub(1);
         let on = self.st.clips.get(at).copied();
+        let empty = self.st.drafts.get(&Field::Clips).is_none_or(|t| t.is_empty());
+        if k == VK_SPACE && !ctrl && empty && !self.st.clips.is_empty() {
+            self.st.peek = !self.st.peek;
+            self.reveal = true; // the list comes back at the chosen row
+            self.key_used = true; // so no space is typed into the search
+            self.dirty |= topic::VIEW;
+            return true;
+        }
         let to = match k {
             VK_UP if at >= row => at - row,
             // The last row may be a short one.

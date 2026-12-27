@@ -526,6 +526,7 @@ Clipboard = Bảng tạm
 Search what you copied = Tìm kiếm những gì bạn đã sao chép
 Paste = Dán
 Only copy = Chỉ sao chép
+Enlarge = Phóng to
 Kept = Đã ghim
 Draw on it = Vẽ lên ảnh
 Drag it anywhere = Kéo đến bất cứ đâu

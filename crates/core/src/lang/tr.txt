@@ -525,6 +525,7 @@ Clipboard = Pano
 Search what you copied = Kopyaladıklarınızda ara
 Paste = Yapıştır
 Only copy = Yalnızca kopyala
+Enlarge = Büyüt
 Kept = Sabitlenenler
 Draw on it = Üzerine çiz
 Drag it anywhere = İstediğiniz yere sürükleyin

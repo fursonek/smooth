@@ -523,6 +523,7 @@ Clipboard = Presse-papiers
 Search what you copied = Rechercher dans le presse-papiers
 Paste = Coller
 Only copy = Copier seulement
+Enlarge = Agrandir
 Kept = Gardés
 Draw on it = Annoter
 Drag it anywhere = Glisser n'importe où

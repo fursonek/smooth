@@ -525,6 +525,7 @@ Clipboard = 剪貼簿
 Search what you copied = 搜尋複製過的內容
 Paste = 貼上
 Only copy = 只複製
+Enlarge = 放大
 Kept = 已保留
 Draw on it = 在上面繪圖
 Drag it anywhere = 可拖曳到任何地方
