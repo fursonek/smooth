@@ -10,7 +10,9 @@ use smooth_core::{rect, Rect};
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
+/// The list is as high as what is in it needs, between these two: three notifications and seven.
 const LIST: f32 = 186.0;
+const LIST_MOST: f32 = 434.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -38,7 +40,15 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+/// The same for all tabs, so that they stay where they are when one is chosen.
+fn list_height(st: &State, ctx: Ctx) -> f32 {
+    let needs = tabs(st).into_iter().map(|t| rows(st, t) as f32 * row_height(t) + if t == Tab::Todo { 42.0 } else { 34.0 }).fold(0.0, f32::max);
+    // What the bar and a little air leave on this screen.
+    let room = ctx.h - crate::layout::STRIP - 40.0 - around(st);
+    needs.min(LIST_MOST).min(room).max(LIST)
+}
+/// The height of everything but the list.
+fn around(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
@@ -48,12 +58,17 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         y += 52.0 + 10.0;
     }
     if tab(st).is_some() {
-        y += 36.0 + 10.0 + LIST + 10.0;
+        y += 36.0 + 10.0 + 10.0;
     }
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
-    (W, y.min(ctx.h - 24.0))
+    y
+}
+
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let list = if tab(st).is_some() { list_height(st, ctx) } else { 0.0 };
+    (W, (around(st) + list).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -100,7 +115,7 @@ pub fn draw(ui: &mut Ui) {
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
-        let mut list = a.cut_top(LIST);
+        let mut list = a.cut_top(list_height(st, ui.ctx));
         a.cut_top(10.0);
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
@@ -428,4 +443,29 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
     ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_list_grows_with_what_is_in_it() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let on = |h: f32| Ctx { apps: 0, monitor: 0, w: 1920.0, h };
+        let height = |st: &State, h: f32| (list_height(st, on(h)), size(st, on(h)).1);
+        let few = height(&st, 1080.0);
+        assert_eq!(few.0, LIST);
+        st.notes = (0..5).map(|id| smooth_platform::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None }).collect();
+        let five = height(&st, 1080.0);
+        assert_eq!(five.0, 5.0 * row_height(Tab::Notes) + 34.0);
+        assert_eq!(five.1 - few.1, five.0 - few.0);
+        // The tabs stay where they are, whichever is chosen.
+        st.tab = Tab::Notes;
+        assert_eq!(height(&st, 1080.0), five);
+        st.notes = st.notes.iter().cycle().take(40).cloned().collect();
+        assert_eq!(height(&st, 1080.0).0, LIST_MOST);
+        // A low screen keeps it as it was.
+        assert_eq!(height(&st, 600.0).0, LIST);
+    }
 }
