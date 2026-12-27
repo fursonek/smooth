@@ -554,8 +554,28 @@ impl State {
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, &n.app);
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
-        let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
-        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+        let app = self.apps.iter().find(|a| a.id.eq_ignore_ascii_case(id)).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
+        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name.eq_ignore_ascii_case(name))).map_or(id, |a| &a.id).clone()
+    }
+    pub fn notification_window(&self, note: &os::notify::Note, sender: &str) -> Option<(isize, u32)> {
+        if sender.is_empty() {
+            return None;
+        }
+        let matches = |w: &&os::wins::Win| {
+            self.owner.get(&w.hwnd).is_some_and(|id| id.eq_ignore_ascii_case(sender))
+                || !w.aumid.is_empty() && (w.aumid.eq_ignore_ascii_case(&note.aumid) || w.aumid.eq_ignore_ascii_case(sender))
+                || w.exe.eq_ignore_ascii_case(sender)
+        };
+        let wins: Vec<_> = self.wins.iter().filter(matches).collect();
+        let title = note.title.trim().to_lowercase();
+        if !title.is_empty() {
+            let mut titled = wins.iter().filter(|w| w.title.to_lowercase().contains(&title));
+            if let Some(w) = titled.next().filter(|_| titled.next().is_none()) {
+                return Some((w.hwnd, w.pid));
+            }
+        }
+        let h = smooth_core::tasks::to_show(&wins.iter().map(|w| w.hwnd).collect::<Vec<_>>(), self.active)?;
+        wins.iter().find(|w| w.hwnd == h).map(|w| (h, w.pid))
     }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
@@ -664,6 +684,22 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn notification_prefers_the_matching_sender_and_window() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let id = smooth_core::toast::CODEX_APP;
+        let mut n = os::notify::Note { id: 1, app: "Codex".into(), aumid: id.into(), title: "Build".into(), body: String::new(), at: 1, link: None, face: None };
+        for (hwnd, app, title) in [(10, "Other", "Build"), (11, id, "Codex"), (12, id, "Build - Codex")] {
+            st.wins.push(os::wins::Win { hwnd, title: title.into(), aumid: app.into(), exe: String::new(), pid: hwnd as u32 + 50, minimized: true, monitor: 1 });
+        }
+        st.active = 11;
+        assert_eq!(st.notification_window(&n, &st.sender(&n)), Some((12, 62)));
+        n.title.clear();
+        assert_eq!(st.notification_window(&n, id), Some((11, 61)));
+        st.wins.clear();
+        assert_eq!(st.notification_window(&n, id), None);
+    }
+
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

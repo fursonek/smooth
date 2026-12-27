@@ -213,6 +213,59 @@ pub fn activate(h: isize) {
     }
     front(h);
 }
+/// A running Codex instance can accept a thread link while remaining minimized.
+/// Give its original process permission to raise the correct window first. If
+/// neither focus nor input has changed, restore the known sender ourselves.
+pub fn open_thread(target: &str, h: isize, expected_pid: u32) -> bool {
+    if expected_pid == 0 || pid(hwnd(h)) != expected_pid {
+        return crate::util::open(target);
+    }
+    let front = foreground();
+    let stamp = crate::util::last_input();
+    unsafe {
+        let _ = AllowSetForegroundWindow(expected_pid);
+    }
+    if !crate::util::open(target) {
+        return bring_sender(h, expected_pid);
+    }
+    if front == 0 || stamp.is_none() || pid(hwnd(front)) == expected_pid {
+        return true;
+    }
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(50));
+        if foreground() != front || crate::util::last_input() != stamp || pid(hwnd(h)) != expected_pid {
+            // The link chose a different window, or the user moved on.
+            return true;
+        }
+    }
+    bring_sender(h, expected_pid)
+}
+
+/// For notification clicks, check that a restore actually reached the intended
+/// process. A stale HWND or a refused foreground switch must not swallow a click.
+/// Called only on the click worker as restoring a minimized app is asynchronous.
+pub fn bring_sender(h: isize, expected_pid: u32) -> bool {
+    if expected_pid == 0 || pid(hwnd(h)) != expected_pid {
+        return false;
+    }
+    let stamp = crate::util::last_input();
+    activate(h);
+    for _ in 0..20 {
+        let front = foreground();
+        if pid(hwnd(h)) != expected_pid {
+            return false;
+        }
+        if (front == h || root_owner(front) == h) && unsafe { IsWindowVisible(hwnd(h)).as_bool() && !IsIconic(hwnd(h)).as_bool() } {
+            return true;
+        }
+        if stamp != crate::util::last_input() {
+            // Don't launch over another app the user has already switched to.
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    false
+}
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {
     // Bring its open dialog, if there is one.

@@ -349,6 +349,24 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
+/// Give a packaged notification sender its normal foreground launch contract.
+/// An app id is not an executable command line.
+pub fn open_sender(id: &str) -> bool {
+    if id.is_empty() {
+        return false;
+    }
+    if id.contains('!') && !id.contains(['\\', '/', ':']) {
+        let activated = unsafe {
+            CoCreateInstance::<_, IApplicationActivationManager>(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)
+                .and_then(|manager| manager.ActivateApplication(&HSTRING::from(id), None, AO_NONE))
+        };
+        if activated.is_ok() {
+            return true;
+        }
+    }
+    launch(id, false)
+}
+
 pub fn launch(id: &str, admin: bool) -> bool {
     if id.starts_with("steam:") {
         return crate::util::open(id);

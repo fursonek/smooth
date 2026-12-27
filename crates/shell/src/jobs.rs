@@ -32,6 +32,7 @@ pub enum Msg {
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
+    NoteOpened(u32, bool),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
@@ -483,6 +484,32 @@ fn claude_app(f: Dated) -> Option<Plan> {
     }
     usage::claude_app(&kept.as_ref()?.1, os::util::now())
 }
+/// Resolve a click off the UI thread. Never pass arbitrary notification arguments
+/// to an executable. Only consult the local title index for the Codex app id
+/// when reading Codex data is enabled.
+pub fn open_note(link: &Link, note: os::notify::Note, sender: String, window: Option<(isize, u32)>, read_codex: bool) {
+    let link = link.clone();
+    thread("open-note", move || {
+        let codex = note.aumid.eq_ignore_ascii_case(smooth_core::toast::CODEX_APP);
+        let target = note.link.or_else(|| {
+            if !read_codex || !codex {
+                return None;
+            }
+            let path = codex_home()?.join("session_index.jsonl");
+            if path.metadata().ok()?.len() > 16 << 20 {
+                return None;
+            }
+            smooth_core::toast::codex_thread(&std::fs::read_to_string(path).ok()?, &note.title)
+        });
+        let opened = match (target.as_deref(), window) {
+            (Some(url), Some((h, pid))) if codex && url.starts_with("codex://threads/") => os::wins::open_thread(url, h, pid),
+            (target, window) => target.is_some_and(os::util::open) || window.is_some_and(|(h, pid)| os::wins::bring_sender(h, pid)),
+        };
+        let opened = opened || os::apps::open_sender(&sender);
+        link.send(Msg::NoteOpened(note.id, opened));
+    });
+}
+
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
 }

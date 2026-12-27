@@ -40,6 +40,50 @@ fn end_of_tag(s: &str) -> Option<usize> {
     })
 }
 
+pub const CODEX_APP: &str = "OpenAI.Codex_2p2nqsd0c76g0!App";
+
+/// Electron sends an opaque click tag, not a thread id. Resolve only exact, unique
+/// local titles, respecting renames in the append-only session index.
+pub fn codex_thread(index: &str, title: &str) -> Option<String> {
+    let normalize = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = normalize(title);
+    if title.is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut found = None;
+    for line in index.lines().rev() {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Some(id) = entry["id"].as_str() else { continue };
+        if id.len() != 36 || !id.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() }) {
+            continue;
+        }
+        if seen.insert(id.to_owned()) && entry["thread_name"].as_str().is_some_and(|s| normalize(s) == title) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(format!("codex://threads/{id}"));
+        }
+    }
+    found
+}
+
+#[test]
+fn thread_activation_rejects_duplicate_titles_and_non_ids() {
+    let id = "12345678-1234-1234-1234-123456789abc";
+    let index = format!(
+        r#"{{"id":"{id}","thread_name":"old"}}
+{{"id":"{id}","thread_name":"Build report"}}
+{{"id":"file:///x","thread_name":"unsafe"}}
+{{"partial":"#
+    );
+    assert_eq!(codex_thread(&index, "Build  report"), Some(format!("codex://threads/{id}")));
+    for title in ["", "old", "Build", "unsafe"] {
+        assert_eq!(codex_thread(&index, title), None);
+    }
+    assert!(codex_thread(&format!("{index}\n{}", index.replace("9abc", "9abd")), "Build report").is_none());
+}
+
 /// A picture shown beside the words, usually whoever wrote them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
