@@ -23,10 +23,17 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+fn paste_still_valid(written: u32, current: u32, ours: bool, manual: bool) -> bool {
+    written != 0 && written == current && ours && !manual
+}
+
 /// On its way to where the user was writing.
 pub struct Pasting {
     what: Option<StashKind>,
     to: isize,
+    /// Win+V left this window in front. Never bring it back after the user switches.
+    passive: bool,
+    sequence: u32,
     since: Instant,
     /// Since when that window has the keyboard.
     there: Option<Instant>,
@@ -203,6 +210,38 @@ impl App {
         st.selected = at.unwrap_or(st.selected.min(st.clips.len().saturating_sub(1)));
         self.dirty |= topic::LISTS;
     }
+    /// The input window already uses MA_NOACTIVATE. Keep the destination's
+    /// caret in place until the user explicitly asks to edit the search field.
+    pub fn browse_clips(&mut self, target: isize) {
+        self.set_field(None);
+        keys::CLIP_TARGET.store(target, std::sync::atomic::Ordering::Relaxed);
+        // Discard button presses made before the list opened.
+        for k in [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON] {
+            util::pressed(k);
+        }
+        self.after(Tick::ClipOutside, 50);
+    }
+    pub fn stop_browsing(&mut self) {
+        keys::CLIP_TARGET.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.cancel(Tick::ClipOutside);
+    }
+    /// Clicking in the same window does not cause a foreground change.
+    pub fn check_clip_target(&mut self) {
+        if self.panel() != Some(&What::Clips) || wins::foreground() != self.before {
+            return self.close(false);
+        }
+        if [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().any(util::pressed) && !win::captured() {
+            let (x, y) = self.pointer();
+            let inside = self.screens.iter().any(|s| {
+                let (x, y) = s.desktop_point(x, y);
+                s.hit(&self.st, x, y).is_some()
+            });
+            if !inside {
+                return self.close(false);
+            }
+        }
+        self.after(Tick::ClipOutside, 50);
+    }
     pub fn open_clips(&mut self) {
         self.st.drafts.insert(Field::Clips, TextBox::default());
         self.st.now = util::local_now();
@@ -342,6 +381,10 @@ impl App {
     pub fn paste(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
         let to = self.before();
+        let passive = self.waiting(Tick::ClipOutside);
+        if passive && wins::foreground() != to {
+            return self.close(false);
+        }
         // Windows does not pass keys on to a program that may do more than we may.
         let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
         if blocked || self.run.hands_off {
@@ -350,31 +393,40 @@ impl App {
         // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
-        self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
+        self.pasting = Some(Pasting { what: Some(k), to, passive, sequence: 0, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }
     /// The next step on the way. It waits for the keys that chose it to be released: an Enter that is
     /// still down would repeat in the other window, and in a chat that sends the message.
     pub fn go_on_pasting(&mut self) {
         let Some(mut p) = self.pasting.take() else { return };
+        if p.passive && wins::foreground() != p.to {
+            return;
+        }
         if let Some(k) = p.what.take() {
             if !self.put(&k) {
                 return;
             }
-            wins::activate(p.to);
+            p.sequence = clipboard::sequence();
+            if !p.passive && wins::foreground() != p.to {
+                wins::activate(p.to);
+            }
         }
         if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(p.to) {
             return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
         }
+        if !paste_still_valid(p.sequence, clipboard::sequence(), clipboard::owner() == self.link_host(), keys::pasting_by_hand()) {
+            return;
+        }
         if wins::foreground() != p.to {
             p.there = None;
-        } else if keys::pasting_by_hand() {
-            // The user was quicker. It is on the clipboard already, so pressing it again would paste it twice.
-            return;
         } else if !keys::busy() {
             // The window needs a moment to give the keyboard to the field that had it.
             if p.there.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(30) {
-                return keys::paste();
+                if wins::foreground() == p.to {
+                    keys::paste();
+                }
+                return;
             }
         }
         self.pasting = Some(p);
@@ -580,5 +632,19 @@ impl App {
             }
         }
         self.aside();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_paste_twice_or_send_changed_clipboard_contents() {
+        assert!(paste_still_valid(7, 7, true, false));
+        assert!(!paste_still_valid(7, 8, true, false));
+        assert!(!paste_still_valid(7, 7, false, false));
+        assert!(!paste_still_valid(7, 7, true, true));
+        assert!(!paste_still_valid(0, 0, true, false));
     }
 }

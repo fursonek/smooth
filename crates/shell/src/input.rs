@@ -726,7 +726,8 @@ impl App {
             self.resume_tray_input(h);
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
-        if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
+        if (self.soft || self.waiting(Tick::ClipOutside)) && button == Button::Left && matches!(spot.act, Act::Field(_)) {
+            self.stop_browsing();
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
@@ -1808,6 +1809,27 @@ impl App {
             }
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
+            Key::DismissClips | Key::ClipKey(..) => {
+                if !self.waiting(Tick::ClipOutside) || self.panel() != Some(&What::Clips) {
+                    return;
+                }
+                if wins::foreground() != self.before {
+                    return self.close(false);
+                }
+                match k {
+                    Key::ClipKey(vk, ctrl) if VIRTUAL_KEY(vk) == VK_F || !ctrl && VIRTUAL_KEY(vk) == VK_TAB => {
+                        if let Some((n, _)) = self.front() {
+                            self.stop_browsing();
+                            self.keep_open(self.screens[n].input);
+                            self.set_field(Some(Field::Clips));
+                        }
+                    }
+                    Key::ClipKey(vk, ctrl) if VIRTUAL_KEY(vk) != VK_ESCAPE => {
+                        self.clips_key(VIRTUAL_KEY(vk), ctrl);
+                    }
+                    _ => self.close(false),
+                }
+            }
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {

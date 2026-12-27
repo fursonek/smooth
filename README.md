@@ -41,7 +41,7 @@ notification, a volume change, a microphone or camera in use, a login code to co
   month: the Persian, Islamic or Hebrew one, or the lunar one of China, Vietnam or Korea. The first three can also count the months.
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
-Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
+With Win+V your app keeps focus. Use the arrows to choose and <kbd>Enter</kbd> to paste, or click an item. Click the search box or press <kbd>Ctrl</kbd>+<kbd>F</kbd> to search. What you use often can be kept for good.
 The text in a picture can be copied, and a link becomes a QR code for your phone. How many things stay, and for how long, is up to you.
 
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a

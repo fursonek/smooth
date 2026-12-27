@@ -42,6 +42,12 @@ impl Drop for Open {
     }
 }
 
+/// Track changes without reading clipboard contents.
+pub fn sequence() -> u32 {
+    // SAFETY: no pointers or clipboard lock required.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
 /// The window that last put something in.
 pub fn owner() -> isize {
     unsafe { GetClipboardOwner() }.map_or(0, crate::util::id)

@@ -2,7 +2,7 @@
 //! rest of the program does, typing stays immediate.
 use crate::Post;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
@@ -24,6 +24,9 @@ pub enum Key {
     Search,
     /// Win+V: what was copied.
     Clips,
+    /// Only navigation shortcuts, never text typed into the destination.
+    ClipKey(u16, bool),
+    DismissClips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
     /// Alt+Tab pressed; true goes backwards.
@@ -56,6 +59,8 @@ pub static SAME_APP: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static SEARCH: AtomicBool = AtomicBool::new(false);
+/// The window that keeps the keyboard while Win+V shows its list.
+pub static CLIP_TARGET: AtomicIsize = AtomicIsize::new(0);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// Whether anybody wants to know of `Key::Language`: 1 for another language, 2 also for another way to write the same one.
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
@@ -149,6 +154,7 @@ struct On {
     switching: bool,
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
     above_tab: bool,
+    browsing: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
     deaf: bool,
@@ -291,6 +297,23 @@ impl Machine {
                 return out;
             }
             _ => {}
+        }
+        // An Enter held past the panel's closing must never submit text in the destination.
+        if down && was && self.eaten[vk as usize & 255] && matches!(v, VK_RETURN | VK_ESCAPE | VK_DELETE) {
+            return Verdict { swallow: true, ..Verdict::default() };
+        }
+        if down && on.browsing && !self.win && !self.alt && !self.shift && !on.switching {
+            let ctrl = [VK_LCONTROL, VK_RCONTROL, VK_CONTROL].iter().any(|k| self.down[k.0 as usize]);
+            let navigation = matches!(v, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_PRIOR | VK_NEXT);
+            if (!ctrl && (navigation || matches!(v, VK_RETURN | VK_ESCAPE | VK_DELETE | VK_TAB))) || (ctrl && matches!(v, VK_F | VK_RETURN | VK_P | VK_HOME | VK_END | VK_TAB)) {
+                return Verdict { swallow: true, mask: false, key: (!was || navigation).then_some(Key::ClipKey(vk, ctrl)) };
+            }
+            // Ordinary input belongs to the original program. Dismiss the overlay
+            // without sending the character to the shell.
+            if !matches!(v, VK_VOLUME_UP | VK_VOLUME_DOWN | VK_VOLUME_MUTE) {
+                out.key = Some(Key::DismissClips);
+                return out;
+            }
         }
         // Together with another key they can be the shortcut of a program, and Windows takes them for the volume if nobody does.
         let plain = !self.win && !self.alt && !self.shift && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize];
@@ -508,7 +531,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
+                let target = CLIP_TARGET.load(Relaxed);
                 let mut on = On {
+                    browsing: target != 0 && target == crate::wins::foreground() && !injected,
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),
                     their_start: THEIR_START.load(Relaxed),
@@ -571,6 +596,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if matches!(key, Key::Switch(_) | Key::SwitchApp(_)) {
                         SWITCHING.store(true, Relaxed);
                     }
+                    if key == Key::DismissClips {
+                        CLIP_TARGET.store(0, Relaxed);
+                    }
                     STATE.with_borrow(|(_, post)| {
                         if let Some(p) = post {
                             p(key);
@@ -607,6 +635,7 @@ pub fn start(post: Post<Key>) {
 }
 /// Remove the hook entirely.
 pub fn stop() {
+    CLIP_TARGET.store(0, Relaxed);
     let t = THREAD.load(Relaxed);
     if t != 0 {
         unsafe {
@@ -625,8 +654,21 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+    const ALL: On = On {
+        win_only: false,
+        win: true,
+        their_start: false,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        search: true,
+        notes: true,
+        switching: false,
+        above_tab: false,
+        browsing: false,
+        deaf: false,
+        locked: false,
+    };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -657,6 +699,44 @@ mod tests {
         let v = run(&mut Machine::default(), &theirs, &[(LWIN, true), (0x41, true), (0x41, false), (LWIN, false)]);
         assert_eq!((v[1].key, v[3].mask, v[3].key), (Some(Key::Quick), true, None));
     }
+
+    #[test]
+    fn clipboard_routes_only_its_shortcuts_and_keeps_enter_repeats_out_of_the_destination() {
+        let mut m = Machine::default();
+        let list = On { browsing: true, ..ALL };
+        let keys = run(&mut m, &list, &[(VK_DOWN.0, true), (VK_DOWN.0, false), (VK_RETURN.0, true)]);
+        assert_eq!(keys[0].key, Some(Key::ClipKey(VK_DOWN.0, false)));
+        assert!(keys[0].swallow && keys[1].swallow);
+        assert_eq!(keys[2].key, Some(Key::ClipKey(VK_RETURN.0, false)));
+        let rest = run(&mut m, &ALL, &[(VK_RETURN.0, true), (VK_RETURN.0, false), (VK_RETURN.0, true)]);
+        assert!(rest[0].swallow && rest[0].key.is_none() && rest[1].swallow);
+        assert!(!rest[2].swallow);
+    }
+
+    #[test]
+    fn clipboard_search_is_explicit_and_normal_typing_passes_through() {
+        let list = On { browsing: true, ..ALL };
+        let keys = run(&mut Machine::default(), &list, &[(VK_A.0, true), (VK_A.0, false)]);
+        assert_eq!(keys[0].key, Some(Key::DismissClips));
+        assert!(!keys[0].swallow && !keys[1].swallow);
+        let keys = run(&mut Machine::default(), &list, &[(VK_LCONTROL.0, true), (VK_F.0, true)]);
+        assert_eq!(keys[1].key, Some(Key::ClipKey(VK_F.0, true)));
+        assert!(keys[1].swallow);
+        let keys = run(&mut Machine::default(), &list, &[(LWIN, true), (VK_V.0, true)]);
+        assert_eq!(keys[1].key, Some(Key::Clips));
+    }
+
+    #[test]
+    fn clipboard_browsing_leaves_modified_volume_and_manual_paste_alone() {
+        let list = On { browsing: true, ..ALL };
+        let keys = run(&mut Machine::default(), &list, &[(VK_VOLUME_UP.0, true), (VK_VOLUME_UP.0, false), (VK_LCONTROL.0, true), (VK_VOLUME_UP.0, true), (VK_V.0, true)]);
+        assert_eq!(keys[0].key, Some(Key::VolumeUp));
+        assert!(keys[0].swallow && keys[1].swallow);
+        assert_eq!(keys[3], Verdict::default());
+        assert_eq!(keys[4].key, Some(Key::DismissClips));
+        assert!(!keys[4].swallow);
+    }
+
     #[test]
     fn win_alone_opens_start_and_hides_it_from_windows() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
