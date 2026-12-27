@@ -119,6 +119,7 @@ Restart Explorer = Uruchom ponownie Eksploratora
 Quit = Zakończ
 Lock = Zablokuj
 Sleep = Uśpij
+Hibernate = Hibernacja
 Sign out = Wyloguj
 Restart = Uruchom ponownie
 Shut down = Zamknij system

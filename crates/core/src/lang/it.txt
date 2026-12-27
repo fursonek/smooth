@@ -119,6 +119,7 @@ Restart Explorer = Riavvia Esplora risorse
 Quit = Esci
 Lock = Blocca
 Sleep = Sospendi
+Hibernate = Ibernazione
 Sign out = Disconnetti
 Restart = Riavvia
 Shut down = Arresta il sistema

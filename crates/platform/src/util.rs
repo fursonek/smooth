@@ -328,13 +328,20 @@ pub fn user_name() -> String {
 }
 
 pub mod session {
-    //! Lock, sleep, sign out, restart, shut down.
+    //! Lock, sleep, hibernate, sign out, restart, shut down.
     use windows::core::*;
     use windows::Win32::Foundation::*;
     use windows::Win32::Security::*;
     use windows::Win32::System::Power::*;
     use windows::Win32::System::Shutdown::*;
     use windows::Win32::System::Threading::*;
+
+    pub fn hibernate_available() -> bool {
+        let root = windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+        let on = super::reg_u32(root, r"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled");
+        let resume = super::reg_u32(root, r"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabledDefault");
+        on.unwrap_or(resume.unwrap_or(0)) != 0
+    }
 
     pub fn lock() {
         unsafe {
@@ -361,6 +368,10 @@ pub mod session {
     pub fn sleep() {
         let _ = allow();
         std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
+    }
+    pub fn hibernate() {
+        let _ = allow();
+        std::thread::spawn(|| unsafe { SetSuspendState(true, false, false) });
     }
     pub fn restart() {
         let _ = allow();
