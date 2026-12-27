@@ -102,6 +102,19 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::Desktops => {
+            let mut v: Vec<_> =
+                st.desktops.list.iter().enumerate().map(|(idx, d)| i(if idx == st.desktops.active { g::CHECK } else { NONE }, &super::bar::desktop_label(idx, d), Act::Desktop(idx))).collect();
+            v.push(None);
+            v.push(i(g::ADD, tr("New desktop"), Act::NewDesktop));
+            if st.desktops.list.len() > 1 {
+                v.push(i(g::CLOSE, tr("Close desktop"), Act::CloseDesktop));
+            }
+            v.push(i(g::APPS, tr("Task View"), Act::TaskView));
+            v.push(None);
+            v.push(i(g::SETTINGS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))));
+            v
+        }
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {

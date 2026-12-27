@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, DesktopsStyle, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -140,7 +140,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
 
@@ -260,6 +260,59 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+pub fn desktop_label(idx: usize, d: &smooth_platform::desktops::Desktop) -> String {
+    if !d.name.is_empty() {
+        format!("{} · {}", idx + 1, d.name)
+    } else {
+        tr("Desktop {}").replace("{}", &(idx + 1).to_string())
+    }
+}
+
+fn desktops(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let list = &st.desktops.list;
+    let active = st.desktops.active.min(list.len().saturating_sub(1));
+    f.gap(8.0);
+    match st.cfg.bar.desktops {
+        DesktopsStyle::Dots => {
+            for (idx, d) in list.iter().enumerate() {
+                let on = idx == active;
+                let slot_w = if on { 26.0 } else { 18.0 };
+                let dot_w = if on { 20.0 } else { 7.0 };
+                let dot_h = 7.0;
+                f.add(slot_w, |ui, r| {
+                    let tip = desktop_label(idx, d);
+                    let s = ui.spot(r.center(slot_w, 30.0), &tip, 11.0, Act::Desktop(idx));
+                    s.alt = Act::Open(What::Menu(Menu::Desktops));
+                    s.tip = Some(tip);
+                    let col = if on { c.accent } else { c.faint };
+                    ui.out.sprites.push(Sprite { key: format!("desk:{}", d.id), r: r.center(dot_w, dot_h), draw: Drawn::Dot(col), magnify: false });
+                });
+            }
+        }
+        DesktopsStyle::Numbers => {
+            for (idx, d) in list.iter().enumerate() {
+                let on = idx == active;
+                f.add(26.0, |ui, r| {
+                    let tip = desktop_label(idx, d);
+                    let s = ui.spot(r.center(24.0, 30.0), &tip, 11.0, Act::Desktop(idx));
+                    s.alt = Act::Open(What::Menu(Menu::Desktops));
+                    s.tip = Some(tip);
+                    let num = (idx + 1).to_string();
+                    if on {
+                        let pill = r.center(22.0, 22.0);
+                        ui.p.fill(pill, 11.0, c.accent);
+                        ui.center(&num, pill, 12.0, 600, c.on_accent);
+                    } else {
+                        ui.center(&num, r, 12.0, 500, c.dim);
+                    }
+                });
+            }
+        }
+    }
+    f.gap(8.0);
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -267,6 +320,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Desktops => return desktops(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -784,5 +838,25 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn desktops_island_width_stays_constant_across_active_index() {
+        use super::*;
+        use smooth_platform::desktops::{Desktop, Desktops};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        for style in [DesktopsStyle::Dots, DesktopsStyle::Numbers] {
+            let mut widths = vec![];
+            for active in 0..3 {
+                let mut st = State::new(Default::default(), look);
+                st.cfg.bar.desktops = style;
+                st.desktops = Desktops { list: (0..3).map(|i| Desktop { id: format!("d{i}"), name: String::new() }).collect(), active };
+                widths.push(size(&st, &sh, ctx, Island::Desktops));
+            }
+            assert_eq!(widths[0], widths[1], "{style:?}");
+            assert_eq!(widths[1], widths[2], "{style:?}");
+        }
     }
 }

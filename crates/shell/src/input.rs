@@ -607,7 +607,22 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
+        let what = self.screens[n].surface(slot).map(|s| &s.what);
+        if matches!(what, Some(What::Island(Island::Desktops))) {
+            self.turned += delta;
+            let steps = self.turned / 120;
+            if steps != 0 {
+                self.turned -= steps * 120;
+                if self.st.desktops.list.len() > 1 {
+                    let target = (self.st.desktops.active as isize - steps as isize).clamp(0, self.st.desktops.list.len() as isize - 1) as usize;
+                    if target != self.st.desktops.active {
+                        self.switch_desktop(target);
+                    }
+                }
+            }
+            return;
+        }
+        let bar = matches!(what, Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
             self.turned += delta;

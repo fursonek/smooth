@@ -104,6 +104,7 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    Desktops,
     ShowDesktop,
 }
 
@@ -121,12 +122,21 @@ impl Island {
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
+        Island::Desktops,
         Island::ShowDesktop,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopsStyle {
+    #[default]
+    Dots,
+    Numbers,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -199,6 +209,7 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    pub desktops: DesktopsStyle,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -351,6 +362,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
+            desktops: DesktopsStyle::Dots,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -557,5 +569,16 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn desktops_island_and_style_round_trip() {
+        let mut c = Config::parse("[bar]\n");
+        assert!(!c.bar.order.contains(&Island::Desktops));
+        assert_eq!(c.bar.desktops, DesktopsStyle::Dots);
+        c.bar.order.push(Island::Desktops);
+        c.bar.desktops = DesktopsStyle::Numbers;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(saved.bar.order.contains(&Island::Desktops));
+        assert_eq!(saved.bar.desktops, DesktopsStyle::Numbers);
     }
 }

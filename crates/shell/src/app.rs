@@ -346,6 +346,7 @@ impl App {
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
+        os::desktops::watch(a.link.post(Msg::Desktops));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
         a.wallpaper();
@@ -979,11 +980,18 @@ impl App {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
             }
+            Msg::Desktops(d) => {
+                if st.desktops != d {
+                    st.desktops = d;
+                    self.dirty |= topic::DESKTOPS;
+                }
+            }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
+                self.sync_desktop();
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -2211,6 +2219,23 @@ impl App {
         }
     }
 
+    fn sync_desktop(&mut self) {
+        if !self.st.cfg.bar.order.contains(&Island::Desktops) || self.st.desktops.list.len() <= 1 {
+            return;
+        }
+        let fg = wins::foreground();
+        if fg == 0 {
+            return;
+        }
+        if let Some(id) = os::desktops::window_desktop_id(fg) {
+            if let Some(i) = self.st.desktops.list.iter().position(|d| d.id == id) {
+                if i != self.st.desktops.active {
+                    self.st.desktops.active = i;
+                    self.dirty |= topic::DESKTOPS;
+                }
+            }
+        }
+    }
     pub fn quit(&mut self) {
         self.quit = true;
     }

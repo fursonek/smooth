@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desktops, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -30,6 +30,20 @@ impl App {
         self.close(false);
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
+        }
+    }
+    pub fn switch_desktop(&mut self, index: usize) {
+        if index >= self.st.desktops.list.len() {
+            return;
+        }
+        self.close(false);
+        if index == self.st.desktops.active {
+            desktops::task_view();
+        } else {
+            let delta = index as isize - self.st.desktops.active as isize;
+            self.st.desktops.active = index;
+            self.dirty |= topic::DESKTOPS;
+            desktops::switch_by(delta);
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
@@ -127,6 +141,19 @@ impl App {
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
+            }
+            Act::Desktop(i) => self.switch_desktop(i),
+            Act::NewDesktop => {
+                self.close(false);
+                desktops::add();
+            }
+            Act::CloseDesktop => {
+                self.close(false);
+                desktops::close();
+            }
+            Act::TaskView => {
+                self.close(false);
+                desktops::task_view();
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
