@@ -9,6 +9,22 @@ pub struct Sample {
     names: HashMap<u32, String>,
 }
 
+/// Right-align the latest samples without allocating on every bar redraw.
+pub fn recent<const N: usize>(history: &std::collections::VecDeque<f32>) -> [f32; N] {
+    let mut samples = [0.0; N];
+    for (slot, value) in samples.iter_mut().rev().zip(history.iter().rev()) {
+        *slot = *value;
+    }
+    samples
+}
+
+#[test]
+fn histories_pad_at_startup_and_drop_the_oldest_samples() {
+    let samples = [0.2, 0.4, 0.6].into();
+    assert_eq!(recent::<4>(&samples), [0.0, 0.2, 0.4, 0.6]);
+    assert_eq!(recent::<2>(&samples), [0.4, 0.6]);
+}
+
 fn fraction(value: f64) -> f32 {
     (value / 100.0).clamp(0.0, 1.0) as f32
 }

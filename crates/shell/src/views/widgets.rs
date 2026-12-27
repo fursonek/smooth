@@ -77,8 +77,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Cpu => {
             let columns = a.columns(2, 12.0);
-            let cpu = processor(ui, columns[0], tr("CPU"), Some(st.stats.cpu), &st.cpu);
-            let gpu = processor(ui, columns[1], tr("GPU"), st.stats.gpu, &st.gpu);
+            let cpu = processor(ui, columns[0], Processor::Cpu, Some(st.stats.cpu), &st.cpu);
+            let gpu = processor(ui, columns[1], Processor::Gpu, st.stats.gpu, &st.gpu);
             top(ui, cpu, false);
             top_gpu(ui, gpu);
         }
@@ -173,16 +173,23 @@ fn share(v: f32) -> String {
     let s = if p < 9.95 { format!("{p:.1}") } else { format!("{p:.0}") };
     smooth_core::i18n::percent(if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
 }
-fn processor(ui: &mut Ui, mut a: Rect, label: &str, value: Option<f32>, history: &std::collections::VecDeque<f32>) -> Rect {
-    title(ui, &mut a, label, &value.map(percent).unwrap_or_default());
+fn processor(ui: &mut Ui, mut a: Rect, kind: Processor, value: Option<f32>, history: &std::collections::VecDeque<f32>) -> Rect {
+    let color = kind.color(&ui.c, value);
+    let mut row = a.cut_top(30.0);
+    kind.icon(ui, row.cut_left(22.0).cut_top(24.0), color);
+    row.cut_left(5.0);
+    let label = match kind {
+        Processor::Cpu => tr("CPU"),
+        Processor::Gpu => tr("GPU"),
+    };
+    title(ui, &mut row, label, &value.map(percent).unwrap_or_default());
     let card = a.cut_top(80.0);
     a.cut_top(12.0);
     ui.card(card);
     let chart = card.inset(12.0, 12.0);
-    if let Some(load) = value {
-        let mut points = vec![0.0; 60usize.saturating_sub(history.len())];
-        points.extend(history);
-        ui.p.chart(chart, &points, 2.0, load_color(&ui.c, load), true);
+    if value.is_some() {
+        let points = smooth_core::gpu::recent::<60>(history);
+        ui.p.chart(chart, &points, 2.0, color, true);
     } else {
         ui.center(tr("Not available"), chart, 13.0, 400, ui.c.dim);
     }

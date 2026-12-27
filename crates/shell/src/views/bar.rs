@@ -182,6 +182,55 @@ pub fn speed(v: f64) -> String {
     format!("{}{}", bytes(v as u64), tr("/s"))
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Processor {
+    Cpu,
+    Gpu,
+}
+
+impl Processor {
+    pub(super) fn color(self, c: &Palette, value: Option<f32>) -> Color {
+        match value {
+            None => c.dim,
+            Some(v) if v > 0.8 => load_color(c, v),
+            Some(_) => match self {
+                Self::Cpu => c.accent,
+                Self::Gpu => c.accent.mix(c.good, 0.52),
+            },
+        }
+    }
+
+    pub(super) fn icon(self, ui: &Ui, r: Rect, color: Color) {
+        if matches!(self, Self::Cpu) {
+            ui.p.icon(g::CPU, r, 15.0, color);
+            return;
+        }
+        let body = r.center(17.0, 10.0).offset(0.0, -0.7);
+        ui.p.stroke(body, 2.2, 1.3, color);
+        for dx in [-3.6, 3.6] {
+            ui.p.stroke(body.center(4.6, 4.6).offset(dx, 0.0), 2.3, 1.15, color);
+        }
+        // A short mounting bracket and the two edge contacts distinguish the
+        // card from the screen icon used for Show desktop.
+        ui.p.fill(rect(body.x - 1.7, body.y - 1.5, 1.3, 14.0), 0.6, color);
+        for (x, w) in [(2.0, 6.5), (10.0, 2.5)] {
+            ui.p.fill(rect(body.x + x, body.bottom() + 1.4, w, 1.3), 0.6, color);
+        }
+    }
+}
+
+fn processor_face(f: &mut Flow, kind: Processor, load: f32, history: &std::collections::VecDeque<f32>) {
+    // Stacking the trace under the value leaves room for both processors.
+    let color = kind.color(&f.c, Some(load));
+    f.add(22.0, |ui, r| kind.icon(ui, r, color));
+    f.gap(5.0);
+    f.add(48.0, |ui, mut r| {
+        ui.center(&percent(load), r.cut_top(21.0), 12.5, 600, ui.c.text);
+        let samples = smooth_core::gpu::recent::<30>(history);
+        ui.p.chart(r.center(r.w, 11.0), &samples, 1.5, color, true);
+    });
+}
+
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
     let c = f.c;
     f.add(24.0, |ui, r| {
@@ -333,23 +382,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
         }
         Island::Cpu => {
-            let v = st.stats.cpu;
-            f.icon(g::CPU, 15.0, c.dim);
-            f.gap(7.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
-            f.gap(8.0);
-            f.add(52.0, |ui, r| {
-                let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-                while h.len() < 30 {
-                    h.insert(0, 0.0);
-                }
-                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
-            });
+            processor_face(f, Processor::Cpu, st.stats.cpu, &st.cpu);
             if let Some(gpu) = st.stats.gpu {
                 f.gap(10.0);
-                f.text(tr("GPU"), 11.0, 600, c.dim);
-                f.gap(5.0);
-                f.sized(&percent(gpu), "88%", 13.0, 600, c.text);
+                processor_face(f, Processor::Gpu, gpu, &st.gpu);
             }
         }
         Island::Disk => {
