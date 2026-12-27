@@ -486,12 +486,11 @@ impl App {
         if pids.is_empty() {
             return self.launch(id.to_string(), false);
         }
-        self.expect();
-        self.close(false);
         let id = id.to_string();
         util::thread("restart", move || {
             for p in &pids {
-                if wins::elevated(*p) {
+                // Even without a window, this process can be the one that draws the desktop.
+                if wins::is_shell(*p) || wins::elevated(*p) {
                     return; // Ending it needs permission, and starting it again would not be as administrator.
                 }
             }

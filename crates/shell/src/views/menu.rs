@@ -34,6 +34,20 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::Task(id) => {
+            // A restart would start it again without its arguments and not as administrator.
+            let elevated = st.wins.iter().any(|w| st.owner.get(&w.hwnd).map(|o| o == id).unwrap_or(false) && wins::elevated(w.pid));
+            let mut v = vec![];
+            if !elevated {
+                v.push(i(g::RESTART, tr("Restart"), Act::RestartApp(id.clone())));
+            }
+            // Explorer is also the desktop.
+            if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
+                v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
+            }
+            v.push(i(g::CLOSE, tr("Close"), Act::CloseApp(id.clone())));
+            v
+        }
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();

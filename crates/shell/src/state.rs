@@ -60,6 +60,8 @@ pub enum Quick {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
     App(String),
+    /// The short menu of a program in the Memory or CPU island.
+    Task(String),
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
