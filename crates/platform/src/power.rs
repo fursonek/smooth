@@ -142,6 +142,8 @@ pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>)>) -> Sender<Pick> {
 pub struct Screen {
     pub monitor: isize,
     pub level: f32,
+    /// the panel of the laptop
+    pub own: bool,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
@@ -386,7 +388,7 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
             if look {
                 let all = crate::util::monitors();
                 let mine = own(&all);
-                screens = all.iter().filter_map(|m| level(m.id, mine, None).map(|level| Screen { monitor: m.id, level })).collect();
+                screens = all.iter().filter_map(|m| level(m.id, mine, None).map(|level| Screen { monitor: m.id, level, own: mine == Some(m.id) })).collect();
                 post(screens.clone());
             }
         }

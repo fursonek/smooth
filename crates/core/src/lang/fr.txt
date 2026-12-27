@@ -346,6 +346,7 @@ Start, Win+1–9, Win+A, Win+N, Win+B, Win+S = Start, Win+1–9, Win+A, Win+N, W
 Live window switcher; type to filter, Del closes = Sélecteur en direct ; tapez pour filtrer, Suppr ferme
 Volume keys = Touches de volume
 The pill shows the volume instead of the Windows bubble = La pilule affiche le volume à la place de la bulle Windows
+In the pill instead of the Windows bubble = Dans la pilule à la place de la bulle Windows
 All shortcuts = Tous les raccourcis
 Open or switch to an app on the bar = Ouvrir une app de la barre ou y basculer
 New window of that app = Nouvelle fenêtre de cette app

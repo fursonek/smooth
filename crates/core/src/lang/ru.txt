@@ -345,6 +345,7 @@ Start, Win+1–9, Win+A, Win+N, Win+B, Win+S = Пуск, Win+1–9, Win+A, Win+N
 Live window switcher; type to filter, Del closes = Превью окон: ввод для фильтрации, Del для закрытия
 Volume keys = Клавиши громкости
 The pill shows the volume instead of the Windows bubble = Громкость показывается в капсуле вместо индикатора Windows
+In the pill instead of the Windows bubble = В капсуле вместо индикатора Windows
 All shortcuts = Все сочетания клавиш
 Open or switch to an app on the bar = Открыть приложение на панели или перейти к нему
 New window of that app = Новое окно этого приложения

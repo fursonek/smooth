@@ -345,6 +345,7 @@ Start, Win+1–9, Win+A, Win+N, Win+B, Win+S = Start, Win+1–9, Win+A, Win+N, W
 Live window switcher; type to filter, Del closes = Przełącznik okien na żywo; pisz, żeby filtrować, Del zamyka
 Volume keys = Klawisze głośności
 The pill shows the volume instead of the Windows bubble = Głośność pokazuje pigułka zamiast okienka Windows
+In the pill instead of the Windows bubble = W pigułce zamiast w okienku Windows
 All shortcuts = Wszystkie skróty
 Open or switch to an app on the bar = Otwórz aplikację z paska albo przejdź do niej
 New window of that app = Nowe okno tej aplikacji

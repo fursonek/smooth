@@ -346,6 +346,7 @@ Start, Win+1–9, Win+A, Win+N, Win+B, Win+S = Start, Win+1–9, Win+A, Win+N, W
 Live window switcher; type to filter, Del closes = Élő ablakváltó; gépelj a szűréshez, a Del bezár
 Volume keys = Hangerőgombok
 The pill shows the volume instead of the Windows bubble = A hangerőt a pirula mutatja a Windows buborékja helyett
+In the pill instead of the Windows bubble = A pirulában, a Windows buborékja helyett
 All shortcuts = Minden gyorsbillentyű
 Open or switch to an app on the bar = Alkalmazás megnyitása a sávról vagy átváltás rá
 New window of that app = Az alkalmazás új ablaka

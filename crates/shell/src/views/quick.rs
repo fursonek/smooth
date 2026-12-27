@@ -50,9 +50,9 @@ fn brightness_never_controls_a_different_screen() {
     let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
     let mut st = State::new(Default::default(), look);
     let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
-    st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
+    st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5, own: false });
     assert!(brightness(&st, ctx).is_none());
-    st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
+    st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3, own: true });
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
 }
 

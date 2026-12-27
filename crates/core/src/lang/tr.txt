@@ -348,6 +348,7 @@ Start, Win+1–9, Win+A, Win+N, Win+B, Win+S = Start, Win+1–9, Win+A, Win+N, W
 Live window switcher; type to filter, Del closes = Canlı pencere önizlemeleri. Filtrelemek için yazın, kapatmak için Del’e basın
 Volume keys = Ses tuşları
 The pill shows the volume instead of the Windows bubble = Ses düzeyi Windows balonu yerine kapsülde görünür
+In the pill instead of the Windows bubble = Windows balonu yerine kapsülde görünür
 All shortcuts = Tüm kısayollar
 Open or switch to an app on the bar = Çubuktaki uygulamayı aç veya ona geç
 New window of that app = Uygulamada yeni pencere aç

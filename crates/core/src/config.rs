@@ -155,6 +155,8 @@ pub struct General {
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
+    /// the pill shows the brightness instead of a bubble of Windows
+    pub bubbles: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     /// Win+Space goes through our list of input methods
@@ -314,6 +316,7 @@ impl Default for General {
             win_key: true,
             alt_tab: true,
             media_keys: true,
+            bubbles: true,
             clips_key: true,
             input_key: true,
             clock: Clock::Auto,

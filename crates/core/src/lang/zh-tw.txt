@@ -348,6 +348,7 @@ Start, Win+1–9, Win+A, Win+N, Win+B, Win+S = Start, Win+1–9, Win+A, Win+N, W
 Live window switcher; type to filter, Del closes = 即時視窗切換器；輸入文字可篩選，按 Del 可關閉視窗
 Volume keys = 音量鍵
 The pill shows the volume instead of the Windows bubble = 以膠囊列顯示音量，取代 Windows 的音量提示
+In the pill instead of the Windows bubble = 以膠囊列顯示，取代 Windows 的提示
 All shortcuts = 所有快速鍵
 Open or switch to an app on the bar = 開啟或切換到工具列上的應用程式
 New window of that app = 開啟該應用程式的新視窗

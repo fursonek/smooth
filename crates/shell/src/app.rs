@@ -10,6 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::bubble::{About, Bubble};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
@@ -224,7 +225,7 @@ pub struct App {
     pub flight: Option<crate::clips::Flight>,
     pub shots: smooth_core::stash::ShotOffers,
     /// What Windows shows the volume in, and whether the pill does it instead.
-    bubble: (isize, smooth_core::bubble::Bubble),
+    bubble: (isize, Bubble),
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
@@ -529,7 +530,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.bubble.map(|b| b.1), self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -810,6 +811,7 @@ impl App {
                     self.refresh_power();
                 }
             }
+            Ev::Light(percent) => self.light(percent as f32 / 100.0),
             Ev::Explorer => {
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
@@ -842,6 +844,12 @@ impl App {
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
+        // One of its keys was pressed, which is worth knowing where it changes nothing any more (not documented)
+        const BRIGHTNESS: u32 = 55;
+        if code == BRIGHTNESS {
+            let what = self.bubble.1.changed(About::Brightness, Instant::now());
+            return self.instead_of_bubble(what);
+        }
         if code == FLASH && self.pass_to(h) {
             return;
         }
@@ -972,8 +980,9 @@ impl App {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     st.sound = s;
                     self.dirty |= topic::SOUND;
-                    if turned && self.bubble.1.volume(Instant::now()) {
-                        self.instead_of_bubble();
+                    if turned {
+                        let what = self.bubble.1.changed(About::Volume, Instant::now());
+                        self.instead_of_bubble(what);
                     }
                 }
             }
@@ -1020,9 +1029,8 @@ impl App {
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
-                if self.bubble.1.window(Instant::now()) {
-                    self.instead_of_bubble();
-                }
+                let what = self.bubble.1.window(Instant::now());
+                self.instead_of_bubble(what);
             }
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
@@ -1328,11 +1336,16 @@ impl App {
     }
 
     /// Something other than the keys has changed the volume, and Windows is about to say so.
-    fn instead_of_bubble(&mut self) {
-        // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
-        if keys::VOLUME.load(Relaxed) && !self.game {
+    fn instead_of_bubble(&mut self, what: Option<About>) {
+        let Some(what) = what else { return };
+        let wanted = match what {
+            // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
+            About::Volume => keys::VOLUME.load(Relaxed),
+            About::Brightness => self.st.cfg.general.bubbles,
+        };
+        if wanted && !self.game {
             wins::hide_bubble(self.bubble.0);
-            self.volume_shown();
+            self.pill_says(what);
         }
     }
     fn take_keys(&self) {
@@ -1567,14 +1580,14 @@ impl App {
             }
         }
     }
-    /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
+    /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are.
     fn news(&self, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.bubble.is_some_and(|b| b.1 > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1609,6 +1622,23 @@ impl App {
             self.dirty |= topic::POWER;
         }
         power_source_changed(before, b)
+    }
+    /// the panel has become brighter or darker, by whatever means
+    fn light(&mut self, level: f32) {
+        let was = self.st.light.replace(level);
+        // While its slider is being dragged it knows better
+        if was == Some(level) || matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+            return;
+        }
+        for s in self.st.screens.iter_mut().filter(|s| s.own) {
+            s.level = level;
+        }
+        self.dirty |= topic::SOUND | topic::PILL;
+        // Windows tells the first one by itself
+        if was.is_some() {
+            let what = self.bubble.1.changed(About::Brightness, Instant::now());
+            self.instead_of_bubble(what);
+        }
     }
     /// see whether the input method or its mode has changed (Windows does not tell)
     pub fn look_at_input(&self) {

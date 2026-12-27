@@ -1,6 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::bubble::About;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
@@ -350,7 +351,8 @@ pub struct Shot {
 pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
-    Volume,
+    /// said instead of a bubble of Windows
+    Bubble(About),
     Toast,
     Shot,
     Code,
@@ -398,6 +400,8 @@ pub struct State {
     pub method: Option<smooth_core::ime::Id>,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
+    /// brightness of the panel, 0–1, once Windows has told it
+    pub light: Option<f32>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
@@ -414,7 +418,7 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
-    pub volume_until: Option<Instant>,
+    pub bubble: Option<(About, Instant)>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -490,6 +494,7 @@ impl State {
             method: None,
             battery: None,
             screens: vec![],
+            light: None,
             mode: None,
             plans: vec![],
             in_use: Default::default(),
@@ -502,7 +507,7 @@ impl State {
             toast: None,
             code: None,
             shot: None,
-            volume_until: None,
+            bubble: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -616,8 +621,8 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
-            Pill::Volume
+        if let Some((what, _)) = self.bubble.filter(|b| b.1 > now) {
+            Pill::Bubble(what)
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot

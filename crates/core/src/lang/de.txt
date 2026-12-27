@@ -346,6 +346,7 @@ Start, Win+1–9, Win+A, Win+N, Win+B, Win+S = Start, Win+1–9, Win+A, Win+N, W
 Live window switcher; type to filter, Del closes = Live-Fensterwechsler; tippen filtert, Entf schließt
 Volume keys = Lautstärketasten
 The pill shows the volume instead of the Windows bubble = Die Pille zeigt die Lautstärke statt des Windows-Popups
+In the pill instead of the Windows bubble = In der Pille statt im Windows-Popup
 All shortcuts = Alle Tastenkürzel
 Open or switch to an app on the bar = App in der Leiste öffnen oder wechseln
 New window of that app = Neues Fenster dieser App

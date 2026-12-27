@@ -8,6 +8,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
+use smooth_core::bubble::About;
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
@@ -638,10 +639,10 @@ impl App {
         if steps > 0 {
             self.st.sound.muted = false;
         }
-        self.volume_shown();
+        self.pill_says(About::Volume);
     }
-    pub fn volume_shown(&mut self) {
-        self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
+    pub fn pill_says(&mut self, what: About) {
+        self.st.bubble = Some((what, Instant::now() + Duration::from_millis(1500)));
         self.dirty |= topic::SOUND | topic::PILL;
     }
 
@@ -1080,7 +1081,7 @@ impl App {
             Key::Mute => {
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.st.sound.muted ^= true;
-                self.volume_shown();
+                self.pill_says(About::Volume);
             }
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
