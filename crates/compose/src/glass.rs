@@ -341,6 +341,13 @@ impl Glass {
         self.fade_until.set(None);
         self.root.SetIsVisible(false)
     }
+    /// Show or hide the glass chrome (backdrop, tint, rim, shadow), leaving content visible.
+    pub fn chrome(&self, on: bool) -> Result<()> {
+        self.backdrop.SetIsVisible(on)?;
+        self.tint.SetIsVisible(on)?;
+        self.rim.SetIsVisible(on)?;
+        self.shadow.SetIsVisible(on)
+    }
     /// Give way a little under the finger.
     pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {
         if self.pressed.replace(down) == down {

@@ -276,6 +276,7 @@ impl Overlay {
             None => Backdrop::Live,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        self.dock.style(&self.style, &st.pal)?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
@@ -437,6 +438,11 @@ impl Overlay {
             self.dock.hide()?;
         }
 
+        for (i, s) in &self.bar {
+            let expanded = grown.is_some_and(|(owner, _)| owner == *i);
+            let show_chrome = !(st.cfg.bar.unified && self.side == Side::Here && !expanded && *i != Island::ShowDesktop);
+            s.glass.chrome(show_chrome)?;
+        }
         if first {
             self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
         }
