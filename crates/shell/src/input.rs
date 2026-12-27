@@ -2,7 +2,7 @@
 use crate::acts::At;
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{Cargo, Panel, Slot};
+use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
@@ -33,6 +33,12 @@ pub enum Grab {
         y: f32,
         drag: Option<String>,
         take: Option<u64>,
+    },
+    /// The Peek capsule, held at its grab point in units of the interface.
+    Capsule {
+        win: isize,
+        x: f32,
+        y: f32,
     },
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
@@ -129,6 +135,17 @@ impl App {
                 if *button != Button::Left {
                     return;
                 }
+                // Icons pinned in the tray island move the whole island through the ordinary bar
+                // reorder, not one icon into the tray dock.
+                if let Some(i) = dragged_island(*slot, drag.as_deref(), far, self.shown.panel.is_none()) {
+                    let (slot, place) = (*slot, *place);
+                    self.hide_tip();
+                    self.squeeze(n, slot, false);
+                    self.feel(n, slot, place, None);
+                    self.grab = Grab::Island(i);
+                    self.drag_island(n, i, x);
+                    return;
+                }
                 match (slot, drag.clone()) {
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
@@ -137,7 +154,18 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (_, Some(key)) if far > TRAY_DRAG && key.starts_with("tray:") => {
+                    (Slot::Bar(Island::Pill), _) if capsule_drag(*slot, drag.as_deref(), far, self.screens[n].side == Side::Pill) => {
+                        let (slot, place) = (*slot, *place);
+                        let Some(rect) = self.screens[n].surface(slot).map(|s| s.rect) else { return };
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.point(n, None);
+                        self.grab = Grab::Capsule { win: h, x: x - rect.x, y: y - rect.y };
+                        self.screens[n].pill_drag = true;
+                        self.drag_capsule(n, x, y);
+                    }
+                    (_, Some(key)) if tray_to_dock(*slot, Some(key.as_str()), far) => {
                         let (place, slot) = (*place, *slot);
                         self.hide_tip();
                         if matches!(slot, Slot::Bar(_)) {
@@ -147,15 +175,6 @@ impl App {
                         let key = key["tray:".len()..].to_string();
                         self.grab = Grab::Tray(key);
                         self.drag_tray(n, x, y);
-                    }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
-                        let i = *i;
-                        let place = *place;
-                        self.hide_tip();
-                        self.squeeze(n, Slot::Bar(i), false);
-                        self.feel(n, Slot::Bar(i), place, None);
-                        self.grab = Grab::Island(i);
-                        self.drag_island(n, i, x);
                     }
                     (_, Some(key)) if far > FILE_DRAG && key.starts_with("file:") => {
                         let path = key["file:".len()..].to_string();
@@ -210,6 +229,7 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
+            Grab::Capsule { .. } => self.drag_capsule(n, x, y),
             Grab::Panel { .. } => self.drag_panel(n, x, y),
             Grab::Window => {}
         }
@@ -238,6 +258,21 @@ impl App {
         let pos = (at.x - base.x, at.y - base.y);
         if self.st.panel_pos != Some((self.screens[n].m.id, pos)) {
             self.st.panel_pos = Some((self.screens[n].m.id, pos));
+            self.dirty |= topic::VIEW;
+        }
+    }
+
+    /// The Peek capsule follows the pointer inside its screen; the place is only temporary.
+    fn drag_capsule(&mut self, n: usize, x: f32, y: f32) {
+        let Grab::Capsule { x: gx, y: gy, .. } = &self.grab else { return };
+        let (gx, gy) = (*gx, *gy);
+        let ctx = self.screens[n].ctx;
+        let Some(rect) = self.screens[n].surface(Slot::Bar(Island::Pill)).map(|s| s.rect) else { return };
+        let at = crate::layout::clamp_pill(ctx, (rect.w, rect.h), x - gx, y - gy);
+        self.screens[n].pill_hold = true;
+        let next = (at.x, at.y);
+        if self.screens[n].pill_at != Some(next) {
+            self.screens[n].pill_at = Some(next);
             self.dirty |= topic::VIEW;
         }
     }
@@ -545,6 +580,10 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Capsule { .. } => {
+                self.screens[n].pill_drag = false;
+                self.dirty |= topic::VIEW;
+            }
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -575,6 +614,12 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                self.dirty |= topic::VIEW;
+            }
+            Grab::Capsule { win, .. } => {
+                if let Some(n) = self.index(win) {
+                    self.screens[n].pill_drag = false;
+                }
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {
@@ -1309,6 +1354,22 @@ impl App {
     }
 }
 
+fn dragged_island(slot: Slot, drag: Option<&str>, far: f32, panel_open: bool) -> Option<Island> {
+    match (slot, drag) {
+        (Slot::Bar(Island::Tray), _) if far > ISLAND_DRAG && !panel_open => Some(Island::Tray),
+        (Slot::Bar(i), None) if far > ISLAND_DRAG && i != Island::Pill && !panel_open => Some(i),
+        _ => None,
+    }
+}
+
+fn capsule_drag(slot: Slot, drag: Option<&str>, far: f32, peeking: bool) -> bool {
+    slot == Slot::Bar(Island::Pill) && drag.is_none() && far > ISLAND_DRAG && peeking
+}
+
+fn tray_to_dock(slot: Slot, drag: Option<&str>, far: f32) -> bool {
+    far > TRAY_DRAG && drag.is_some_and(|key| key.starts_with("tray:")) && slot != Slot::Bar(Island::Tray)
+}
+
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
@@ -1345,5 +1406,31 @@ mod tests {
         assert!(pointer_moved(&mut origin, (505, 300)));
         assert_eq!(origin, None);
         assert!(pointer_moved(&mut origin, (500, 300)));
+    }
+
+    #[test]
+    fn pinned_tray_icon_drags_the_island_not_a_single_icon() {
+        let icon = Some("tray:app:chat:1");
+        // Before the island threshold the press is still a click, and the tray dock never lights up.
+        assert_eq!(dragged_island(Slot::Bar(Island::Tray), icon, TRAY_DRAG + 1.0, false), None);
+        assert!(!tray_to_dock(Slot::Bar(Island::Tray), icon, TRAY_DRAG + 1.0));
+        // Past the island threshold the whole tray island is dragged and its order is saved.
+        assert_eq!(dragged_island(Slot::Bar(Island::Tray), icon, ISLAND_DRAG + 0.1, false), Some(Island::Tray));
+        assert_eq!(dragged_island(Slot::Bar(Island::Tray), icon, ISLAND_DRAG + 0.1, true), None);
+        // Tray icons in Quick settings, the tray panel and the dock still drag to the dock as before.
+        for slot in [Slot::Bar(Island::TrayDock), Slot::Bar(Island::Status), Slot::Pop] {
+            assert_eq!(dragged_island(slot, icon, ISLAND_DRAG + 0.1, false), None);
+            assert!(tray_to_dock(slot, icon, TRAY_DRAG + 0.1));
+        }
+    }
+
+    #[test]
+    fn only_peek_capsule_drags_and_only_after_the_threshold() {
+        let pill = Slot::Bar(Island::Pill);
+        assert!(!capsule_drag(pill, None, ISLAND_DRAG - 0.1, true));
+        assert!(capsule_drag(pill, None, ISLAND_DRAG + 0.1, true));
+        assert!(!capsule_drag(pill, None, ISLAND_DRAG + 0.1, false), "expanded bar keeps its pill in place");
+        assert!(!capsule_drag(Slot::Bar(Island::Apps), None, ISLAND_DRAG + 0.1, true));
+        assert!(!capsule_drag(pill, Some("drag:key"), ISLAND_DRAG + 0.1, true));
     }
 }

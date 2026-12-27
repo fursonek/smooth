@@ -23,6 +23,8 @@ pub struct Input {
     pub busy: bool,
     pub full: bool,
     pub hide: bool,
+    /// The Peek capsule was dragged: hovering the edge waits until the pointer leaves it.
+    pub drag: bool,
 }
 
 #[derive(Default)]
@@ -37,10 +39,10 @@ pub struct PeekState {
 impl PeekState {
     pub fn update(&mut self, now: Instant, input: Input) -> (Phase, Option<Instant>) {
         use Phase::*;
-        let Input { mode, edge, over, busy, full, hide } = input;
+        let Input { mode, edge, over, busy, full, hide, drag } = input;
         if !edge {
             self.wait_for_exit = false;
-        } else if full {
+        } else if full || drag {
             self.wait_for_exit = true;
         }
         if mode != self.mode {
@@ -65,7 +67,7 @@ impl PeekState {
         }
         let next = match self.phase {
             Normal if mode == PeekMode::Auto && !busy && !over && !edge => Some((IDLE_DELAY, Peek)),
-            Peek if edge && !busy && !full && !self.wait_for_exit => Some((HOVER_DELAY, Expanded)),
+            Peek if edge && !over && !busy && !full && !self.wait_for_exit => Some((HOVER_DELAY, Expanded)),
             Expanded if !busy && !over && !edge => Some((EXIT_DELAY, Peek)),
             _ => None,
         };
@@ -127,5 +129,46 @@ mod tests {
         a.update(now + HOVER_DELAY, Input { edge: false, ..edge });
         assert_eq!(a.update(now + HOVER_DELAY, edge).1, Some(now + HOVER_DELAY + HOVER_DELAY));
         assert_eq!(b.update(now + HOVER_DELAY, edge).0, Expanded);
+    }
+
+    #[test]
+    fn hovering_capsule_waits_for_pointer_to_leave_before_edge_arms() {
+        let t = Instant::now();
+        let mut state = PeekState::default();
+        let over = Input { mode: PeekMode::Peek, edge: true, over: true, ..Input::default() };
+        assert_eq!(state.update(t, over), (Phase::Peek, None));
+        assert_eq!(state.update(t + HOVER_DELAY + HOVER_DELAY, over), (Phase::Peek, None));
+        let edge = Input { mode: PeekMode::Peek, edge: true, ..Input::default() };
+        let now = t + HOVER_DELAY + HOVER_DELAY;
+        assert_eq!(state.update(now, edge), (Phase::Peek, Some(now + HOVER_DELAY)));
+        assert_eq!(state.update(now + HOVER_DELAY - Duration::from_millis(1), edge).0, Phase::Peek);
+        assert_eq!(state.update(now + HOVER_DELAY, edge).0, Expanded);
+    }
+
+    #[test]
+    fn capsule_drag_at_edge_waits_for_pointer_to_leave() {
+        let t = Instant::now();
+        let mut state = PeekState::default();
+        let dragging = Input { mode: PeekMode::Peek, edge: true, drag: true, ..Input::default() };
+        assert_eq!(state.update(t, dragging), (Phase::Peek, None));
+        let dropped = Input { drag: false, ..dragging };
+        assert_eq!(state.update(t + HOVER_DELAY * 2, dropped), (Phase::Peek, None), "still at the edge after the drop");
+        let left = Input { edge: false, ..dropped };
+        assert_eq!(state.update(t + HOVER_DELAY * 3, left), (Phase::Peek, None));
+        let now = t + HOVER_DELAY * 4;
+        assert_eq!(state.update(now, dropped), (Phase::Peek, Some(now + HOVER_DELAY)));
+        assert_eq!(state.update(now + HOVER_DELAY - Duration::from_millis(1), dropped).0, Phase::Peek);
+        assert_eq!(state.update(now + HOVER_DELAY, dropped).0, Expanded);
+    }
+
+    #[test]
+    fn capsule_drag_away_from_edge_leaves_the_next_hover_alone() {
+        let t = Instant::now();
+        let mut state = PeekState::default();
+        let dragging = Input { mode: PeekMode::Peek, drag: true, ..Input::default() };
+        assert_eq!(state.update(t, dragging), (Phase::Peek, None));
+        let edge = Input { mode: PeekMode::Peek, edge: true, ..Input::default() };
+        assert_eq!(state.update(t + HOVER_DELAY, edge), (Phase::Peek, Some(t + HOVER_DELAY * 2)));
+        assert_eq!(state.update(t + HOVER_DELAY * 2, edge).0, Expanded);
     }
 }

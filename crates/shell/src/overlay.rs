@@ -208,6 +208,12 @@ pub struct Overlay {
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
     pub side: Side,
+    /// The temporary place of the Peek capsule, in units of this screen, and whether the pointer
+    /// holds it now. Never saved: returning to normal or expanding puts it back in the middle.
+    pub pill_at: Option<(f32, f32)>,
+    pub pill_drag: bool,
+    /// The capsule was dragged and the pointer has not left the edge since.
+    pub pill_hold: bool,
     /// The pill is out without the others, so it takes the middle of the screen.
     alone: bool,
     /// What was out of sight goes to its new place unseen.
@@ -271,6 +277,9 @@ impl Overlay {
             held: None,
             region: vec![],
             side: Side::Here,
+            pill_at: None,
+            pill_drag: false,
+            pill_hold: false,
             alone: false,
             unseen: false,
             kept_off: false,
@@ -343,6 +352,8 @@ impl Overlay {
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
+        // A dropped capsule that is no longer alone heads back with the panel spring.
+        let returning = self.side != Side::Pill && self.pill_at.take().is_some();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
@@ -363,6 +374,11 @@ impl Overlay {
                 p.1.x = x - p.1.w / 2.0;
             }
         }
+        if self.side == Side::Pill {
+            if let (Some((x, y)), Some(pill)) = (self.pill_at, places.iter_mut().find(|p| p.0 == Island::Pill)) {
+                pill.1 = layout::clamp_pill(self.ctx, (pill.1.w, pill.1.h), x, y);
+            }
+        }
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -376,11 +392,12 @@ impl Overlay {
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
-                    let held = shown.held.is_some_and(|h| h.0 == *i);
+                    let held = shown.held.is_some_and(|h| h.0 == *i) || (*i == Island::Pill && self.pill_drag);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen => None,
+                        _ if *i == Island::Pill && returning => motion.panel(),
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };

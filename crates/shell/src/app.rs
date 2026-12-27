@@ -1618,6 +1618,7 @@ impl App {
         for n in 0..self.screens.len() {
             let s = &self.screens[n];
             let id = s.m.id;
+            let edge_here = edge == Some(id);
             let full = self.covered.contains(&id);
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
@@ -1625,26 +1626,35 @@ impl App {
             let picker = self.shown.picker.as_ref().is_some_and(|p| p.monitor == id);
             let grabbing = match &self.grab {
                 Grab::None => false,
-                Grab::Press { win, .. } | Grab::App(_, win) => *win == s.input,
+                Grab::Press { win, .. } | Grab::App(_, win) | Grab::Capsule { win, .. } => *win == s.input,
                 _ => panel.is_some() || util::monitor_at(pointer.0, pointer.1) == id,
             };
             let busy = menu || panel.is_some() || grabbing || cargo || picker;
+            // Pressing or moving the Peek capsule keeps it alone instead of pulling out the whole bar.
+            let capsule = matches!(&self.grab, Grab::Capsule { win, .. } if *win == s.input)
+                || (s.side == Side::Pill && matches!(&self.grab, Grab::Press { win, slot: Slot::Bar(Island::Pill), .. } if *win == s.input));
+            let drag = capsule || s.pill_hold;
             let over = self.hover.is_some_and(|(win, slot, _)| win == s.input && !matches!(slot, Slot::Bar(i) if !s.side.shows(i)));
-            let input = Input { mode: self.st.cfg.bar.peek, edge: edge == Some(id), over, busy, full, hide: self.st.cfg.bar.hide_in_fullscreen };
+            let input = Input { mode: self.st.cfg.bar.peek, edge: edge_here, over, busy, full, hide: self.st.cfg.bar.hide_in_fullscreen, drag };
             let (phase, deadline) = self.peek.entry(id).or_default().update(now, input);
-            if phase == Phase::Expanded && input.edge {
+            if phase == Phase::Expanded && edge_here {
                 self.revealed = Some(id);
             }
             let side = Side::of(Scene {
                 away: matches!(phase, Phase::Peek | Phase::Hidden),
                 revealed: phase == Phase::Expanded,
-                used: busy && phase != Phase::Hidden,
+                used: busy && phase != Phase::Hidden && !capsule,
                 middle: panel == Some(true) || cargo || picker,
                 news: phase == Phase::Peek,
             });
             let changed = s.side != side;
             let from = self.along(s);
             self.screens[n].keep_off(&self.st, full);
+            // Leaving Peek lets the capsule spring back to the middle, joined to the expansion;
+            // refresh consumes its temporary place for that one frame.
+            if side != Side::Pill || !edge_here {
+                self.screens[n].pill_hold = false;
+            }
             if changed {
                 if phase == Phase::Expanded {
                     if let Some(x) = from {

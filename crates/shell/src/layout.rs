@@ -127,6 +127,16 @@ pub fn clamp_panel(st: &State, ctx: Ctx, s: (f32, f32), x: f32, y: f32) -> Rect 
     rect(x.round(), y.round(), w, h)
 }
 
+/// A dragged Peek capsule, kept wholly inside the monitor with the usual margin. Sizes are in units
+/// of this monitor's interface, so mixed DPI and monitors of any size clamp the same way.
+pub fn clamp_pill(ctx: Ctx, size: (f32, f32), x: f32, y: f32) -> Rect {
+    let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
+    let h = size.1.min((ctx.h - 2.0 * MARGIN).max(1.0));
+    let x = x.clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
+    let y = y.clamp(MARGIN, (ctx.h - h - MARGIN).max(MARGIN));
+    rect(x, y, w, h)
+}
+
 /// Settings: the middle of the screen until the user drags it, then where they left it on that screen.
 pub fn settings(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
     let base = middle(ctx, s);
@@ -333,6 +343,26 @@ mod tests {
             assert!(r.y >= MARGIN && r.bottom() <= small.h - MARGIN, "{edge:?}: {r:?}");
             assert!(r.w <= small.w - 2.0 * MARGIN && r.h <= small.h - STRIP - MARGIN, "{edge:?}: {r:?}");
         }
+    }
+    /// The dragged capsule stays wholly on its monitor at any size and scale.
+    #[test]
+    fn dragged_pill_stays_inside_its_monitor() {
+        let pill = (210.0, 50.0);
+        let screens = [(1920.0, 1080.0, 1.0), (1366.0, 768.0, 1.0), (2560.0 / 1.5, 1440.0 / 1.5, 1.5), (800.0, 450.0, 2.0), (320.0, 200.0, 1.0), (2600.0, 1000.0, 1.25)];
+        for (w, h, scale) in screens {
+            let ctx = Ctx { apps: 0, monitor: 1, w, h };
+            for (x, y) in [(-w, -h), (0.0, 0.0), (w + 999.0, h + 999.0), (w / 2.0, h / 2.0), (w - pill.0 - MARGIN, h - pill.1 - MARGIN)] {
+                let r = clamp_pill(ctx, pill, x, y);
+                let m = MARGIN - 0.01;
+                assert!(r.x >= m && r.right() <= w - m && r.y >= m && r.bottom() <= h - m, "{scale}x: {r:?} on {w}x{h}");
+                assert!(r.w > 0.0 && r.h > 0.0);
+            }
+        }
+        // A screen smaller than the capsule shrinks it instead of pushing it outside.
+        let tiny = Ctx { apps: 0, monitor: 0, w: 120.0, h: 80.0 };
+        let r = clamp_pill(tiny, pill, -50.0, -50.0);
+        assert_eq!((r.x, r.y), (MARGIN, MARGIN));
+        assert!(r.right() <= tiny.w - MARGIN && r.bottom() <= tiny.h - MARGIN);
     }
     /// The brief's rules for the corner: the anchor is the physical right lower edge, the Windows
     /// taskbar is not part of any number here, and the stack grows up and to the left from it.
