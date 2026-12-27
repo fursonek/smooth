@@ -55,7 +55,7 @@ fn main() {
             "audio" => {
                 let tx = audio::start(show("sound"));
                 let _ = tx.send(audio::Cmd::Watch(true));
-                audio::listen(show("levels"));
+                audio::listen(String::new(), show("levels"));
                 wait(700);
                 audio::stop_listening();
             }
@@ -66,6 +66,7 @@ fn main() {
             "net" => {
                 let tx = net::start(show("net"));
                 let _ = tx.send(net::Cmd::Scan);
+                let _ = tx.send(net::Cmd::Devices);
                 wait(4000);
             }
             "power" => {
@@ -77,11 +78,11 @@ fn main() {
             }
             "stats" => {
                 let mut s = stats::Sampler::default();
-                s.sample();
+                s.sample(true, true);
                 s.top(5, false);
                 wait(500);
                 let t = Instant::now();
-                println!("{:?} in {:?}", s.sample(), t.elapsed());
+                println!("{:?} in {:?}", s.sample(true, true), t.elapsed());
                 let t = Instant::now();
                 println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
             }
@@ -114,7 +115,7 @@ fn main() {
             // An app id, then the files.
             "open" => {
                 let v: Vec<String> = std::env::args().skip(2).collect();
-                println!("{}", apps::open_with(&v[0], "", &v[1..]));
+                println!("{}", apps::open_files(&v[0], "", &v[1..]));
                 break;
             }
             "tidy" => util::give_back(),
