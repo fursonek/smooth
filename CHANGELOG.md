@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Simplified Chinese (简体中文) is available under Settings → General → Language, and is picked automatically when Windows itself is set to Chinese (Simplified).
+
 ## 0.5.0
 
 ### New

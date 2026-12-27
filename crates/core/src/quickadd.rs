@@ -43,6 +43,9 @@ fn time(tok: &str) -> Option<i64> {
 }
 
 pub fn parse(text: &str, today: Date) -> Option<Entry> {
+    if has_cjk(text) {
+        return parse_zh(text, today);
+    }
     let mut day = today;
     let mut minutes = None;
     let mut words: Vec<&str> = Vec::new();
@@ -96,6 +99,120 @@ fn drop_joiner(words: &mut Vec<&str>) {
     }
 }
 
+fn has_cjk(s: &str) -> bool {
+    s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+}
+
+/// Chinese day words at the start of `s`: how many days from `today`, and what is left.
+fn zh_day(s: &str, today: Date) -> Option<(i64, &str)> {
+    for (word, off) in [("大后天", 3), ("后天", 2), ("明天", 1), ("明日", 1), ("今天", 0), ("今日", 0)] {
+        if let Some(rest) = s.strip_prefix(word) {
+            return Some((off, rest));
+        }
+    }
+    for prefix in ["星期", "礼拜", "周"] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            let mut it = rest.chars();
+            let wd = match it.next()? {
+                '一' => 0,
+                '二' => 1,
+                '三' => 2,
+                '四' => 3,
+                '五' => 4,
+                '六' => 5,
+                '日' | '天' => 6,
+                _ => return None,
+            };
+            let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
+            return Some((if ahead == 0 { 7 } else { ahead }, it.as_str()));
+        }
+    }
+    None
+}
+
+/// Chinese time in `s`: minutes after midnight, the text before it and the text after it.
+fn zh_time(s: &str) -> Option<(i64, &str, &str)> {
+    let digit = s.char_indices().find(|(_, c)| c.is_ascii_digit())?.0;
+    let (mut start, mut pm) = (digit, false);
+    for (word, evening) in [("上午", false), ("早上", false), ("清晨", false), ("凌晨", false), ("下午", true), ("晚上", true), ("傍晚", true), ("中午", true)] {
+        if s[..digit].ends_with(word) {
+            start = digit - word.len();
+            pm = evening;
+            break;
+        }
+    }
+    let digits = s[digit..].bytes().take_while(|b| b.is_ascii_digit()).count();
+    let mut h: i64 = s[digit..digit + digits].parse().ok()?;
+    let tail = &s[digit + digits..];
+    let (m, after) = if let Some(t) = tail.strip_prefix(':') {
+        let n = t.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if n == 0 || n > 2 {
+            return None;
+        }
+        (t[..n].parse::<i64>().ok()?, &t[n..])
+    } else {
+        let t = tail.strip_prefix('点').or_else(|| tail.strip_prefix('时'))?;
+        if let Some(t) = t.strip_prefix('半') {
+            (30, t)
+        } else if let Some(t) = t.strip_prefix("一刻") {
+            (15, t)
+        } else if let Some(t) = t.strip_prefix("三刻") {
+            (45, t)
+        } else {
+            let n = t.bytes().take_while(|b| b.is_ascii_digit()).count();
+            if n == 0 {
+                (0, t)
+            } else {
+                (t[..n].parse::<i64>().ok()?, t[n..].strip_prefix('分').unwrap_or(&t[n..]))
+            }
+        }
+    };
+    if pm && h < 12 {
+        h += 12;
+    }
+    ((0..=23).contains(&h) && (0..60).contains(&m)).then_some((h * 60 + m, &s[..start], after))
+}
+
+/// "明天下午3点 看牙医" / "看牙医 周三 15:30" → title, day and time.
+fn parse_zh(text: &str, today: Date) -> Option<Entry> {
+    let mut day = today;
+    let mut minutes = None;
+    // A day word anywhere in the line: "明天…", "…周三…".
+    let mut s = text.trim().to_string();
+    let mut cut: Option<(usize, usize, i64)> = None;
+    for (i, _) in s.char_indices() {
+        if let Some((off, rest)) = zh_day(&s[i..], today) {
+            cut = Some((i, s[i..].len() - rest.len(), off));
+            break;
+        }
+    }
+    if let Some((i, len, off)) = cut {
+        day = today.add(off);
+        s.replace_range(i..i + len, " ");
+    }
+    s = s.trim().to_string();
+    if let Some((m, before, after)) = zh_time(&s) {
+        minutes = Some(m);
+        let joined = format!("{}{}", before.trim_end(), after.trim_start());
+        s = joined;
+    } else {
+        // "3pm" written the English way next to a Chinese day word.
+        let mut kept = Vec::new();
+        for tok in s.split_whitespace() {
+            if minutes.is_none() {
+                if let Some(m) = time(tok) {
+                    minutes = Some(m);
+                    continue;
+                }
+            }
+            kept.push(tok);
+        }
+        s = kept.join(" ");
+    }
+    let title = s.trim_matches(|c: char| c.is_whitespace() || [',', '，', ';', '；'].contains(&c)).to_string();
+    (!title.is_empty()).then_some(Entry { title, day, minutes })
+}
+
 /// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.
 pub fn duration(text: &str) -> Option<i64> {
     let t = text.trim().to_lowercase();
@@ -113,9 +230,9 @@ pub fn duration(text: &str) -> Option<i64> {
             return Some(());
         }
         let k = match unit.as_str() {
-            "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
-            "m" | "min" | "mins" | "minutes" | "minut" => 60,
-            "s" | "sec" | "secs" | "sek" => 1,
+            "h" | "hr" | "hour" | "hours" | "godz" | "g" | "小时" | "时" => 3600,
+            "m" | "min" | "mins" | "minutes" | "minut" | "分钟" | "分" => 60,
+            "s" | "sec" | "secs" | "sek" | "秒钟" | "秒" => 1,
             _ => return None,
         };
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
@@ -160,6 +277,12 @@ mod tests {
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
+        // Chinese: day words and 上午/下午/点 times.
+        assert_eq!(p("明天下午3点 看牙医"), Some(("看牙医".into(), t.add(1), Some(900))));
+        assert_eq!(p("看牙医 周三 15:30"), Some(("看牙医".into(), t.add(6), Some(930))));
+        assert_eq!(p("周四 上午9点半 开会"), Some(("开会".into(), t.add(7), Some(570))));
+        assert_eq!(p("后天 交报告"), Some(("交报告".into(), t.add(2), None)));
+        assert_eq!(p("今天 晚上8点 吃饭"), Some(("吃饭".into(), t, Some(1200))));
     }
     #[test]
     fn durations() {
@@ -177,6 +300,10 @@ mod tests {
             ("1.5h", 5400),
             ("2,5 min", 150),
             ("0.5 h 10m", 2400),
+            ("1小时30分钟", 5400),
+            ("2小时", 7200),
+            ("45分钟", 2700),
+            ("25秒", 25),
             ("1..5h", 0),
             ("1.5", 0),
         ] {
