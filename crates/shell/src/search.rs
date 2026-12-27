@@ -94,6 +94,42 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+/// Turn Windows identifiers such as Microsoft.ODBCDataSources into search terms.
+fn canonical_label(canonical: &str) -> String {
+    let id = canonical.rsplit('.').next().unwrap_or_default();
+    let mut label = String::new();
+    let mut chars = id.chars().peekable();
+    let mut previous = ' ';
+    while let Some(c) = chars.next() {
+        if matches!(c, '_' | '-') {
+            label.push(' ');
+        } else {
+            if c.is_uppercase() && (previous.is_lowercase() || previous.is_uppercase() && chars.peek().is_some_and(|c| c.is_lowercase())) {
+                label.push(' ');
+            }
+            label.push(c);
+        }
+        previous = c;
+    }
+    label
+}
+
+fn control_panel_score(q: &str, item: &smooth_platform::apps::ControlPanelItem) -> Option<i32> {
+    // Some older applets expose a named shell path instead of a registered class.
+    let legacy = item.target.rsplit('\\').next().filter(|name| name.chars().all(|c| c.is_ascii_alphabetic() || c == ' ')).unwrap_or_default();
+    let extra: &[&str] = if item.canonical.eq_ignore_ascii_case("Microsoft.CredentialManager") || item.target.to_ascii_uppercase().ends_with("{1206F5F1-0569-412C-8FEC-3204630DFB70}") {
+        &["Credentials Manager", "Credential Manager", "Windows credentials", "Web credentials"]
+    } else {
+        &[]
+    };
+    search::score(q, &item.name)
+        .max(search::score(q, &item.registered_name))
+        .max(search::score(q, legacy))
+        .max(search::score(q, &item.canonical))
+        .max(search::score(q, &canonical_label(&item.canonical)))
+        .max(extra.iter().filter_map(|alias| search::score(q, alias)).max())
+}
+
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let q = query.trim();
@@ -158,17 +194,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
         }
     }
-    for (name, target) in &st.control_panel {
-        // Keep the localized display name. English aliases also work on non-English systems.
-        let mut score = search::score(q, name);
-        if target.ends_with("{1206F5F1-0569-412C-8FEC-3204630DFB70}") {
-            for alias in ["Credential Manager", "Credentials Manager", "Windows credentials", "Web credentials"] {
-                score = score.max(search::score(q, alias));
-            }
-        }
-        if let Some(s) = score {
-            let icon = IconRef::App(target.trim_start_matches("shell:").into());
-            v.push(hit(name, tr("Windows settings"), icon, tr("Settings"), Act::Url(target.clone()), s - 50));
+    for item in &st.control_panel {
+        if let Some(s) = control_panel_score(q, item) {
+            let icon = IconRef::App(item.target.trim_start_matches("shell:").into());
+            v.push(hit(&item.name, tr("Windows settings"), icon, tr("Settings"), Act::Url(item.target.clone()), s - 50));
         }
     }
     for w in &st.wins {
@@ -233,13 +262,38 @@ mod tests {
     fn control_panel_outranks_an_open_browser_search() {
         let mut st = state();
         let path = "shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}\\0\\::{1206F5F1-0569-412C-8FEC-3204630DFB70}";
-        st.control_panel.push(("Credential Manager".into(), path.into()));
+        st.control_panel.push(smooth_platform::apps::ControlPanelItem { name: "Gestionnaire d’identification".into(), target: path.into(), ..Default::default() });
         st.wins.push(smooth_platform::wins::Win { hwnd: 2, title: "credentials manager - Google - Brave".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 1 });
         for q in ["credential manager", "credentials manager", "windows credentials"] {
             let hits = results(&st, q);
             assert!(matches!(&hits[0].act, Act::Url(u) if u == path));
-            assert_eq!(hits.iter().filter(|h| h.title == "Credential Manager").count(), 1);
+            assert_eq!(hits.iter().filter(|h| matches!(&h.act, Act::Url(u) if u == path)).count(), 1);
         }
+    }
+
+    #[test]
+    fn canonical_names_find_localized_applets_across_categories() {
+        use smooth_platform::apps::ControlPanelItem;
+        let mut st = state();
+        let examples = [
+            ("device manager", "Gestionnaire de périphériques", "Microsoft.DeviceManager"),
+            ("power options", "Options d’alimentation", "Microsoft.PowerOptions"),
+            ("network and sharing center", "Centre Réseau et partage", "Microsoft.NetworkAndSharingCenter"),
+            ("file history", "Historique des fichiers", "Microsoft.FileHistory"),
+            ("odbc data sources", "Sources de données ODBC", "Microsoft.ODBCDataSources"),
+            ("bitlocker drive encryption", "Chiffrement de lecteur BitLocker", "Microsoft.BitLockerDriveEncryption"),
+        ];
+        for (q, name, canonical) in examples {
+            let target = format!("shell:{canonical}");
+            st.control_panel.push(ControlPanelItem { name: name.into(), target: target.clone(), canonical: canonical.into(), ..Default::default() });
+            assert!(matches!(&results(&st, q)[0].act, Act::Url(u) if u == &target), "{q}");
+            assert_eq!(results(&st, q)[0].title, name);
+            assert!(matches!(&results(&st, name)[0].act, Act::Url(u) if u == &target), "{name}");
+        }
+        st.control_panel.push(ControlPanelItem { name: "Utilitaire".into(), target: "shell:tool".into(), registered_name: "Vendor Utility".into(), ..Default::default() });
+        assert_eq!(results(&st, "vendor utility")[0].title, "Utilitaire");
+        st.control_panel.push(ControlPanelItem { name: "Polices".into(), target: r"shell:::{control}\0\Fonts".into(), ..Default::default() });
+        assert_eq!(results(&st, "fonts")[0].title, "Polices");
     }
 
     #[test]
@@ -251,6 +305,13 @@ mod tests {
         let mut st = state();
         st.apps = smooth_platform::apps::installed();
         st.control_panel = smooth_platform::apps::control_panel().unwrap();
+        assert!(st.control_panel.iter().any(|item| item.canonical == "Microsoft.DeviceManager"));
+        assert!(st.control_panel.iter().any(|item| item.canonical == "Microsoft.PowerOptions"));
+        let identified = st.control_panel.iter().filter(|item| !item.canonical.is_empty()).count();
+        println!("{identified} Control Panel items expose a canonical name");
+        for item in st.control_panel.iter().filter(|item| item.canonical.is_empty()) {
+            println!("{} ({}) uses registered name {:?}", item.name, item.target, item.registered_name);
+        }
         // Verify that Windows can resolve the exact launch target without opening it.
         let hits = results(&st, "credentials manager");
         if let Act::Url(url) = &hits[0].act {

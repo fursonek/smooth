@@ -44,7 +44,7 @@ pub enum Msg {
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
-    ControlPanel(Vec<(String, String)>),
+    ControlPanel(Vec<os::apps::ControlPanelItem>),
     /// Installed apps changed on this computer.
     AppsChanged,
     /// What is pinned to the Windows taskbar.

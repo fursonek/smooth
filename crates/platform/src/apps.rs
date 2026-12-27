@@ -13,7 +13,9 @@ use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirst
 use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
-use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_NAME};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_NAME,
+};
 use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
@@ -57,8 +59,24 @@ fn own_targets(v: Vec<(App, bool)>) -> Vec<App> {
         .collect()
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ControlPanelItem {
+    pub name: String,
+    pub target: String,
+    pub canonical: String,
+    pub registered_name: String,
+}
+
+fn control_panel_class(path: &str) -> Option<String> {
+    let guid = path.rsplit("::{").next()?;
+    if guid.len() != 37 || !guid.ends_with('}') || !path.contains("::{") || !guid[..36].bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return None;
+    }
+    Some(format!(r"CLSID\{{{guid}"))
+}
+
 /// Localized Control Panel entries are shell objects, not AppsFolder launch IDs.
-pub fn control_panel() -> Result<Vec<(String, String)>> {
+pub fn control_panel() -> Result<Vec<ControlPanelItem>> {
     // SAFETY: called on the COM-initialized app discovery thread. The enumerator
     // fills one owned item at a time. take frees the returned display names.
     unsafe {
@@ -74,8 +92,13 @@ pub fn control_panel() -> Result<Vec<(String, String)>> {
             let Some(item) = one[0].take() else { continue };
             let Ok(name) = item.GetDisplayName(SIGDN_NORMALDISPLAY).map(take) else { continue };
             let Ok(path) = item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING).map(take) else { continue };
-            if !name.trim().is_empty() && path.starts_with("::{") {
-                out.push((name, format!("shell:{path}")));
+            if !name.trim().is_empty() && name != path && path.starts_with("::{") {
+                let class = control_panel_class(&path);
+                let read = |key| class.as_ref().and_then(|class| reg_text(HKEY_CLASSES_ROOT, class, key)).unwrap_or_default();
+                let canonical = read("System.ApplicationName");
+                let registered_name = read("");
+                let registered_name = if registered_name.trim_start().starts_with('@') { String::new() } else { registered_name };
+                out.push(ControlPanelItem { name, target: format!("shell:{path}"), canonical, registered_name });
             }
         }
         Ok(out)
