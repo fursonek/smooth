@@ -17,6 +17,10 @@ const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
+pub(super) fn ai_details() -> [(Detail, &'static str); 4] {
+    [(Detail::Rings, tr("Only rings")), (Detail::Numbers, tr("Numbers")), (Detail::Icons, tr("Icons + numbers")), (Detail::Names, tr("Names too"))]
+}
+
 fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
@@ -416,11 +420,10 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.section(tr("On the bar"));
-            l.pick(
-                tr("How much to show"),
-                tr("A click always shows everything"),
-                picks!(cfg.ai.detail, ai.detail; tr("Only rings") => Detail::Rings, tr("Numbers") => Detail::Numbers, tr("Names too") => Detail::Names),
-            );
+            let choices = ai_details();
+            let label = choices.iter().find(|(d, _)| *d == cfg.ai.detail).unwrap().1;
+            let widest = choices.iter().map(|(_, s)| l.ui.p.measure(s, 13.0, 600)).fold(0.0, f32::max);
+            l.select(tr("How much to show"), tr("A click always shows everything"), label, widest, Menu::AiDetail);
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
             let on = cfg.bar.order.contains(&Island::Ai);

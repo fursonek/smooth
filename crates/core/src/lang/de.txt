@@ -454,6 +454,7 @@ How much to show = Detailgrad
 A click always shows everything = Ein Klick zeigt immer alles
 Only rings = Nur Ringe
 Numbers = Zahlen
+Icons + numbers = Symbole + Zahlen
 Names too = Auch Namen
 Show this island = Diese Insel anzeigen
 Tell me about my limits = Bei Limits benachrichtigen

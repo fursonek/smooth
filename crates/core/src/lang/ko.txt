@@ -455,6 +455,7 @@ How much to show = 표시할 정보
 A click always shows everything = 클릭하면 모든 정보가 표시됩니다
 Only rings = 링만 표시
 Numbers = 숫자 표시
+Icons + numbers = 아이콘 + 숫자
 Names too = 이름도 표시
 Show this island = 이 섬 표시
 Tell me about my limits = 한도 알림 받기

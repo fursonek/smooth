@@ -59,6 +59,7 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    AiDetail,
     App(String),
     StartApp(String),
     /// Asks first: many uninstallers do not.

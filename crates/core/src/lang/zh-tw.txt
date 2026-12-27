@@ -456,6 +456,7 @@ How much to show = 顯示多少資訊
 A click always shows everything = 按一下一律會顯示全部
 Only rings = 只有圓環
 Numbers = 數字
+Icons + numbers = 圖示 + 數字
 Names too = 加上名稱
 Show this island = 顯示這個區塊
 Tell me about my limits = 額度通知

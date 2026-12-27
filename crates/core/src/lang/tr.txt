@@ -456,6 +456,7 @@ How much to show = Ayrıntı düzeyi
 A click always shows everything = Tıklayınca tüm ayrıntılar görünür
 Only rings = Halkalar
 Numbers = Sayılar
+Icons + numbers = Simgeler + sayılar
 Names too = Adlar da
 Show this island = Bu adayı göster
 Tell me about my limits = Limitlerimi bildir

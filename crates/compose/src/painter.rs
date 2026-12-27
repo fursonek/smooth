@@ -277,6 +277,22 @@ impl<'a> Painter<'a> {
             Some(g)
         }
     }
+    /// Fill closed contours using the even-odd rule, so nested outlines leave holes.
+    pub fn contours(&self, outlines: &[&[(f32, f32)]], col: Color) {
+        let g = self.path(|s| unsafe {
+            for outline in outlines {
+                let Some((&(x, y), rest)) = outline.split_first() else { continue };
+                s.BeginFigure(v2(x, y), D2D1_FIGURE_BEGIN_FILLED);
+                for &(x, y) in rest {
+                    s.AddLine(v2(x, y));
+                }
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.FillGeometry(&g, &b, None) }
+        }
+    }
     /// An arc from twelve o'clock, clockwise; `from` and `to` in 0..=1.
     #[allow(clippy::too_many_arguments)]
     pub fn arc(&self, x: f32, y: f32, radius: f32, width: f32, from: f32, to: f32, col: Color) {

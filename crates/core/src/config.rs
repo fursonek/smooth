@@ -35,7 +35,7 @@ choice!(
 );
 choice!(
     /// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
-    Detail { Rings, Numbers, Names }
+    Detail { Rings, Numbers, Icons, Names }
 );
 choice!(
     /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.

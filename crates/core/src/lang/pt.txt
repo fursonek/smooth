@@ -457,6 +457,7 @@ How much to show = Quanto mostrar
 A click always shows everything = Um clique sempre mostra tudo
 Only rings = Só anéis
 Numbers = Números
+Icons + numbers = Ícones + números
 Names too = Nomes também
 Show this island = Mostrar esta ilha
 Tell me about my limits = Avisar sobre meus limites

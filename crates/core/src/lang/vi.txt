@@ -457,6 +457,7 @@ How much to show = Mức chi tiết
 A click always shows everything = Một cú nhấp chuột luôn hiển thị mọi thứ
 Only rings = Chỉ hiện vòng
 Numbers = Số
+Icons + numbers = Biểu tượng + số
 Names too = Kèm tên
 Show this island = Hiển thị tiện ích này
 Tell me about my limits = Báo cho tôi về giới hạn

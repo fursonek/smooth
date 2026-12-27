@@ -70,7 +70,21 @@ impl Window {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderIcon {
+    OpenAi,
+    Claude,
+}
+
 impl Plan {
+    pub fn icon(&self) -> Option<ProviderIcon> {
+        match self.maker.as_str() {
+            "Codex" | "OpenAI" => Some(ProviderIcon::OpenAi),
+            "Claude" => Some(ProviderIcon::Claude),
+            _ => None,
+        }
+    }
+
     /// The one number that stands for the whole plan.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
@@ -303,6 +317,13 @@ mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { label: String::new(), used, resets_at, length }
+    }
+    #[test]
+    fn icons_follow_the_maker_even_for_renamed_accounts() {
+        let icon = |maker: &str| Plan { name: "Work".into(), maker: maker.into(), ..Plan::default() }.icon();
+        assert_eq!(icon("Codex"), Some(ProviderIcon::OpenAi));
+        assert_eq!(icon("Claude"), Some(ProviderIcon::Claude));
+        assert_eq!(icon("Other"), None);
     }
     #[test]
     fn reads_claude() {

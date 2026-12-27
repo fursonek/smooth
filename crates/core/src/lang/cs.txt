@@ -454,6 +454,7 @@ How much to show = Kolik zobrazovat
 A click always shows everything = Kliknutí vždy zobrazí vše
 Only rings = Pouze kroužky
 Numbers = Čísla
+Icons + numbers = Ikony + čísla
 Names too = I názvy
 Show this island = Zobrazovat tento ostrůvek
 Tell me about my limits = Upozorňovat na limity

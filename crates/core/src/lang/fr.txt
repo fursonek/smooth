@@ -454,6 +454,7 @@ How much to show = Niveau de détail
 A click always shows everything = Un clic affiche toujours tout
 Only rings = Anneaux seuls
 Numbers = Chiffres
+Icons + numbers = Icônes + nombres
 Names too = Avec noms
 Show this island = Afficher cet îlot
 Tell me about my limits = M'alerter sur mes limites

@@ -456,6 +456,7 @@ How much to show = 表示する内容
 A click always shows everything = クリックするとすべて表示します
 Only rings = リングのみ
 Numbers = 数字
+Icons + numbers = アイコン + 数値
 Names too = 名前も
 Show this island = このアイランドを表示
 Tell me about my limits = 利用枠を知らせる

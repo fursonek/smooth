@@ -87,6 +87,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        "bar-ai-icons" => {
+            st.cfg.ai.detail = smooth_core::config::Detail::Icons;
+            return Some(vec![]);
+        }
         "bar" => return Some(vec![]),
         "home" => What::Home,
         "month" => {

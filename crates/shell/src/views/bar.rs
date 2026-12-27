@@ -77,7 +77,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
-            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Ai if matches!(st.cfg.ai.detail, Detail::Rings | Detail::Icons) => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -141,6 +141,49 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
+    }
+}
+
+pub(super) fn provider_icon(ui: &Ui, r: Rect, icon: smooth_core::usage::ProviderIcon, color: Color) {
+    use smooth_core::usage::ProviderIcon;
+    use std::f32::consts::TAU;
+    let at = |x: f32, y: f32| (r.cx() + x * r.w / 24.0, r.cy() + y * r.w / 24.0);
+    match icon {
+        ProviderIcon::Claude => {
+            let rays: [_; 36] = std::array::from_fn(|i| {
+                let (s, c) = (i as f32 * TAU / 36.0).sin_cos();
+                let radius = if i % 3 == 0 { 4.0 } else { 12.0 };
+                at(radius * c, radius * s)
+            });
+            ui.p.contours(&[&rays], color);
+        }
+        ProviderIcon::OpenAi => {
+            // Simplified from Simple Icons' OpenAI mark (CC0). Repeat one lobe and its cutout six times.
+            let rotate = |i: usize, x: f32, y: f32| {
+                let (s, c) = (i as f32 * TAU / 6.0).sin_cos();
+                at(c * x - s * y, s * x + c * y)
+            };
+            let rim: [_; 60] = std::array::from_fn(|i| {
+                let (s, c) = (-1.78 + (i % 10) as f32 * 0.21).sin_cos();
+                rotate(i / 10, 4.52 + 6.06 * c, -4.06 + 6.06 * s)
+            });
+            let holes: [[_; 15]; 6] = std::array::from_fn(|i| {
+                std::array::from_fn(|j| {
+                    let (x, y) = match j {
+                        0 => (3.7, -0.87),
+                        1 => (5.75, 0.33),
+                        14 => (3.7, 6.32),
+                        _ => {
+                            let (s, c) = ((j - 2) as f32 * 2.26 / 11.0).sin_cos();
+                            (1.26 + 4.5 * c, 5.93 + 4.5 * s)
+                        }
+                    };
+                    rotate(i, x, y)
+                })
+            });
+            let center: [_; 6] = std::array::from_fn(|i| rotate(i, 0.0, 3.0));
+            ui.p.contours(&[&rim, &center, &holes[0], &holes[1], &holes[2], &holes[3], &holes[4], &holes[5]], color);
+        }
     }
 }
 
@@ -392,6 +435,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
+                if cfg.detail == Detail::Icons {
+                    if let Some(icon) = p.icon() {
+                        f.add(18.0, |ui, r| provider_icon(ui, r, icon, c.text));
+                    } else {
+                        f.text(&p.name, 12.5, 400, c.dim);
+                    }
+                    f.gap(5.0);
+                }
                 f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {

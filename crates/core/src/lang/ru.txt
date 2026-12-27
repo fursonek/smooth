@@ -453,6 +453,7 @@ How much to show = Что показывать
 A click always shows everything = Нажатие всегда открывает все данные
 Only rings = Только кольца
 Numbers = Числа
+Icons + numbers = Значки + числа
 Names too = С названиями
 Show this island = Показывать этот островок
 Tell me about my limits = Уведомлять о лимитах

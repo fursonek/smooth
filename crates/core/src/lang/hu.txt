@@ -454,6 +454,7 @@ How much to show = Mennyit mutasson
 A click always shows everything = Egy kattintás mindig mindent megmutat
 Only rings = Csak gyűrűk
 Numbers = Számok
+Icons + numbers = Ikonok + számok
 Names too = Nevek is
 Show this island = Ennek a szigetnek a megjelenítése
 Tell me about my limits = Szólj a korlátaimról

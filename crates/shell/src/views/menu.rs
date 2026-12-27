@@ -102,6 +102,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::AiDetail => super::settings::ai_details()
+            .into_iter()
+            .map(|(detail, label)| {
+                let act = Act::Set(std::rc::Rc::new(move |c| c.ai.detail = detail));
+                i(if st.cfg.ai.detail == detail { g::CHECK } else { NONE }, label, act)
+            })
+            .collect(),
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {

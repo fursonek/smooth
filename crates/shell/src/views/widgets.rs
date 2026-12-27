@@ -303,12 +303,15 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let mut q = r.inset(15.0, 13.0);
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
-    // The program of that service lends its icon, if it is here.
-    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
     let icon = h.cut_left(22.0);
-    match app {
-        Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
-        None => letter(ui.p, &c, &p.maker, icon),
+    if let Some(mark) = p.icon() {
+        super::bar::provider_icon(ui, icon, mark, c.text);
+    } else {
+        let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
+        match app {
+            Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
+            None => letter(ui.p, &c, &p.maker, icon),
+        }
     }
     h.cut_left(9.0);
     if now - p.seen > 1800 {
