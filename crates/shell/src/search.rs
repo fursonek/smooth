@@ -67,8 +67,10 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
         run.push((g::SETTINGS, tr("App settings"), Act::Url(format!("ms-settings:appsfeatures-app?{family}"))));
     }
     let mut v = vec![];
-    let start = crate::views::start::pinned(st).iter().any(|p| p == id);
-    v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
+    if !st.cfg.search.windows_pins_only {
+        let start = crate::views::start::pinned(st).iter().any(|p| p == id);
+        v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
+    }
     let bar = st.pins().iter().any(|p| p == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
@@ -106,10 +108,11 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
-    if let Some(s) = quickadd::timer(q) {
+    let expanded = search::expand(q, &st.cfg.search.aliases);
+    if let Some(s) = quickadd::timer(&expanded) {
         v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
     }
-    if let Some((name, url)) = search::shortcut(q) {
+    if let Some((name, url)) = search::shortcut(&expanded) {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
     for a in &st.apps {
@@ -134,11 +137,14 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
+    let lower = q.to_lowercase();
     for (name, glyph, act) in commands {
         if name == "Weather" && st.weather.is_none() {
             continue;
         }
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
+        if st.cfg.search.aliases.get(name) == Some(&lower) {
+            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, 980));
+        } else if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
@@ -199,6 +205,19 @@ mod tests {
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn windows_pins_are_independent_of_search_and_custom_pins() {
+        let mut st = state();
+        st.taskbar_pins = vec!["calculator".into()];
+        st.cfg.bar.start_pins = Some(vec!["steam".into()]);
+        st.cfg.search.windows_pins_only = true;
+        assert_eq!(crate::views::start::pinned(&st), ["calculator"]);
+        let hits = results(&st, "notep");
+        assert_eq!(hits[0].title, "Notepad");
+        assert!(!hits[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(..))));
+        st.cfg.search.windows_pins_only = false;
+        assert_eq!(crate::views::start::pinned(&st), ["steam"]);
     }
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {

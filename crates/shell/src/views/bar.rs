@@ -600,7 +600,7 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let shown = w.clamp(60.0, if st.cfg.bar.media_controls { 148.0 } else { 210.0 });
             f.add(shown, |ui, r| {
                 let full = ui.p.measure(&t.title, 13.0, 600);
                 let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
@@ -614,9 +614,28 @@ fn pill(f: &mut Flow, st: &State) {
                     ui.text(&t.artist, a, 11.5, 400, c.dim);
                 }
             });
-            f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-            f.gap(16.0);
+            if st.cfg.bar.equalizer {
+                f.gap(10.0);
+                // At zero amplitude the five rounded bars settle into dots.
+                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            }
+            if st.cfg.bar.media_controls {
+                use smooth_platform::media::Cmd;
+                f.gap(6.0);
+                let toggle = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+                for (glyph, label, cmd, enabled) in [(g::PREV, tr("Previous"), Cmd::Prev, t.can_prev), (toggle.0, toggle.1, Cmd::Toggle, t.can_toggle), (g::NEXT, tr("Next"), Cmd::Next, t.can_next)] {
+                    f.add(30.0, |ui, r| {
+                        let b = r.center(30.0, 30.0);
+                        if enabled {
+                            ui.icon_button(b, glyph, label, Act::Media(cmd)).tip = Some(label.into());
+                        } else {
+                            ui.p.icon(glyph, b, 14.0, c.faint);
+                            ui.spot(b, label, 15.0, Act::None).glow = None;
+                        }
+                    });
+                }
+            }
+            f.gap(10.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };

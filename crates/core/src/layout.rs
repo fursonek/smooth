@@ -1,5 +1,6 @@
-//! Where the islands go: side by side, the whole row in the middle of the screen.
+//! Where the islands go: a row with optional free space between groups.
 
+use crate::config::Anchor;
 use crate::{rect, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,6 +28,31 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// Preserve the user's order within each group. Only displace the middle when a side needs its space.
+pub fn anchored<K: Copy>(items: &[Item<K>], width: f32, gap: f32, margin: f32, anchor: impl Fn(K) -> Anchor) -> Vec<Placed<K>> {
+    let mut groups = [Vec::new(), Vec::new(), Vec::new()];
+    for item in items {
+        groups[anchor(item.kind) as usize].push(*item);
+    }
+    let [left, centre, right] = groups;
+    let span = |group: &[Item<K>]| group.iter().map(|i| i.w + gap).sum::<f32>();
+    let right_x = width - margin - span(&right) + gap;
+    let min = margin + span(&left);
+    let centre_w = span(&centre) - gap;
+    let max = right_x - gap - centre_w;
+    let centre_x = ((width - centre_w) / 2.0).round().clamp(min, max.max(min));
+    let mut out = Vec::with_capacity(items.len());
+    let mut next = margin;
+    for (group, start) in [(left, margin), (centre, centre_x), (right, right_x)] {
+        for item in group {
+            let x = next.max(start);
+            out.push(Placed { kind: item.kind, x, w: item.w });
+            next = x + item.w + gap;
+        }
+    }
+    out
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -36,7 +62,7 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     let mut out = vec![new];
     let mut x = new.x;
     for p in row[..at].iter().rev() {
-        x -= gap + p.w;
+        x = (x - gap - p.w).min(p.x);
         if x < margin {
             break;
         }
@@ -44,6 +70,7 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     }
     let mut x = new.x + new.w + gap;
     for p in &row[at + 1..] {
+        x = x.max(p.x);
         if x + p.w > width - margin {
             break;
         }
@@ -51,6 +78,36 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
         x += p.w + gap;
     }
     out
+}
+
+/// Coordinates shared by rendering and mouse capture, in logical pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollTrack {
+    pub top: f32,
+    pub height: f32,
+    travel: f32,
+    limit: f32,
+}
+impl ScrollTrack {
+    pub fn new(view: f32, total: f32, offset: f32) -> Option<Self> {
+        if total <= view || view <= 1.0 {
+            return None;
+        }
+        let limit = total - view;
+        let height = (view * view / total).max(24.0).min(view - 1.0);
+        let travel = view - height;
+        Some(Self { top: travel * (offset / limit).clamp(0.0, 1.0), height, travel, limit })
+    }
+    pub fn grip(self, y: f32) -> f32 {
+        if (self.top..=self.top + self.height).contains(&y) {
+            y - self.top
+        } else {
+            self.height / 2.0
+        }
+    }
+    pub fn offset(self, y: f32, grip: f32) -> f32 {
+        ((y - grip) / self.travel).clamp(0.0, 1.0) * self.limit
+    }
 }
 
 /// How many apps fit. With overflow one slot goes to the "more" button.
@@ -128,6 +185,41 @@ mod tests {
     }
     fn even(p: &[Placed<char>]) -> bool {
         p.windows(2).all(|w| (w[1].x - w[0].x - w[0].w - 8.0).abs() < 1e-3)
+    }
+    #[test]
+    fn dragging_the_scroll_thumb_preserves_grip_and_reaches_both_ends() {
+        assert!(ScrollTrack::new(300.0, 300.0, 0.0).is_none());
+        for total in [301.0, 600.0, 100000.0] {
+            let at = (total - 300.0) * 0.4;
+            let track = ScrollTrack::new(300.0, total, at).unwrap();
+            let y = track.top + track.height * 0.25;
+            let grip = track.grip(y);
+            assert!((track.offset(y, grip) - at).abs() < 0.02);
+            assert_eq!(track.offset(-20.0, grip), 0.0);
+            assert_eq!(track.offset(320.0, grip), total - 300.0);
+            assert_eq!(track.grip(0.0), track.height / 2.0);
+        }
+    }
+    #[test]
+    fn pinned_groups_stay_apart() {
+        let items = [it('s', 160.0), it('p', 200.0), it('a', 340.0), it('b', 60.0)];
+        let place = |w| {
+            anchored(&items, w, 8.0, 8.0, |k| match k {
+                's' => Anchor::Right,
+                'p' => Anchor::Centre,
+                _ => Anchor::Left,
+            })
+        };
+        let r = place(1400.0);
+        assert_eq!(r.iter().map(|p| p.kind).collect::<String>(), "abps");
+        assert_eq!((r[0].x, r[2].x, r[3].x), (8.0, 600.0, 1232.0));
+        let g = grow(&r, 'p', 400.0, 0.5, 1400.0, 8.0, 8.0);
+        assert_eq!((g[0], g[3]), (r[0], r[3]));
+        for w in 800..1800 {
+            let v = place(w as f32);
+            assert!(v.windows(2).all(|p| p[0].x + p[0].w + 8.0 <= p[1].x));
+            assert_eq!(v[3].x + v[3].w, w as f32 - 8.0);
+        }
     }
     #[test]
     fn the_row_is_centred_whatever_is_in_it() {

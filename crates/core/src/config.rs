@@ -15,6 +15,8 @@ macro_rules! choice {
     };
 }
 
+choice!(MediaDisplay { Brief, Playing, Always, Never });
+choice!(Anchor { Left, Centre, Right });
 choice!(Edge { Bottom, Top });
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
@@ -185,6 +187,10 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    pub media_display: MediaDisplay,
+    pub media_controls: bool,
+    pub equalizer: bool,
+    pub anchors: BTreeMap<Island, Anchor>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -209,6 +215,37 @@ pub struct Bar {
 }
 
 impl Bar {
+    pub fn anchor(&self, island: Island) -> Anchor {
+        self.anchors.get(&island).copied().unwrap_or(Anchor::Centre)
+    }
+
+    /// Re-selecting the same anchor is a no-op. A new anchor appends to that group.
+    pub fn set_anchor(&mut self, island: Island, anchor: Anchor) {
+        if self.anchor(island) == anchor {
+            return;
+        }
+        self.anchors.insert(island, anchor);
+        if let Some(at) = self.order.iter().position(|&i| i == island) {
+            self.order.remove(at);
+            self.order.push(island);
+        }
+    }
+
+    /// Preview a drag without persisting it. Only slots belonging to this anchor can change.
+    pub fn reordered(&self, island: Island, rows: isize) -> Vec<Island> {
+        let anchor = self.anchor(island);
+        let slots: Vec<_> = self.order.iter().enumerate().filter_map(|(n, &i)| (self.anchor(i) == anchor).then_some(n)).collect();
+        let mut order = self.order.clone();
+        let Some(mut at) = slots.iter().position(|&n| order[n] == island) else { return order };
+        let target = at.saturating_add_signed(rows).min(slots.len() - 1);
+        while at != target {
+            let next = if at < target { at + 1 } else { at - 1 };
+            order.swap(slots[at], slots[next]);
+            at = next;
+        }
+        order
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -254,6 +291,8 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    pub windows_pins_only: bool,
+    pub aliases: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -340,6 +379,10 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            media_display: MediaDisplay::Brief,
+            media_controls: true,
+            equalizer: true,
+            anchors: BTreeMap::from([(Apps, Anchor::Left), (Status, Anchor::Right), (Tray, Anchor::Right), (ShowDesktop, Anchor::Right)]),
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
@@ -371,7 +414,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, windows_pins_only: false, aliases: BTreeMap::new() }
     }
 }
 impl Default for Alerts {
@@ -480,6 +523,65 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reorder_respects_anchors_and_limits() {
+        use Island::*;
+        let mut b = Bar { order: vec![Memory, Apps, Cpu, Pill, Status], ..Default::default() };
+        b.order = b.reordered(Cpu, -1);
+        assert_eq!(b.order, [Cpu, Apps, Memory, Pill, Status]);
+        b.order = b.reordered(Cpu, -1);
+        b.order = b.reordered(Status, -1);
+        assert_eq!(b.order, [Cpu, Apps, Memory, Pill, Status]);
+        b.order = b.reordered(Cpu, 1);
+        assert_eq!(b.order, [Memory, Apps, Cpu, Pill, Status]);
+    }
+
+    #[test]
+    fn dragging_stops_at_group_boundaries() {
+        use Island::*;
+        let b = Bar { order: vec![Memory, Apps, Cpu, Status, Pill], ..Default::default() };
+        assert_eq!(b.reordered(Memory, isize::MAX), [Cpu, Apps, Pill, Status, Memory]);
+        assert_eq!(b.reordered(Pill, isize::MIN), [Pill, Apps, Memory, Status, Cpu]);
+        assert_eq!(b.reordered(Apps, 4), b.order);
+        assert_eq!(b.reordered(Disk, 2), b.order);
+    }
+
+    #[test]
+    fn changing_groups_appends_once_and_survives_reload() {
+        use Island::*;
+        let mut cfg = Config::default();
+        let b = &mut cfg.bar;
+        b.order = vec![Memory, Apps, Cpu, Status, Pill];
+        for a in [Anchor::Left, Anchor::Right, Anchor::Centre] {
+            b.set_anchor(Memory, a);
+            assert_eq!(b.order.last(), Some(&Memory));
+            assert_eq!(b.anchor(Memory), a);
+            b.order = b.reordered(Memory, -1);
+            let order = b.order.clone();
+            b.set_anchor(Memory, a);
+            assert_eq!(b.order, order);
+        }
+        assert_eq!(Config::parse(&toml::to_string(&cfg).unwrap()).bar, cfg.bar);
+    }
+
+    #[test]
+    fn start_modes_preserve_choices() {
+        let mut cfg = Config::parse("[search]\nall_apps = true\nrecent = false");
+        assert!(!cfg.search.windows_pins_only);
+        cfg.search.windows_pins_only = true;
+        assert_eq!(Config::parse(&toml::to_string(&cfg).unwrap()).search, cfg.search);
+    }
+
+    #[test]
+    fn anchors_survive_a_restart() {
+        let mut cfg = Config::parse("[bar]\nedge = 'top'");
+        assert_eq!(cfg.bar.anchor(Island::Apps), Anchor::Left);
+        assert_eq!(cfg.bar.anchor(Island::Status), Anchor::Right);
+        cfg.bar.anchors.insert(Island::Apps, Anchor::Centre);
+        cfg.bar.anchors.insert(Island::Pill, Anchor::Left);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&cfg).unwrap()).bar, cfg.bar);
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

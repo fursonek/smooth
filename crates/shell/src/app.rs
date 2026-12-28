@@ -521,7 +521,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.media_visibility.until, self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -811,6 +811,13 @@ impl App {
                 self.save();
             }
             Ev::Call(Call::Quit) => self.quit(),
+            Ev::Call(Call::Run) if self.run.trial => self.quit(),
+            Ev::Call(Call::Run) => {
+                if self.st.cfg.general.replace_taskbar {
+                    taskbar::cover_again();
+                }
+                self.open(What::Settings(Page::General), None, None);
+            }
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
@@ -838,7 +845,7 @@ impl App {
             self.activated();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
-                if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                if self.tray_menu.as_ref().is_none_or(|menu| menu.input != s.input) {
                     s.raise();
                 }
             }
@@ -933,6 +940,8 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                let same = st.track.as_ref().zip(t.as_ref()).is_some_and(|(a, b)| a.session_id == b.session_id && a.title == b.title && a.artist == b.artist);
+                st.media_visibility.update(same, st.track.as_ref().is_some_and(|t| t.playing), t.as_ref().is_some_and(|t| t.playing), Instant::now());
                 st.track = t;
                 self.dirty |= topic::MEDIA;
             }
@@ -1276,6 +1285,7 @@ impl App {
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.st.dragging_row = None;
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
@@ -1700,7 +1710,7 @@ impl App {
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
-                if self.st.cfg.search.recent {
+                if !self.st.cfg.search.windows_pins_only && self.st.cfg.search.recent {
                     jobs::recent(&self.link);
                 }
             }
@@ -1738,6 +1748,9 @@ impl App {
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
+                }
+                for key in smooth_core::search::PREFIXES.iter().map(|p| p.0).chain(smooth_core::search::ACTIONS.iter().copied()) {
+                    self.st.drafts.insert(Field::Alias(key), TextBox::new(c.search.aliases.get(key).map_or("", String::as_str)));
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();

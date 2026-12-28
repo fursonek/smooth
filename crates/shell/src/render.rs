@@ -569,6 +569,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let tint = smooth_core::color::accent(&cover.rgba());
     st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
     st.track = Some(os::media::Track {
+        session_id: 1,
         app: "MSEdge".into(),
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
@@ -577,6 +578,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         position: 83.0,
         duration: 214.0,
         at: Instant::now(),
+        can_toggle: true,
         can_next: true,
         can_prev: true,
         can_seek: true,

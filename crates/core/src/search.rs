@@ -81,6 +81,60 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
         .max()
 }
 
+/// The first seven commands take an argument. Named actions match only a complete alias.
+pub const PREFIXES: &[(&str, &str, &str)] = &[
+    ("timer", "Timer", "timer 10 · minutnik 10 · timer 1h 30m"),
+    ("wiki", "Wikipedia", "wiki Rust · w Rust"),
+    ("yt", "YouTube", "yt lofi"),
+    ("gh", "GitHub", "gh smooth"),
+    ("maps", "Google Maps", "maps Warszawa"),
+    ("so", "Stack Overflow", "so rust vec"),
+    ("crates", "crates.io", "crates serde"),
+];
+pub const ACTIONS: &[&str] = &["Settings", "Lock", "Sleep", "Restart", "Shut down", "Sign out", "Focus", "Quick settings", "Screenshot", "Clipboard", "Colour picker", "Task Manager", "Weather"];
+
+type Aliases = std::collections::BTreeMap<String, String>;
+pub fn valid_alias(key: &str, input: &str, aliases: &Aliases) -> bool {
+    if input.is_empty() {
+        return true;
+    }
+    let v = input.to_lowercase();
+    v.chars().count() <= 20
+        && v.starts_with(char::is_alphabetic)
+        && v.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+        && !aliases.iter().any(|(k, a)| k != key && a.to_lowercase() == v)
+        && !PREFIXES.iter().any(|(k, _, _)| *k != key && *k == v)
+        && !(key != "wiki" && v == "w")
+        && !(key != "timer" && crate::quickadd::timer(&format!("{v} 1")).is_some())
+        && !ACTIONS.iter().any(|&a| a != key && (a.to_lowercase() == v || crate::i18n::tr(a).to_lowercase() == v))
+}
+
+pub fn expand<'a>(q: &'a str, aliases: &Aliases) -> std::borrow::Cow<'a, str> {
+    let Some((head, args)) = q.split_once(char::is_whitespace) else { return q.into() };
+    let head = head.to_lowercase();
+    if let Some((key, _, _)) = PREFIXES.iter().find(|(k, _, _)| aliases.get(*k).is_some_and(|alias| alias == &head && !alias.is_empty())) {
+        return format!("{key} {}", args.trim()).into();
+    }
+    q.into()
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::*;
+    #[test]
+    fn aliases_are_exact_and_keep_the_original_commands() {
+        let map = Aliases::from([("wiki".into(), "sz".into()), ("timer".into(), "t".into())]);
+        assert_eq!(shortcut(&expand("SZ foo bar", &map)), shortcut("w foo bar"));
+        assert_eq!(expand("szukaj foo", &map), "szukaj foo");
+        assert_eq!(crate::quickadd::timer(&expand("t 10", &map)), Some(600));
+        assert_eq!(crate::quickadd::timer(&expand("timer 10", &map)), Some(600));
+        assert!(!valid_alias("gh", "T", &map));
+        assert!(!valid_alias("yt", "w", &map));
+        assert!(!valid_alias("timer", "x y", &map));
+        assert!(valid_alias("timer", "", &map));
+    }
+}
+
 /// `yt lofi` and friends. Returns the label and the address.
 pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     let (key, rest) = query.trim().split_once(' ')?;

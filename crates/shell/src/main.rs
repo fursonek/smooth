@@ -89,7 +89,8 @@ fn run(trial: bool) {
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
-        match win::call(win::Call::Show) {
+        // A normal launch replaces a trial process so the guard starts before hiding Explorer.
+        match win::call(if trial { win::Call::Show } else { win::Call::Run }) {
             Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,
             _ if since.elapsed() > Duration::from_secs(5) => return,
             _ => std::thread::sleep(Duration::from_millis(50)),

@@ -3,6 +3,18 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Smooth fork — 2026-12-28
+
+- Keep five evenly spaced dots on pause. Use a single pixel pitch at all display scales.
+
+- Prefer active sessions, clear old metadata on source changes and dismiss stuck tracks from the bar menu.
+- Control playback in the pill and configure the five-band visualizer and visibility after a pause.
+- Browse 20 Start commands and save custom aliases without losing built-in spellings.
+- Anchor islands independently and reorder them within each group with a six-dot drag handle. Moving an island to another group appends it to the end.
+- Switch Start between the usual view and Windows taskbar pins. Keep search in both modes.
+- Drag scroll thumbs, click the track and use the wheel in long panels.
+- Replace a running trial on normal launch, respect the taskbar preference and improve preview titles and font fallback.
+
 ## 0.6.0
 
 ### New

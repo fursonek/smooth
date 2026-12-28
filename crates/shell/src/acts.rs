@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -38,7 +38,7 @@ impl App {
             self.close_menu();
         }
         match a {
-            Act::None | Act::Slide(_) => {}
+            Act::None | Act::Slide(_) | Act::Reorder(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -139,14 +139,17 @@ impl App {
                 self.after(Tick::Windows, 200);
             }
 
+            Act::Commands => {
+                self.set_field(None);
+                self.st.show_commands ^= true;
+                self.dirty |= topic::ALL;
+            }
+            Act::HideTrack => {
+                self.st.media_visibility.hidden ^= true;
+                self.dirty |= topic::MEDIA | topic::PILL;
+            }
             Act::Media(c) => {
-                if c == media::Cmd::Toggle {
-                    // Do not wait for the player to answer.
-                    if let Some(t) = &mut self.st.track {
-                        (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
-                        self.dirty |= topic::MEDIA;
-                    }
-                }
+                // Use the acknowledged state so a failed toggle cannot leave a phantom player.
                 let _ = self.to.media.send(c);
             }
             Act::Timer(s) => self.timer(s, false),
@@ -607,7 +610,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Alias(_) | Field::Name | Field::Font | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -616,6 +619,21 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
+            Field::Alias(key) => {
+                if smooth_core::search::valid_alias(key, &t, &self.st.cfg.search.aliases) {
+                    self.set(|c| {
+                        if t.is_empty() {
+                            c.search.aliases.remove(key);
+                        } else {
+                            c.search.aliases.insert(key.into(), t.to_lowercase());
+                        }
+                    });
+                } else {
+                    let old = self.st.cfg.search.aliases.get(key).map_or("", String::as_str);
+                    self.st.drafts.insert(f, TextBox::new(old));
+                    self.say(tr("Invalid or duplicate shortcut"), &t);
+                }
+            }
             Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {
                 // A pasted address of the profile is fine too.

@@ -113,6 +113,7 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    Alias(&'static str),
     Filter,
     /// The search in what was copied.
     Clips,
@@ -174,6 +175,9 @@ pub enum Act {
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
+    HideTrack,
+    Commands,
+    Reorder(Island),
     Timer(i64),
     Focus,
     TimerPause,
@@ -370,6 +374,9 @@ pub struct State {
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
+    pub dragging_row: Option<(Island, isize)>,
+    pub show_commands: bool,
+    pub media_visibility: smooth_core::media::Visibility,
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
@@ -460,6 +467,9 @@ impl State {
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
+            dragging_row: None,
+            show_commands: false,
+            media_visibility: Default::default(),
             track: None,
             players: vec![],
             cover: None,
@@ -593,6 +603,7 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
+        let media = self.track.as_ref().filter(|t| self.media_visibility.show(self.cfg.bar.media_display, t.playing, now));
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
@@ -606,13 +617,13 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if media.is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if media.is_some() {
             Pill::Media
         } else {
             Pill::Idle

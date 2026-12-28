@@ -14,6 +14,7 @@ use std::rc::Rc;
 pub const W: f32 = 880.0;
 pub const H: f32 = 620.0;
 const NAV: f32 = 216.0;
+pub const ISLAND_ROW_HEIGHT: f32 = 50.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
@@ -259,6 +260,57 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            l.section(tr("Media player"));
+            l.pick(tr("Show in the pill"),"",picks!(cfg.bar.media_display, bar.media_display; tr("Playing") => MediaDisplay::Playing, tr("10 s") => MediaDisplay::Brief, tr("Always") => MediaDisplay::Always, tr("Never") => MediaDisplay::Never));
+            l.toggle(tr("Media controls"), "", cfg.bar.media_controls, |c| c.bar.media_controls ^= true);
+            l.toggle(tr("Equalizer"), "", cfg.bar.equalizer, |c| c.bar.equalizer ^= true);
+            l.section(tr("Island positions"));
+            let mut islands = st.dragging_row.map_or_else(|| cfg.bar.order.clone(), |(i, rows)| cfg.bar.reordered(i, rows));
+            islands.sort_by_key(|i| cfg.bar.anchor(*i) as usize);
+            for i in islands {
+                let options = [Anchor::Left, Anchor::Centre, Anchor::Right].map(|a| {
+                    let label = match a {
+                        Anchor::Left => tr("Left"),
+                        Anchor::Centre => tr("Centre"),
+                        Anchor::Right => tr("Right"),
+                    };
+                    (
+                        label.to_owned(),
+                        cfg.bar.anchor(i) == a,
+                        Act::Set(Rc::new(move |c| {
+                            c.bar.set_anchor(i, a);
+                        })),
+                    )
+                });
+                let title = island_name(i);
+                let row = l.a.cut_top(ISLAND_ROW_HEIGHT).inset(0.0, 3.0);
+                if !l.dry {
+                    let c = l.ui.c;
+                    let active = st.dragging_row.is_some_and(|(held, _)| held == i);
+                    l.ui.p.fill(row, ROW_RADIUS, if active { c.raised } else { c.card });
+                    if active {
+                        l.ui.p.stroke(row.inset(1.0, 1.0), ROW_RADIUS - 1.0, 1.5, c.accent);
+                    }
+                    let mut q = row.inset(8.0, 0.0);
+                    let handle = q.cut_left(32.0).center(32.0, 36.0);
+                    for dx in [-3.0, 3.0] {
+                        for dy in [-6.0, 0.0, 6.0] {
+                            l.ui.p.circle(handle.cx() + dx, handle.cy() + dy, 1.65, if active { c.accent } else { c.dim });
+                        }
+                    }
+                    let label = format!("{title} · Ctrl + ↑ / ↓");
+                    let grip = l.ui.spot(handle, &label, 9.0, Act::Reorder(i));
+                    grip.tip = Some(label);
+                    q.cut_left(4.0);
+                    q.cut_right(8.0);
+                    let controls = q.cut_right((q.w * 0.60).min(266.0));
+                    q.cut_right(6.0);
+                    l.ui.text(title, q, 13.5, 400, c.text);
+                    let from = l.ui.out.spots.len();
+                    l.ui.segments(controls.center(controls.w, 34.0), &options);
+                    l.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
+                }
+            }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
@@ -306,9 +358,22 @@ fn rows(l: &mut List, p: Page) {
             );
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
-            l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
-            l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.toggle(tr("Windows taskbar pins only"), tr("Search still finds all apps"), cfg.search.windows_pins_only, |c| c.search.windows_pins_only ^= true);
+            if !cfg.search.windows_pins_only {
+                l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
+                l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            }
             l.section(tr("Good to know"));
+            l.button(tr("Commands and shortcuts"), "", if st.show_commands { tr("Close") } else { tr("Open") }, Act::Commands);
+            if st.show_commands {
+                l.note(tr("Add a short word. Clear the field to remove it. Built-in commands still work."));
+                for &(key, title, example) in smooth_core::search::PREFIXES {
+                    l.field(if key == "timer" { tr("Timer") } else { title }, example, Field::Alias(key), "…");
+                }
+                for &key in smooth_core::search::ACTIONS {
+                    l.field(tr(key), key, Field::Alias(key), "…");
+                }
+            }
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
         Page::Alerts => {

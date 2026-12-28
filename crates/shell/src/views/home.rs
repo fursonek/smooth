@@ -195,7 +195,7 @@ fn media(ui: &mut Ui, r: Rect) {
         ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
     }
     use smooth_platform::media::Cmd;
-    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), t.can_toggle.then_some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
 }
 
 pub(super) fn transport_keys(

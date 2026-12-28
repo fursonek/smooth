@@ -1,3 +1,17 @@
+# Smooth
+
+Unofficial Windows 11 x64 fork of [fursonek/smooth](https://github.com/fursonek/smooth/tree/f8599a83c7216d11eca02cb884f4af203839281f).
+
+Choose **Settings → Bar → Island positions** to anchor each island and drag the six-dot handle on the left to reorder within a group. Switching groups appends the island to the new group. Press Esc to cancel a drag or focus the handle and use Ctrl + Up/Down. Start and apps default to the left, clock and status to the right. **Start and search → Windows taskbar pins only** hides the full catalogue and recent files while keeping search available. Drag the scroll thumb in long panels.
+
+**Settings → Bar → Media player** adds playback buttons, a five-band visualizer and four display modes. Pausing keeps the current track visible for ten seconds by default. Right-click the bar to dismiss a stuck track. **Settings → Start and search → Commands and shortcuts** lets you add text aliases for 20 commands.
+
+Run `smooth.exe` for normal operation or `smooth.exe --try` alongside Explorer. A normal launch replaces a running trial of this fork. Close older builds with `smooth.exe --quit` before switching. Build with `cargo build --release --locked -p smooth-shell`.
+
+The original documentation follows. Its download links and the built-in updater point to upstream Smooth. For this fork use the executable attached to your fork's release or build from source.
+
+---
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>

@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Anchor, Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -335,7 +335,11 @@ impl Overlay {
         }
         if self.alone {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
-                p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
+                p.1.x = match st.cfg.bar.anchor(Island::Pill) {
+                    Anchor::Left => layout::MARGIN,
+                    Anchor::Centre => ((self.ctx.w - p.1.w) / 2.0).round(),
+                    Anchor::Right => (self.ctx.w - p.1.w - layout::MARGIN).max(layout::MARGIN),
+                };
             }
         }
         if let Some((i, x)) = shown.held {

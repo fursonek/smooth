@@ -181,12 +181,16 @@ impl Body {
     fn limit(&self) -> f32 {
         (self.total - self.area.h).max(0.0)
     }
-    /// Put the mark on the right edge where the scrolling has got to.
+    fn track(&self) -> Option<smooth_core::layout::ScrollTrack> {
+        smooth_core::layout::ScrollTrack::new(self.area.h, self.total, self.scroll)
+    }
     fn mark(&self, k: f32, spring: Option<Spring>) -> Result<()> {
-        let h = (self.area.h * self.area.h / self.total.max(1.0)).max(24.0);
-        let y = (self.area.h - h) * self.scroll / self.limit().max(1.0);
-        self.thumb.SetSize(Vector2 { X: (3.0 * k).round(), Y: h * k })?;
-        glide(&self.thumb, ((self.area.w - 4.0) * k).round(), y * k, spring)
+        let Some(t) = self.track() else {
+            return self.thumb.SetOpacity(0.0);
+        };
+        self.thumb.SetOpacity(0.8)?;
+        self.thumb.SetSize(Vector2 { X: (5.0 * k).round(), Y: t.height * k })?;
+        glide(&self.thumb, ((self.area.w - 6.0) * k).round(), t.top * k, spring)
     }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
         let to = to.clamp(0.0, self.limit());
@@ -196,14 +200,7 @@ impl Body {
         self.scroll = to;
         self.paint(cx, w, false)?;
         glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
-        // Show for a moment where we are.
-        self.mark(cx.scale, spring)?;
-        let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
-        for (t, v) in [(0.1, 1.0), (0.6, 1.0), (1.0, 0.0)] {
-            a.InsertKeyFrame(t, v)?;
-        }
-        a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
-        self.thumb.StartAnimation(h!("Opacity"), &a)
+        self.mark(cx.scale, spring)
     }
     /// Begin where the page before this one had got to.
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
@@ -620,6 +617,9 @@ impl Page {
 
     /// What is at a point of the page. Later spots lie on top of earlier ones.
     pub fn hit(&self, x: f32, y: f32) -> Option<Place> {
+        if self.scroll_grip(x, y).is_some() {
+            return None;
+        }
         if let Some(b) = self.body.as_ref().filter(|b| b.area.contains(x, y)) {
             let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
             return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(Place::Body);
@@ -747,6 +747,19 @@ impl Page {
             Some((r, b)) => b.show(cx, w, r),
             None => Ok(()),
         }
+    }
+    pub fn scroll_grip(&self, x: f32, y: f32) -> Option<f32> {
+        let b = self.body.as_ref()?;
+        let t = b.track()?;
+        (b.area.contains(x, y) && x >= b.area.right() - 10.0).then(|| t.grip(y - b.area.y))
+    }
+    pub fn drag_scroll(&mut self, cx: &Cx, what: &What, y: f32, grip: f32) -> Result<()> {
+        if let Some(b) = self.body.as_mut() {
+            if let Some(t) = b.track() {
+                b.go(cx, what, t.offset(y - b.area.y, grip), None)?;
+            }
+        }
+        Ok(())
     }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
     pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {

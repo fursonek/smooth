@@ -61,22 +61,34 @@ impl Shared {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let tabular = dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            Ok(Self {
+            let shared = Self {
                 dwrite,
                 tabular,
                 widths: Default::default(),
                 cut: Default::default(),
                 formats: Default::default(),
-                family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
+                family: Default::default(),
                 locale: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
-            })
+            };
+            shared.set_family("");
+            Ok(shared)
         }
     }
     /// Empty name: the system's own typeface.
     pub fn set_family(&self, name: &str) {
         let sys = name.is_empty() || !self.has_family(name);
-        *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
+        // The legacy DirectWrite collection does not expose every Variable subfamily on every build.
+        let resolve = |preferred: &str| {
+            if !sys {
+                name.into()
+            } else if self.has_family(preferred) {
+                preferred.into()
+            } else {
+                "Segoe UI".into()
+            }
+        };
+        *self.family.borrow_mut() = (resolve("Segoe UI Variable Text"), resolve("Segoe UI Variable Display"));
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
     }

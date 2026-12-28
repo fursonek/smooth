@@ -35,6 +35,8 @@ pub enum Grab {
     },
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
+    Scroll(Slot, f32),
+    Reorder(Island, Place, f32),
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
@@ -163,6 +165,8 @@ impl App {
                     _ => {}
                 }
             }
+            Grab::Reorder(..) => self.preview_row(n, y),
+            Grab::Scroll(slot, grip) => self.drag_scroll(n, *slot, y, *grip),
             Grab::Slide(s, r, thick) => {
                 let (s, r, thick) = (s.clone(), *r, *thick);
                 self.slide(&s, r, thick, x);
@@ -354,6 +358,14 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if button == Button::Left {
+            if let Some(grip) = self.screens[n].surface(slot).and_then(|s| s.page.scroll_grip(x - s.rect.x, y - s.rect.y)) {
+                win::capture(Some(h));
+                self.grab = Grab::Scroll(slot, grip);
+                self.drag_scroll(n, slot, y, grip);
+                return;
+            }
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -378,6 +390,11 @@ impl App {
         }
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
+            (Act::Reorder(i), Button::Left) => {
+                self.st.dragging_row = Some((*i, 0));
+                self.dirty |= topic::VIEW;
+                Grab::Reorder(*i, place, y - r.cy())
+            }
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
                 self.slide(s, r, thick, x);
@@ -428,9 +445,21 @@ impl App {
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let monitor = self.screens[n].m.id;
+        if matches!(self.grab, Grab::Reorder(..)) {
+            self.preview_row(n, y);
+        }
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
+            Grab::Reorder(..) => {
+                if let Some((i, rows)) = self.st.dragging_row.take() {
+                    if button == Button::Left && self.panel() == Some(&What::Settings(Page::Bar)) {
+                        self.set(|c| c.bar.order = c.bar.reordered(i, rows));
+                    }
+                }
+                self.hover = None;
+                self.dirty |= topic::VIEW;
+            }
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
@@ -511,7 +540,11 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            Grab::Reorder(..) => {
+                self.st.dragging_row = None;
+                self.dirty |= topic::VIEW;
+            }
+            Grab::Text(..) | Grab::Scroll(..) => {}
         }
     }
 
@@ -592,17 +625,37 @@ impl App {
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        // Drag within the pinned group. Change groups in Settings.
+        let anchor = self.st.cfg.bar.anchor(i);
+        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && self.st.cfg.bar.anchor(b.0) == anchor && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
+        let same = |o: &Island| self.st.cfg.bar.anchor(*o) == anchor;
+        if order.iter().filter(|o| same(o)).count() < 2 {
+            return;
+        }
         order.retain(|o| *o != i);
-        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
+        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or_else(|| order.iter().rposition(same).map_or(order.len(), |n| n + 1));
         order.insert(at, i);
         if order != self.st.cfg.bar.order {
             self.set(|c| c.bar.order = order);
         }
     }
 
+    fn preview_row(&mut self, n: usize, y: f32) {
+        let Grab::Reorder(i, place, offset) = self.grab else { return };
+        // Every row has one handle and three options, so its original slot is stable while scrolling.
+        let Some((_, r)) = self.screens[n].spot(Slot::Sheet, place) else { return };
+        let rows = ((y - offset - r.cy()) / crate::views::settings::ISLAND_ROW_HEIGHT).round() as isize;
+        if self.st.dragging_row != Some((i, rows)) {
+            self.st.dragging_row = Some((i, rows));
+            self.dirty |= topic::VIEW;
+        }
+    }
+
+    fn drag_scroll(&mut self, n: usize, slot: Slot, y: f32, grip: f32) {
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.drag_scroll(cx, &s.what, y - s.rect.y, grip));
+        self.hover = None;
+    }
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -623,6 +676,9 @@ impl App {
             s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
         });
         self.hover = None;
+        if matches!(self.grab, Grab::Reorder(..)) {
+            return self.preview_row(n, y);
+        }
         self.point(n, Some((x, y)));
         self.point_clip();
     }
@@ -798,6 +854,12 @@ impl App {
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
+            VK_ESCAPE if matches!(self.grab, Grab::Reorder(..)) => {
+                self.let_go();
+                win::capture(None);
+                return;
+            }
+            VK_UP | VK_DOWN if ctrl && !menu && self.nudge_row(k == VK_DOWN) => return,
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
@@ -963,6 +1025,23 @@ impl App {
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
     }
+    fn nudge_row(&mut self, down: bool) -> bool {
+        let Some((w, Slot::Sheet, place)) = self.focus else { return false };
+        let Some(n) = self.index(w) else { return false };
+        let Some((Act::Reorder(i), _)) = self.screens[n].spot(Slot::Sheet, place).map(|(s, r)| (s.act.clone(), r)) else { return false };
+        let order = self.st.cfg.bar.reordered(i, if down { 1 } else { -1 });
+        if order != self.st.cfg.bar.order {
+            let other = order[self.st.cfg.bar.order.iter().position(|x| *x == i).unwrap()];
+            if let Some(s) = self.screens[n].surface(Slot::Sheet) {
+                if let Some(p) = s.page.order().into_iter().find(|&p| s.page.spot(p).is_some_and(|s| matches!(s.act,Act::Reorder(k) if k==other))) {
+                    self.focus_on(n, Slot::Sheet, p);
+                }
+            }
+            self.set(|c| c.bar.order = order);
+        }
+        true
+    }
+
     /// Arrow keys on a slider change it.
     fn nudge(&mut self, by: f32) -> bool {
         let Some((w, slot, p)) = self.focus else { return false };
