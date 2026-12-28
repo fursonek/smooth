@@ -318,6 +318,8 @@ pub enum Act {
     LookForUpdate,
     /// Change to the next keyboard layout installed in Windows.
     NextLayout,
+    /// Hide every window on this screen, or bring back the ones this tile hid.
+    ShowDesktop,
     Update,
     ColorPicker,
     Quit,
@@ -528,6 +530,8 @@ pub struct State {
     pub tray: Vec<os::tray::Icon>,
     /// A tray icon is being dragged over the tray panel on the left.
     pub tray_over: bool,
+    /// Windows hidden by the desktop tile, so that a second press brings them back.
+    pub desk: Vec<isize>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -576,6 +580,10 @@ pub struct State {
 }
 
 impl State {
+    /// Whether the desktop tile has hidden windows that are still minimised.
+    pub fn desk_shown(&self) -> bool {
+        self.desk.iter().any(|h| os::wins::exists(*h) && os::wins::minimized(*h))
+    }
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -626,6 +634,7 @@ impl State {
             volume_until: None,
             tray: vec![],
             tray_over: false,
+            desk: vec![],
             weather: None,
             towns: vec![],
             events: vec![],

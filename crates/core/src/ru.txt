@@ -664,3 +664,5 @@ Auto = Авто
 Peek = Peek
 Hide in full-screen windows = Скрывать в полноэкранных окнах
 Hides the bar and the pill over a full-screen window = Скрывает панель и капсулу поверх полноэкранного окна
+Show desktop = Свернуть все окна
+Show windows = Показать окна

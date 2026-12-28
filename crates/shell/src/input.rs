@@ -1356,8 +1356,15 @@ impl App {
 
 fn dragged_island(slot: Slot, drag: Option<&str>, far: f32, panel_open: bool) -> Option<Island> {
     match (slot, drag) {
-        (Slot::Bar(Island::Tray), _) if far > ISLAND_DRAG && !panel_open => Some(Island::Tray),
+        (Slot::Bar(Island::Tray | Island::TrayDock), _) if far > ISLAND_DRAG && !panel_open => slot_island(slot),
         (Slot::Bar(i), None) if far > ISLAND_DRAG && i != Island::Pill && !panel_open => Some(i),
+        _ => None,
+    }
+}
+
+fn slot_island(slot: Slot) -> Option<Island> {
+    match slot {
+        Slot::Bar(i) => Some(i),
         _ => None,
     }
 }
@@ -1367,7 +1374,7 @@ fn capsule_drag(slot: Slot, drag: Option<&str>, far: f32, peeking: bool) -> bool
 }
 
 fn tray_to_dock(slot: Slot, drag: Option<&str>, far: f32) -> bool {
-    far > TRAY_DRAG && drag.is_some_and(|key| key.starts_with("tray:")) && slot != Slot::Bar(Island::Tray)
+    far > TRAY_DRAG && drag.is_some_and(|key| key.starts_with("tray:")) && !matches!(slot, Slot::Bar(Island::Tray | Island::TrayDock))
 }
 
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
@@ -1417,8 +1424,11 @@ mod tests {
         // Past the island threshold the whole tray island is dragged and its order is saved.
         assert_eq!(dragged_island(Slot::Bar(Island::Tray), icon, ISLAND_DRAG + 0.1, false), Some(Island::Tray));
         assert_eq!(dragged_island(Slot::Bar(Island::Tray), icon, ISLAND_DRAG + 0.1, true), None);
-        // Tray icons in Quick settings, the tray panel and the dock still drag to the dock as before.
-        for slot in [Slot::Bar(Island::TrayDock), Slot::Bar(Island::Status), Slot::Pop] {
+        // The tray panel moves as one island too, whichever of its icons is grabbed.
+        assert_eq!(dragged_island(Slot::Bar(Island::TrayDock), icon, ISLAND_DRAG + 0.1, false), Some(Island::TrayDock));
+        assert!(!tray_to_dock(Slot::Bar(Island::TrayDock), icon, TRAY_DRAG + 0.1));
+        // Tray icons in Quick settings and the status island still drag to the dock as before.
+        for slot in [Slot::Bar(Island::Status), Slot::Pop] {
             assert_eq!(dragged_island(slot, icon, ISLAND_DRAG + 0.1, false), None);
             assert!(tray_to_dock(slot, icon, TRAY_DRAG + 0.1));
         }

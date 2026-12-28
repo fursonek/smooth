@@ -303,6 +303,14 @@ pub fn minimize(h: isize) {
         }
     }
 }
+pub fn restore(h: isize) {
+    unsafe {
+        // A program that runs as administrator does not take this from us, but it does take the command of its own menu.
+        if !ShowWindowAsync(hwnd(h), SW_RESTORE).as_bool() {
+            let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+        }
+    }
+}
 pub fn close(h: isize) {
     unsafe {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));

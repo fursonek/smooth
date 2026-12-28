@@ -122,6 +122,8 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    /// One small tile that hides every window on the screen, and brings them back.
+    Desktop,
     Tray,
     /// The panel on the left where tray icons can be dropped.
     TrayDock,
@@ -140,6 +142,7 @@ impl Island {
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
+        Island::Desktop,
         Island::Tray,
         Island::TrayDock,
     ];
@@ -388,7 +391,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, TrayDock, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, TrayDock, Status, Pill, Apps, Desktop, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,

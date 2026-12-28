@@ -76,7 +76,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
-        s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
+        s.tip = ((i == Island::Ai && st.cfg.ai.detail == Detail::Rings) || i == Island::Desktop).then(|| s.detail.clone());
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
@@ -98,6 +98,13 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Desktop => {
+            if st.desk_shown() {
+                tr("Show windows").to_string()
+            } else {
+                tr("Show desktop").to_string()
+            }
+        }
         _ => String::new(),
     }
 }
@@ -135,6 +142,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Desktop => Some((if st.desk_shown() { tr("Show windows") } else { tr("Show desktop") }.to_string(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::TrayDock => None,
     }
 }
@@ -297,6 +305,17 @@ fn tray_dock(f: &mut Flow, st: &State, ctx: Ctx) {
     let _ = c;
 }
 
+/// A small tile that hides every window on the screen, and brings them back.
+fn desktop(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let shown = st.desk_shown();
+    f.x = 8.0;
+    f.add(24.0, |ui, r| {
+        ui.p.icon(if shown { g::WINDOW } else { g::SCREEN }, r.center(24.0, 24.0), 17.0, if shown { c.accent } else { c.dim });
+    });
+    f.x += 8.0;
+}
+
 fn layout_code(st: &State) -> String {
     if st.layout.code.is_empty() {
         "ENG".to_string()
@@ -313,6 +332,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::TrayDock => return tray_dock(f, st, ctx),
+        Island::Desktop => return desktop(f, st),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {

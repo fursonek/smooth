@@ -58,6 +58,23 @@ impl App {
                 smooth_platform::keyboard::next();
                 self.after(Tick::Layout, 120);
             }
+            Act::ShowDesktop => {
+                let still: Vec<isize> = self.st.desk.iter().copied().filter(|h| wins::exists(*h) && wins::minimized(*h)).collect();
+                if still.is_empty() {
+                    let hidden: Vec<isize> = self.st.wins.iter().filter(|w| w.monitor == at.monitor && !w.minimized).map(|w| w.hwnd).collect();
+                    for h in &hidden {
+                        wins::minimize(*h);
+                    }
+                    self.st.desk = hidden;
+                } else {
+                    for h in still {
+                        wins::restore(h);
+                    }
+                    self.st.desk.clear();
+                }
+                self.after(Tick::Windows, 200);
+                self.dirty |= topic::VIEW | topic::APPS;
+            }
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
