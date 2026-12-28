@@ -444,6 +444,11 @@ mod tests {
             ("ja", "午後３時に電話", "電話", 0, Some(900)),
             ("ja", "明日の会議の資料", "明日の会議の資料", 0, None),
             ("ja", "今日中に返事", "今日中に返事", 0, None),
+            ("id", "Dokter gigi besok pukul 15:30", "Dokter gigi", 1, Some(930)),
+            ("id", "Makan siang Sabtu 12:00", "Makan siang", 2, Some(720)),
+            ("id", "Belanja lusa", "Belanja", 2, None),
+            ("id", "Rapat pada Jumat 15.30", "Rapat", 1, Some(930)),
+            ("id", "Beli 2 tiket", "Beli 2 tiket", 0, None),
         ];
         let wrong = all.iter().filter_map(|(code, text, title, ahead, time)| {
             let e = read(&say(&["en", code]), text, t, t)?;

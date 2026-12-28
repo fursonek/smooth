@@ -11,7 +11,7 @@
 @add_today = hari ini
 @add_tomorrow = besok
 @add_after_tomorrow = lusa
-@add_days = Senin, sen | Selasa, sel | Rabu, rab | Kamis, kam | Jumat, jum | Sabtu, sab | Minggu, ming
+@add_days = senin, sen | selasa, sel | rabu, rab | kamis, kam | jumat, jum | sabtu, sab | minggu, ming
 @add_short = sen, sel, rab, kam, jum, sab, ming
 @add_joiners = pada, pukul, jam
 @add_at = pukul, jam
