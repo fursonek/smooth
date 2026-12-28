@@ -165,6 +165,8 @@ pub struct Out {
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// Where the buttons of the music are, with the song beside them.
+    pub song: Option<Rect>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
@@ -185,6 +187,10 @@ pub struct Ui<'a, 'p> {
 pub struct Ctx {
     /// How many app buttons fit in the bar.
     pub apps: usize,
+    /// How much wider than its buttons the music may be right now; 0 while it is folded.
+    pub unfold: f32,
+    /// There is more room on the left of it, so it opens to that side.
+    pub right: bool,
     pub monitor: isize,
     pub w: f32,
     pub h: f32,

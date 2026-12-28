@@ -20,6 +20,9 @@ const START: &str = "start:";
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
+/// What opened music needs beside its buttons before any text, and with a little of it.
+const UNFOLD_REST: f32 = 50.0;
+pub const UNFOLD_MIN: f32 = UNFOLD_REST + 60.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out from left to right. Without a painter it only measures.
@@ -79,6 +82,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Pill => music_tip(st, ctx),
             _ => None,
         };
     }
@@ -264,11 +268,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
     match i {
-        Island::Pill => return pill(f, st),
+        Island::Pill => return pill(f, st, ctx),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
+            // On the outer side, so that nothing else on the island moves when it opens.
+            let music = st.song_on() == Some(i);
+            if music && ctx.right {
+                beside_clock(f, st, ctx);
+                line(f);
+            }
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
@@ -317,6 +327,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
             f.gap(6.0);
+            if music && !ctx.right {
+                line(f);
+                beside_clock(f, st, ctx);
+            }
             return;
         }
         _ => {}
@@ -552,7 +566,98 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
-fn pill(f: &mut Flow, st: &State) {
+/// What is playing, for as long as its buttons do not say it itself.
+fn music_tip(st: &State, ctx: Ctx) -> Option<String> {
+    let t = st.track.as_ref().filter(|_| ctx.unfold == 0.0 && st.song_on().is_some())?;
+    Some(if t.artist.is_empty() { t.title.clone() } else { format!("{} – {}", t.title, t.artist) })
+}
+
+fn cover(ui: &mut Ui, r: Rect) {
+    let r = r.center(30.0, 30.0);
+    match (&ui.st.cover, &ui.st.track) {
+        (Some(k), _) => ui.p.image(&k.1, r, 9.0, 1.0),
+        (None, Some(t)) => ui.picture(&IconRef::App(t.app.clone()), r),
+        _ => {}
+    }
+}
+/// The title over the artist; a title that is too long moves.
+fn song(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(t) = &st.track else { return };
+    let full = ui.p.measure(&t.title, 13.0, 600);
+    let top = (r.h - 34.0) / 2.0;
+    let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, top, r.w, 18.0), Some(rect(r.x, top + 17.0, r.w, 16.0))) };
+    let style = Ui::style(13.0, 600, c.text, Align::Left);
+    if full > r.w && st.cfg.look.marquee && st.look.animations {
+        ui.out.marquee = Some((title, t.title.clone(), style));
+    } else {
+        ui.p.text(&t.title, title, style);
+    }
+    if let Some(a) = artist {
+        ui.text(&t.artist, a, 11.5, 400, c.dim);
+    }
+}
+/// Previous, play and next, and beside them the song while it is pointed at. The buttons keep to the side
+/// that stays where it is, so that they do not run away from the pointer.
+fn buttons(f: &mut Flow, st: &State, ctx: Ctx) {
+    use smooth_platform::media::Cmd;
+    let Some(t) = &st.track else { return };
+    let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
+    let words = w.clamp(60.0, 210.0).min(ctx.unfold - UNFOLD_REST);
+    let open = words > 0.0;
+    let from = f.x;
+    if open && ctx.right {
+        f.gap(8.0);
+        f.add(30.0, cover);
+        f.gap(10.0);
+        f.add(words, song);
+        f.gap(2.0);
+    }
+    f.gap(9.0);
+    let keys = [
+        (g::PREV, tr("Previous"), t.can_prev, Cmd::Prev),
+        if t.playing { (g::PAUSE, tr("Pause"), true, Cmd::Toggle) } else { (g::PLAY, tr("Play"), true, Cmd::Toggle) },
+        (g::NEXT, tr("Next"), t.can_next, Cmd::Next),
+    ];
+    for (glyph, label, can, cmd) in keys {
+        f.add(30.0, |ui, r| {
+            let r = r.center(30.0, 30.0);
+            if !can {
+                return ui.p.icon(glyph, r, 15.0, ui.c.faint);
+            }
+            ui.icon_button(r, glyph, label, Act::Media(cmd)).tip = music_tip(st, ctx);
+        });
+    }
+    f.gap(9.0);
+    if open && !ctx.right {
+        f.gap(2.0);
+        f.add(30.0, cover);
+        f.gap(10.0);
+        f.add(words, song);
+        f.gap(8.0);
+    }
+    if let Some(ui) = &mut f.ui {
+        ui.out.song = Some(rect(from, 0.0, f.x - from, f.h));
+    }
+}
+/// The same on the island with the clock, where the rest of it opens the home panel too.
+fn beside_clock(f: &mut Flow, st: &State, ctx: Ctx) {
+    let mut size = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h };
+    buttons(&mut size, st, ctx);
+    let r = rect(f.x + 4.0, 4.0, size.x - 6.0, f.h - 8.0);
+    if let (Some(ui), Some(t)) = (&mut f.ui, &st.track) {
+        let s = ui.spot(r, &format!("{} – {}", t.title, t.artist), 16.0, Act::Toggle(What::Home));
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.tip = music_tip(st, ctx);
+    }
+    buttons(f, st, ctx);
+}
+fn line(f: &mut Flow) {
+    let c = f.c;
+    f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 18.0), 0.5, c.line));
+}
+
+fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     match st.pill() {
         Pill::Idle => {
@@ -588,32 +693,15 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(18.0);
         }
+        Pill::Media if st.song_on().is_some() => buttons(f, st, ctx),
         Pill::Media => {
             let Some(t) = &st.track else { return };
             f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
-                match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
-                }
-            });
+            f.add(30.0, cover);
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
-            f.add(shown, |ui, r| {
-                let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
-                let style = Ui::style(13.0, 600, c.text, Align::Left);
-                if full > r.w && st.cfg.look.marquee && st.look.animations {
-                    ui.out.marquee = Some((title, t.title.clone(), style));
-                } else {
-                    ui.p.text(&t.title, title, style);
-                }
-                if let Some(a) = artist {
-                    ui.text(&t.artist, a, 11.5, 400, c.dim);
-                }
-            });
+            f.add(shown, song);
             f.gap(14.0);
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
             f.gap(16.0);

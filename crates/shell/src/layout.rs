@@ -16,11 +16,16 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    // The others are placed around the buttons alone; they only step aside when the song opens.
+    let wanted = std::mem::take(&mut ctx.unfold) > 0.0 && grown.is_none();
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    // Panels still grow out of it.
+    let holds = grown.is_some_and(|g| g.0 == Island::Pill);
+    items.retain(|i| i.kind != Island::Pill || holds || !st.pill_rests());
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -49,10 +54,41 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         room
     });
+    // What opens stays clear of that corner.
+    let edge = corner.as_ref().map_or(ctx.w, |c| c.x - GAP + MARGIN);
+    let song = placed.iter().position(|p| Some(p.kind) == st.song_on()).and_then(|k| {
+        let p = placed[k];
+        // What is free on both sides, however it is spread between the islands there.
+        let taken = |v: &[Placed<Island>]| v.iter().map(|p| p.w + GAP).sum::<f32>() + MARGIN;
+        let (left, right) = (p.x - taken(&placed[..k]), edge - p.x - p.w - taken(&placed[k + 1..]));
+        // Half a unit of rounding must not make it change sides.
+        ctx.right = left > right + 4.0;
+        let beside = if ctx.right { p.x - k.checked_sub(1).map_or(MARGIN, |n| placed[n].x + placed[n].w + GAP) } else { placed.get(k + 1).map_or(edge - MARGIN, |n| n.x - GAP) - p.x - p.w };
+        let all = if ctx.right { left } else { right };
+        // The same without moving the apps, if they are on that side.
+        let calm = placed.iter().position(|p| p.kind == Island::Apps).filter(|a| (*a < k) == ctx.right).map_or(all, |a| {
+            let between: f32 = placed[a.min(k) + 1..a.max(k)].iter().map(|p| p.w + GAP).sum();
+            let apps = placed[a];
+            if ctx.right {
+                p.x - apps.x - apps.w - GAP - between
+            } else {
+                apps.x - GAP - p.x - p.w - between
+            }
+        });
+        // Into the space right next to it if that is enough. Else the neighbours give way, the apps last, but none has to go.
+        let room = [beside, calm].into_iter().find(|r| *r >= bar::UNFOLD_MIN).unwrap_or(all);
+        (wanted && room >= bar::UNFOLD_MIN).then(|| {
+            ctx.unfold = room;
+            (p.kind, bar::size(st, sh, *ctx, p.kind))
+        })
+    });
+    let opens = song.is_some();
+    let grown = grown.or(song);
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
         let hold = match at.cmp(&mid) {
+            _ if opens => ctx.right as u8 as f32,
             Ordering::Less => 1.0,
             Ordering::Equal => 0.5,
             Ordering::Greater => 0.0,
@@ -111,9 +147,10 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
 mod tests {
     use super::*;
     use smooth_compose::Gfx;
+    use smooth_core::config::Music;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        (Ctx { unfold: 0.0, right: false, apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
@@ -237,6 +274,49 @@ mod tests {
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
+        }
+    }
+    #[test]
+    fn music_opens_without_moving_its_buttons() {
+        use Island::*;
+        let sh = shared();
+        for (music, host) in [(Music::Buttons, Pill), (Music::WithClock, Status)] {
+            for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0), (1080.0, 1920.0), (800.0, 600.0)] {
+                for order in [vec![Status, Pill, Apps, Ai], vec![Apps, Pill, Ai, Status], vec![Pill, Apps, Status], Island::ALL.to_vec()] {
+                    let (mut ctx, mut st) = screen(w, h);
+                    (st.cfg.bar.order, st.cfg.bar.music) = (order.clone(), music);
+                    st.track = Some(smooth_platform::media::Track {
+                        app: "player".into(),
+                        title: "A title that is much too long for any bar".into(),
+                        artist: "Somebody".into(),
+                        cover: None,
+                        playing: true,
+                        position: 0.0,
+                        duration: 0.0,
+                        at: std::time::Instant::now(),
+                        can_next: true,
+                        can_prev: true,
+                        can_seek: false,
+                        sources: 1,
+                    });
+                    let folded = islands(&st, &sh, &mut ctx, None);
+                    ctx.unfold = 1.0;
+                    let open = islands(&st, &sh, &mut ctx, None);
+                    let (unfolded, right) = (ctx.unfold, ctx.right);
+                    let song = |v: &[(Island, Rect)]| v.iter().find(|i| i.0 == host).unwrap().1;
+                    let (a, b) = (song(&folded), song(&open));
+                    let what = format!("{order:?} on {w}x{h}: {folded:?} {open:?}");
+                    assert_eq!(folded.iter().any(|i| i.0 == Pill), host == Pill, "{what}");
+                    ctx.unfold = 0.0;
+                    let home = islands(&st, &sh, &mut ctx, Some((Pill, (456.0, 500.0))));
+                    assert!(home.iter().any(|i| i.0 == Pill && i.1.w == 456.0), "{what}: {home:?}");
+                    assert_eq!(folded.len(), open.len(), "{what}");
+                    assert!(if right { a.right() == b.right() } else { a.x == b.x }, "{what}");
+                    assert!(open.windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x + 0.01), "{what}");
+                    assert_eq!(b.w > a.w, unfolded > 0.0, "{what}");
+                    assert!(open.iter().all(|i| i.1.x >= 0.0 && i.1.right() <= w), "{what}");
+                }
+            }
         }
     }
     #[test]

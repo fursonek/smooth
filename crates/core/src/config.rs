@@ -49,6 +49,11 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// How music looks on the bar: with its cover and title in the pill, as buttons there that open when pointed at, or as
+    /// such buttons on the island with the clock.
+    Music { Full, Buttons, WithClock }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -185,6 +190,7 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    pub music: Music,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -341,6 +347,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            music: Music::Full,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,

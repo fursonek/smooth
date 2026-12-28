@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Edge, Island, Music};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -46,10 +46,22 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
+    if floats(st, w) {
         None
     } else {
         panel_owner(w)
+    }
+}
+
+/// Whether a panel that could grow out of an island floats over the bar instead. With the music beside the clock Start and the
+/// home panel do, since the pill may not be there: they belong to the button that opened them. While the pill is out of sight
+/// nothing grows out of it.
+pub fn floats(st: &State, w: &What) -> bool {
+    match panel_owner(w) {
+        None => false,
+        Some(_) if st.cfg.bar.floating_panels => true,
+        Some(Island::Pill) => st.pill_rests() || st.cfg.bar.music == Music::WithClock && matches!(w, What::Start | What::Home),
+        Some(_) => false,
     }
 }
 
@@ -199,7 +211,7 @@ impl Overlay {
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
-            ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
+            ctx: Ctx { unfold: 0.0, right: false, apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
             scale,
             show,
@@ -321,6 +333,7 @@ impl Overlay {
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
+        self.ctx.unfold = (st.unfold == Some(self.m.id) && !self.alone) as u8 as f32;
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
@@ -364,6 +377,11 @@ impl Overlay {
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
+                    if matches!(i, Island::Pill | Island::Status) {
+                        // The buttons of the music stay where they are when it opens.
+                        let still = st.song_on() == Some(*i) && matches!(what, What::Island(_));
+                        s.glass.set_anchor(if still { self.ctx.right as u8 as f32 } else { edge.0 }, edge.1)?;
+                    }
                     s.update(&cx, &what, *r, dirty, spring)?;
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;
@@ -414,7 +432,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if floats(st, w) => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -687,6 +705,10 @@ impl Overlay {
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {
         let f = self.surface(s)?;
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
+    }
+    /// Where the home panel belongs: the pill, or the clock while the pill is out of sight.
+    pub fn home(&self) -> Option<Rect> {
+        self.island(Island::Pill).or_else(|| self.island(Island::Status))
     }
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
@@ -997,6 +1019,11 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }
+        // With the music beside the clock there may be no pill for them to come from.
+        st.cfg.bar.music = Music::WithClock;
+        assert_eq!(grows_from(&st, &What::Home), None);
+        assert_eq!(grows_from(&st, &What::Clips), Some(Island::Pill));
+        assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), Some(Island::Status));
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

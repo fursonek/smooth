@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Music};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -395,6 +395,8 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
+    /// The screen on which the buttons of the music are pointed at.
+    pub unfold: Option<isize>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
@@ -481,6 +483,7 @@ impl State {
             toast: None,
             code: None,
             shot: None,
+            unfold: None,
             volume_until: None,
             tray: vec![],
             weather: None,
@@ -591,8 +594,21 @@ impl State {
             own
         }
     }
+    /// The island that shows music as buttons, if one does now.
+    pub fn song_on(&self) -> Option<Island> {
+        match self.cfg.bar.music {
+            Music::Full => None,
+            Music::Buttons => matches!(self.pill(), Pill::Media).then_some(Island::Pill),
+            Music::WithClock => self.track.is_some().then_some(Island::Status),
+        }
+    }
+    /// There is nothing to tell and the music is beside the clock, so the pill is not needed.
+    pub fn pill_rests(&self) -> bool {
+        self.song_on() == Some(Island::Status) && matches!(self.pill(), Pill::Idle)
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
+        let track = self.track.as_ref().filter(|_| self.cfg.bar.music != Music::WithClock);
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
@@ -606,13 +622,13 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if track.is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if track.is_some() {
             Pill::Media
         } else {
             Pill::Idle

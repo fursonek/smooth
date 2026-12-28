@@ -234,6 +234,10 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        if self.pointed_song() != self.st.unfold {
+            // Not for a pointer that only passes by, and not at once when it slips off.
+            self.later(Tick::Unfold, if self.st.unfold.is_none() { 120 } else { 260 });
+        }
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -267,6 +271,27 @@ impl App {
             }
         }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
+    }
+
+    /// The screen on which the music is under the pointer.
+    fn pointed_song(&self) -> Option<isize> {
+        let ((win, slot, _), (_, x, _)) = (self.hover?, self.pointer?);
+        let n = self.index(win).filter(|n| self.is_island(*n, slot))?;
+        let s = self.screens[n].surface(slot)?;
+        let r = s.page.out.song?.offset(s.rect.x, 0.0);
+        (x >= r.x && x < r.right()).then_some(self.screens[n].m.id)
+    }
+    /// Open the music under the pointer, or fold it again.
+    pub fn unfold(&mut self) {
+        if !matches!(self.grab, Grab::None) {
+            return self.after(Tick::Unfold, 200);
+        }
+        let to = self.pointed_song();
+        if to != self.st.unfold {
+            self.st.unfold = to;
+            self.hide_tip();
+            self.dirty |= topic::PILL | topic::MEDIA;
+        }
     }
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
@@ -868,7 +893,7 @@ impl App {
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
         let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
-        let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Pill)).unwrap_or_default();
+        let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.home()).unwrap_or_default();
         At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
     }
     /// The surface that has the keyboard.
@@ -1236,10 +1261,11 @@ impl App {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
+                let target = if self.st.pill_rests() { Island::Status } else { Island::Pill };
+                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(i), _)) if i == target);
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
-                    if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
+                    if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].home()) {
                         self.open_soft(What::Home, m, r);
                     }
                 }
