@@ -86,7 +86,8 @@ impl StashItem {
     pub fn link(&self) -> Option<&str> {
         let StashKind::Text(t) = &self.kind else { return None };
         let t = t.trim();
-        ((t.starts_with("https://") || t.starts_with("http://")) && t.len() > 10 && !t.contains(char::is_whitespace)).then_some(t)
+        let web = ["https://", "http://"].iter().any(|s| t.get(..s.len()).is_some_and(|p| p.eq_ignore_ascii_case(s)));
+        (web && t.len() > 10 && !t.contains(char::is_whitespace)).then_some(t)
     }
     /// The colour, when the text is `#rrggbb` and nothing else.
     pub fn color(&self) -> Option<Color> {
@@ -376,6 +377,21 @@ mod tests {
         assert_eq!(of(text("  one\r\n\ttwo  ")).line(), "one two");
         assert_eq!(of(StashKind::Files(vec!["a.txt".into(), "b.png".into()])).face(), Some("b.png"));
         assert!(is_picture(r"C:\a.b\c.PnG") && !is_picture(r"C:\a.png\c") && !is_picture("png"));
+    }
+    #[test]
+    fn copied_web_links_have_case_insensitive_schemes() {
+        let of = |t: &str| StashItem { id: 1, at: 0, pinned: false, kind: text(t), picture: None };
+        let urls = ["https://Example.com/Path?Q=A", "HTTPS://Example.com/Path?Q=A", "hTtP://Example.com/Path?Q=A"];
+        for url in urls {
+            assert_eq!(of(&format!(" {url} ")).link(), Some(url));
+        }
+        for not_a_link in ["see HTTPS://example.com", "HTTPS://example.com and more", "FTP://example.com/x", "https://", "abcde🌐example.com"] {
+            assert_eq!(of(not_a_link).link(), None);
+        }
+        let mut s = Stash::default();
+        s.push(text("HTTPS://example.com/AbC"), 1, None);
+        s.push(text("an unrelated note"), 2, None);
+        assert_eq!(s.find("link", Sort::All), [1]);
     }
     #[test]
     fn screenshots() {
