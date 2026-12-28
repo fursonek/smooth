@@ -912,8 +912,8 @@ mod tests {
         ];
         let days = 10;
         let counts = st.cal_day_counts(origin, days);
-        for i in 0..days {
-            assert_eq!(counts[i] as usize, st.agenda(origin.add(i as i64)).len(), "day offset {i}");
+        for (i, &count) in counts.iter().enumerate() {
+            assert_eq!(count as usize, st.agenda(origin.add(i as i64)).len(), "day offset {i}");
         }
     }
     #[test]
