@@ -552,3 +552,7 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Palette = Paletta
+Tinted = Színezett
+Tinted follows the wallpaper; Glass is the neutral glass look = A Színezett követi a háttérképet; az Üveg a semleges üveg megjelenés
+Glass uses the live background = Az Üveg az élő hátteret használja

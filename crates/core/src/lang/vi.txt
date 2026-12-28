@@ -555,3 +555,7 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Palette = Bảng màu
+Tinted = Pha màu
+Tinted follows the wallpaper; Glass is the neutral glass look = Pha màu theo hình nền; Kính là giao diện kính trung tính
+Glass uses the live background = Kính dùng nền trực tiếp

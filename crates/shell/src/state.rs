@@ -733,7 +733,7 @@ mod tests {
     fn settings_keeps_a_non_glass_palette_under_the_glass_skin() {
         let mut cfg = Config::default();
         cfg.look.skin = Skin::Glass;
-        let st = State::new(cfg, os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let st = State::new(cfg, os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         assert!(st.pal.glass, "the shell palette is the glass one");
         assert!(!st.system_palette().glass, "settings keep the ordinary theme palette");
     }

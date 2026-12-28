@@ -551,3 +551,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Palette = Tavolozza
+Tinted = Tinta
+Tinted follows the wallpaper; Glass is the neutral glass look = Tinta segue lo sfondo; Vetro è l’aspetto vetro neutro
+Glass uses the live background = Vetro usa lo sfondo in tempo reale

@@ -552,3 +552,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Palette = Palette
+Tinted = Getönt
+Tinted follows the wallpaper; Glass is the neutral glass look = „Getönt“ folgt dem Hintergrundbild; „Glas“ ist der neutrale Glas-Look
+Glass uses the live background = Glas verwendet den Live-Hintergrund
