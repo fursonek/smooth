@@ -1107,7 +1107,21 @@ impl App {
             VK_G => "ms-gamebar:",
             VK_I => "ms-settings:",
             VK_P => "DisplaySwitch.exe",
-            VK_E => "explorer.exe",
+            VK_E => {
+                // A folder handler the user registered with Windows (such as Arke) takes Win+E: the home folder is
+                // opened through the shell, so Windows itself uses the handler and whatever switches it was given.
+                // Explorer keeps the key when there is none, or when the shell cannot open the folder.
+                if let Some(home) = util::other_folder_handler().then(util::home).flatten() {
+                    self.close(false);
+                    util::thread("open", move || {
+                        if !util::open(&home) {
+                            util::run("explorer.exe", "", false);
+                        }
+                    });
+                    return;
+                }
+                "explorer.exe"
+            }
             VK_R => {
                 self.close(false);
                 return util::thread("run", || {

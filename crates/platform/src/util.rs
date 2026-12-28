@@ -261,6 +261,30 @@ pub fn edit(path: &str) -> bool {
 pub fn reveal(path: &str) {
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
+/// The program a folder `open` command line starts: the quoted path, or the first word.
+fn started_by(command: &str) -> Option<&str> {
+    let c = command.trim();
+    let exe = match c.strip_prefix('"') {
+        Some(rest) => &rest[..rest.find('"')?],
+        None => c.split_whitespace().next()?,
+    };
+    (!exe.is_empty()).then_some(exe)
+}
+/// The program a folder `open` command line starts, when it is not Explorer itself.
+fn other_handler(command: &str) -> Option<&str> {
+    let exe = started_by(command)?;
+    let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe);
+    (!name.eq_ignore_ascii_case("explorer.exe")).then_some(exe)
+}
+/// Whether the user has made a program other than Explorer the folder handler. Windows picks it when the shell opens
+/// a folder; Arke registers `Folder\shell\open\command` under the user's classes. The value is only read, never run.
+pub fn other_folder_handler() -> bool {
+    reg_text(HKEY_CLASSES_ROOT, r"Folder\shell\open\command", "").is_some_and(|command| other_handler(&command).is_some())
+}
+/// The signed-in user's home folder.
+pub fn home() -> Option<String> {
+    std::env::var("USERPROFILE").ok().filter(|p| !p.is_empty())
+}
 
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
@@ -396,5 +420,26 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn folder_open_commands_name_their_program() {
+        assert_eq!(super::started_by(r#""C:\Program Files\Arke\arke.exe" "%1""#), Some(r"C:\Program Files\Arke\arke.exe"));
+        assert_eq!(super::started_by(r#"D:\WinApp\Arke\arke.exe "%1""#), Some(r"D:\WinApp\Arke\arke.exe"));
+        assert_eq!(super::started_by(r#"C:\Users\রহিম\Arke\arke.exe "%1""#), Some(r"C:\Users\রহিম\Arke\arke.exe"));
+        assert_eq!(super::started_by("  explorer.exe  "), Some("explorer.exe"));
+        assert_eq!(super::started_by(r#""C:\Windows\explorer.exe" /root,"#), Some(r"C:\Windows\explorer.exe"));
+        assert_eq!(super::started_by("%SystemRoot%\\Explorer.exe"), Some("%SystemRoot%\\Explorer.exe"));
+        assert_eq!(super::started_by(""), None);
+        assert_eq!(super::started_by("   "), None);
+        assert_eq!(super::started_by(r#""""#), None);
+        assert_eq!(super::started_by(r#""C:\Windows\explorer.exe"#), None);
+    }
+    #[test]
+    fn explorer_is_not_another_handler() {
+        assert_eq!(super::other_handler(r#""C:\Windows\explorer.exe" "%1""#), None);
+        assert_eq!(super::other_handler("explorer.exe"), None);
+        assert_eq!(super::other_handler("%SystemRoot%\\Explorer.exe"), None);
+        assert_eq!(super::other_handler(r#""D:\WinApp\Arke\arke.exe" "%1""#), Some(r"D:\WinApp\Arke\arke.exe"));
+        assert_eq!(super::other_handler(""), None);
     }
 }
