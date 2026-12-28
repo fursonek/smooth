@@ -263,28 +263,23 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
-/// The tray panel on the left: icons dropped here stay on the bar. Empty, it shows where to drop.
+/// The tray panel on the left: icons dropped here stay on the bar. The arrow always stays, so there is
+/// always a place to drop a tray icon and a way to open the tray list.
 fn tray_dock(f: &mut Flow, st: &State, ctx: Ctx) {
-    let c = f.c;
     let hot = st.tray_over;
     let pins: Vec<_> = st.cfg.bar.tray_dock.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key)).collect();
-    if pins.is_empty() {
-        f.gap(5.0);
-        f.add(32.0, |ui, r| {
-            let q = r.center(30.0, 30.0);
-            if hot {
-                ui.p.fill(q, 9.0, ui.c.accent.alpha(0.32));
-            }
-            ui.p.icon(g::UP, q, 13.0, if hot { ui.c.accent } else { ui.c.dim });
-            let s = ui.spot(q, tr("Tray panel"), 11.0, Act::Open(What::Quick(Quick::Tray)));
-            s.tip = Some(tr("Tray panel").into());
-        });
-        f.gap(5.0);
-        return;
-    }
+    f.gap(5.0);
+    f.add(32.0, |ui, r| {
+        let q = r.center(30.0, 30.0);
+        if hot {
+            ui.p.fill(q, 9.0, ui.c.accent.alpha(0.32));
+        }
+        ui.p.icon(g::UP, q, 13.0, if hot { ui.c.accent } else { ui.c.dim });
+        let s = ui.spot(q, tr("Tray panel"), 11.0, Act::Open(What::Quick(Quick::Tray)));
+        s.tip = Some(tr("Tray panel").into());
+    });
     let slots = ((ctx.w * 0.18 / 32.0) as usize).max(2);
     let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
-    f.gap(5.0);
     for &i in &pins[..visible] {
         f.add(32.0, |ui, r| {
             let q = r.center(32.0, 32.0);
@@ -302,7 +297,6 @@ fn tray_dock(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     f.gap(5.0);
-    let _ = c;
 }
 
 /// A small tile that hides every window on the screen, and brings them back.
