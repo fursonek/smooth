@@ -140,6 +140,27 @@ impl Services {
     }
 }
 
+/// The screens for the settings. Two of the same make get a number, from left to right.
+fn displays(all: &[util::Monitor], names: &HashMap<String, util::MonitorName>) -> Vec<Display> {
+    let name = |m: &util::Monitor| match names.get(&m.name) {
+        Some(n) if !n.label.is_empty() => n.label.clone(),
+        _ => tr("Screen {}").replace("{}", m.name.trim_start_matches(|c: char| !c.is_ascii_digit())),
+    };
+    all.iter()
+        .map(|m| {
+            let label = name(m);
+            let same = || all.iter().filter(|o| name(o) == label);
+            let before = same().filter(|o| (o.x, o.y) < (m.x, m.y)).count();
+            Display {
+                key: names.get(&m.name).map_or_else(|| m.name.clone(), |n| n.path.clone()),
+                name: if same().count() > 1 { format!("{label} ({})", before + 1) } else { label },
+                size: (m.w, m.h),
+                primary: m.primary,
+            }
+        })
+        .collect()
+}
+
 /// How it was started.
 #[derive(Clone, Copy, Default)]
 pub struct Run {
@@ -1221,11 +1242,17 @@ impl App {
         jobs::wallpaper(&self.link, main, v);
     }
 
-    fn monitors(&self) -> Vec<util::Monitor> {
+    /// The screens that get a bar. Notes on the way which ones there are to choose from.
+    fn monitors(&mut self) -> Vec<util::Monitor> {
         let all = util::monitors();
+        let displays = displays(&all, &util::monitor_names());
+        let keys: Vec<String> = displays.iter().map(|d| d.key.clone()).collect();
+        if self.st.displays != displays {
+            self.st.displays = displays;
+            self.dirty = topic::ALL;
+        }
         match self.run.screens {
-            0 if self.st.cfg.bar.all_screens => all,
-            0 => all.into_iter().take(1).collect(),
+            0 => all.into_iter().zip(self.st.cfg.bar.screens(&keys)).filter(|x| x.1).map(|x| x.0).collect(),
             bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
         }
     }
@@ -1239,6 +1266,7 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
+        self.st.bars = self.screens.iter().map(|s| s.m.id).collect();
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -2124,7 +2152,7 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens || was.bar.screens_off != now.bar.screens_off {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.

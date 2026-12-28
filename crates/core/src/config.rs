@@ -186,6 +186,8 @@ pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
+    /// Screens without a bar even so, by what the system calls them. Those not named here, new ones too, have one.
+    pub screens_off: Vec<String>,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
@@ -218,6 +220,29 @@ impl Bar {
                 let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
                 self.order.insert(at, Island::Tray);
             }
+        }
+    }
+}
+
+impl Bar {
+    /// Which of the connected screens have a bar, the main one first. There is always one: without any nobody could get to
+    /// the settings, and which screens are connected changes.
+    pub fn screens(&self, all: &[String]) -> Vec<bool> {
+        let mut on: Vec<bool> = all.iter().enumerate().map(|(n, s)| if self.all_screens { !self.screens_off.contains(s) } else { n == 0 }).collect();
+        if !on.contains(&true) {
+            on.iter_mut().take(1).for_each(|x| *x = true);
+        }
+        on
+    }
+    /// Give a screen a bar or take it away. The last one stays.
+    pub fn toggle_screen(&mut self, screen: &str, all: &[String]) {
+        let on: Vec<&String> = all.iter().zip(self.screens(all)).filter(|x| x.1).map(|x| x.0).collect();
+        // One that only stood in for the others has a bar of its own from here on.
+        self.screens_off.retain(|s| !on.contains(&s));
+        if !on.iter().any(|s| *s == screen) {
+            self.screens_off.retain(|s| s != screen);
+        } else if on.len() > 1 {
+            self.screens_off.push(screen.to_owned());
         }
     }
 }
@@ -342,6 +367,7 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
+            screens_off: vec![],
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
@@ -488,6 +514,31 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn a_bar_on_some_screens() {
+        let all = ["main", "left", "strip"].map(String::from);
+        let mut b = Config::parse("[bar]\nmagnify = false").bar;
+        assert_eq!(b.screens(&all), [true, true, true], "as before there was a choice");
+        b.toggle_screen("strip", &all);
+        assert_eq!(b.screens(&all), [true, true, false]);
+        assert_eq!(b.screens(&["main", "strip", "new"].map(String::from)), [true, false, true]);
+        b.toggle_screen("main", &all);
+        assert_eq!(b.screens(&all), [false, true, false]);
+        b.toggle_screen("left", &all);
+        assert_eq!(b.screens(&all), [false, true, false], "the last one stays");
+        // The only one with a bar is unplugged, so the main one stands in, until another is chosen beside it.
+        let two = ["main", "strip"].map(String::from);
+        assert_eq!(b.screens(&two), [true, false]);
+        b.toggle_screen("strip", &two);
+        assert_eq!(b.screens(&two), [true, true]);
+        b.toggle_screen("strip", &two);
+        let mut c = Config { bar: b, ..Config::default() };
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.screens_off, ["strip"]);
+        c.bar.all_screens = false;
+        assert_eq!(c.bar.screens(&all), [true, false, false]);
+        assert!(c.bar.screens(&[]).is_empty());
     }
 
     #[test]

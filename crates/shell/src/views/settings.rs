@@ -240,7 +240,17 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
-            l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+            let choice = cfg.bar.all_screens && st.displays.len() > 1;
+            l.toggle(tr("On every screen"), if choice { tr("Switch off the ones that should have no bar") } else { "" }, cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+            if choice {
+                let all: Rc<[String]> = st.displays.iter().map(|d| d.key.clone()).collect();
+                for (d, on) in st.displays.iter().zip(cfg.bar.screens(&all)) {
+                    let size = format!("{} × {}", d.size.0, d.size.1);
+                    let sub = if d.primary { format!("{}, {size}", tr("Main screen")) } else { size };
+                    let (key, all) = (d.key.clone(), all.clone());
+                    l.switch(&d.name, &sub, on, Act::Set(Rc::new(move |c| c.bar.toggle_screen(&key, &all))));
+                }
+            }
             if cfg.bar.all_screens {
                 l.pick(
                     tr("Open apps"),

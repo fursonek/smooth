@@ -432,8 +432,22 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// All screens with a bar.
+    pub bars: Vec<isize>,
+    /// All that are connected, the main one first, with a bar or without.
+    pub displays: Vec<Display>,
     pub claude_ready: bool,
     pub autostart: bool,
+}
+
+/// A screen, as the settings list it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Display {
+    /// Stays the same when the computer or the screen starts again.
+    pub key: String,
+    pub name: String,
+    pub size: (i32, i32),
+    pub primary: bool,
 }
 
 impl State {
@@ -512,6 +526,8 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            bars: vec![],
+            displays: vec![],
             claude_ready: false,
             autostart: false,
         }
@@ -574,17 +590,21 @@ impl State {
         let b = &self.cfg.bar;
         b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
     }
+    /// Whether a window counts as being on a screen. Those on a screen without a bar are with the main one, or no bar had them.
+    fn belongs(&self, w: &os::wins::Win, monitor: isize) -> bool {
+        w.monitor == monitor || monitor == self.main && !self.bars.contains(&w.monitor)
+    }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
         let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect();
-        let own: Vec<_> = all.iter().copied().filter(|w| w.monitor == monitor).collect();
+        let own: Vec<_> = all.iter().copied().filter(|w| self.belongs(w, monitor)).collect();
         if own.is_empty() || !self.own_only(monitor) {
             all
         } else {
@@ -667,7 +687,7 @@ mod tests {
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        st.main = 1;
+        (st.main, st.bars) = (1, vec![1, 2]);
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
             st.owner.insert(hwnd, id.into());
@@ -683,6 +703,9 @@ mod tests {
         assert_eq!(windows(&st, "b", 2), [12], "better the one elsewhere than a second one");
         st.cfg.bar.apps_on = AppsOn::Own;
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a1 b1".into(), "a1".into()));
+        // Nor may the windows on a screen without a bar.
+        st.bars = vec![1];
+        assert_eq!((shown(&st, 1), windows(&st, "a", 1)), ("pin0 a2 b1".into(), vec![10, 11]));
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
