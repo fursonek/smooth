@@ -41,6 +41,7 @@ pub enum Tick {
     Stats,
     /// Something the pill shows has run out.
     Pill,
+    MediaGap,
     Windows,
     /// Is anything covering a screen?
     Look,
@@ -164,6 +165,7 @@ pub struct App {
     pub shown: Shown,
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
+    pending_track: Option<media::Track>,
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
@@ -287,6 +289,7 @@ impl App {
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
+            pending_track: None,
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -575,6 +578,10 @@ impl App {
                     },
                 };
                 let _ = self.to.stats.send(ask);
+            }
+            Tick::MediaGap => {
+                let track = self.pending_track.take();
+                self.apply_track(track);
             }
             Tick::Pill => {
                 let now = Instant::now();
@@ -914,6 +921,20 @@ impl App {
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
     }
 
+    fn apply_track(&mut self, track: Option<media::Track>) {
+        let st = &mut self.st;
+        match track.as_ref().and_then(|t| t.cover.as_ref()) {
+            Some(p) if st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, p)) => {}
+            Some(p) => {
+                let tint = smooth_core::color::accent(&p.rgba());
+                st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
+            }
+            None => st.cover = None,
+        }
+        st.track = track;
+        self.dirty |= topic::MEDIA;
+    }
+
     pub fn message(&mut self, m: Msg) {
         let st = &mut self.st;
         match m {
@@ -923,18 +944,15 @@ impl App {
                 self.dirty |= topic::PLAYERS;
             }
             Msg::Track(t) => {
-                let new = t.as_ref().and_then(|t| t.cover.clone());
-                match new {
-                    Some(p) => {
-                        if !st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, &p)) {
-                            let tint = smooth_core::color::accent(&p.rgba());
-                            st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
-                        }
-                    }
-                    None => st.cover = None,
+                // Windows may briefly report a pause or no session between tracks.
+                if st.hold_track(t.as_ref()) {
+                    self.pending_track = t;
+                    self.after(Tick::MediaGap, 350);
+                } else {
+                    self.cancel(Tick::MediaGap);
+                    self.pending_track = None;
+                    self.apply_track(t);
                 }
-                st.track = t;
-                self.dirty |= topic::MEDIA;
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);

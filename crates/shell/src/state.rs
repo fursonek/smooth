@@ -618,6 +618,12 @@ impl State {
             Pill::Idle
         }
     }
+    /// Keep the pill while a session disappears briefly or would give way to an event or agent.
+    pub fn hold_track(&self, next: Option<&os::media::Track>) -> bool {
+        let Some(current) = &self.track else { return false };
+        let Some(next) = next else { return true };
+        current.playing && !next.playing && current.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
+    }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.name.starts_with("T3 Code"))

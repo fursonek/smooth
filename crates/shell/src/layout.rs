@@ -119,6 +119,45 @@ mod tests {
         Gfx::fonts().unwrap()
     }
     #[test]
+    fn track_changes_keep_the_bar_still() {
+        use crate::{state::What, views};
+        use Island::*;
+        let sh = shared();
+        for width in [1366.0, 1707.0, 1920.0] {
+            let (mut ctx, mut st) = screen(width, 1080.0);
+            st.cfg.bar.order = vec![Disk, Memory, Cpu, Status, Apps, Pill, Ai];
+            st.track = Some(smooth_platform::media::Track {
+                app: "player".into(),
+                title: "X".into(),
+                artist: String::new(),
+                cover: None,
+                playing: true,
+                position: 0.0,
+                duration: 120.0,
+                at: std::time::Instant::now(),
+                can_next: true,
+                can_prev: true,
+                can_seek: true,
+                sources: 1,
+            });
+            let before = islands(&st, &sh, &mut ctx, None);
+            assert!(st.hold_track(None));
+            let mut paused = st.track.clone().unwrap();
+            paused.playing = false;
+            assert!(!st.hold_track(Some(&paused)));
+            st.events.push(smooth_core::ics::Event { title: "Meeting".into(), place: String::new(), start: st.now + 600, end: st.now + 1200, all_day: false });
+            assert!(st.hold_track(Some(&paused)));
+            let key = views::key(&st, &What::Island(Pill));
+            let track = st.track.as_mut().unwrap();
+            track.title = "A long track title that needs to scroll inside the music pill".into();
+            track.artist = "Artist".into();
+            assert!(!st.hold_track(st.track.as_ref()));
+            let after = islands(&st, &sh, &mut ctx, None);
+            assert_eq!(before, after);
+            assert_eq!(views::change(&key, &views::key(&st, &What::Island(Pill))), views::Change::InPlace);
+        }
+    }
+    #[test]
     fn tray_only_takes_space_for_visible_pins() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
