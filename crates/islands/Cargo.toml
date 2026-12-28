@@ -1,0 +1,13 @@
+[package]
+name = "smooth-islands"
+description = "Clawd, who shows what Claude Code is doing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+smooth-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+windows.workspace = true

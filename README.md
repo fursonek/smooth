@@ -170,6 +170,20 @@ your computer and from the status line of Claude Code, which you can connect and
 signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
 
+## Clawd
+
+**Clawd** sits on the bar and shows what Claude Code is doing: types, reads, looks something up, waits for you. Next to him are the limits, five hours
+first, then the week. A click opens the panel with your accounts and tasks: go to the tab of a task, open a closed one again, start a new one, or answer a
+permission or a question without going to the terminal.
+
+1. Switch Clawd on under *Settings → Bar → Plugins*.
+2. Click him, then the gear, and turn on your Claude Code. Windows and WSL are both there, with every `.claude-…` folder.
+3. Restart the sessions that were open.
+
+This adds hooks and a status line to the `settings.json` of that Claude Code. The first time a copy stays beside it as `settings.json.before-clawd`,
+and turning it off takes out only what was added. If you have a status line of your own it stays, but then Clawd cannot see the limits. If you only use
+Claude Desktop, there is nothing to connect: Clawd shows the limits the app keeps on your computer, but not your chats. Nothing of this leaves your computer.
+
 ## Limits from anywhere
 
 *Settings → AI limits → Something else* takes the path of a JSON file or an `https://` address. Whatever can write this
@@ -212,6 +226,14 @@ while ($true) {
 |---|---|
 | `icon` | an emoji, or a glyph of Segoe Fluent Icons |
 | `text` | what the island says, up to 40 characters |
+| `sprite` | a picture instead of the icon, up to 24 × 14 squares: `{"rows": ["a.a", ".a."], "colors": {"a": "#d97757"}}` |
+| `meters` | up to two thin bars on the island instead of the text: `[{"text": "5h", "value": 0.4}]` |
+| `gone` of a row | it can be swiped away or closed, and this is sent then. A `caption` can have a `side` too |
+| `text`, `buttons` of a row | longer text in as many lines as it takes, and up to five buttons below it, like `button`; `on` makes one stand out |
+| `head` | on top of the panel: `{"title": "…", "sub": "…", "sprite": {…}, "settings": "id"}`; with `settings` there is a gear |
+| `tabs` | up to five to choose from: `[{"text": "main", "id": "t1", "on": true}]`; a click sends the `id` |
+| `card`, `switch`, `side`, `icon` of a row | a card like in the settings, with an icon on the left. `"switch": true` puts a switch on the right, and a click sends the `id` of the row; `"side": {"text": "Look", "id": "l"}` puts a small button there |
+| `button` | below the rows: `{"text": "Build again", "id": "b"}` |
 | `panel` | rows of the panel a click opens, up to 50: `[{"title": "main", "sub": "Failed", "url": "https://…"}]` |
 
 Every line replaces the one before, and lines that are not such JSON are skipped. A row with a `url` opens that page; only `http://` and

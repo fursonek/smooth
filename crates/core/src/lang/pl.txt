@@ -558,3 +558,4 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+What Claude Code is doing, and its limits = Co robi Claude Code i jego limity

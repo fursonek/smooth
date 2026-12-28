@@ -407,6 +407,7 @@ impl App {
                 }
             }
             Act::Plugin(id, what) => self.click_plugin(id, &what),
+            Act::PluginGone(id, what) => self.gone(id, &what),
             Act::PluginRestart(id) => self.restart_plugin(id),
             Act::ColorPicker => {
                 self.close(false);

@@ -561,3 +561,4 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+What Claude Code is doing, and its limits = Claude Code ne yapıyor ve sınırları

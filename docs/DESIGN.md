@@ -229,6 +229,13 @@ is shown instead.
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
+## Clawd
+
+`crates/islands` has Clawd. He speaks the protocol of the plugins, but the program is `smooth.exe` with another option, so there is
+still one file. Claude Code runs `smooth --clawd-hook` at each event; that writes `plugins/claude/sessions/<id>.json`, and `smooth --clawd` reads the
+folder twice a second. A question goes the same way through `asks/`: the hook waits for a file with the answer, and gives up when the terminal was faster.
+`connect.rs` puts the hooks into the `settings.json` of Claude Code and takes out only its own. Paths of WSL are read through `\\wsl.localhost`.
+
 ## Plugins
 
 A plugin is a process that prints lines; the README has the format. `core/plugins.rs` reads the lines, `platform/plugins.rs` runs the process,

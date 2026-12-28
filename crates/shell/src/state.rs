@@ -232,6 +232,8 @@ pub enum Act {
     Update,
     /// Tell a plugin what was clicked.
     Plugin(Id, String),
+    /// A row of a plugin was sent away.
+    PluginGone(Id, String),
     PluginRestart(Id),
     ColorPicker,
     Quit,
@@ -400,6 +402,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// The row of a plugin that is being swiped away, and how far it is.
+    pub swipe: Option<(Id, String, f32)>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -490,6 +494,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            swipe: None,
             tray: vec![],
             weather: None,
             towns: vec![],

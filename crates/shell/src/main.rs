@@ -77,6 +77,14 @@ fn main() {
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
+        "--clawd" | "--clawd-hook" => {
+            let dir = plugins::dir().join(plugins::CLAWD);
+            if first == "--clawd" {
+                smooth_islands::clawd::run(&util::data_dir(), &dir)
+            } else {
+                smooth_islands::hook::run(&dir)
+            }
+        }
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {

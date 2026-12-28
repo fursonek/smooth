@@ -12,6 +12,7 @@ use std::time::Duration;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
 /// The longest line, in bytes. Whoever writes more is ended.
 const LINE: u64 = 256 << 10;
@@ -33,6 +34,8 @@ pub struct Plugin {
 }
 impl Plugin {
     pub fn send(&self, line: String) {
+        // A click may ask it to bring some window to the front, which Windows grants only to whoever had the last word.
+        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         let _ = self.to.send(line);
     }
 }

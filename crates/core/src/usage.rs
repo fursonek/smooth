@@ -298,11 +298,42 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
     list.iter().filter_map(plan).collect()
 }
 
+/// What to call the account that has this folder as its `CLAUDE_CONFIG_DIR`: `.claude-work` is `work`, and so is `work/.claude`.
+/// The folder may be one of Linux. The name is also part of a file name.
+pub fn claude_account(dir: &str) -> String {
+    let own = |part: &str| {
+        let p = part.trim_start_matches('.');
+        let p = match p.get(..6) {
+            Some(c) if c.eq_ignore_ascii_case("claude") => &p[6..],
+            _ => p,
+        };
+        let p: String = p.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).take(40).collect();
+        p.trim_matches('-').to_string()
+    };
+    dir.split(['/', '\\']).rev().filter(|p| !p.is_empty() && !p.ends_with(':')).take(2).map(own).find(|n| !n.is_empty()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { label: String::new(), used, resets_at, length }
+    }
+    #[test]
+    fn accounts_of_claude_have_names() {
+        for (dir, name) in [
+            (r"C:\Users\me\.claude-work", "work"),
+            ("/home/me/.claude-2/", "2"),
+            (r"D:\work\.claude", "work"),
+            ("/home/me/.config/Claude_Team", "Team"),
+            (r"C:\Users\me\private", "private"),
+            ("/home/me/.claude-a:b", "a-b"),
+            ("/home/me/рабочий", "рабочий"),
+            (r"C:\.claude", ""),
+            ("", ""),
+        ] {
+            assert_eq!(claude_account(dir), name, "{dir}");
+        }
     }
     #[test]
     fn reads_claude() {

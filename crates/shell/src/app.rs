@@ -39,6 +39,8 @@ pub enum Tick {
     Minute,
     Second,
     Stats,
+    /// Two fingers have stopped swiping.
+    Swipe,
     /// Something the pill shows has run out.
     Pill,
     Windows,
@@ -624,6 +626,7 @@ impl App {
                     self.close(false);
                 }
             }
+            Tick::Swipe => self.swiped(false),
             Tick::Reveal => {
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
