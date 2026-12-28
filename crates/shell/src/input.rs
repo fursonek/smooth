@@ -267,17 +267,23 @@ impl App {
             }
         }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
-        self.cancel(Tick::Peek);
-        match peek_change(self.peeked, self.peek_target().map(|t| t.0)) {
+        match peek_change(self.peeked, self.peek_target().map(|t| t.0), self.peek_panel_hovered()) {
             Peek::Wait => self.after(Tick::Peek, 400),
             Peek::Switch => self.peek_now(),
             Peek::End => self.end_peek(),
-            Peek::Keep => {}
+            // Hold the last preview while crossing the padding between thumbnails.
+            Peek::Gap if !self.waiting(Tick::Peek) => self.after(Tick::Peek, 120),
+            Peek::Gap => {}
+            Peek::Keep => self.cancel(Tick::Peek),
         }
     }
 
-    pub fn peek_target(&self) -> Option<(isize, isize)> {
-        if self.run.hands_off || self.shown.menu.is_some() || !matches!(self.grab, Grab::None) || !matches!(self.panel(), Some(What::Windows(_))) {
+    pub fn peek_panel_hovered(&self) -> bool {
+        !self.run.hands_off && self.shown.menu.is_none() && matches!(self.grab, Grab::None) && matches!(self.panel(), Some(What::Windows(_))) && matches!(self.hover, Some((_, Slot::Pop, _)))
+    }
+
+    fn peek_target(&self) -> Option<(isize, isize)> {
+        if !self.peek_panel_hovered() {
             return None;
         }
         let (input, Slot::Pop, Some(place)) = self.hover? else { return None };
@@ -287,6 +293,7 @@ impl App {
         self.st.wins.iter().any(|w| w.hwnd == *h).then_some((*h, screen.show))
     }
     pub fn peek_now(&mut self) {
+        self.cancel(Tick::Peek);
         if let Some(target) = self.peek_target() {
             if wins::exists(target.0) && wins::peek(Some(target)) {
                 self.peeked = Some(target.0);
@@ -1328,14 +1335,16 @@ enum Peek {
     Wait,
     Switch,
     Keep,
+    Gap,
     End,
 }
 
-fn peek_change(current: Option<isize>, target: Option<isize>) -> Peek {
-    match (current, target) {
-        (None, Some(_)) => Peek::Wait,
-        (Some(_), None) => Peek::End,
-        (Some(a), Some(b)) if a != b => Peek::Switch,
+fn peek_change(current: Option<isize>, target: Option<isize>, inside: bool) -> Peek {
+    match (current, target, inside) {
+        (None, Some(_), _) => Peek::Wait,
+        (Some(_), None, true) => Peek::Gap,
+        (Some(_), None, false) => Peek::End,
+        (Some(a), Some(b), _) if a != b => Peek::Switch,
         _ => Peek::Keep,
     }
 }
@@ -1379,11 +1388,13 @@ mod tests {
 
     #[test]
     fn previews_wait_once_switch_immediately_and_end_on_leave() {
-        assert_eq!(peek_change(None, Some(1)), Peek::Wait);
-        assert_eq!(peek_change(Some(1), Some(1)), Peek::Keep);
-        assert_eq!(peek_change(Some(1), Some(2)), Peek::Switch);
-        assert_eq!(peek_change(Some(2), None), Peek::End);
-        assert_eq!(peek_change(None, None), Peek::Keep);
+        assert_eq!(peek_change(None, Some(1), true), Peek::Wait);
+        assert_eq!(peek_change(Some(1), Some(1), true), Peek::Keep);
+        assert_eq!(peek_change(Some(1), None, true), Peek::Gap);
+        assert_eq!(peek_change(Some(1), Some(2), true), Peek::Switch);
+        assert_eq!(peek_change(Some(2), None, false), Peek::End);
+        assert_eq!(peek_change(None, None, true), Peek::Keep);
+        assert_eq!(peek_change(None, None, false), Peek::Keep);
     }
 
     #[test]

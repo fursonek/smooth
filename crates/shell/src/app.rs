@@ -438,7 +438,7 @@ impl App {
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
         }
-        if self.peeked.is_some() && self.peek_target().is_none() {
+        if self.peeked.is_some_and(|h| !self.peek_panel_hovered() || !self.st.wins.iter().any(|w| w.hwnd == h)) {
             self.end_peek();
         }
         let now = Instant::now();
