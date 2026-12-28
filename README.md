@@ -49,6 +49,12 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it.
 
+**Workspaces** remember where your apps go. Arrange your windows, type `workspace Study` in Start and press Enter.
+Do the same again to bring them back. Type `workspace` to choose, update or delete a layout. Under **Save workspace**, choose
+**Remember last session** to keep the last layout across restarts. Choose **Forget last session** to stop and clear it.
+Nothing reopens until you ask. Smooth keeps one visible, non-minimised window per app it recognises in Start.
+Each app decides which documents or tabs to reopen.
+
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,

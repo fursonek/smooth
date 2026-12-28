@@ -99,6 +99,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "workspaces" => {
+            let area = rect(0., 0., 1600., 900.);
+            let slot = |i: usize| smooth_core::workspace::Slot::capture(&st.apps[i].id, "Main", area, area, true).unwrap();
+            st.workspaces.named.insert("Study".into(), vec![slot(1), slot(5)]);
+            st.workspaces.session = Some(vec![slot(0), slot(1), slot(4)]);
+            st.workspaces.started();
+            st.selected = 0;
+            st.drafts.insert(Field::Search, TextBox::new(tr("Workspace")));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, tr("Workspace"));
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

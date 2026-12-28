@@ -113,18 +113,20 @@ fn process_aumid(pid: u32) -> Option<String> {
         r.is_ok().then(|| text(&b))
     }
 }
-fn owner_of(h: HWND) -> Owner {
+fn app_pid(h: HWND) -> u32 {
     unsafe {
-        let mut pid = 0;
-        GetWindowThreadProcessId(h, Some(&mut pid));
         // Store apps live inside a frame that belongs to someone else.
         if class(h) == "ApplicationFrameWindow" {
             if let Ok(c) = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None) {
-                GetWindowThreadProcessId(c, Some(&mut pid));
+                return pid(c);
             }
         }
-        Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
+        pid(h)
     }
+}
+fn owner_of(h: HWND) -> Owner {
+    let pid = app_pid(h);
+    Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
 }
 
 impl Lister {
@@ -285,6 +287,47 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
         Some(Landing { monitor: id_of(to), seen: if maximized { from(new.rcWork) } else { seen }, place, maximized })
     }
 }
+fn work(monitor: isize) -> Option<Rect> {
+    let (l, t, r, b) = crate::taskbar::work_area(monitor)?;
+    (r > l && b > t).then(|| rect(l as f32, t as f32, (r - l) as f32, (b - t) as f32))
+}
+
+/// Keep the normal rectangle even for a maximised window, so restoring it later still works.
+pub fn snapshot(win: &Win, app: &str, screen: &crate::util::Monitor) -> Option<smooth_core::workspace::Slot> {
+    let area = work(screen.id)?;
+    let w = hwnd(win.hwnd);
+    unsafe {
+        if app_pid(w) != win.pid || IsIconic(w).as_bool() {
+            return None;
+        }
+        let maximized = IsZoomed(w).as_bool();
+        let bounds = if maximized {
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            GetWindowPlacement(w, &mut p).ok()?;
+            let mut r = from(p.rcNormalPosition);
+            r.x += area.x - screen.x as f32;
+            r.y += area.y - screen.y as f32;
+            r
+        } else {
+            let mut r = RECT::default();
+            GetWindowRect(w, &mut r).ok()?;
+            from(r)
+        };
+        smooth_core::workspace::Slot::capture(app, &screen.name, area, bounds, maximized)
+    }
+}
+
+pub fn restore(win: &Win, slot: &smooth_core::workspace::Slot, screens: &[crate::util::Monitor]) -> bool {
+    if app_pid(hwnd(win.hwnd)) != win.pid {
+        return false;
+    }
+    // The primary display comes first.
+    let Some(screen) = screens.iter().find(|m| m.name == slot.display).or_else(|| screens.first()) else { return false };
+    let Some(area) = work(screen.id) else { return false };
+    let place = slot.place(area);
+    move_to(win.hwnd, &Landing { monitor: screen.id, seen: place, place, maximized: slot.maximized })
+}
+
 /// Move it there. `false` when Windows does not allow it, because the program
 /// runs as administrator. A program that hangs moves when it is back.
 pub fn move_to(h: isize, l: &Landing) -> bool {
@@ -658,6 +701,25 @@ pub fn describe(exe: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_moves_only_the_window_it_captured() {
+        let screens = crate::util::monitors();
+        let screen = &screens[0];
+        let area = work(screen.id).unwrap();
+        unsafe {
+            let w = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("sample"), WS_POPUP, area.x as i32 + 12, area.y as i32 + 20, 240, 120, None, None, None, None).unwrap();
+            let mut win = Win { hwnd: id(w), title: title(id(w)), aumid: String::new(), exe: String::new(), pid: pid(w), minimized: false, monitor: screen.id };
+            let slot = snapshot(&win, "sample", screen).unwrap();
+            SetWindowPos(w, None, 0, 0, 50, 50, SWP_NOACTIVATE | SWP_NOZORDER).unwrap();
+            win.pid = 0;
+            assert!(!restore(&win, &slot, &screens));
+            win.pid = pid(w);
+            assert!(restore(&win, &slot, &screens));
+            assert_eq!(snapshot(&win, "sample", screen), Some(slot));
+            DestroyWindow(w).unwrap();
+        }
+    }
 
     #[test]
     fn a_window_shows_the_icon_it_was_given() {

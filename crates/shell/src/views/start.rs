@@ -1,6 +1,7 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
+use crate::workspace::Command;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
@@ -186,15 +187,33 @@ fn results(ui: &mut Ui, mut a: Rect) {
     side = side.inset(14.0, 16.0);
     let file = matches!(h.icon, IconRef::File(_));
     let pic = side.cut_top(if file { 76.0 } else { 62.0 });
-    match &h.icon {
-        IconRef::File(p) => ui.picture(&IconRef::File(format!("preview:{p}")), pic.center(110.0, 72.0)),
-        i => ui.picture(i, pic.center(58.0, 58.0)),
+    let preview = match &h.act {
+        Act::Workspace(Command::Open(Some(name))) => st.workspaces.named.get(name),
+        Act::Workspace(Command::Open(None)) => Some(&st.workspaces.previous),
+        _ => None,
+    };
+    if let Some(slots) = preview {
+        let mut row = pic.center(slots.len().min(5) as f32 * 50.0, 44.0);
+        for slot in slots.iter().take(5) {
+            let icon = st.app(&slot.app).map_or(IconRef::Glyph(g::WINDOW), |a| IconRef::App(a.id.clone()));
+            ui.picture(&icon, row.cut_left(50.0).center(40.0, 40.0));
+        }
+    } else {
+        match &h.icon {
+            IconRef::File(p) => ui.picture(&IconRef::File(format!("preview:{p}")), pic.center(110.0, 72.0)),
+            i => ui.picture(i, pic.center(58.0, 58.0)),
+        }
     }
     side.cut_top(10.0);
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);
-    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
+    let label = match h.act {
+        Act::Workspace(Command::Save(_)) => tr("Save workspace"),
+        Act::Workspace(Command::Name) => tr("Name workspace"),
+        _ => tr("Open"),
+    };
+    ui.button(side.cut_top(36.0), None, label, Kind::Primary, Act::Result(st.selected));
     for (gl, l, act) in &h.more {
         if side.h < LINE {
             break;

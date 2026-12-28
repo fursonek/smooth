@@ -42,6 +42,8 @@ pub enum Tick {
     /// Something the pill shows has run out.
     Pill,
     Windows,
+    RememberWindows,
+    PlaceWindows,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -102,6 +104,7 @@ const LOOK: u64 = 6 * 60 * 60_000;
 /// What must be written to disk.
 #[derive(Default)]
 pub struct Unsaved {
+    pub workspaces: bool,
     pub config: bool,
     pub todos: bool,
     pub own: bool,
@@ -165,6 +168,7 @@ pub struct App {
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
+    pub restoring: Option<crate::workspace::Restore>,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
@@ -260,6 +264,8 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.workspaces = store::load(&file("workspaces.json"));
+        st.workspaces.started();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -288,6 +294,7 @@ impl App {
             dirty: topic::ALL,
             timers: vec![],
             unsaved: Unsaved::default(),
+            restoring: None,
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
@@ -593,6 +600,8 @@ impl App {
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
             Tick::Level => self.level(),
+            Tick::RememberWindows => self.remember_windows(),
+            Tick::PlaceWindows => self.place_windows(),
             Tick::Windows => {
                 self.windows();
                 self.look_around();
@@ -981,14 +990,25 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
-            Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::List) => {
+                // Moving a window on the same monitor need not change the list.
+                if st.workspaces.session.is_some() {
+                    self.later(Tick::RememberWindows, 3000);
+                }
+                self.after(Tick::Windows, 40);
+            }
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
             }
-            Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Moved) => {
+                if st.workspaces.session.is_some() {
+                    self.later(Tick::RememberWindows, 3000);
+                }
+                self.after(Tick::Look, 60);
+            }
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
                 if self.bubble.1.window(Instant::now()) {
@@ -1042,6 +1062,10 @@ impl App {
                 st.apps = v;
                 self.mend_pins();
                 self.windows();
+                // An app with its own ID can keep that ID when Start finishes loading.
+                if self.st.workspaces.session.is_some() {
+                    self.later(Tick::RememberWindows, 3000);
+                }
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
@@ -1430,7 +1454,14 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        let remember = st.workspaces.session.is_some() && (owner != st.owner || list != st.wins);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if remember {
+            self.later(Tick::RememberWindows, 3000);
+        }
+        if self.restoring.is_some() {
+            self.after(Tick::PlaceWindows, 300);
+        }
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
@@ -2203,6 +2234,9 @@ impl App {
         }
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();
+        }
+        if u.workspaces {
+            ok &= store::save(&file("workspaces.json"), &st.workspaces).is_ok();
         }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.

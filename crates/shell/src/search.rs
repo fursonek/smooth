@@ -106,6 +106,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
+    crate::workspace::results(st, q, &mut v);
     if let Some(s) = quickadd::timer(q) {
         v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
     }
@@ -185,6 +186,23 @@ mod tests {
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
     }
+    #[test]
+    fn workspaces_are_explicit_and_saving_never_overwrites_a_name() {
+        use crate::workspace::Command;
+        let mut st = state();
+        let area = smooth_core::rect(0., 0., 800., 600.);
+        let slot = smooth_core::workspace::Slot::capture("notepad", "main", area, area, false).unwrap();
+        let first = |st: &State, q| results(st, q).remove(0).act;
+        assert!(matches!(first(&st, "workspace Study"), Act::Workspace(Command::Save(n)) if n == "Study"));
+        st.workspaces.named.insert("Study".into(), vec![slot.clone()]);
+        assert!(matches!(first(&st, "workspace STUDY"), Act::Workspace(Command::Open(Some(n))) if n == "Study"));
+        assert!(!matches!(first(&st, "study"), Act::Workspace(_)));
+        assert!(matches!(first(&st, "workspace"), Act::Workspace(Command::Name)));
+        st.workspaces.session = Some(vec![slot]);
+        st.workspaces.started();
+        assert!(matches!(first(&st, "workspace"), Act::Workspace(Command::Open(None))));
+    }
+
     #[test]
     fn the_obvious_answer_comes_first() {
         let st = state();

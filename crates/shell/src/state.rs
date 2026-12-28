@@ -152,6 +152,7 @@ pub enum Claude {
 #[derive(Clone)]
 pub enum Act {
     None,
+    Workspace(crate::workspace::Command),
     Open(What),
     Toggle(What),
     Close,
@@ -357,6 +358,7 @@ pub struct State {
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
+    pub workspaces: smooth_core::workspace::Workspaces,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     pub names: HashMap<String, String>,
@@ -449,6 +451,7 @@ impl State {
             user: String::new(),
             apps: vec![],
             wins: vec![],
+            workspaces: Default::default(),
             owner: Default::default(),
             names: Default::default(),
             active: 0,
