@@ -14,6 +14,7 @@ pub mod widgets;
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
 use smooth_compose::painter::Shared;
+use smooth_core::config::Island;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
@@ -107,6 +108,8 @@ pub fn topics(w: &What) -> u32 {
 pub struct Key {
     shell: String,
     content: String,
+    /// Where it lies among the pages of the same panel, from left to right. They slide past each other.
+    pub at: i32,
 }
 
 /// How much of a surface a change replaces.
@@ -146,12 +149,16 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
+        What::Start => (format!("start{}", start::searching(st)), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
     };
-    Key { shell, content }
+    let at = match w {
+        What::Start => start::searching(st) as i32,
+        _ => 0,
+    };
+    Key { shell, content, at }
 }
 
 /// Size in units of the interface, before scaling.
@@ -191,13 +198,15 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
+        What::Widget(smooth_core::config::Island::Apps) | What::Windows(_) => 24.0,
         _ => 28.0,
     }
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
+        // All of it stays when a panel opens: see `still`.
+        What::Island(Island::Status) => {}
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
@@ -220,6 +229,51 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
     }
+}
+
+/// What stays in its place while pages slide past each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Still {
+    /// The search. `draw` leaves room for it.
+    Field,
+    /// One of the buttons of an island, also while that is a panel. It gets the room beside them.
+    Button(usize),
+}
+/// `row`: whether the panel has the buttons of its island.
+pub fn still(st: &State, sh: &Shared, ctx: Ctx, w: &What, row: bool) -> Vec<Still> {
+    match w {
+        _ if row || *w == What::Island(Island::Status) => (0..bar::buttons(st, sh, ctx).len()).map(Still::Button).collect(),
+        What::Start => vec![Still::Field],
+        _ => vec![],
+    }
+}
+pub fn draw_still(ui: &mut Ui, s: Still, w: &What) {
+    match s {
+        Still::Field => start::field(ui),
+        Still::Button(i) => bar::button(ui, w, i),
+    }
+}
+/// All of it in one picture.
+pub fn draw_all(ui: &mut Ui, w: &What) {
+    match w {
+        What::Island(i) => bar::draw(ui, *i),
+        _ => draw(ui, w),
+    }
+    if *w == What::Start {
+        start::field(ui);
+    }
+}
+/// Whether an island keeps its buttons in sight when it turns into a panel.
+pub fn keeps_row(i: Island) -> bool {
+    i == Island::Status
+}
+/// How large an island gets when it turns into a panel.
+pub fn grown(st: &State, sh: &Shared, ctx: Ctx, i: Island, w: &What) -> (f32, f32) {
+    if !keeps_row(i) {
+        return size(st, sh, ctx, w);
+    }
+    let (s, row) = (size(st, sh, Ctx { h: ctx.h - bar::H, ..ctx }, w), bar::size(st, sh, ctx, i));
+    (s.0.max(row.0), s.1 + row.1)
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
@@ -256,5 +310,20 @@ mod tests {
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
+    }
+    #[test]
+    fn the_search_lies_right_of_the_start_menu_and_is_as_wide() {
+        use crate::state::Field;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let (start, wide) = (key(&st, &What::Start), start::size(&st, ctx).0);
+        // Only spaces are not a search yet.
+        for (text, at) in [(" ", 0), ("a", 1), ("ab", 1)] {
+            st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new(text));
+            let now = key(&st, &What::Start);
+            assert_eq!((now.at, change(&start, &now) == Change::Page), (at, at == 1));
+            assert_eq!(start::size(&st, ctx).0, wide);
+        }
     }
 }

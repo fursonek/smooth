@@ -196,6 +196,8 @@ pub struct Bar {
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    /// The island of the apps grows with its icons, so that they stay in it.
+    pub swell: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -236,6 +238,8 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    /// Opens from the date and the time too when they are clicked, not only from the pill.
+    pub in_place: bool,
     pub focus_minutes: i64,
 }
 
@@ -348,6 +352,7 @@ impl Default for Bar {
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
+            swell: true,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
@@ -361,7 +366,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, in_place: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {

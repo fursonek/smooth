@@ -112,6 +112,8 @@ pub struct Spot {
     pub role: Role,
     /// Corner radius of the hover highlight; `None`: no highlight.
     pub glow: Option<f32>,
+    /// Where the highlight is, if it lies around a picture and is magnified with it.
+    pub hug: Option<Rect>,
     /// A slider's value.
     pub value: f32,
     /// Shown in a bubble while hovering.
@@ -141,6 +143,7 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    Glyph(char, Color),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -149,6 +152,7 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Glyph(a, x), Drawn::Glyph(b, y)) => a == b && x == y,
             _ => false,
         }
     }
@@ -170,6 +174,8 @@ pub struct Out {
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+    /// A place sunk into the glass, and how round it is. Its shade is gone when the glass is small.
+    pub hollow: Option<(Rect, f32)>,
 }
 
 pub struct Ui<'a, 'p> {
@@ -178,6 +184,8 @@ pub struct Ui<'a, 'p> {
     pub c: Palette,
     pub out: Out,
     pub ctx: Ctx,
+    /// For a picture: there is no compositor that would lay anything under it.
+    pub flat: bool,
 }
 
 /// What depends on the screen the view is on.
@@ -199,7 +207,7 @@ pub enum Kind {
 
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
-        Ui { p, st, c: st.pal, out: Out::default(), ctx }
+        Ui { p, st, c: st.pal, out: Out::default(), ctx, flat: false }
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
@@ -232,6 +240,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             detail: String::new(),
             role: Role::Button,
             glow: Some(glow),
+            hug: None,
             value: 0.0,
             tip: None,
             drag: None,
@@ -305,7 +314,14 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
-        self.p.fill(r, (r.h / 2.0).min(14.0), if on { self.c.raised } else { self.c.well });
+        let q = (r.h / 2.0).min(14.0);
+        if f == Field::Search && self.flat {
+            sunk(self.p, &self.c, r, q);
+        } else if f == Field::Search {
+            self.out.hollow = Some((r, q));
+        } else {
+            self.p.fill(r, q, if on { self.c.raised } else { self.c.well });
+        }
         let mut a = r.inset(14.0, 0.0);
         if let Some(gl) = glyph {
             self.p.icon(gl, a.cut_left(18.0), 15.0, self.c.dim);
@@ -400,11 +416,22 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// A hollow in the glass: its upper edge throws a small shadow into it.
+pub fn sunk(p: &Painter, c: &Palette, r: Rect, radius: f32) {
+    let (shade, shadow) = c.sunk;
+    p.fill(r, radius, shade);
+    p.fill_gradient(r, radius, &[(0.0, shadow.alpha(shadow.a * 0.7)), (5.0 / r.h, shadow.alpha(shadow.a * 0.2)), (11.0 / r.h, shadow.alpha(0.0))], false);
+    for (i, k) in [0.45, 0.22, 0.08].into_iter().enumerate() {
+        let i = i as f32;
+        p.stroke(r.inset(i, i), radius - i, 1.0, shadow.alpha(shadow.a * k));
+    }
+}
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Glyph(g, col) => p.icon(*g, r, (r.h * 0.62).round(), *col),
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

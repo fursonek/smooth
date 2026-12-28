@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -41,7 +42,7 @@ impl App {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
-                if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
+                if matches!(at.slot, Slot::Bar(i) if self.shown.panel.as_ref().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
@@ -53,11 +54,14 @@ impl App {
                 self.open(w, Some(at.monitor), from)
             }
             Act::Toggle(w) => {
-                if self.is_open(&w, at.monitor) && !self.soft {
+                // The brief opens where it was clicked, and moves there if it is open in the other place.
+                let own = at.slot == Slot::Bar(Island::Status) && w == What::Home && self.st.cfg.home.in_place && !self.st.cfg.bar.floating_panels;
+                let island = own.then_some(Island::Status);
+                if self.is_open(&w, at.monitor) && !self.soft && self.shown.panel.as_ref().is_some_and(|p| p.at == island) {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
-                    self.open(w, Some(at.monitor), from)
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(Island::Apps))).then_some(at.from);
+                    self.open_in(w, Some(at.monitor), from, island)
                 }
             }
             Act::Close => self.close(true),

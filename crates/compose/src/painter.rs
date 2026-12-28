@@ -196,7 +196,8 @@ pub struct Painter<'a> {
     gfx: &'a Gfx,
     base: Matrix3x2,
     pub scale: f32,
-    pub size: (f32, f32),
+    /// What a view may fill, if not all of it. The rest belongs to something else.
+    pub room: Rect,
     /// What can be seen of the area; anything outside is not worth drawing.
     seen: Rect,
     clips: Vec<Rect>,
@@ -218,13 +219,13 @@ impl<'a> Painter<'a> {
             dc.SetTransform(&base);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
-        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![] }
+        Self { dc, gfx, base, scale, room: rect(0.0, 0.0, size.0, size.1), seen: rect(0.0, 0.0, size.0, size.1), clips: vec![] }
     }
     pub fn shared(&self) -> &'a Shared {
         &self.gfx.shared
     }
     pub fn area(&self) -> Rect {
-        rect(0.0, 0.0, self.size.0, self.size.1)
+        self.room
     }
     /// Whether any of `a` shows.
     pub fn sees(&self, a: Rect) -> bool {

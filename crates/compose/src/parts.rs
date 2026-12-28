@@ -43,7 +43,12 @@ pub struct Frame {
     shape: CompositionSpriteShape,
     line: f32,
     at: Cell<Option<Rect>>,
+    /// Holds its place while a lens decides how much larger it is drawn.
+    base: Option<CompositionPropertySet>,
 }
+const PLACE: [&HSTRING; 4] = [h!("Offset.X"), h!("Offset.Y"), h!("Size.X"), h!("Size.Y")];
+const BASE: [&HSTRING; 4] = [h!("x"), h!("y"), h!("w"), h!("h")];
+const ROUND: &HSTRING = h!("q");
 
 impl Frame {
     /// `line`: thickness of the outline; 0 for a filled highlight.
@@ -58,9 +63,36 @@ impl Frame {
             shape.SetStrokeThickness(line)?;
         }
         visual.Shapes()?.Append(&shape)?;
-        let f = Frame { visual, geo, shape, line, at: Cell::new(None) };
+        let f = Frame { visual, geo, shape, line, at: Cell::new(None), base: None };
         f.color(gfx, col)?;
         Ok(f)
+    }
+    /// From now on it grows and moves with what is in it, `pad` away from that on every side. It may get `room`
+    /// larger than its area.
+    pub fn magnified(mut self, lens: &Lens, by: Growth, pad: f32, room: f32) -> Result<Frame> {
+        let c = self.visual.Compositor()?;
+        let base = c.CreatePropertySet()?;
+        for n in BASE {
+            base.InsertScalar(n, 0.0)?;
+        }
+        base.InsertScalar(ROUND, 0.0)?;
+        let area = self.visual.Size()?;
+        self.visual.SetOffset(v3(0.0, -room))?;
+        self.visual.SetSize(v2(area.X, area.Y + room * 2.0))?;
+        let (more, shift) = (by.at("(g.x + g.w / 2)"), by.shift);
+        for (name, e) in [
+            (h!("Offset"), format!("Vector2(g.x - (g.w - {pad} * 2) * {more} / 2, g.y + {room} + l.k * {shift} - (g.h - {pad} * 2) * {more} / 2)")),
+            (h!("Size"), format!("Vector2(g.w + (g.w - {pad} * 2) * {more}, g.h + (g.h - {pad} * 2) * {more})")),
+            // As round as it is meant to be when it is large, and a circle as long as it is too small for that.
+            (h!("CornerRadius"), format!("Vector2(1, 1) * Min(g.q, Min(g.w + (g.w - {pad} * 2) * {more}, g.h + (g.h - {pad} * 2) * {more}) / 2)")),
+        ] {
+            let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(e))?;
+            e.SetReferenceParameter(h!("g"), &base)?;
+            lens.bind(&e)?;
+            self.geo.StartAnimation(name, &e)?;
+        }
+        self.base = Some(base);
+        Ok(self)
     }
     pub fn color(&self, gfx: &Gfx, col: Color) -> Result<()> {
         let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
@@ -82,13 +114,19 @@ impl Frame {
         let i = self.line / 2.0;
         let a = r.inset(i, i);
         let q = (radius - i).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
-        self.geo.SetCornerRadius(v2(q, q))?;
+        match &self.base {
+            Some(b) => b.InsertScalar(ROUND, radius)?,
+            None => self.geo.SetCornerRadius(v2(q, q))?,
+        }
         match on.filter(|_| was.is_some()) {
             Some(k) => self.shape_to(a, k)?,
             None => {
-                self.geo.SetOffset(v2(a.x, a.y))?;
-                self.geo.SetSize(v2(a.w, a.h))?;
-                Self::parts(a).into_iter().try_for_each(|(n, v)| put(&self.geo, n, v))?;
+                if self.base.is_none() {
+                    self.geo.SetOffset(v2(a.x, a.y))?;
+                    self.geo.SetSize(v2(a.w, a.h))?;
+                }
+                let (o, parts) = self.parts(a)?;
+                parts.into_iter().try_for_each(|(n, v)| put(&o, n, v))?;
             }
         }
         if was.is_none() {
@@ -97,10 +135,16 @@ impl Frame {
         Ok(())
     }
     fn shape_to(&self, a: Rect, on: Spring) -> Result<()> {
-        Self::parts(a).into_iter().try_for_each(|(n, v)| go(&self.geo, n, None, v, Some(on), Duration::ZERO))
+        let (o, parts) = self.parts(a)?;
+        parts.into_iter().try_for_each(|(n, v)| go(&o, n, None, v, Some(on), Duration::ZERO))
     }
-    fn parts(a: Rect) -> [(&'static HSTRING, f32); 4] {
-        [(h!("Offset.X"), a.x), (h!("Offset.Y"), a.y), (h!("Size.X"), a.w), (h!("Size.Y"), a.h)]
+    /// What holds the four numbers of its place, and their names there.
+    fn parts(&self, a: Rect) -> Result<(CompositionObject, [(&'static HSTRING, f32); 4])> {
+        let (o, n) = match &self.base {
+            Some(b) => (b.cast()?, BASE),
+            None => (self.geo.cast()?, PLACE),
+        };
+        Ok((o, [(n[0], a.x), (n[1], a.y), (n[2], a.w), (n[3], a.h)]))
     }
     /// Draw in by `by` under a finger, and out again with 0.
     pub fn squeeze(&self, by: f32, on: Option<Spring>) -> Result<()> {
@@ -175,10 +219,14 @@ impl Wave {
 /// A line of text too long for its place, passing by with soft edges.
 pub struct Marquee {
     pub visual: SpriteVisual,
-    _text: Layer,
+    text: Layer,
     _mask: Layer,
 }
 impl Marquee {
+    /// Stay where it has got to.
+    pub fn stop(&self) -> Result<()> {
+        self.text.brush().StopAnimation(h!("Offset.X"))
+    }
     pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, text: &str, style: TextStyle) -> Result<Marquee> {
         let c = &gfx.compositor;
         // The edge on the left lies before the text, so its first letter is whole at rest.
@@ -213,7 +261,7 @@ impl Marquee {
         a.SetDuration(span(Duration::from_secs_f32(rest + go)))?;
         a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
         line.brush().StartAnimation(h!("Offset.X"), &a)?;
-        Ok(Marquee { visual, _text: line, _mask: mask })
+        Ok(Marquee { visual, text: line, _mask: mask })
     }
 }
 
@@ -274,7 +322,37 @@ impl Caret {
     }
 }
 
-/// How far the pointer reaches: icons near it grow. One per bar.
+/// What a lens does to things. Sizes are physical pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct Growth {
+    /// So much of their size is added to all of them,
+    pub all: f32,
+    /// and so much to the one right under the pointer.
+    pub more: f32,
+    /// How far from the pointer that begins.
+    pub reach: f32,
+    /// How far down they go meanwhile.
+    pub shift: f32,
+}
+/// Growth falls off from a round top, so that nothing jerks when the pointer passes a middle, and fades out
+/// slowly. This part of the reach is round.
+const SOFT: f32 = 1.0 / 16.0;
+impl Growth {
+    /// The same as the formula, for something `far` from the pointer.
+    pub fn of(&self, far: f32) -> f32 {
+        let soft = self.reach * SOFT;
+        let near = (1.0 - (far.hypot(soft) - soft) / self.reach).max(0.0);
+        self.all + self.more * near * near
+    }
+    /// What is added to something with its middle at `x`, as a formula in which `l` is the lens.
+    fn at(&self, x: &str) -> String {
+        let Growth { all, more, reach, .. } = self;
+        let soft = reach * SOFT;
+        format!("(l.k * ({all} + {more} * Square(Max(0, 1 - (Sqrt(Square({x} - l.x) + {soft} * {soft}) - {soft}) / {reach}))))")
+    }
+}
+
+/// While the pointer is over a bar its icons grow, and those near it a little more. One per bar.
 pub struct Lens {
     pub props: CompositionPropertySet,
 }
@@ -285,25 +363,28 @@ impl Lens {
         props.InsertScalar(h!("k"), 0.0)?;
         Ok(Lens { props })
     }
-    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
-    pub fn attach(&self, v: &Visual, reach: f32, max: f32) -> Result<()> {
-        let c = v.Compositor()?;
-        let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
-        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
-        e.SetReferenceParameter(h!("l"), &self.props)?;
-        e.SetScalarParameter(h!("r"), reach)?;
-        e.SetScalarParameter(h!("m"), max - 1.0)?;
+    /// Let a visual grow around its centre point. Where it is counts in the coordinates of the lens.
+    pub fn attach(&self, v: &Visual, by: Growth) -> Result<()> {
+        let more = by.at("(this.Target.Offset.X + this.Target.Size.X / 2)");
+        let e = v.Compositor()?.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + {more}, 1 + {more}, 1)")))?;
+        self.bind(&e)?;
         v.StartAnimation(h!("Scale"), &e)
+    }
+    /// Let a visual go down by `y` while the lens is at work.
+    pub fn shift(&self, v: &Visual, y: f32) -> Result<()> {
+        let e = v.Compositor()?.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(0, l.k * {y}, 0)")))?;
+        self.bind(&e)?;
+        v.StartAnimation(h!("Offset"), &e)
+    }
+    /// Let `l` in a formula be this lens.
+    pub(crate) fn bind(&self, e: &ExpressionAnimation) -> Result<()> {
+        e.SetReferenceParameter(h!("l"), &self.props)
     }
     pub fn follow(&self, x: f32) -> Result<()> {
         self.props.InsertScalar(h!("x"), x)
     }
     /// 1 while the pointer is over the bar, 0 otherwise.
-    pub fn strength(&self, k: f32, time: Duration) -> Result<()> {
-        let c = self.props.Compositor()?;
-        let a = c.CreateScalarKeyFrameAnimation()?;
-        a.InsertKeyFrame(1.0, k)?;
-        a.SetDuration(span(time.max(Duration::from_millis(1))))?;
-        self.props.StartAnimation(h!("k"), &a)
+    pub fn strength(&self, k: f32, on: Option<Spring>) -> Result<()> {
+        go(&self.props, h!("k"), None, k, on, Duration::ZERO)
     }
 }

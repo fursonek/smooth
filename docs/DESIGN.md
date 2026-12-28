@@ -15,7 +15,7 @@ This is the map: what the parts are, which rules hold them together, and the rea
 ## Crates
 
 ```
-motion   springs; no dependencies            ┐
+motion   springs, drawn curves; no deps       ┐
 shapes   colours, palettes, rectangles       ├ MIT or Apache-2.0, usable on their own
 compose  glass, text, small moving parts     ┘
 core     settings, dates, search, parsers, which button belongs to which window
@@ -41,7 +41,7 @@ Above the painted content come live window pictures from the window manager (`co
 ## Glass
 
 A `Glass` is a backdrop, a tint, a rim, a shadow and content. All of them are tied by expressions to **five numbers in one property
-set**: x, y, width, height, corner radius. The springs run on those numbers. The parts cannot drift apart while the shape
+set**: x, y, width, height, corner radius. The movements run on those numbers. The parts cannot drift apart while the shape
 changes, because none of them has a size of its own.
 
 Three backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
@@ -52,18 +52,24 @@ blur between backdrop and tint that takes care of those (`Glass::over`).
 
 ## Movement
 
-`motion` describes springs by angular frequency and damping, and keeps an exact model of each one that runs. When a movement is
-interrupted, the model supplies the position and the velocity at that moment and the next spring starts from there. This avoids asking
-the compositor, whose answer would be a frame old.
+How an island opens and closes was drawn, and `motion/drawn.rs` has the keys and handles of that drawing, with a spring and without. A longer way takes the same
+time, and what goes past the end is limited (`Motion::open`, `Motion::close`). Everything else runs on springs, described by angular
+frequency and damping.
+
+A movement of the glass or of its content is a list of steps (`Moving`), and the compositor plays exactly those. When it is
+interrupted, the list supplies the place and the speed at that moment, which avoids asking the compositor, whose answer would be a
+frame old. The speed runs out softly within 80 ms, and the next movement sets out from rest meanwhile. The two are simply added, so a
+drawn curve stays what it is, and nothing is yanked round.
 
 Measured, because the documentation says otherwise: what the Windows spring animation calls `Period` is `1/ω`, not the time of one
 oscillation.
 
 Three things move on layers of their own, so that they never have to know about each other:
 
-- An island sits in a *carrier* (`compose/play.rs`) that takes it over the edge of the screen and back. All islands set out from the pointer: the delay grows
-  with the distance to it, and what is close starts smaller and is damped less, so it swings further. That is why the bar looks fullest where the
-  pointer is. A carrier that is called back halfway turns around where it is.
+- An island sits in a *carrier* (`compose/play.rs`) that takes it over the edge of the screen and back, as drawn (`Motion::reveal`,
+  `Motion::hide`). They set out one after another, beginning at the pointer. A carrier that is called back halfway turns around where it is.
+- The island with the time keeps its buttons in sight when it turns into a panel (`views::Still::Button`). Each is a small page of its own, tied
+  to the edge of the glass, and the panel gets the room beside them. They spread as the glass gets wider, and what is above them slides past.
 - An app icon is two visuals. The outer one glides along the bar and grows under the pointer, by an expression; the inner one is squashed by a click
   and hops.
 - The highlight of a button is squeezed, and a round light clipped to the button spreads from the click. It is thrown away afterwards.

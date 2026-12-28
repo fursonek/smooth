@@ -2,10 +2,11 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_compose::parts::Growth;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -14,6 +15,8 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// Between the edge of an island and what is round in it, on every side: highlights and covers.
+const EDGE: f32 = 4.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -22,6 +25,48 @@ const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
+/// Between an app icon and the highlight around it.
+pub const HUG: f32 = 3.0;
+/// Between the highlight of an app icon and the edge of the screen's side of the island.
+fn below(st: &State) -> f32 {
+    (H / 2.0 + 1.0 - st.cfg.bar.icon_size / 2.0 - HUG).max(2.0)
+}
+/// How much all app icons grow while the pointer is over their island, and the one under it on top of that.
+const ALL: f32 = 0.15;
+const MORE: f32 = 0.45;
+/// How far from the pointer that begins: the neighbour gets about half of it, the next one a sixth.
+const REACH: f32 = 130.0;
+/// Large icons grow less, or two of them would overlap. They are closest with the pointer between them.
+fn more(st: &State) -> f32 {
+    let between = Growth { all: 0.0, more: 1.0, reach: REACH, shift: 0.0 }.of(SLOT / 2.0);
+    ((SLOT / st.cfg.bar.icon_size - 1.0 - ALL) / between).clamp(0.0, MORE)
+}
+/// The size of the highlight around the largest icon.
+fn largest(st: &State) -> f32 {
+    st.cfg.bar.icon_size * (1.0 + ALL + more(st)) + HUG * 2.0
+}
+/// How much higher the island of the apps gets, so that the largest icon has as much room above as below.
+pub fn swell(st: &State) -> Option<f32> {
+    (st.cfg.bar.magnify && st.cfg.bar.swell).then(|| (largest(st) + below(st) * 2.0 - H).max(0.0))
+}
+/// How far that takes its lower edge down.
+pub fn down(st: &State) -> f32 {
+    swell(st).filter(|_| st.cfg.bar.edge == Edge::Top).unwrap_or(0.0)
+}
+/// What happens to the app icons meanwhile, at a scale of `k`. They grow around their middle. When
+/// their island does too, the row moves so far that the largest one keeps its distance to the lower edge.
+pub fn growth(st: &State, k: f32) -> Growth {
+    let rise = swell(st).map_or(0.0, |_| st.cfg.bar.icon_size * (ALL + more(st)) / 2.0);
+    Growth { all: ALL, more: more(st), reach: REACH * k, shift: (down(st) - rise) * k }
+}
+/// What the island of the apps has beside the first and the last of them: again as much as below.
+pub fn ends(st: &State) -> f32 {
+    match swell(st) {
+        Some(_) => (below(st) + (largest(st) - SLOT) / 2.0).max(4.0).round(),
+        None => 5.0,
+    }
+}
+
 /// Lays things out from left to right. Without a painter it only measures.
 struct Flow<'u, 'a, 'p> {
     ui: Option<&'u mut Ui<'a, 'p>>,
@@ -29,6 +74,17 @@ struct Flow<'u, 'a, 'p> {
     c: Palette,
     x: f32,
     h: f32,
+    /// The panel that is open next to it.
+    open: Option<&'u What>,
+    /// Where its buttons are, and the only one to draw, if not all of them.
+    parts: Vec<Part>,
+    only: Option<usize>,
+}
+/// One of several buttons of an island: where it begins and how wide it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
+    pub x: f32,
+    pub w: f32,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
@@ -56,7 +112,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st) } else { H };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, open: None, parts: vec![], only: None };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
@@ -82,7 +138,23 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, open: None, parts: vec![], only: None }, st, ctx, i);
+}
+/// The buttons of the island with the time, which stay while one of their panels is open.
+pub fn buttons(st: &State, sh: &Shared, ctx: Ctx) -> Vec<Part> {
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H, open: None, parts: vec![], only: None };
+    island(&mut f, st, ctx, Island::Status);
+    f.parts
+}
+/// The part of any further room that is left of button `i` out of `n`: they spread over all of it, from end to end.
+pub fn spread(i: usize, n: usize) -> f32 {
+    i as f32 / (n.max(2) - 1) as f32
+}
+/// Only one of them, in an area of its own.
+pub fn button(ui: &mut Ui, open: &What, i: usize) {
+    let (st, ctx, c, sh) = (ui.st, ui.ctx, ui.c, ui.p.shared());
+    let Some(part) = buttons(st, sh, ctx).get(i).copied() else { return };
+    island(&mut Flow { ui: Some(ui), sh, c, x: -part.x, h: H, open: Some(open), parts: vec![], only: Some(i) }, st, ctx, Island::Status);
 }
 
 /// What an island says, in words.
@@ -269,19 +341,30 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
-            f.gap(6.0);
+            f.gap(EDGE);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
+                let hidden = if f.only.is_some_and(|i| i != f.parts.len()) { f.ui.take() } else { None };
+                if matches!((&act, f.open), (Act::Toggle(w), Some(o)) if w.same(o)) {
+                    // Its light goes under what is drawn, so find out how wide that is.
+                    let ui = f.ui.take();
+                    draw(f);
+                    let w = f.x - from + 18.0;
+                    (f.ui, f.x) = (ui, from);
+                    f.add(0.0, |ui, _| ui.p.fill(rect(from, EDGE, w, H - EDGE * 2.0), 16.0, c.glow));
+                }
                 // The clickable area goes under what is drawn, so reserve it first.
                 f.gap(9.0);
                 draw(f);
                 f.gap(9.0);
-                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                let r = rect(from, EDGE, f.x - from, f.h - EDGE * 2.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
                     s.alt = Act::Open(What::Menu(Menu::Bar));
                     s.detail = detail;
                 }
+                f.ui = f.ui.take().or(hidden);
+                f.parts.push(Part { x: from, w: r.w });
             };
             if let Some(w) = &st.weather {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
@@ -316,7 +399,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
-            f.gap(6.0);
+            f.gap(EDGE);
             return;
         }
         _ => {}
@@ -458,12 +541,18 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    let icon = st.cfg.bar.icon_size;
-    f.gap(5.0);
+    let size = st.cfg.bar.icon_size;
+    let place = |r: Rect| rect(r.cx() - size / 2.0, r.cy() - size / 2.0 - 1.0, size, size);
+    let hug = |r: Rect| place(r).inset(-HUG, -HUG);
+    // The corners of the highlight run along those of the island, which are around the same point.
+    let round = super::radius(&What::Island(Island::Apps), H + swell(st).unwrap_or(0.0)) - below(st);
+    // They touch, so that there is always one with the highlight.
+    let spot = |r: Rect| r.center(SLOT, 34.0);
+    f.gap(ends(st));
     f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
-        let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
+        ui.out.sprites.push(Sprite { key: START.into(), r: place(r), draw: Drawn::Mark, magnify: true });
+        let s = ui.spot(spot(r), tr("Start"), round, Act::Toggle(What::Start));
+        s.hug = Some(hug(r));
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
@@ -475,18 +564,18 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let s = ui.spot(spot(r), &format!("{name}{open}"), round, Act::App(t.id.clone()));
+            s.hug = Some(hug(r));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             let draw = match ui.st.icon(key) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
+            ui.out.sprites.push(Sprite { key: t.id.clone(), r: place(r), draw, magnify: true });
             if !t.windows.is_empty() {
                 let w = if on {
                     16.0
@@ -502,18 +591,23 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite {
+                    key: format!("dot:{}", t.id),
+                    r: rect(r.cx() - w / 2.0, (r.bottom() - below(st) / 2.0 - 1.7).min(r.bottom() - 4.2), w, 2.6),
+                    draw: Drawn::Dot(col),
+                    magnify: false,
+                });
             }
         });
     }
     if n < tasks.len() {
         f.add(SLOT, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
-            ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
-            ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+            ui.out.sprites.push(Sprite { key: "more:".into(), r: place(r), draw: Drawn::Glyph(g::MORE, if alert { c.warn } else { c.dim }), magnify: true });
+            ui.spot(spot(r), tr("More apps"), round, Act::Toggle(What::Widget(Island::Apps))).hug = Some(hug(r));
         });
     }
-    f.gap(5.0);
+    f.gap(ends(st));
 }
 
 /// What an agent is up to.
@@ -771,6 +865,35 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_magnified_icon_has_the_same_room_on_every_side() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let up = swell(&st).unwrap();
+        let half = largest(&st) / 2.0;
+        let beside = ends(&st) + SLOT / 2.0 - half;
+        // It grows around its middle, which moves. At the top of the screen the island grows down instead of up.
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            let middle = H / 2.0 - 1.0 + growth(&st, 1.0).shift;
+            let (top, bottom) = if edge == Edge::Bottom { (-up, H) } else { (0.0, H + up) };
+            let (above, below) = (middle - half - top, bottom - middle - half);
+            assert!((below - above).abs() < 0.01 && (below - beside).abs() <= 0.5, "{edge:?}: {above} {below} {beside}");
+        }
+        for size in 16..=32 {
+            st.cfg.bar.icon_size = size as f32;
+            assert!(swell(&st).unwrap() >= 0.0 && ends(&st) >= 4.0);
+            // Next to each other, also when the pointer is between them.
+            let g = growth(&st, 1.0);
+            for x in [0.0, 7.0, 14.0, 21.0] {
+                let both = st.cfg.bar.icon_size * (2.0 + g.of(x) + g.of(SLOT - x)) / 2.0;
+                assert!(both <= SLOT + 0.01, "{size} at {x}: {both}");
+            }
+        }
+        st.cfg.bar.swell = false;
+        assert_eq!((swell(&st), ends(&st), growth(&st, 1.0).shift), (None, 5.0, 0.0));
+    }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

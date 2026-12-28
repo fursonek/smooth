@@ -1,10 +1,14 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::Edge;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
+/// The same for both, so that the search stays where it is from one to the other.
+const W: f32 = 720.0;
+const FIELD: f32 = 48.0;
 const COLS: usize = 6;
 const TILE: f32 = 92.0;
 pub const ROWS: usize = 7;
@@ -28,7 +32,7 @@ fn listed(st: &State) -> &[smooth_platform::apps::App] {
         &[]
     }
 }
-fn searching(st: &State) -> bool {
+pub fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
 
@@ -37,27 +41,45 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        return (W.min(ctx.w - 24.0), PAD + FIELD + 12.0 + list + 12.0 + 20.0 + PAD);
     }
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
     let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
     let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
-    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+    (W.min(ctx.w - 24.0), (PAD + FIELD + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+}
+
+/// Take a strip off the side of the bar, or off the far one, with a gap next to it. A panel grows away
+/// from the bar, so what is on that side does not move.
+fn cut(st: &State, a: &mut Rect, near: bool, h: f32, gap: f32) -> Rect {
+    if (st.cfg.bar.edge == Edge::Bottom) == near {
+        let r = a.cut_bottom(h);
+        a.cut_bottom(gap);
+        r
+    } else {
+        let r = a.cut_top(h);
+        a.cut_top(gap);
+        r
+    }
+}
+
+/// The search, which stays while the rest makes way for the results.
+pub fn field(ui: &mut Ui) {
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let r = cut(ui.st, &mut a, true, FIELD, 0.0);
+    ui.field(r, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
 }
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
-    let top = a.cut_top(48.0);
-    ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
-    a.cut_top(12.0);
+    cut(st, &mut a, true, FIELD, 12.0);
     if searching(st) {
         return results(ui, a);
     }
-    let mut foot = a.cut_bottom(40.0);
-    a.cut_bottom(10.0);
+    let mut foot = cut(st, &mut a, false, 40.0, 10.0);
     let list = 30.0
         + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
         + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }

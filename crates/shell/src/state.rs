@@ -46,6 +46,12 @@ pub enum What {
     Settings(Page),
     Welcome(u8),
 }
+impl What {
+    /// Whether both belong to the same button: the switches have pages of their own.
+    pub fn same(&self, o: &What) -> bool {
+        self == o || matches!((self, o), (What::Quick(_), What::Quick(_)))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
