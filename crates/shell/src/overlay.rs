@@ -178,14 +178,15 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
+    /// `covered`: something is full screen there, so it starts out of sight. `game`: as after `vanish`.
+    pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor, covered: bool, game: bool) -> Result<Overlay> {
         let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
-        Self::inside(gfx, st, m, show, input).inspect_err(|_| {
+        Self::inside(gfx, st, m, show, input, covered, game).inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
         })
     }
-    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
+    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize, covered: bool, game: bool) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.size.factor();
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
@@ -231,14 +232,18 @@ impl Overlay {
             shot_flight: None,
             held: None,
             region: vec![],
-            side: Side::Here,
+            side: if covered { Side::Gone } else { Side::Here },
             alone: false,
             unseen: false,
-            kept_off: false,
+            kept_off: covered,
             hide_at: None,
         };
-        win::visible(show, true);
-        win::visible(input, true);
+        if !covered {
+            win::visible(show, true);
+        }
+        if !game {
+            win::visible(input, true);
+        }
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {

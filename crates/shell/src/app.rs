@@ -836,7 +836,9 @@ impl App {
         }
         if ACTIVATED.contains(&code) {
             self.activated();
-            for s in &self.screens {
+            // Nothing of ours goes above what has just taken the whole screen: a game may lose it again over that.
+            let full = wins::fullscreen(wins::foreground());
+            for s in self.screens.iter().filter(|s| full != Some(s.m.id)) {
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
                     s.raise();
@@ -1231,8 +1233,10 @@ impl App {
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
+        // A game that changes the resolution brings us here while it has the screen.
+        let full = wins::fullscreen(wins::foreground());
         for m in self.monitors() {
-            self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
+            self.screens.push(Overlay::new(&self.gfx, &self.st, &m, full == Some(m.id), self.game)?);
         }
         for s in &self.screens {
             crate::drop::accept(s.input);
