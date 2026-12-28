@@ -406,6 +406,13 @@ impl App {
                     crate::update::fetch(&self.link, r, self.run.trial);
                 }
             }
+            Act::Answer(yes) => {
+                if let Some(r) = self.st.ring.take() {
+                    smooth_platform::ring::press(r.window, yes);
+                    self.dirty |= topic::PILL;
+                }
+            }
+            Act::Microphone => self.microphone(),
             Act::ColorPicker => {
                 self.close(false);
                 crate::pick::colour(&self.link);

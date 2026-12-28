@@ -31,6 +31,8 @@ pub enum Msg {
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
+    /// A window that rings, or no longer does.
+    Ring((isize, bool)),
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Windows(os::wins::Change),

@@ -39,6 +39,8 @@ pub enum Tick {
     Minute,
     Second,
     Stats,
+    /// Is the call really over?
+    CallOver,
     /// Something the pill shows has run out.
     Pill,
     Windows,
@@ -201,6 +203,10 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    /// The microphone was switched off here, for this call.
+    mic_off: bool,
+    /// Windows that were looked at, whether they ring.
+    looked: std::collections::HashSet<isize>,
     pub game: bool,
     visible: bool,
     /// The player whose sound moves the bars.
@@ -310,6 +316,8 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            mic_off: false,
+            looked: Default::default(),
             game: false,
             visible: true,
             listening: None,
@@ -516,18 +524,23 @@ impl App {
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
+        } else if let Some(c) = self.st.on_call().filter(|_| self.visible && !self.game && self.st.pill() == Pill::Call && self.screens.iter().any(|s| s.side.shows(Island::Pill))) {
+            // Just after the next whole second of the call.
+            self.after(Tick::Second, 1002 - c.since.elapsed().subsec_millis() as u64);
         } else if home && playing {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until), self.call_told()];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
-        let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
+        // The voices of a call move the wave just as a song does.
+        let call = self.st.on_call().filter(|_| self.st.pill() == Pill::Call).map(|c| util::file_stem(&c.exe));
+        let dance = self.visible && !self.game && (playing || call.is_some()) && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
+        let player = call.or_else(|| self.st.track.as_ref().map(|t| t.app.clone())).filter(|_| dance);
         if player != self.listening {
             self.listening = player.clone();
             if let Some(app) = player {
@@ -615,6 +628,12 @@ impl App {
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
+                }
+            }
+            Tick::CallOver => {
+                // Whoever talks next expects to be heard.
+                if self.st.on_call().is_none() && std::mem::take(&mut self.mic_off) {
+                    os::audio::mute_microphones(false);
                 }
             }
             Tick::Reveal => {
@@ -937,7 +956,7 @@ impl App {
                 self.dirty |= topic::MEDIA;
             }
             Msg::Levels(v) => {
-                let playing = st.track.as_ref().is_some_and(|t| t.playing);
+                let playing = st.on_call().is_some() || st.track.as_ref().is_some_and(|t| t.playing);
                 let Some(v) = active_levels(self.listening.is_some(), playing, v) else { return };
                 st.levels = v;
                 let flat = v == [0.0; os::audio::BANDS];
@@ -976,8 +995,24 @@ impl App {
                 }
             }
             Msg::InUse(v) => {
+                st.call = smooth_core::calls::next(st.call.take(), &v.microphone, Instant::now());
                 st.in_use = v;
+                keys::CALL.store(st.on_call().is_some(), Relaxed);
+                if st.on_call().is_none() && self.mic_off {
+                    self.later(Tick::CallOver, 21_000);
+                }
                 self.dirty |= topic::PRIVACY;
+                self.aside();
+            }
+            Msg::Ring((h, rings)) => {
+                if rings {
+                    let w = st.wins.iter().find(|w| w.hwnd == h);
+                    st.ring = w.map(|w| Ring { window: h, exe: w.exe.clone(), who: w.title.clone() });
+                } else if st.ring.as_ref().is_some_and(|r| r.window == h) {
+                    st.ring = None;
+                }
+                self.dirty |= topic::PILL;
+                self.aside();
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
@@ -1391,6 +1426,12 @@ impl App {
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let list = self.lister.list();
+        self.looked.retain(|h| list.iter().any(|w| w.hwnd == *h));
+        for w in list.iter().filter(|w| self.st.cfg.alerts.calls && smooth_core::calls::talks(&w.exe)) {
+            if self.looked.insert(w.hwnd) {
+                os::ring::watch(w.hwnd, self.link.post(Msg::Ring));
+            }
+        }
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
@@ -1536,6 +1577,21 @@ impl App {
             }
         }
     }
+    /// Switches the microphone off or on, for every program.
+    pub fn microphone(&mut self) {
+        let off = !self.st.in_use.muted;
+        self.mic_off = off;
+        os::audio::mute_microphones(off);
+        // The answer of Windows comes a little later, and says how it really is.
+        self.st.told_until = Some(Instant::now() + Duration::from_secs(2));
+        self.dirty |= topic::PRIVACY;
+        self.aside();
+    }
+    /// Until when the pill comes out to tell of a call. It does not stay for all of it, in the way of what is below.
+    fn call_told(&self) -> Option<Instant> {
+        let start = self.st.on_call().filter(|_| self.st.cfg.alerts.calls)?.since + Duration::from_secs(self.st.cfg.alerts.seconds as u64);
+        Some(self.st.told_until.map_or(start, |t| t.max(start)))
+    }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
     fn news(&self, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
@@ -1543,7 +1599,9 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now)
+            || st.ring.is_some() && st.cfg.alerts.calls
+            || !full && (shot || self.call_told().is_some_and(|t| t > now) || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1836,7 +1894,7 @@ impl App {
         self.dirty |= topic::NOTES;
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+        self.st.cfg.alerts.do_not_disturb || self.st.cfg.alerts.quiet_calls && self.st.on_call().is_some() || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
