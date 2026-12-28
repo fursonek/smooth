@@ -1,5 +1,6 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
+use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
@@ -673,7 +674,13 @@ impl App {
                 }
             }
             Tick::Limits => {
-                jobs::limits(&self.link, &self.st.cfg.ai);
+                let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+                let who = match self.panel() {
+                    Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => Audience::Panel,
+                    _ if bar && self.st.cfg.bar.order.contains(&Island::Ai) => Audience::Bar,
+                    _ => Audience::Nobody,
+                };
+                jobs::limits(&self.link, &self.st.cfg.ai, who);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {

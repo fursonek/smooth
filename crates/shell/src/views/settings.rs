@@ -1,6 +1,7 @@
 //! Settings. Each page is a list of rows; every change applies at once.
 use super::bar::{limit, utc};
 use super::welcome::mark;
+use crate::ask::Outcome;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
@@ -383,11 +384,25 @@ fn rows(l: &mut List, p: Page) {
                 (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),
                 (true, _, true) => (Claude::App, tr("Claude Code also tells when limits start over")),
                 (false, _, true) => (Claude::Off, tr("Nothing is read")),
+                // It is asked instead of connected.
+                (true, ..) if cfg.ai.ask => (Claude::Code, tr("Reads your limits from Claude Code, never your account")),
                 _ => (Claude::Off, tr("Reads your limits from Claude Code, never your account")),
             };
             let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
             ways.retain(|w| w.1 != Claude::App || st.found.claude);
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
+            let sub = match st.found.asked {
+                Outcome::Missing => tr("Claude Code was not found on this computer"),
+                Outcome::Old => tr("Your Claude Code is too old for this. Please update it"),
+                Outcome::Silent => tr("Claude Code did not answer. Smooth will try again"),
+                Outcome::Nothing => tr("It named no limits. Is it up to date and signed in with a plan, apart from the Claude app?"),
+                Outcome::Spent => tr("Stopped until Smooth restarts, as asking was not free"),
+                Outcome::None | Outcome::Limits => tr("Also the one in the Claude app or VS Code. It costs nothing from the limit"),
+            };
+            l.toggle(tr("Ask Claude Code for its limits"), sub, cfg.ai.claude && cfg.ai.ask, |c| {
+                c.ai.ask = !(c.ai.claude && c.ai.ask);
+                c.ai.claude |= c.ai.ask;
+            });
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };

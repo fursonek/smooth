@@ -392,7 +392,11 @@ impl App {
                     Err(e) => self.say(tr("That did not work"), e),
                 }
                 if done.is_ok() || to == Claude::Off {
-                    self.set(|c| c.ai.claude = to != Claude::Off);
+                    self.set(|c| {
+                        c.ai.claude = to != Claude::Off;
+                        // Off is off: nothing is started either.
+                        c.ai.ask &= c.ai.claude;
+                    });
                 }
                 self.after(Tick::Limits, 0);
                 self.st.claude_ready = crate::install::claude_ready();
