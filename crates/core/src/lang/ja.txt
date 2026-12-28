@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Read local Codex account snapshots = ローカルの Codex アカウントの記録を読み取る
+Run agy usage every 5 minutes = 5 分ごとに agy usage を実行
+Could not read limits. Retrying… = 上限を読み取れません。再試行中…

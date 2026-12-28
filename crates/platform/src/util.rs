@@ -277,13 +277,18 @@ pub fn foreground(w: HWND) {
 }
 
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
-    let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        f();
-    });
-    if let Err(e) = r {
+    if let Err(e) = try_thread(name, f) {
         eprintln!("cannot start a thread: {e}");
     }
+}
+
+/// For jobs whose caller needs to leave a pending state if no worker starts.
+pub fn try_thread(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        f();
+    })?;
+    Ok(())
 }
 
 pub fn process_path(pid: u32) -> Option<String> {

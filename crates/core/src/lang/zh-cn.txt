@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Read local Codex account snapshots = 读取本机的 Codex 多账号额度快照
+Run agy usage every 5 minutes = 每 5 分钟运行一次 agy usage
+Could not read limits. Retrying… = 无法读取额度，正在重试…

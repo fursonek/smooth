@@ -70,6 +70,7 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    Antigravity,
     Agents,
     /// Is there a new version?
     Update,
@@ -353,6 +354,9 @@ impl App {
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
+        }
+        if a.st.cfg.ai.antigravity {
+            a.at(Tick::Antigravity, now);
         }
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
@@ -670,6 +674,11 @@ impl App {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
                     self.after(Tick::Github, 60 * 60_000);
+                }
+            }
+            Tick::Antigravity => {
+                if self.st.cfg.ai.antigravity {
+                    jobs::query_antigravity(&self.link, self.st.agy.generation);
                 }
             }
             Tick::Limits => {
@@ -1111,7 +1120,19 @@ impl App {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
-            Msg::Limits(accounts, found) => {
+            Msg::Antigravity(generation, result) => {
+                if st.cfg.ai.antigravity && st.agy.generation == generation {
+                    let seconds = st.agy.finish(result, &mut st.accounts, util::now());
+                    self.after(Tick::Antigravity, seconds * 1000);
+                    self.dirty |= topic::LIMITS;
+                    self.limits();
+                }
+            }
+            Msg::Limits(accounts, found, magpie) => {
+                if magpie != st.cfg.ai.magpie {
+                    return;
+                }
+                let accounts = st.agy.combined(accounts);
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
@@ -2159,6 +2180,19 @@ impl App {
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
+        }
+        if was.ai.antigravity != now.ai.antigravity {
+            self.st.agy.reset();
+            self.st.accounts.retain(|p| !p.id.starts_with("agy-"));
+            self.cancel(Tick::Antigravity);
+            if now.ai.antigravity {
+                self.after(Tick::Antigravity, 0);
+            }
+            self.dirty |= topic::LIMITS;
+        }
+        if was.ai.magpie && !now.ai.magpie {
+            self.st.accounts.retain(|p| !p.id.starts_with("magpie-Codex-"));
+            self.dirty |= topic::LIMITS;
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);

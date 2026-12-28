@@ -552,3 +552,6 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Read local Codex account snapshots = Helyi Codex-fiókadatok olvasása
+Run agy usage every 5 minutes = Az agy usage futtatása 5 percenként
+Could not read limits. Retrying… = A keretek nem olvashatók. Újrapróbálkozás…

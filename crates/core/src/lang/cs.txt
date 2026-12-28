@@ -552,3 +552,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Read local Codex account snapshots = Číst místní údaje účtů Codex
+Run agy usage every 5 minutes = Spouštět agy usage každých 5 minut
+Could not read limits. Retrying… = Limity nelze načíst. Zkouším znovu…

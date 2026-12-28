@@ -389,6 +389,9 @@ fn rows(l: &mut List, p: Page) {
             ways.retain(|w| w.1 != Claude::App || st.found.claude);
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            l.toggle("Magpie", tr("Read local Codex account snapshots"), cfg.ai.magpie, |c| c.ai.magpie ^= true);
+            let sub = if cfg.ai.antigravity && st.agy.failures > 0 { tr("Could not read limits. Retrying…") } else { tr("Run agy usage every 5 minutes") };
+            l.toggle("Antigravity", sub, cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {

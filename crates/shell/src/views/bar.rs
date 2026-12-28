@@ -144,6 +144,55 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     }
 }
 
+/// Ring order is independent of the order returned by agy. Only combine visible models.
+struct BarLimits<'a> {
+    dual: Option<[f32; 2]>,
+    singles: Vec<(&'a smooth_core::usage::Plan, f32)>,
+}
+
+fn bar_limits<'a>(cfg: &Ai, plans: &'a [smooth_core::usage::Plan], now: i64) -> BarLimits<'a> {
+    use smooth_core::config::Seat;
+    let mut singles: Vec<_> =
+        plans.iter().zip(smooth_core::usage::seats(cfg, plans)).filter(|(_, seat)| *seat == Seat::Bar).filter_map(|(p, _)| Some((p, p.main(cfg.number, now)?.used / 100.0))).collect();
+    let ids = ["agy-Gemini", "agy-Claude/GPT"];
+    let [outer, inner] = ids.map(|id| singles.iter().find(|(p, _)| p.id == id).map(|(_, value)| *value));
+    let dual = outer.zip(inner).map(|(gemini, claude)| [gemini, claude]);
+    if dual.is_some() {
+        singles.retain(|(p, _)| !ids.contains(&p.id.as_str()));
+    }
+    BarLimits { dual, singles }
+}
+
+const AGY_MODELS: [&str; 2] = ["Gemini", "Claude/GPT"];
+
+fn antigravity_rings(f: &mut Flow, cfg: &Ai, used: [f32; 2]) {
+    let c = f.c;
+    let colors = [load_color(&c, used[0]), if used[1] > 0.8 { load_color(&c, used[1]) } else { c.text.mix(c.accent, 0.15) }];
+    f.add(28.0, |ui, r| {
+        for (i, radius) in [12.7, 9.2].into_iter().enumerate() {
+            let (color, track) = (load_color(&c, used[i]), load_track(&c, used[i]));
+            ui.p.ring(r.cx(), r.cy(), radius, 2.2, cfg.shown(used[i]), color, track);
+        }
+        ui.p.icon(g::BOLT, r.center(11.0, 11.0), 10.0, c.dim);
+    });
+    if cfg.detail == Detail::Rings {
+        return;
+    }
+    f.gap(5.0);
+    for i in 0..2 {
+        if i == 1 {
+            f.gap(3.0);
+            f.text("/", 12.0, 400, c.faint);
+            f.gap(3.0);
+        }
+        if cfg.detail == Detail::Names {
+            f.text(AGY_MODELS[i], 12.5, 400, c.dim);
+            f.gap(4.0);
+        }
+        f.sized(&percent(cfg.shown(used[i])), "88%", 13.0, 600, colors[i].mix(c.text, 0.24));
+    }
+}
+
 /// The AI accounts on the bar, each with the limit that stands for it.
 fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
@@ -375,24 +424,31 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Ai => {
             let mut any = false;
             let cfg = &st.cfg.ai;
-            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
+            let limits = bar_limits(cfg, &st.accounts, utc(st));
+            let expanded = limits.dual.is_some() || limits.singles.iter().any(|(p, _)| p.id.starts_with("magpie-Codex-"));
+            if !expanded && cfg.detail == Detail::Rings && !limits.singles.is_empty() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
-                    for (i, (_, w)) in on_bar(st).take(3).enumerate() {
-                        let v = w.used / 100.0;
+                    for (i, &(_, v)) in limits.singles.iter().take(3).enumerate() {
                         ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
                     }
                 });
                 f.x += (f.h - 24.0) / 2.0;
                 return;
             }
-            for (p, w) in on_bar(st) {
-                let v = w.used / 100.0;
+            if let Some(pair) = limits.dual {
+                antigravity_rings(f, cfg, pair);
+                any = true;
+            }
+            for (p, v) in limits.singles {
                 let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
                 f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                if cfg.detail == Detail::Rings {
+                    continue;
+                }
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
@@ -771,6 +827,31 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dual_ring_order_respects_seats_and_selected_windows() {
+        use smooth_core::config::{Ai, Number, Seat};
+        use smooth_core::usage::{Plan, Window};
+        let window = |used, length| Window { used, resets_at: 5000, length, label: String::new() };
+        let plans = [
+            Plan { id: "agy-Claude/GPT".into(), windows: vec![window(100.0, 604800)], ..Default::default() },
+            Plan { id: "magpie-Codex-A".into(), windows: vec![window(60.0, 604800)], ..Default::default() },
+            Plan { id: "agy-Gemini".into(), windows: vec![window(75.0, 604800), window(25.0, 18000)], ..Default::default() },
+        ];
+        let mut cfg = Ai { antigravity: true, number: Number::Fullest, ..Default::default() };
+        let bars = super::bar_limits(&cfg, &plans, 1000);
+        assert_eq!(bars.dual, Some([0.75, 1.0]));
+        assert_eq!(bars.singles.len(), 1);
+        assert_eq!(bars.singles[0].0.id, "magpie-Codex-A");
+        cfg.number = Number::Session;
+        assert_eq!(super::bar_limits(&cfg, &plans, 1000).dual, Some([0.25, 1.0]));
+        for seat in [Seat::Panel, Seat::Hidden] {
+            cfg.accounts.insert("agy-Claude/GPT".into(), seat);
+            let bars = super::bar_limits(&cfg, &plans, 1000);
+            assert!(bars.dual.is_none());
+            assert_eq!(bars.singles.len(), 2);
+            assert!(bars.singles.iter().all(|(p, _)| p.id != "agy-Claude/GPT"));
+        }
+    }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

@@ -40,6 +40,28 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if has("multi-account") {
+            let now = os::util::now();
+            st.cfg.ai.magpie = true;
+            st.cfg.ai.antigravity = true;
+            st.cfg.ai.detail = smooth_core::config::Detail::Numbers;
+            st.accounts = [
+                ("agy-Gemini", "Gemini", "Antigravity", 32.),
+                ("agy-Claude/GPT", "Claude/GPT", "Antigravity", 75.),
+                ("magpie-Codex-a", "Pro · Ada…", "Codex", 58.),
+                ("magpie-Codex-b", "Plus · Ben…", "Codex", 20.),
+            ]
+            .into_iter()
+            .map(|(id, name, maker, used)| Plan {
+                id: id.into(),
+                name: name.into(),
+                maker: maker.into(),
+                seen: now,
+                spare: 0,
+                windows: vec![Window { label: String::new(), used, length: 7 * 86400, resets_at: now + 2 * 86400 }],
+            })
+            .collect();
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));

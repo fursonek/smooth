@@ -96,9 +96,145 @@ pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
             if first {
                 makers.push(&p.maker);
             }
-            cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 3 { Seat::Bar } else { Seat::Panel })
+            cfg.accounts.get(&p.id).copied().unwrap_or(if p.id.starts_with("magpie-Codex-") || p.id.starts_with("agy-") || (first && makers.len() <= 3) { Seat::Bar } else { Seat::Panel })
         })
         .collect()
+}
+
+/// agy usage --json reports remaining percentages, unlike Magpie.
+pub fn antigravity(json: &str, now: i64) -> Vec<Plan> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
+    if v["status"] != "SUCCESS" {
+        return vec![];
+    }
+    let mut plans: Vec<Plan> = vec![];
+    for line in v["response"].as_str().unwrap_or("").lines() {
+        let mut fields = line.split('\t').map(str::trim);
+        let (Some(group), Some(kind), Some(left), Some(reset)) = (fields.next(), fields.next(), fields.next(), fields.next()) else { continue };
+        let name = match group {
+            "Gemini Models" => "Gemini",
+            "Claude and GPT models" => "Claude/GPT",
+            _ => group,
+        };
+        let length = match kind {
+            "Weekly Limit Remaining" => 7 * DAY,
+            "Five Hour Limit Remaining" => 18000,
+            _ => continue,
+        };
+        let Some(left) = left.strip_suffix('%').and_then(|s| s.parse::<f32>().ok()) else { continue };
+        let Some(resets_at) = moment(&Value::String(reset.into())) else { continue };
+        if resets_at <= now || !(0.0..=100.0).contains(&left) {
+            continue;
+        }
+        let win = Window { label: String::new(), used: 100. - left, resets_at, length };
+        if let Some(p) = plans.iter_mut().find(|p| p.name == name) {
+            p.windows.push(win);
+        } else {
+            plans.push(Plan { id: format!("agy-{name}"), name: name.into(), maker: "Antigravity".into(), windows: vec![win], seen: now, spare: 0 });
+        }
+    }
+    plans
+}
+
+#[cfg(test)]
+#[test]
+fn agy_remaining_disabled_and_reset() {
+    let now = Date::new(2026, 12, 25).days() * DAY;
+    let json = r#"{"status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t40%\t2026-12-28T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t75%\t2026-12-25T04:00:00Z\nClaude and GPT models\tWeekly Limit Remaining\t0%\t2026-12-26T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\tdisabled\t"}"#;
+    let plans = antigravity(json, now);
+    assert_eq!(plans.len(), 2);
+    assert_eq!(plans[0].main(Number::Fullest, now).unwrap().used, 60.);
+    assert_eq!(plans[0].main(Number::Session, now).unwrap().used, 25.);
+    assert_eq!(plans[1].windows.len(), 1);
+    assert_eq!(plans[1].windows[0].used, 100.);
+    assert_eq!(seats(&Ai::default(), &plans), vec![Seat::Bar; 2]);
+    assert!(antigravity(json, now + 4 * DAY).is_empty());
+}
+
+/// Magpie subscription snapshots. Never use an email address as a settings key.
+pub fn magpie(json: &str, now: i64) -> Vec<Plan> {
+    use std::hash::{Hash, Hasher};
+    let Ok(Value::Object(rows)) = serde_json::from_str(json) else { return vec![] };
+    rows.iter()
+        .filter_map(|(key, row)| {
+            let q = row.get("quota")?;
+            let maker = match q["provider"].as_str()? {
+                "codex" => "Codex",
+                _ => return None,
+            };
+            let seen = moment(&q["readAt"]).or_else(|| moment(&row["at"]))?;
+            if seen < now - DAY || seen > now + 300 || moment(&row["until"]).is_some_and(|t| t <= now) {
+                return None;
+            }
+            let windows: Vec<_> = q["windows"]
+                .as_array()?
+                .iter()
+                .filter_map(|w| {
+                    if w["aside"] == true {
+                        return None;
+                    }
+                    let used = num(w, &["used"])?;
+                    if !(0.0..=100.0).contains(&used) {
+                        return None;
+                    }
+                    let resets_at = if w["resetsAt"].is_null() { 0 } else { moment(&w["resetsAt"])? };
+                    if resets_at != 0 && resets_at <= now {
+                        return None;
+                    }
+                    let (label, length) = match w["name"].as_str().unwrap_or("") {
+                        "7 days" | "7d" | "168h" => ("", 7 * DAY),
+                        "5 hours" | "5h" => ("", 18000),
+                        name => (name, 0),
+                    };
+                    Some(Window { label: label.into(), used: used as f32, resets_at, length })
+                })
+                .collect();
+            if windows.is_empty() {
+                return None;
+            }
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            key.hash(&mut h);
+            let id = format!("magpie-{}-{:016x}", maker, h.finish());
+            let user = q["user"].as_str().filter(|s| !s.is_empty()).unwrap_or_else(|| key.split('/').nth(1).unwrap_or(""));
+            let short: String = user.split('@').next()?.chars().filter(|c| c.is_alphanumeric()).take(3).collect();
+            let plan = match q["plan"].as_str().unwrap_or("") {
+                "pro" => "Pro",
+                "prolite" => "ProLite",
+                "plus" => "Plus",
+                _ => "",
+            };
+            let name = match (plan, short.is_empty()) {
+                ("", true) => "Codex".to_string(),
+                ("", false) => format!("{short}…"),
+                (_, true) => plan.to_string(),
+                _ => format!("{plan} · {short}…"),
+            };
+            Some(Plan { id, name, maker: maker.into(), windows, seen, spare: 0 })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod magpie_tests {
+    use super::*;
+    #[test]
+    fn two_accounts_and_expiry() {
+        let json = r#"{
+            "codex/abc@example.com":{"quota":{"provider":"codex","readAt":"2026-12-25T08:00:00+08:00","plan":"pro","windows":[{"name":"7 days","used":30,"resetsAt":"2026-12-26T08:00:00+08:00"}]}},
+            "codex/xyz@example.com":{"quota":{"provider":"codex","readAt":"2026-12-25T00:00:00Z","plan":"prolite","windows":[{"name":"7 days","used":100},{"used":0,"aside":true}]}},
+            "other":{"quota":{"provider":"codex","readAt":"2026-12-25T00:00:00Z","windows":[{"used":110}]}}
+        }"#;
+        let now = Date::new(2026, 12, 25).days() * DAY;
+        let rows = magpie(json, now);
+        assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0].id, rows[1].id);
+        assert!(!format!("{rows:?}").contains('@'));
+        assert_eq!(rows[0].windows[0].resets_at, now + DAY);
+        assert_eq!(rows[1].windows.len(), 1);
+        assert_eq!(rows[1].windows[0].used, 100.);
+        assert!(magpie(json, now + DAY + 1).is_empty());
+        assert!(magpie("invalid", now).is_empty());
+    }
 }
 
 /// The same account can be read in more than one way: keep the newest numbers, in the order of first sight. When a limit starts over is

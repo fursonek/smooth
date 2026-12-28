@@ -55,7 +55,8 @@ pub enum Msg {
     Towns(Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
-    Limits(Vec<Plan>, Found),
+    Limits(Vec<Plan>, Found, bool),
+    Antigravity(u64, Option<Vec<Plan>>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -416,7 +417,9 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)));
             all.extend(app.and_then(claude_app));
         }
-        let home = cfg.codex.then(codex_home).flatten();
+        let snapshots = if cfg.magpie { magpie() } else { vec![] };
+        let home = (cfg.codex && snapshots.is_empty()).then(codex_home).flatten();
+        all.extend(snapshots);
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
         if let Some(home) = &home {
             all.extend(codex(home.join("sessions"), codex_since));
@@ -448,10 +451,95 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         });
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
-            link.send(Msg::Limits(all, found));
+            link.send(Msg::Limits(all, found, cfg.magpie));
         }
     });
 }
+/// Resolve the opted-in CLI on this PC. An explicit override is authoritative.
+/// Never fall through to the shell's implicit current-directory search.
+fn agy_exe(override_path: Option<std::ffi::OsString>, paths: &std::ffi::OsStr, is_file: impl Fn(&std::path::Path) -> bool) -> Option<PathBuf> {
+    use std::path::{Component, Path, Prefix};
+    let valid = |p: &Path| {
+        p.is_absolute()
+            && matches!(p.components().next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)))
+            && p.file_name().is_some_and(|s| s.eq_ignore_ascii_case("agy.exe"))
+            && is_file(p)
+    };
+    if let Some(p) = override_path {
+        return Some(PathBuf::from(p)).filter(|p| valid(p));
+    }
+    std::env::split_paths(paths).map(|dir| dir.join("agy.exe")).find(|p| valid(p))
+}
+
+fn live_sources_allowed() -> bool {
+    !cfg!(test) && std::env::var_os("SMOOTH_TEST").is_none()
+}
+
+fn agy_read() -> Option<Vec<Plan>> {
+    if !live_sources_allowed() {
+        return None;
+    }
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let exe = agy_exe(std::env::var_os("SMOOTH_AGY_EXE"), &std::env::var_os("PATH").unwrap_or_default(), std::path::Path::is_file)?;
+    let mut child = Command::new(exe).args(["usage", "--json"]).creation_flags(0x08000000).stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().ok()?;
+    // Drain the pipe while the command runs, even when the response is too long to keep.
+    use std::io::Read;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut data = Vec::new();
+        (&mut stdout).take(512 * 1024 + 1).read_to_end(&mut data).ok()?;
+        (data.len() <= 512 * 1024).then_some(data)
+    });
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if start.elapsed().as_secs() < 25 => std::thread::sleep(Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    if !reader.is_finished() {
+        let until = Instant::now() + Duration::from_secs(1);
+        while !reader.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !reader.is_finished() {
+            return None;
+        }
+    }
+    let data = reader.join().ok()??;
+    let plans = usage::antigravity(std::str::from_utf8(&data).ok()?, os::util::now());
+    (!plans.is_empty()).then_some(plans)
+}
+
+pub fn query_antigravity(link: &Link, generation: u64) {
+    let worker = link.clone();
+    if os::util::try_thread("antigravity", move || worker.send(Msg::Antigravity(generation, agy_read()))).is_err() {
+        link.send(Msg::Antigravity(generation, None));
+    }
+}
+
+fn magpie() -> Vec<Plan> {
+    if !live_sources_allowed() {
+        return vec![];
+    }
+    let Some(home) = std::env::var_os("USERPROFILE") else { return vec![] };
+    let path = PathBuf::from(home).join(".config/magpie/quotas.json");
+    use std::io::Read;
+    let Ok(f) = std::fs::File::open(path) else { return vec![] };
+    let mut data = String::new();
+    if f.take(2 * 1024 * 1024 + 1).read_to_string(&mut data).is_err() || data.len() > 2 * 1024 * 1024 {
+        return vec![];
+    }
+    usage::magpie(&data, os::util::now())
+}
+
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {
     static KEPT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(vec![]);
@@ -536,4 +624,33 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::agy_exe;
+    use std::path::Path;
+
+    #[test]
+    fn tests_never_start_live_sources() {
+        assert!(!super::live_sources_allowed());
+    }
+
+    #[test]
+    fn cli_skips_relative_entries_and_network_shares() {
+        let paths = r";.;bin;C:relative;\\server\bin;D:\工具 目录;C:\other";
+        let chosen = agy_exe(None, paths.as_ref(), |_| true).unwrap();
+        assert_eq!(chosen, Path::new(r"D:\工具 目录\agy.exe"));
+        assert!(agy_exe(None, paths.as_ref(), |_| false).is_none());
+    }
+
+    #[test]
+    fn cli_honors_override_and_fails_closed_if_invalid() {
+        let paths = r"C:\other";
+        let pick = |p: &str| agy_exe(Some(p.into()), paths.as_ref(), |file| file != Path::new(r"D:\missing\agy.exe"));
+        assert_eq!(pick(r"C:\tools\AGY.exe").as_deref(), Some(Path::new(r"C:\tools\AGY.exe")));
+        for invalid in ["agy.exe", r".\agy.exe", r"D:\missing\agy.exe", r"C:\tools\other.exe"] {
+            assert!(pick(invalid).is_none());
+        }
+    }
 }
