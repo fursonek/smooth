@@ -18,6 +18,24 @@ pub fn source_index<T: PartialEq, Id: PartialEq, Song: PartialEq>(all: &[T], cur
     }
 }
 
+/// A positive step follows the next player. If Windows hasn't identified the
+/// current player, enter the list at the end nearest the direction of travel.
+pub fn cycle(current: Option<usize>, count: usize, steps: i32) -> Option<usize> {
+    if count < 2 || steps == 0 {
+        return None;
+    }
+    let start = current.unwrap_or(if steps > 0 { count - 1 } else { 0 });
+    Some((start as i64 + i64::from(steps)).rem_euclid(count as i64) as usize)
+}
+
+/// A fine wheel can deliver one notch in several messages. Up goes back.
+pub fn wheel_steps(remainder: &mut i32, delta: i32) -> i32 {
+    *remainder += delta;
+    let steps = *remainder / 120;
+    *remainder %= 120;
+    -steps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,5 +60,29 @@ mod tests {
         assert_eq!(find(&["B", "A"]), Some(0));
         assert_eq!(find(&["B", "B"]), None);
         assert_eq!(find(&["A", "C"]), None);
+    }
+
+    #[test]
+    fn cycling_wraps_in_both_directions() {
+        assert_eq!(cycle(Some(2), 3, 1), Some(0));
+        assert_eq!(cycle(Some(0), 3, -1), Some(2));
+        assert_eq!(cycle(Some(1), 3, -5), Some(2));
+        assert_eq!(cycle(None, 3, 1), Some(0));
+        assert_eq!(cycle(None, 3, -1), Some(2));
+        assert_eq!(cycle(None, 0, 1), None);
+        assert_eq!(cycle(Some(0), 1, -1), None);
+        assert_eq!(cycle(Some(0), 3, 0), None);
+    }
+
+    #[test]
+    fn fine_wheel_deltas_accumulate_and_cancel() {
+        let mut rest = 0;
+        assert_eq!(wheel_steps(&mut rest, 90), 0);
+        assert_eq!(wheel_steps(&mut rest, -90), 0);
+        assert_eq!(wheel_steps(&mut rest, 60), 0);
+        assert_eq!(wheel_steps(&mut rest, 60), -1);
+        assert_eq!(wheel_steps(&mut rest, -270), 2);
+        assert_eq!(wheel_steps(&mut rest, -90), 1);
+        assert_eq!(rest, 0);
     }
 }

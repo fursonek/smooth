@@ -67,8 +67,8 @@ pub enum Cmd {
     Next,
     Prev,
     Seek(f64),
-    /// Follow the next app that has something to play.
-    Other,
+    /// Move through players without affecting playback.
+    Cycle(i32),
     Players,
     Preview(u64, Button),
 }
@@ -284,10 +284,13 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     post_players(players.clone());
                 }
             }
-            if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
+            let next = match cmd {
+                Cmd::Cycle(steps) => smooth_core::media::cycle(source, all.len(), steps),
+                _ => None,
+            };
+            if cmd == Cmd::Sessions || next.is_some() || watch.is_none() {
                 let index = |s: &Session| source_index(&all, s);
-                let chosen = if cmd == Cmd::Other && all.len() > 1 {
-                    let next = source.map_or(0, |i: usize| (i + 1) % all.len());
+                let chosen = if let Some(next) = next {
                     picked = true;
                     source = Some(next);
                     Some(all[next].clone())

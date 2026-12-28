@@ -607,8 +607,18 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
-        if bar {
+        let Some(surface) = self.screens[n].surface(slot) else { return };
+        if surface.page.out.media_card.is_some_and(|r| r.offset(surface.rect.x, surface.rect.y).contains(x, y)) {
+            if matches!(self.grab, Grab::None) {
+                let steps = smooth_core::media::wheel_steps(&mut self.media_turned, delta);
+                if steps != 0 {
+                    let _ = self.to.media.send(smooth_platform::media::Cmd::Cycle(steps));
+                }
+            }
+            return;
+        }
+        self.media_turned = 0;
+        if matches!(surface.what, What::Island(Island::Pill | Island::Status)) {
             // Fine wheels send many small steps.
             self.turned += delta;
             let steps = self.turned / 60;

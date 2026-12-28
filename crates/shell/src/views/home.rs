@@ -169,8 +169,9 @@ fn media(ui: &mut Ui, r: Rect) {
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
     if t.sources > 1 {
+        ui.out.media_card = Some(r);
         let b = top.cut_right(30.0);
-        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Cycle(1)));
         if let Some(current) = t.source {
             let y = r.bottom() - 9.0;
             if t.sources > 15 {

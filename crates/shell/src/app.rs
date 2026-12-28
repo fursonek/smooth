@@ -181,6 +181,7 @@ pub struct App {
     pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    pub media_turned: i32,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -298,6 +299,7 @@ impl App {
             switch_cursor: None,
             key_used: false,
             turned: 0,
+            media_turned: 0,
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,
@@ -923,6 +925,9 @@ impl App {
                 self.dirty |= topic::PLAYERS;
             }
             Msg::Track(t) => {
+                if t.as_ref().map(|t| t.sources) != st.track.as_ref().map(|t| t.sources) {
+                    self.media_turned = 0;
+                }
                 let new = t.as_ref().and_then(|t| t.cover.clone());
                 match new {
                     Some(p) => {
@@ -1747,6 +1752,7 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.media_turned = 0;
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
