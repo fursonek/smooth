@@ -5,6 +5,7 @@ use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
+use smooth_core::plugins::{Face, Row};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
@@ -13,6 +14,15 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+/// One row of a plugin, without its chart.
+const ROW: f32 = 48.0;
+const CAPTION: f32 = 28.0;
+const BUTTON: f32 = 40.0;
+/// What a plugin can have around its rows.
+const FACE: f32 = 70.0;
+const TABS: f32 = 46.0;
+const FOOT: f32 = 44.0;
+const FIELD: f32 = 46.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -34,6 +44,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Plugin(id) => {
+                let rows = st.faces.get(id).and_then(|f| f.as_ref().ok()).map_or(ROW * 2.0, |f| rows_height(f, guess).max(ROW));
+                let more = st.faces.get(id).and_then(|f| f.as_ref().ok()).map_or(30.0, around);
+                (380.0, (PAD * 2.0 + more + rows).min(max).min(600.0))
+            }
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -140,6 +155,62 @@ pub fn draw(ui: &mut Ui, w: &What) {
             a.cut_bottom(10.0);
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
+        }
+        Island::Plugin(id) => {
+            match st.faces.get(&id) {
+                Some(Ok(f)) if !f.head.title.is_empty() => {
+                    let mut r = a.cut_top(FACE - 10.0);
+                    a.cut_top(10.0);
+                    if !f.head.settings.is_empty() {
+                        let gear = r.cut_right(32.0);
+                        ui.icon_button(rect(gear.x, r.cy() - 16.0, 32.0, 32.0), g::SETTINGS, tr("Settings"), Act::Plugin(id, f.head.settings.clone()));
+                    }
+                    let s = &f.head.sprite;
+                    if s.width() > 0 {
+                        // Whole pixels, or the squares would blur.
+                        let q = (r.h / s.rows.len() as f32).floor().clamp(1.0, 5.0);
+                        super::bar::squares(ui, s, r.x, r.y + ((r.h - s.rows.len() as f32 * q) / 2.0).round(), q);
+                        r.cut_left(s.width() as f32 * q + 16.0);
+                    }
+                    ui.text(&f.head.title, rect(r.x, r.cy() - 21.0, r.w, 24.0), 16.0, 600, c.text);
+                    ui.text(&f.head.sub, rect(r.x, r.cy() + 3.0, r.w, 18.0), 12.5, 400, c.dim);
+                }
+                _ => title(ui, &mut a, &super::settings::island_name(st, i), ""),
+            }
+            if let Some(Ok(f)) = st.faces.get(&id) {
+                if !f.tabs.is_empty() {
+                    let r = a.cut_top(TABS - 10.0);
+                    a.cut_top(10.0);
+                    ui.segments(r, &f.tabs.iter().map(|t| (t.text.clone(), t.on, Act::Plugin(id, t.id.clone()))).collect::<Vec<_>>());
+                }
+                if !f.button.text.is_empty() {
+                    let r = a.cut_bottom(FOOT - 10.0);
+                    a.cut_bottom(10.0);
+                    ui.button(r, None, &f.button.text, Kind::Normal, Act::Plugin(id, f.button.id.clone()));
+                }
+                if !f.field.id.is_empty() {
+                    let mut r = a.cut_bottom(FIELD - 10.0);
+                    a.cut_bottom(10.0);
+                    let send = r.cut_right(36.0);
+                    r.cut_right(6.0);
+                    ui.field(r, Field::Plugin(id), &f.field.text, None, 13.0);
+                    ui.button(send, Some(g::CHECK), "", Kind::Normal, Act::Submit(Field::Plugin(id))).label = tr("Send").into();
+                }
+            }
+            match st.faces.get(&id) {
+                Some(Ok(f)) if f.rows.is_empty() => ui.text(&f.text, a, 13.0, 400, c.dim),
+                Some(Ok(f)) => {
+                    let h = rows_height(f, |r| text_height(ui, r, a.w));
+                    ui.out.body = Some((a, h));
+                }
+                Some(Err(why)) => {
+                    let foot = a.cut_bottom(34.0);
+                    a.cut_bottom(8.0);
+                    ui.para(if why.is_empty() { tr("It has ended") } else { why }, a, 12.5, c.dim);
+                    ui.button(foot, None, tr("Start again"), Kind::Normal, Act::PluginRestart(id));
+                }
+                None => {}
+            }
         }
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);
@@ -515,6 +586,99 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     }
 }
 
+fn chart_height(r: &Row) -> f32 {
+    match r.chart.len() {
+        0 => 0.0,
+        1 => 12.0,
+        _ => 48.0,
+    }
+}
+/// How high `text` gets, before there is anything to measure it with: enough for the size of the panel, whose rows can be scrolled.
+fn guess(r: &Row) -> f32 {
+    r.text.lines().map(|l| (l.chars().count() as f32 / 44.0).ceil().max(1.0) * 17.0).sum()
+}
+fn rows_height(f: &Face, text: impl Fn(&Row) -> f32) -> f32 {
+    f.rows.iter().map(|r| row_height(r, text(r))).sum()
+}
+fn row_height(r: &Row, text: f32) -> f32 {
+    if r.caption {
+        return CAPTION;
+    }
+    if r.is_card() {
+        return card_height(r) + if text > 0.0 { text + 10.0 } else { 0.0 };
+    }
+    ROW + chart_height(r) + if text > 0.0 { text + 8.0 } else { 0.0 } + button_lines(r) as f32 * BUTTON
+}
+fn card_height(r: &Row) -> f32 {
+    if r.sub.is_empty() {
+        50.0
+    } else {
+        62.0
+    }
+}
+/// A row that looks like the settings of Smooth.
+fn card(ui: &mut Ui, id: smooth_core::plugins::Id, row: &Row, r: Rect, text: f32) {
+    const PAD: f32 = 14.0;
+    let c = ui.c;
+    let r = r.inset(0.0, 3.0);
+    ui.p.fill(r, PAD, c.card);
+    let top = rect(r.x, r.y, r.w, card_height(row) - 6.0);
+    let mut q = top.inset(PAD, 0.0);
+    if let Some(glyph) = row.icon.chars().next() {
+        let i = q.cut_left(20.0);
+        q.cut_left(12.0);
+        if ('\u{E000}'..='\u{F8FF}').contains(&glyph) {
+            ui.p.icon(glyph, i, 17.0, c.dim);
+        } else {
+            ui.center(&row.icon, i, 15.0, 400, c.text);
+        }
+    }
+    let act = if row.id.is_empty() { Act::None } else { Act::Plugin(id, row.id.clone()) };
+    if let Some(on) = row.switch {
+        q.cut_right(54.0);
+        ui.toggle(top, PAD, PAD, on, &row.title, act);
+    } else if !row.side.text.is_empty() {
+        let w = (ui.p.measure(&row.side.text, 13.0, 600) + 26.0).min(q.w * 0.5);
+        let b = q.cut_right(w);
+        q.cut_right(12.0);
+        let kind = if row.side.on { Kind::Primary } else { Kind::Normal };
+        ui.button(rect(b.x, b.cy() - 16.0, b.w, 32.0), None, &row.side.text, kind, Act::Plugin(id, row.side.id.clone())).detail = row.title.clone();
+    } else if !matches!(act, Act::None) {
+        ui.spot(top, &row.title, PAD, act).detail = row.sub.clone();
+    }
+    if row.sub.is_empty() {
+        ui.text(&row.title, q, 13.5, 400, c.text);
+    } else {
+        ui.text(&row.title, rect(q.x, q.cy() - 20.0, q.w, 20.0), 13.5, 400, c.text);
+        ui.text(&row.sub, rect(q.x, q.cy(), q.w, 18.0), 12.0, 400, c.faint);
+    }
+    if text > 0.0 {
+        ui.para(&row.text, rect(r.x + 8.0, top.bottom(), r.w - 16.0, text), 12.5, c.warn);
+    }
+}
+/// Short ones stand side by side.
+fn button_lines(r: &Row) -> usize {
+    let side = r.buttons.len() <= 3 && r.buttons.iter().all(|b| b.text.chars().count() <= 12);
+    if side {
+        r.buttons.len().min(1)
+    } else {
+        r.buttons.len()
+    }
+}
+fn text_height(ui: &Ui, r: &Row, w: f32) -> f32 {
+    if r.text.is_empty() {
+        0.0
+    } else {
+        ui.p.height(&r.text, 12.5, 400, w - 16.0)
+    }
+}
+/// The height of what is above and below the rows.
+fn around(f: &Face) -> f32 {
+    let part = |there: bool, h: f32| if there { h } else { 0.0 };
+    let head = if f.head.title.is_empty() { 30.0 } else { FACE };
+    head + part(!f.tabs.is_empty(), TABS) + part(!f.button.text.is_empty(), FOOT) + part(!f.field.id.is_empty(), FIELD)
+}
+
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
@@ -523,6 +687,87 @@ pub fn body(ui: &mut Ui, w: &What) {
         for p in &all {
             let r = a.cut_top(plan_height(p, utc(st)));
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
+        }
+        return;
+    }
+    if let What::Widget(Island::Plugin(id)) = w {
+        let Some(Ok(f)) = st.faces.get(id) else { return };
+        for row in &f.rows {
+            let text = text_height(ui, row, a.w);
+            let mut r = a.cut_top(row_height(row, text));
+            if row.caption {
+                let mut q = rect(r.x + 8.0, r.y + 6.0, r.w - 16.0, 18.0);
+                if !row.side.text.is_empty() {
+                    let w = ui.p.measure(&row.side.text, 12.0, 400) + 16.0;
+                    let b = rect(r.right() - w, r.y + 3.0, w, 24.0);
+                    q.cut_right(w);
+                    ui.center(&row.side.text, b, 12.0, 400, ui.c.dim);
+                    ui.spot(b, &row.side.text, 10.0, Act::Plugin(*id, row.side.id.clone())).detail = row.title.clone();
+                }
+                ui.text(&row.title, q, 12.0, 600, ui.c.dim);
+                continue;
+            }
+            // Follows the finger, and fades on the way.
+            let by = st.swipe.as_ref().filter(|s| s.0 == *id && !row.gone.is_empty() && s.1 == row.gone).map_or(0.0, |s| s.2);
+            r.x += by;
+            let seen = 1.0 - (by.abs() / 220.0).min(0.8);
+            if row.is_card() {
+                card(ui, *id, row, r, text);
+                continue;
+            }
+            let lines = button_lines(row);
+            if lines > 0 {
+                let mut all = r.cut_bottom(lines as f32 * BUTTON);
+                let cells = if lines == 1 { all.inset(8.0, 0.0).columns(row.buttons.len(), 8.0) } else { vec![] };
+                for (i, b) in row.buttons.iter().enumerate() {
+                    let c = cells.get(i).copied().unwrap_or_else(|| all.cut_top(BUTTON).inset(8.0, 0.0));
+                    let kind = if b.on { Kind::Primary } else { Kind::Normal };
+                    ui.button(rect(c.x, c.y, c.w, BUTTON - 8.0), None, &b.text, kind, Act::Plugin(*id, b.id.clone())).detail = row.title.clone();
+                }
+            }
+            if text > 0.0 {
+                let q = r.cut_bottom(text + 8.0);
+                // What is to be answered stands out; the rest is a remark.
+                ui.para(&row.text, rect(q.x + 8.0, q.y, q.w - 16.0, text), 12.5, if row.buttons.is_empty() { ui.c.warn } else { ui.c.text });
+            }
+            let act = match (row.url.is_empty(), row.id.is_empty()) {
+                (false, _) => Act::Url(row.url.clone()),
+                (true, false) => Act::Plugin(*id, row.id.clone()),
+                (true, true) => Act::None,
+            };
+            let away = (!row.gone.is_empty()).then(|| (*id, row.gone.clone()));
+            if !matches!(act, Act::None) {
+                let s = ui.spot(r, &row.title, 12.0, act);
+                s.detail = row.sub.clone();
+                s.gone = away.clone();
+            }
+            let mut q = r.inset(8.0, 6.0);
+            if let Some((_, what)) = away {
+                let x = rect(r.right() - 32.0, r.y + 10.0, 28.0, 28.0);
+                q.cut_right(30.0);
+                let s = ui.icon_button(x, g::CLOSE, tr("Dismiss"), Act::PluginGone(*id, what));
+                s.detail = row.title.clone();
+            }
+            let mut chart = q.cut_bottom(chart_height(row));
+            if let [v] = row.chart[..] {
+                let bar = chart.cut_bottom(7.0);
+                ui.p.fill(bar, 3.5, ui.c.track);
+                if v > 0.0 {
+                    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(7.0), bar.h), 3.5, ui.c.accent);
+                }
+            } else {
+                ui.p.chart(chart.inset(0.0, 4.0), &row.chart, 2.0, ui.c.accent, true);
+            }
+            if let Some(colour) = smooth_core::color::Color::parse(&row.mark) {
+                let dot = q.cut_left(16.0);
+                ui.p.circle(dot.x + 4.0, dot.y + 10.0, 4.0, colour.alpha(seen));
+            }
+            if row.sub.is_empty() {
+                ui.text(&row.title, q, 13.0, 400, ui.c.text.alpha(seen));
+            } else {
+                ui.text(&row.title, rect(q.x, q.y, q.w, 19.0), 13.0, 400, ui.c.text.alpha(seen));
+                ui.text(&row.sub, rect(q.x, q.y + 19.0, q.w, 17.0), 12.0, 400, ui.c.dim.alpha(seen));
+            }
         }
         return;
     }

@@ -120,6 +120,8 @@ pub struct Spot {
     pub drag: Option<String>,
     /// Something of the stash that can be dragged into other programs.
     pub take: Option<u64>,
+    /// Can be swiped away: the plugin, and what it is told then.
+    pub gone: Option<(smooth_core::plugins::Id, String)>,
     /// The sprite that gives way when this is pressed.
     pub pic: Option<String>,
 }
@@ -236,6 +238,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             tip: None,
             drag: None,
             take: None,
+            gone: None,
             pic: None,
         });
         self.out.spots.last_mut().unwrap()

@@ -16,6 +16,8 @@ pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
+/// How big a square of a plugin's picture is.
+const SQUARE: f32 = 2.0;
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -102,6 +104,7 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Plugin(id) => st.faces.get(&id).and_then(|f| Some(f.as_ref().ok()?.text.clone())).unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -139,7 +142,15 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Plugin(id) => {
+            let act = match st.faces.get(&id) {
+                // Nothing to open: the click is for the plugin itself.
+                Some(Ok(f)) if f.rows.is_empty() => Act::Plugin(id, String::new()),
+                _ => Act::Toggle(What::Widget(i)),
+            };
+            Some((super::settings::island_name(st, i), act))
+        }
+        Island::ShowDesktop => Some((super::settings::island_name(st, i), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -268,6 +279,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Plugin(id) if st.plugin(id).is_none() => return,
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -440,9 +452,56 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(5.0);
             return;
         }
+        Island::Plugin(id) => match st.faces.get(&id) {
+            Some(Ok(face)) if !(face.icon.is_empty() && face.text.is_empty() && face.sprite.rows.is_empty()) => {
+                let sprite = face.sprite.width() as f32 * SQUARE;
+                if sprite > 0.0 {
+                    f.add(sprite, |ui, r| {
+                        let top = (r.cy() - face.sprite.rows.len() as f32 * SQUARE / 2.0).round();
+                        squares(ui, &face.sprite, r.x, top, SQUARE);
+                    });
+                }
+                match face.icon.chars().next().filter(|_| sprite == 0.0) {
+                    // Where the glyphs of Windows are.
+                    Some(glyph @ '\u{E000}'..='\u{F8FF}') => f.icon(glyph, 15.0, c.dim),
+                    Some(_) => f.add(20.0, |ui, r| ui.center(&face.icon, r, 14.0, 400, c.text)),
+                    None => {}
+                }
+                if !face.meters.is_empty() {
+                    meters(f, &face.meters, sprite > 0.0 || !face.icon.is_empty());
+                } else if !face.text.is_empty() {
+                    f.gap(if face.icon.is_empty() && sprite == 0.0 { 0.0 } else { 7.0 });
+                    f.text(&face.text, 13.0, 600, c.text);
+                }
+            }
+            _ => f.text(&super::settings::island_name(st, i), 12.5, 400, c.dim),
+        },
         _ => {}
     }
     f.gap(14.0);
+}
+
+/// Thin bars above each other: what it is, how much of it is used, and the number.
+fn meters(f: &mut Flow, all: &[smooth_core::plugins::Meter], after: bool) {
+    const BAR: f32 = 46.0;
+    const LINE: f32 = 14.0;
+    let c = f.c;
+    let label = all.iter().map(|m| f.sh.measure(&m.text, 10.5, 400, None).0).fold(0.0, f32::max).ceil() + 1.0;
+    let number = f.sh.measure("88%", 10.5, 600, None).0.ceil() + 1.0;
+    f.gap(if after { 9.0 } else { 0.0 });
+    f.add(label + 6.0 + BAR + 6.0 + number, |ui, r| {
+        let top = r.cy() - all.len() as f32 * LINE / 2.0;
+        for (i, m) in all.iter().enumerate() {
+            let mut q = rect(r.x, top + i as f32 * LINE, r.w, LINE);
+            ui.text(&m.text, q.cut_left(label), 10.5, 400, c.dim);
+            ui.right(&percent(m.value), q.cut_right(number), 10.5, 600, c.text);
+            let b = rect(q.x + 6.0, q.cy() - 2.0, BAR, 4.0);
+            ui.p.fill(b, 2.0, load_track(&c, m.value));
+            if m.value > 0.0 {
+                ui.p.fill(rect(b.x, b.y, (b.w * m.value).max(4.0), b.h), 2.0, load_color(&c, m.value));
+            }
+        }
+    });
 }
 
 /// Seconds since 1970 in UTC; the state keeps local time.
@@ -550,6 +609,13 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
     let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+}
+
+/// A picture from a plugin, `q` for the side of a square.
+pub fn squares(ui: &Ui, s: &smooth_core::plugins::Sprite, x: f32, y: f32, q: f32) {
+    for (col, row, n, colour) in s.runs() {
+        ui.p.fill(rect(x + col as f32 * q, y + row as f32 * q, n as f32 * q, q), 0.0, colour);
+    }
 }
 
 fn pill(f: &mut Flow, st: &State) {

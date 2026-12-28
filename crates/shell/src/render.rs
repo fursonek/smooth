@@ -12,6 +12,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
+use smooth_core::plugins::{self, Id};
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
@@ -88,6 +89,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-plugin" => {
+            let id = Id::new("builds")?;
+            st.cfg.bar.order = vec![Island::Memory, Island::Plugin(id), Island::Status, Island::Pill, Island::Apps];
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -214,6 +220,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
+            Some(("widget", "plugin")) => What::Widget(Island::Plugin(st.plugins.first()?.0)),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
                 if mode != "music" {
@@ -674,6 +681,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
+    if let Some(id) = Id::new("builds") {
+        st.plugins = vec![(id, plugins::manifest(id, "name = \"Builds\"\nabout = \"What the build server is busy with\"\ncommand = [\"builds.exe\"]"))];
+        let said = r##"{"icon":"🔨","text":"2 builds","head":{"title":"2 builds","sub":"14 today","sprite":{"rows":["..aaa..",".aaaaa.","aawaaaa","aaawaaa","aawaaaa",".aaaaa.","..aaa.."],"colors":{"a":"#4c8dff","w":"#ffffff"}}},"tabs":[{"text":"main","id":"t1","on":true},{"text":"plugins","id":"t2"}],"button":{"text":"Build again","id":"b"},"panel":[{"title":"Now","caption":true},{"mark":"#3fb96a","title":"smooth: main","sub":"Running for 3 minutes","chart":[0.6],"id":"1"},{"title":"smooth: plugins","sub":"Failed","id":"2"},{"title":"Build server","sub":"62 °C","chart":[0.38,0.4,0.39,0.44,0.58,0.71,0.74,0.7,0.73,0.6,0.49,0.45,0.43,0.52,0.66,0.62]},{"title":"All builds","url":"https://example.com"}]}"##;
+        st.faces = plugins::face(said).into_iter().map(|f| (id, Ok(f))).collect();
+    }
     st.towns = vec![];
     st
 }

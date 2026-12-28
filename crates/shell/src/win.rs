@@ -41,6 +41,8 @@ pub enum Ev {
     /// The mouse was taken away in the middle of a drag.
     Lost,
     Wheel(isize, i32, i32, i32),
+    /// The same sideways.
+    Swipe(isize, i32, i32, i32),
     Key(u16),
     Char(char),
     Ime(Ime),
@@ -178,6 +180,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_CAPTURECHANGED => push(Ev::Lost),
             WM_MOUSEWHEEL => {
                 push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
+            }
+            WM_MOUSEHWHEEL => {
+                push(Ev::Swipe(me, (w.0 >> 16) as i16 as i32, x, y));
             }
             WM_SETCURSOR => {
                 if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {

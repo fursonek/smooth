@@ -136,6 +136,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-islands"
+version = "0.6.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "smooth-core",
+ "windows",
+]
+
+[[package]]
 name = "smooth-motion"
 version = "0.6.0"
 
@@ -163,6 +173,7 @@ dependencies = [
  "serde_json",
  "smooth-compose",
  "smooth-core",
+ "smooth-islands",
  "smooth-motion",
  "smooth-platform",
  "windows",

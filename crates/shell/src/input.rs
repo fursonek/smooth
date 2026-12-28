@@ -39,11 +39,15 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// A row being swiped away, and where it was taken.
+    Row(smooth_core::plugins::Id, String, f32),
     /// A window hanging on the pointer by its picture.
     Window,
 }
 
 /// Pointer travel that turns a click into a drag.
+/// How far a row has to be swiped to be gone.
+const SWIPE: f32 = 90.0;
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
@@ -73,6 +77,7 @@ impl App {
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
+            Ev::Swipe(h, d, x, y) => self.swipe(h, d, x, y),
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
@@ -130,6 +135,15 @@ impl App {
                 if *button != Button::Left {
                     return;
                 }
+                if far > ISLAND_DRAG && (x - px).abs() > (y - py).abs() {
+                    if let Some((id, what)) = self.screens[n].spot(*slot, *place).and_then(|(s, _)| s.gone.clone()) {
+                        let (slot, place, px) = (*slot, *place, *px);
+                        self.feel(n, slot, place, None);
+                        self.grab = Grab::Row(id, what.clone(), px);
+                        self.swipe_to(id, what, x - px);
+                        return;
+                    }
+                }
                 match (slot, drag.clone()) {
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
@@ -172,6 +186,10 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::Row(id, what, px) => {
+                let (id, what, by) = (*id, what.clone(), x - px);
+                self.swipe_to(id, what, by);
+            }
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -475,6 +493,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::Row(..) => self.swiped(true),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -498,6 +517,7 @@ impl App {
                 }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Row(..) => self.swiped(false),
             Grab::App(id, win) => {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
@@ -625,6 +645,53 @@ impl App {
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
+    }
+    fn swipe_to(&mut self, id: smooth_core::plugins::Id, what: String, by: f32) {
+        self.st.swipe = Some((id, what, by));
+        self.dirty |= topic::PLUGINS;
+    }
+    /// The row goes, if it is far enough, or back to its place.
+    pub fn swiped(&mut self, count: bool) {
+        let Some((id, what, by)) = self.st.swipe.take() else { return };
+        self.dirty |= topic::PLUGINS;
+        if count && by.abs() > SWIPE {
+            self.gone(id, &what);
+        }
+    }
+    /// The plugin will say so itself a moment later.
+    pub fn gone(&mut self, id: smooth_core::plugins::Id, what: &str) {
+        if let Some(Ok(f)) = self.st.faces.get_mut(&id) {
+            f.rows.retain(|r| r.gone != what);
+        }
+        self.dirty |= topic::PLUGINS | topic::VIEW;
+        self.click_plugin(id, what);
+    }
+    /// Two fingers on a touchpad, or a wheel that can be tilted.
+    fn swipe(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
+        if !matches!(self.grab, Grab::None) {
+            return;
+        }
+        let step = -delta as f32 / 120.0 * NOTCH;
+        // The fingers are already off while more of it still comes, and the next row has moved under the pointer.
+        let rest = 200;
+        let next = match &self.st.swipe {
+            Some((_, what, _)) if what.is_empty() => return self.later(Tick::Swipe, rest),
+            Some((id, what, by)) => (*id, what.clone(), by + step),
+            None => {
+                let Some(n) = self.index(h) else { return };
+                let (x, y) = self.screens[n].desktop_point(sx, sy);
+                let Some((slot, Some(place))) = self.screens[n].hit(&self.st, x, y) else { return };
+                let Some((id, what)) = self.screens[n].spot(slot, place).and_then(|(s, _)| s.gone.clone()) else { return };
+                (id, what, step)
+            }
+        };
+        if next.2.abs() > SWIPE {
+            self.gone(next.0, &next.1);
+            self.swipe_to(next.0, String::new(), 0.0);
+        } else {
+            self.swipe_to(next.0, next.1, next.2);
+        }
+        self.later(Tick::Swipe, rest);
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {

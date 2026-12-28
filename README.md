@@ -161,6 +161,7 @@ else talks to the network only once you switch it on:
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
+| Plugins | whatever the ones you switch on do; Smooth cannot know |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
@@ -168,6 +169,20 @@ leaves out what password managers mark as private. AI plan limits come from file
 your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
 signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
+
+## Clawd
+
+**Clawd** sits on the bar and shows what Claude Code is doing: types, reads, looks something up, waits for you. Next to him are the limits, five hours
+first, then the week. A click opens the panel with your accounts and tasks: go to the tab of a task, open a closed one again, start a new one, or answer a
+permission or a question without going to the terminal.
+
+1. Switch Clawd on under *Settings → Bar → Plugins*.
+2. Click him, then the gear, and turn on your Claude Code. Windows and WSL are both there, with every `.claude-…` folder.
+3. Restart the sessions that were open.
+
+This adds hooks and a status line to the `settings.json` of that Claude Code. The first time a copy stays beside it as `settings.json.before-clawd`,
+and turning it off takes out only what was added. If you have a status line of your own it stays, but then Clawd cannot see the limits. If you only use
+Claude Desktop, there is nothing to connect: Clawd shows the limits the app keeps on your computer, but not your chats. Nothing of this leaves your computer.
 
 ## Limits from anywhere
 
@@ -183,6 +198,58 @@ can put a limit on the bar:
 
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
 may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
+
+## Plugins
+
+A plugin is a program that puts an island of its own on the bar. It says what to show, and Smooth paints it. **It is not locked in: it can
+do whatever you can on this computer**, so switch on only those you trust. None is on until you turn it on under *Settings → Bar → Plugins*.
+
+Each has a folder in `%LOCALAPPDATA%\Smooth\plugins`, whose name has only letters, digits, `-` and `_`. In it is a `plugin.toml`:
+
+```toml
+name = "Downloads"
+about = "How many files wait in Downloads"
+command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "main.ps1"]
+```
+
+The program runs in that folder, without a window. For each change it prints one line of JSON in UTF-8, as `main.ps1` does here:
+
+```powershell
+while ($true) {
+  $n = @(Get-ChildItem "$HOME\Downloads").Count
+  '{"icon":"\uE896","text":"' + $n + ' files"}'
+  Start-Sleep 60
+}
+```
+
+| | |
+|---|---|
+| `icon` | an emoji, or a glyph of Segoe Fluent Icons |
+| `text` | what the island says, up to 40 characters |
+| `sprite` | a picture instead of the icon, up to 24 × 14 squares: `{"rows": ["a.a", ".a."], "colors": {"a": "#d97757"}}` |
+| `meters` | up to two thin bars on the island instead of the text: `[{"text": "5h", "value": 0.4}]` |
+| `gone` of a row | it can be swiped away or closed, and this is sent then. A `caption` can have a `side` too |
+| `text`, `buttons` of a row | longer text in as many lines as it takes, and up to five buttons below it, like `button`; `on` makes one stand out |
+| `head` | on top of the panel: `{"title": "…", "sub": "…", "sprite": {…}, "settings": "id"}`; with `settings` there is a gear |
+| `tabs` | up to five to choose from: `[{"text": "main", "id": "t1", "on": true}]`; a click sends the `id` |
+| `card`, `switch`, `side`, `icon` of a row | a card like in the settings, with an icon on the left. `"switch": true` puts a switch on the right, and a click sends the `id` of the row; `"side": {"text": "Look", "id": "l"}` puts a small button there |
+| `button` | below the rows: `{"text": "Build again", "id": "b"}` |
+| `field` | a field to write in, above that button: `{"text": "Your answer", "id": "f"}`. The plugin gets `{"text": "what was written", "id": "f"}` |
+| `panel` | rows of the panel a click opens, up to 50: `[{"title": "main", "sub": "Failed", "url": "https://…"}]` |
+
+Every line replaces the one before, and lines that are not such JSON are skipped. A row with a `url` opens that page; only `http://` and
+`https://` work. A row with an `id` instead sends `{"click":"that id"}` to the standard input of the plugin, and an island without a panel sends
+`{"click":""}`. A row can have a `chart` of numbers from 0 to 1: one, as in `"chart": [0.6]`, is a bar, and more, the oldest first, are a line of
+the last 120. Print at most ten lines a second, and flush after each one: many languages hold output back when no one is watching.
+
+To Smooth an idle plugin costs about 0.3 MB and no processor time. The program itself is another matter: PowerShell alone takes some 70 MB, so
+for something you keep on all day a small compiled program is the better choice.
+
+What a plugin writes to its error output is in `errors.txt` next to `plugin.toml`, and its panel shows the last line when it ends. Smooth does not
+start it again by itself. After a change to `plugin.toml`, switch it off and on.
+
+When you switch a plugin off or Smooth ends, it is ended **together with everything it started**. A program that should stay open, such as an
+editor, has to be started with `explorer.exe "path"` or the flag `CREATE_BREAKAWAY_FROM_JOB`.
 
 ## Known limits
 
