@@ -49,14 +49,20 @@ fn spaced(s: &str) -> bool {
     })
 }
 
-pub fn show(v: f64) -> String {
+/// `comma`: the same as for `eval`, so that a result can be typed or pasted again.
+pub fn show(v: f64, comma: bool) -> String {
     if v == v.trunc() && v.abs() < 1e15 {
         return format!("{}", v as i64);
     }
     let s = format!("{v:.10}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     // What rounds away to nothing has no sign either: `1-0.9-0.1` is a hair below zero.
-    if s == "-0" { "0" } else { s }.to_string()
+    let s = if s == "-0" { "0" } else { s };
+    if comma {
+        s.replace('.', ",")
+    } else {
+        s.to_string()
+    }
 }
 
 struct P {
@@ -176,7 +182,7 @@ mod tests {
     use super::*;
     #[test]
     fn works() {
-        let ok = |s: &str, v: &str| assert_eq!(eval(s, false).map(show).as_deref(), Some(v), "{s}");
+        let ok = |s: &str, v: &str| assert_eq!(eval(s, false).map(|v| show(v, false)).as_deref(), Some(v), "{s}");
         ok("2*(3+4)", "14");
         ok("2+3*4-1", "13");
         ok("-2^2", "-4");
@@ -214,8 +220,17 @@ mod tests {
             ("1.234,500*2", "", ""),
             (",500*2", "1", "1"),
         ] {
-            assert_eq!(eval(s, false).map(show).unwrap_or_default(), point, "{s}");
-            assert_eq!(eval(s, true).map(show).unwrap_or_default(), comma, "{s} where decimals have a comma");
+            assert_eq!(eval(s, false).map(|v| show(v, false)).unwrap_or_default(), point, "{s}");
+            assert_eq!(eval(s, true).map(|v| show(v, false)).unwrap_or_default(), comma, "{s} where decimals have a comma");
+        }
+    }
+    #[test]
+    fn a_result_is_written_like_what_was_typed() {
+        for (s, point, comma) in [("3/2", "1.5", "1,5"), ("-1/4", "-0.25", "-0,25"), ("1/8+1000", "1000.125", "1000,125"), ("2*3", "6", "6")] {
+            assert_eq!(eval(s, false).map(|v| show(v, false)).as_deref(), Some(point), "{s}");
+            let shown = eval(s, true).map(|v| show(v, true)).unwrap();
+            assert_eq!(shown, comma, "{s} where decimals have a comma");
+            assert_eq!(eval(&format!("{shown}*1"), true), eval(s, true), "{shown} can be used again");
         }
     }
 }
