@@ -463,6 +463,11 @@ unsafe fn forward_appbar(w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
         return raw();
     }
     let mut msg = unsafe { std::ptr::read_unaligned(c.lpData as *const AppBarMsg) };
+    // Explorer's taskbar is set to hide itself, but it is kept out of sight and never comes back at the edge.
+    // Told it waits there, Windows Terminal leaves a gap beside it when maximised.
+    if matches!(msg.message, ABM_GETAUTOHIDEBAR | ABM_GETAUTOHIDEBAREX) && crate::taskbar::hidden() {
+        return LRESULT(0);
+    }
     if !appbar_needs_remarshal(c.cbData, &msg) {
         return raw();
     }
