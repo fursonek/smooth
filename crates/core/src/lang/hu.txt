@@ -584,3 +584,5 @@ Apply = Alkalmaz
 Paste a folder path = Illeszd be a mappa elérési útját
 Matched apps · {} = Egyező alkalmazások · {}
 Could not read the icon pack = Nem sikerült beolvasni az ikoncsomagot
+Glass for missing icons = Üveghatás a hiányzó ikonokhoz
+Style the Windows icon when the pack has no match = Ha nincs találat a csomagban, a Windows-ikon kap üveghatást

@@ -584,3 +584,5 @@ Apply = Použít
 Paste a folder path = Vložte cestu ke složce
 Matched apps · {} = Shody aplikací · {}
 Could not read the icon pack = Sadu ikon se nepodařilo načíst
+Glass for missing icons = Sklo pro chybějící ikony
+Style the Windows icon when the pack has no match = Pokud v sadě ikona chybí, upraví se ikona Windows

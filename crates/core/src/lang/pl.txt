@@ -583,3 +583,5 @@ Apply = Zastosuj
 Paste a folder path = Wklej ścieżkę folderu
 Matched apps · {} = Dopasowane aplikacje · {}
 Could not read the icon pack = Nie udało się odczytać pakietu ikon
+Glass for missing icons = Szkło dla brakujących ikon
+Style the Windows icon when the pack has no match = Jeśli w pakiecie brakuje ikony, użyj ikony Windows z efektem szkła

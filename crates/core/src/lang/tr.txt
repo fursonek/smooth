@@ -586,3 +586,5 @@ Apply = Uygula
 Paste a folder path = Klasör yolunu yapıştır
 Matched apps · {} = Eşleşen uygulamalar · {}
 Could not read the icon pack = Simge paketi okunamadı
+Glass for missing icons = Eksik simgeler için cam efekti
+Style the Windows icon when the pack has no match = Pakette eşleşme yoksa Windows simgesine cam efekti uygula

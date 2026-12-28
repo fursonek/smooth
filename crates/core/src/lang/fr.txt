@@ -584,3 +584,5 @@ Apply = Appliquer
 Paste a folder path = Coller le chemin d’un dossier
 Matched apps · {} = Applications reconnues · {}
 Could not read the icon pack = Impossible de lire le pack d’icônes
+Glass for missing icons = Effet verre pour les icônes manquantes
+Style the Windows icon when the pack has no match = Appliquer l’effet à l’icône Windows si elle manque dans le pack

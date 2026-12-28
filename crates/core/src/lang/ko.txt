@@ -585,3 +585,5 @@ Apply = 적용
 Paste a folder path = 폴더 경로 붙여넣기
 Matched apps · {} = 일치하는 앱 · {}
 Could not read the icon pack = 아이콘 팩을 읽을 수 없습니다
+Glass for missing icons = 누락된 아이콘에 유리 효과 적용
+Style the Windows icon when the pack has no match = 팩에 아이콘이 없으면 Windows 아이콘에 효과를 적용합니다

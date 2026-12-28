@@ -125,6 +125,8 @@ impl App {
                 self.st.pack_request += 1;
                 self.st.drafts.remove(&Field::Pack);
                 self.st.pack = Default::default();
+                self.st.bad_pack_images.clear();
+                self.st.icons.borrow_mut().retain(|key, _| !key.starts_with(crate::icons::GLASS));
                 self.st.measure_pack();
                 self.set(|c| c.bar.icon_pack = None);
             }

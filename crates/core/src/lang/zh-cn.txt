@@ -586,3 +586,5 @@ Apply = 应用
 Paste a folder path = 粘贴文件夹路径
 Matched apps · {} = 匹配的应用 · {}
 Could not read the icon pack = 无法读取图标包
+Glass for missing icons = 为缺失的图标添加玻璃效果
+Style the Windows icon when the pack has no match = 图标包中没有匹配项时，为 Windows 图标添加玻璃效果

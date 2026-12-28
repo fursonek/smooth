@@ -65,8 +65,13 @@ your own picture or turn on *Use initial*. The × removes a custom picture and r
 Smooth reads PNG, ICO, WebP, JPEG and BMP files in that folder and its immediate subfolders. For example,
 `Calculator.png` matches Calculator and `visual-studio-code.png` matches Visual Studio Code.
 The app ID, display name and program filename without its extension take precedence over looser matches.
-The count shows how many listed apps match a filename or alias. Missing or unreadable pictures fall back to
-your existing choices and then to Windows.
+The count shows how many listed apps match a filename or alias.
+
+*Glass for missing icons* works with any active pack. When a picture is absent or unreadable, Smooth places
+the app's Windows icon on a rounded tile tinted to suit the logo. Square badges fill the tile. It draws only
+the icons you need, on a worker thread, and keeps the results in memory. No files are written into your pack.
+Turn it off to use your previous icons and Windows defaults for unmatched apps. The choice follows you
+when you switch packs.
 
 A pack can include an optional `icons.toml` in its root to map additional names or Windows app IDs to pictures
 inside it. Multiple names can share one picture.

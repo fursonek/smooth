@@ -584,3 +584,5 @@ Apply = Anwenden
 Paste a folder path = Ordnerpfad einfügen
 Matched apps · {} = Passende Apps · {}
 Could not read the icon pack = Symbolpaket konnte nicht gelesen werden
+Glass for missing icons = Glas für fehlende Symbole
+Style the Windows icon when the pack has no match = Windows-Symbole im Glasstil anzeigen, wenn sie im Paket fehlen

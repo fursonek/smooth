@@ -29,6 +29,7 @@ use windows::Win32::System::WinRT::*;
 
 /// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
 /// Add `mark=standard|glow|beam|dot`, `pack=folder` or `avatar=photo.jpg` for the app bar and Start.
+/// Use `native-fallback` with a partial pack to compare unstyled Windows icons.
 /// `start-icon=smooth|windows|grid|bloom` or `start-image=file.png` sets the Start button.
 /// `account-picture=photo.jpg` and `initial` simulate a local profile and its privacy setting.
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
@@ -80,6 +81,7 @@ pub fn run(args: &[String]) -> Result<()> {
             st.cfg.general.avatar = path.to_owned();
         }
         if let Some(path) = val("pack") {
+            st.cfg.bar.glass_fallback = !has("native-fallback");
             st.pack = smooth_core::icon_pack::Pack::read(std::path::Path::new(path)).map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
             st.measure_pack();
             st.drafts.insert(Field::Pack, TextBox::new(path));

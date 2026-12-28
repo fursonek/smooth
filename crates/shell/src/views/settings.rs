@@ -397,6 +397,9 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Apps"));
             l.start_icon();
             l.icon_pack();
+            if cfg.bar.icon_pack.is_some() {
+                l.toggle(tr("Glass for missing icons"), tr("Style the Windows icon when the pack has no match"), cfg.bar.glass_fallback, |c| c.bar.glass_fallback ^= true);
+            }
             l.active_mark(cfg.bar.active_mark);
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));

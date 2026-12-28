@@ -1,6 +1,6 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
-use crate::icons::FACE;
+use crate::icons::{FACE, GLASS};
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
@@ -480,7 +480,8 @@ impl App {
         for k in wanted {
             // Remember that it is on its way, or it would be asked for with every repaint.
             if self.st.icons.borrow_mut().insert(k.clone(), None).is_none() {
-                let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
+                let id = k.strip_prefix(GLASS).unwrap_or(&k);
+                let window = self.st.tasks.iter().find(|t| t.id == id).and_then(|t| t.windows.first().copied());
                 self.to.loader.load(k, window);
             }
         }
@@ -1027,6 +1028,12 @@ impl App {
                 // Whatever is still in use will be asked for again.
                 if st.icons.borrow().len() > 500 {
                     st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
+                    st.bad_pack_images.clear();
+                }
+                if p.is_none() && st.cfg.bar.icon_pack.as_ref().is_some_and(|pack| std::path::Path::new(&k).starts_with(&pack.folder)) {
+                    st.bad_pack_images.insert(k.clone());
+                } else {
+                    st.bad_pack_images.remove(&k);
                 }
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
@@ -1040,6 +1047,7 @@ impl App {
                     let mut icons = st.icons.borrow_mut();
                     for id in &gone {
                         icons.remove(id);
+                        icons.remove(&format!("{GLASS}{id}"));
                     }
                     self.dirty |= topic::ICONS;
                 }
@@ -1057,6 +1065,8 @@ impl App {
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
                 st.icons.borrow_mut().remove(&id);
+                st.icons.borrow_mut().remove(&format!("{GLASS}{id}"));
+                st.measure_pack();
                 let start = st.cfg.bar.start_pins.clone().filter(|v| v.contains(&id));
                 let bar = Some(st.pins().to_vec()).filter(|v| v.contains(&id));
                 if start.is_some() || bar.is_some() {
@@ -1203,10 +1213,11 @@ impl App {
                     }
                 };
                 st.pack = pack;
+                st.bad_pack_images.clear();
                 st.measure_pack();
                 if !startup {
                     st.drafts.insert(Field::Pack, TextBox::new(&folder));
-                    st.icons.borrow_mut().retain(|key, _| !std::path::Path::new(key).starts_with(&folder));
+                    st.icons.borrow_mut().retain(|key, _| !key.starts_with(GLASS) && !std::path::Path::new(key).starts_with(&folder));
                 }
                 if !same {
                     self.set(|c| c.bar.icon_pack = Some(smooth_core::config::IconPack { folder, ..Default::default() }));
@@ -1469,9 +1480,13 @@ impl App {
                 jobs::describe(&self.link, id.clone());
             }
         }
-        for t in smooth_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.id.contains(":\\") && st.icons.borrow().contains_key(&t.id)) {
+        for t in smooth_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.id.contains(":\\")) {
             // Its picture was looked for while there was no window to ask.
-            self.to.loader.load(t.id.clone(), t.windows.first().copied());
+            for key in [t.id.clone(), format!("{GLASS}{}", t.id)] {
+                if st.icons.borrow().contains_key(&key) {
+                    self.to.loader.load(key, t.windows.first().copied());
+                }
+            }
         }
         if tasks != st.tasks || list != st.wins {
             self.dirty |= topic::APPS;
@@ -2229,6 +2244,7 @@ impl App {
         }
         if was.bar.icons != now.bar.icons
             || was.bar.icon_pack != now.bar.icon_pack
+            || was.bar.glass_fallback != now.bar.glass_fallback
             || was.bar.magnify != now.bar.magnify
             || was.bar.icon_size != now.bar.icon_size
             || was.bar.start_button.magnify != now.bar.start_button.magnify

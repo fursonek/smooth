@@ -12,6 +12,9 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// Separate cache entries let a user switch off the effect without losing the Windows picture.
+pub const GLASS: &str = "glass:";
+
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix("preview:") {
@@ -32,6 +35,8 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if key.starts_with("tray:") || key.is_empty() {
         return None;
     }
+    let glass = key.strip_prefix(GLASS);
+    let key = glass.unwrap_or(key);
     let ext = std::path::Path::new(key).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // An icon chosen by the user.
     if std::path::Path::new(key).is_absolute() && ["png", "jpg", "jpeg", "ico", "webp", "bmp"].contains(&ext.as_str()) {
@@ -39,5 +44,13 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     // Without an icon in the program Windows would only give a blank one.
     let own = window.filter(|_| ext == "exe" && !apps::has_icon(key)).and_then(wins::icon);
-    own.or_else(|| apps::icon(key, SIZE.load(Relaxed))).or_else(|| apps::sender_icon(key))
+    let size = SIZE.load(Relaxed);
+    let original = own.or_else(|| apps::icon(key, size)).or_else(|| apps::sender_icon(key))?;
+    if glass.is_some() {
+        let side = size as u32;
+        if let Some(bgra) = smooth_core::glass_icon::tile(&original.bgra, original.w, original.h, side) {
+            return Some(Pixels { w: side, h: side, bgra });
+        }
+    }
+    Some(original)
 }

@@ -368,6 +368,8 @@ pub struct State {
     pub pack_request: u64,
     pub pack_matches: usize,
     pub pack_preview: Vec<String>,
+    /// A failed decode should use the same fallback as an absent file. A pending one should not.
+    pub bad_pack_images: HashSet<String>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -466,6 +468,7 @@ impl State {
             pack_request: 0,
             pack_matches: 0,
             pack_preview: Vec::new(),
+            bad_pack_images: HashSet::new(),
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
@@ -620,8 +623,17 @@ impl State {
                 return Some(icon);
             }
             let (name, target) = self.app(id).map_or_else(|| (self.names.get(id).map_or("", String::as_str), ""), |a| (a.name.as_str(), a.target.as_str()));
-            if let Some(icon) = self.pack.find(id, name, target).and_then(|path| self.icon(path)) {
-                return Some(icon);
+            let path = self.pack.find(id, name, target).filter(|path| !self.bad_pack_images.contains(*path));
+            if let Some(path) = path {
+                if let Some(icon) = self.icon(path) {
+                    return Some(icon);
+                }
+                // Leave a cached picture visible while the pack loads. Avoid queuing a second decode.
+                let cached = self.icons.borrow();
+                return bar.icons.get(id).and_then(|p| cached.get(p)).or_else(|| cached.get(id)).cloned().flatten();
+            }
+            if bar.glass_fallback && !self.pack.is_empty() && !id.is_empty() {
+                return self.icon(&format!("{}{id}", crate::icons::GLASS)).or_else(|| bar.icons.get(id).and_then(|path| self.icon(path)));
             }
         }
         bar.icons.get(id).and_then(|path| self.icon(path)).or_else(|| self.icon(id))
@@ -734,6 +746,46 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glass_is_only_requested_for_gaps_in_an_active_pack() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let original = Bitmap::new(1, 1, vec![255, 0, 0, 255]);
+        let tile = Bitmap::new(1, 1, vec![0, 255, 0, 255]);
+        let custom = Bitmap::new(1, 1, vec![0, 0, 255, 255]);
+        let folder = std::env::temp_dir().join(format!("smooth-glass-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("Notes.png");
+        std::fs::write(&file, []).unwrap();
+        st.pack = smooth_core::icon_pack::Pack::read(&folder).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+        let path = file.to_str().unwrap().to_owned();
+        st.icons.borrow_mut().insert("Editor".into(), Some(original.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("Editor").unwrap(), &original));
+        st.cfg.bar.icon_pack = Some(Default::default());
+        assert!(st.app_icon("Notes").is_none());
+        assert!(st.wanted.borrow().contains(&path));
+        assert!(!st.wanted.borrow().contains("glass:Notes"));
+        st.icons.borrow_mut().insert(path.clone(), Some(custom.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &custom));
+        st.bad_pack_images.insert(path);
+        st.icons.borrow_mut().insert("glass:Notes".into(), Some(tile.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &tile));
+        assert!(st.app_icon("Editor").is_none());
+        assert!(st.wanted.borrow().contains("glass:Editor"));
+        st.icons.borrow_mut().insert("glass:Editor".into(), Some(tile.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("Editor").unwrap(), &tile));
+        st.cfg.bar.chosen_icons_mut().insert("Editor".into(), "manual.ico".into());
+        st.icons.borrow_mut().insert("manual.ico".into(), Some(custom.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("Editor").unwrap(), &custom));
+        st.cfg.bar.chosen_icons_mut().remove("Editor");
+        st.cfg.bar.glass_fallback = false;
+        assert!(Rc::ptr_eq(&st.app_icon("Editor").unwrap(), &original));
+        st.cfg.bar.glass_fallback = true;
+        st.cfg.bar.icon_pack = None;
+        assert!(Rc::ptr_eq(&st.app_icon("Editor").unwrap(), &original));
+    }
+
     #[test]
     fn icon_choices_are_reversible_and_missing_pictures_have_fallbacks() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

@@ -586,3 +586,5 @@ Apply = Aplicar
 Paste a folder path = Pega la ruta de una carpeta
 Matched apps · {} = Aplicaciones coincidentes · {}
 Could not read the icon pack = No se pudo leer el paquete de iconos
+Glass for missing icons = Cristal para los iconos que faltan
+Style the Windows icon when the pack has no match = Aplica el efecto de cristal al icono de Windows si falta en el paquete

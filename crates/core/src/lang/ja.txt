@@ -586,3 +586,5 @@ Apply = 適用
 Paste a folder path = フォルダーのパスを貼り付け
 Matched apps · {} = 一致したアプリ · {}
 Could not read the icon pack = アイコンパックを読み込めませんでした
+Glass for missing icons = 見つからないアイコンをガラス風に
+Style the Windows icon when the pack has no match = パックにない場合は Windows のアイコンをガラス風にします

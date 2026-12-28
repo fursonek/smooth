@@ -267,6 +267,8 @@ pub struct Bar {
     /// Retain the last chosen picture while a built-in icon is selected.
     pub start_image: String,
     pub icon_pack: Option<IconPack>,
+    /// Draw an app's Windows icon on glass when the selected pack has no picture.
+    pub glass_fallback: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -442,6 +444,7 @@ impl Default for Bar {
             start_button: StartButton::default(),
             start_image: String::new(),
             icon_pack: None,
+            glass_fallback: true,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
@@ -659,6 +662,8 @@ mod tests {
     #[test]
     fn personalisation_is_optional_and_can_be_undone() {
         let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.glass_fallback);
+        c.bar.glass_fallback = false;
         assert_eq!(c.bar.active_mark, ActiveMark::Standard);
         assert!(c.bar.icon_pack.is_none() && c.general.avatar.is_empty());
         assert!(!c.general.use_initial);

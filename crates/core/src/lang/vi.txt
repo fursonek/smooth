@@ -587,3 +587,5 @@ Apply = Áp dụng
 Paste a folder path = Dán đường dẫn thư mục
 Matched apps · {} = Ứng dụng khớp · {}
 Could not read the icon pack = Không thể đọc gói biểu tượng
+Glass for missing icons = Hiệu ứng kính cho biểu tượng còn thiếu
+Style the Windows icon when the pack has no match = Áp dụng hiệu ứng cho biểu tượng Windows nếu gói không có biểu tượng phù hợp

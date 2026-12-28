@@ -583,3 +583,5 @@ Apply = Применить
 Paste a folder path = Вставьте путь к папке
 Matched apps · {} = Совпадений · {}
 Could not read the icon pack = Не удалось прочитать набор значков
+Glass for missing icons = Стекло для недостающих значков
+Style the Windows icon when the pack has no match = Если в наборе нет значка, применить эффект к значку Windows

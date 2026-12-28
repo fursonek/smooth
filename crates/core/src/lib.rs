@@ -7,6 +7,7 @@ pub mod config;
 pub mod date;
 pub mod edit;
 pub mod feeds;
+pub mod glass_icon;
 pub mod i18n;
 pub mod icon_pack;
 pub mod ics;
