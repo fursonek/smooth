@@ -46,9 +46,13 @@ pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
+/// Set by the shell while one of its panels is open.
+pub static PANEL: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
+/// When standalone Win was handled last, in milliseconds since the start of Windows; 0 for never.
+static LAST_WIN: AtomicU64 = AtomicU64::new(0);
 
 /// Seconds since keys for a screenshot were pressed: Print Screen or Win+Shift+S.
 pub fn since_snip() -> Option<u64> {
@@ -347,9 +351,14 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
                 let win_key = down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN);
-                let fullscreen = win_key && crate::wins::fullscreen(crate::wins::foreground()).is_some();
+                let win_only = WIN_ONLY.load(Relaxed);
+                let rapid_win = win_key && {
+                    let last = LAST_WIN.load(Relaxed);
+                    last != 0 && GetTickCount64().saturating_sub(last) < 600
+                };
+                let fullscreen = win_key && (win_only || PANEL.load(Relaxed) || rapid_win || crate::wins::fullscreen(crate::wins::foreground()).is_some());
                 let on = On {
-                    win_only: WIN_ONLY.load(Relaxed),
+                    win_only,
                     win: WIN.load(Relaxed),
                     alt_tab: ALT_TAB.load(Relaxed),
                     volume: VOLUME.load(Relaxed),
@@ -377,6 +386,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     let v = m.step(k.vkCode as u16, down, &on, k.time, injected);
                     if v.key == Some(Key::Native(VK_S.0, true)) {
                         SNIP.store(GetTickCount64(), Relaxed);
+                    }
+                    if v.key == Some(Key::Win) {
+                        LAST_WIN.store(GetTickCount64(), Relaxed);
                     }
                     if v.mask {
                         mask_key();
