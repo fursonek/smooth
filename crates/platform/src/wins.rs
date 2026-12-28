@@ -69,9 +69,9 @@ pub fn title(h: isize) -> String {
 fn click_through(ex: WINDOW_EX_STYLE) -> bool {
     ex.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED)
 }
-/// Overlays that never take focus or clicks do not count as full-screen apps.
+/// Overlays that never take focus or clicks, or tool windows without `WS_EX_APPWINDOW`, do not count as full-screen apps.
 fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
-    click_through(ex) || ex.contains(WS_EX_NOACTIVATE)
+    click_through(ex) || ex.contains(WS_EX_NOACTIVATE) || (ex.contains(WS_EX_TOOLWINDOW) && !ex.contains(WS_EX_APPWINDOW))
 }
 
 /// Would the taskbar show it?
@@ -381,7 +381,18 @@ pub fn elevated(pid: u32) -> bool {
 }
 
 fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT, q: RECT) -> bool {
-    if matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "XamlExplorerHostIslandWindow" | "IslandWindow" | "Windows.UI.Core.CoreWindow" | "ForegroundStaging" | "MultitaskingViewFrame") {
+    if matches!(
+        class,
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "XamlExplorerHostIslandWindow"
+            | "IslandWindow"
+            | "Windows.UI.Core.CoreWindow"
+            | "ForegroundStaging"
+            | "MultitaskingViewFrame"
+    ) {
         return false;
     }
     // Programs that draw their own title bar clear `WS_CAPTION`, or resize to `rcWork` without
@@ -400,7 +411,7 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
         let w = hwnd(h);
-        if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) {
+        if h == 0 || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || cloaked(w) || !GetPropW(w, w!("NonRudeHWND")).is_invalid() {
             return None;
         }
         let mut pid = 0;
@@ -411,6 +422,16 @@ pub fn fullscreen(h: isize) -> Option<isize> {
         let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
         if overlay_style(ex) {
             return None;
+        }
+        // Helper overlays owned by a hidden window (such as WPF desktop tools) are not full-screen apps.
+        if GetWindow(w, GW_OWNER).is_ok_and(|o| !o.is_invalid() && !IsWindowVisible(o).as_bool()) {
+            return None;
+        }
+        if ex.contains(WS_EX_LAYERED) {
+            let (mut alpha, mut flags) = (255u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+            if GetLayeredWindowAttributes(w, None, Some(&mut alpha), Some(&mut flags)).is_ok() && flags.contains(LWA_ALPHA) && alpha == 0 {
+                return None;
+            }
         }
         let mut r = RECT::default();
         GetWindowRect(w, &mut r).ok()?;
@@ -697,6 +718,7 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_POPUP | WS_THICKFRAME | WS_MAXIMIZE, true, screen, screen));
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen));
+        assert!(!is_fullscreen_window("Shell_SecondaryTrayWnd", WS_POPUP, false, screen, screen));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen));
     }
     #[test]
@@ -716,7 +738,9 @@ mod tests {
         assert!(!click_through(WINDOW_EX_STYLE(0)));
         assert!(overlay_style(WS_EX_TRANSPARENT | WS_EX_LAYERED));
         assert!(overlay_style(WS_EX_NOACTIVATE));
-        assert!(!overlay_style(WS_EX_TOOLWINDOW));
+        assert!(overlay_style(WS_EX_TOOLWINDOW));
+        assert!(overlay_style(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST));
+        assert!(!overlay_style(WS_EX_TOOLWINDOW | WS_EX_APPWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
     }
     #[test]
