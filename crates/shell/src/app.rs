@@ -83,6 +83,7 @@ pub enum Tick {
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
+    ChatBlink,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
 }
@@ -517,6 +518,7 @@ impl App {
         match t {
             Tick::Minute => {
                 self.st.now = util::local_now();
+                self.remind_tripo();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
@@ -679,6 +681,14 @@ impl App {
                 }
             }
             Tick::TrayClick => self.tray_click = None,
+            Tick::ChatBlink => {
+                let age = Duration::from_millis(1600);
+                self.st.chat_blinks.retain(|_, (last, _)| last.elapsed() < age);
+                if let Some(next) = self.st.chat_blinks.values().map(|(last, _)| *last + age).min() {
+                    self.at(Tick::ChatBlink, next);
+                }
+                self.dirty |= topic::TRAY;
+            }
             Tick::TrayMenu => self.tray_foreground(true),
         }
     }
@@ -852,6 +862,9 @@ impl App {
             self.screen_time();
             self.st.active = h;
             self.st.attention.remove(&h);
+            if let Some(chat) = self.st.wins.iter().find(|w| w.hwnd == h).and_then(|w| self.st.chat_window(w)) {
+                self.st.chat_notes.remove(chat);
+            }
             self.dirty |= topic::APPS;
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
@@ -1032,14 +1045,18 @@ impl App {
             }
             Msg::SettingsTransfer(before, result) => self.transfer_done(before, result),
             Msg::Tripo(result) => {
-                st.tripo.finish(result, util::now());
-                if result.is_ok() && store::save(&file("tripo-cn.json"), &st.tripo.reading).is_err() {
+                st.tripo.finish(result.map(|r| r.0), util::now());
+                if let Ok((_, expiry)) = result {
+                    st.tripo.expiry = expiry;
+                }
+                if result.is_ok() && (store::save(&file("tripo-cn.json"), &st.tripo.reading).is_err() || st.tripo.save_expiry().is_err()) {
                     self.say(tr("Could not save Studio balance"), "");
                 }
                 self.dirty |= topic::LIMITS;
                 if self.st.cfg.ai.tripo_auto && self.st.cfg.ai.tripo != Seat::Hidden {
                     self.later(Tick::Tripo, crate::tripo::INTERVAL as u64 * 1000);
                 }
+                self.remind_tripo();
             }
             Msg::Antigravity(generation, result) => {
                 if st.cfg.ai.antigravity && st.agy.generation == generation {
@@ -1333,9 +1350,22 @@ impl App {
                 jobs::describe(&self.link, id.clone());
             }
         }
-        if tasks != st.tasks || list != st.wins {
+        let mut snapped = HashMap::new();
+        for w in &list {
+            let bounds = if w.minimized {
+                st.wins.iter().find(|old| old.hwnd == w.hwnd && old.pid == w.pid && old.monitor == w.monitor)
+                    .and_then(|_| st.snapped.get(&w.hwnd).copied())
+            } else {
+                wins::snapped(w.hwnd)
+            };
+            if let Some(r) = bounds {
+                snapped.insert(w.hwnd, r);
+            }
+        }
+        if tasks != st.tasks || list != st.wins || snapped != st.snapped {
             self.dirty |= topic::APPS;
         }
+        st.snapped = snapped;
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
@@ -1562,6 +1592,9 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        if matches!(what, What::Windows(_)) {
+            self.windows();
+        }
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -1582,6 +1615,7 @@ impl App {
                     jobs::recent(&self.link);
                 }
             }
+            What::Windows(_) => self.windows(),
             What::Clips => self.open_clips(),
             What::Home => {
                 self.st.day = self.st.today();
@@ -1689,6 +1723,7 @@ impl App {
             notify::Event::Denied => self.st.notes_denied = true,
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
+                self.st.chat_notes.retain(|_, (_, id)| *id == 0 || v.iter().any(|n| n.id == *id));
                 self.st.notes = v;
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
@@ -1717,6 +1752,12 @@ impl App {
         // The agents of T3 Code are told about by `agents`, which knows the thread.
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
+        }
+        if let Some(chat) = messenger(&n.aumid).or_else(|| messenger(&n.app)) {
+            if !self.quiet() && !self.st.wins.iter().any(|w| w.hwnd == self.st.active && self.st.chat_window(w) == Some(chat)) {
+                self.st.chat_notes.insert(chat, (self.st.sender(&n), n.id));
+                self.dirty |= topic::NOTES;
+            }
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
@@ -1802,6 +1843,10 @@ impl App {
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(v) => {
+                self.st.chat_tray_update(&v, Instant::now());
+                if !self.st.chat_blinks.is_empty() {
+                    self.after(Tick::ChatBlink, 1600);
+                }
                 let mut icons = self.st.icons.borrow_mut();
                 icons.retain(|k, _| !k.starts_with("tray:"));
                 for (i, t) in v.iter().enumerate() {
@@ -1820,6 +1865,15 @@ impl App {
                     self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
                 }
             }
+        }
+    }
+    fn remind_tripo(&mut self) {
+        if self.st.cfg.ai.tripo == Seat::Hidden || !self.st.cfg.ai.warn || self.quiet() || self.st.tripo.stale(util::now()) {
+            return;
+        }
+        if let Some(line) = self.st.tripo.take_reminder(util::local_now()) {
+            let _ = self.st.tripo.save_expiry();
+            self.say(tr("Tripo credits expiring soon"), &line);
         }
     }
     pub fn refresh_tripo(&mut self) {

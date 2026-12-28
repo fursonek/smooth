@@ -59,6 +59,7 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Subscription(usize, Date),
     App(String),
     StartApp(String),
     /// Asks first: many uninstallers do not.
@@ -163,6 +164,7 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    SnapGroup(Vec<isize>),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -182,6 +184,7 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    Chat(&'static str),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -218,6 +221,9 @@ pub enum Act {
     ClaudeSetup,
     RefreshTripo,
     SubscriptionCycle(usize, smooth_core::subscription::Cycle),
+    SubscriptionMonth(Date),
+    SubscriptionDay(usize, Option<Date>),
+    EditSubscription(usize),
     Manage(crate::manage::Action),
     /// Ask for a new version now.
     LookForUpdate,
@@ -349,6 +355,7 @@ pub struct State {
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
+    pub snapped: HashMap<isize, smooth_core::Rect>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     pub names: HashMap<String, String>,
@@ -389,6 +396,8 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    pub chat_notes: BTreeMap<&'static str, (String, u32)>,
+    pub chat_blinks: HashMap<(isize, u32), (Instant, bool)>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -433,6 +442,20 @@ pub struct State {
     pub autostart: bool,
 }
 
+pub fn messenger(id: &str) -> Option<&'static str> {
+    let leaf = id.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
+    leaf.split(['.', '!', '_']).find_map(|part| match part {
+        "wechat" | "weixin" | "微信" => Some("微信"),
+        "qq" | "qqnt" | "tencentqq" => Some("QQ"),
+        "tim" => Some("TIM"),
+        "wxwork" | "wecom" | "企业微信" | "企業微信" => Some("企业微信"),
+        "dingtalk" | "钉钉" | "釘釘" => Some("钉钉"),
+        "feishu" | "lark" | "飞书" | "飛書" => Some("飞书"),
+        "telegram" | "telegramdesktop" => Some("Telegram"),
+        _ => None,
+    })
+}
+
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
@@ -446,6 +469,7 @@ impl State {
             user: String::new(),
             apps: vec![],
             wins: vec![],
+            snapped: HashMap::new(),
             owner: Default::default(),
             names: Default::default(),
             active: 0,
@@ -480,6 +504,8 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            chat_notes: BTreeMap::new(),
+            chat_blinks: HashMap::new(),
             weather: None,
             towns: vec![],
             events: vec![],
@@ -595,6 +621,51 @@ impl State {
         }
     }
     /// The app behind a notification. Some programs send theirs under a name of their own.
+    pub fn chat_window(&self, w: &os::wins::Win) -> Option<&'static str> {
+        messenger(&w.exe).or_else(|| messenger(&w.aumid)).or_else(|| messenger(self.owner.get(&w.hwnd)?))
+    }
+    pub fn chat_icons(&self) -> BTreeMap<&'static str, IconRef> {
+        let mut icons = BTreeMap::new();
+        if self.cfg.alerts.do_not_disturb || self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) {
+            return icons;
+        }
+        for (&name, (id, _)) in &self.chat_notes {
+            icons.insert(name, IconRef::App(id.clone()));
+        }
+        for w in self.wins.iter().filter(|w| self.attention.contains(&w.hwnd)) {
+            if let (Some(name), Some(id)) = (self.chat_window(w), self.owner.get(&w.hwnd)) {
+                icons.insert(name, IconRef::App(id.clone()));
+            }
+        }
+        for (i, t) in self.tray.iter().enumerate().filter(|(_, t)| t.available()) {
+            let Some(name) = messenger(&t.program) else { continue };
+            if icons.contains_key(name) || self.chat_blinks.get(&(t.hwnd, t.uid)).is_some_and(|(_, flashing)| *flashing) {
+                icons.insert(name, IconRef::File(format!("tray:{i}")));
+            }
+        }
+        if !icons.is_empty() {
+            if let Some(active) = self.wins.iter().find(|w| w.hwnd == self.active).and_then(|w| self.chat_window(w)) {
+                icons.remove(active);
+            }
+            for id in &self.cfg.alerts.muted {
+                if let Some(name) = messenger(id).or_else(|| messenger(&self.app_name(id))) {
+                    icons.remove(name);
+                }
+            }
+        }
+        icons
+    }
+    pub fn chat_tray_update(&mut self, icons: &[os::tray::Icon], now: Instant) {
+        self.chat_blinks.retain(|key, _| icons.iter().any(|t| (t.hwnd, t.uid) == *key && t.available()));
+        for t in icons.iter().filter(|t| t.available() && messenger(&t.program).is_some()) {
+            let key = (t.hwnd, t.uid);
+            let Some(old) = self.tray.iter().find(|p| (p.hwnd, p.uid) == key && p.program == t.program) else { continue };
+            if old.image != t.image {
+                let flashing = self.chat_blinks.get(&key).is_some_and(|(last, _)| now.duration_since(*last) < Duration::from_millis(1600));
+                self.chat_blinks.insert(key, (now, flashing));
+            }
+        }
+    }
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, &n.app);
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
@@ -705,6 +776,39 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chat_alerts_use_the_app_not_the_message_and_coalesce_signals() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        assert_eq!(messenger("QQMusic.exe"), None);
+        assert_eq!(messenger("QQBrowser.exe"), None);
+        assert_eq!(messenger("Tencent.WeChat"), Some("微信"));
+        let mut tray = os::tray::Icon::default();
+        tray.program = "Weixin".into();
+        tray.hwnd = 11;
+        let image = |n| Some(Arc::new(os::image::Pixels { w: 1, h: 1, bgra: vec![n, 0, 0, 255] }));
+        tray.image = image(1);
+        st.tray.push(tray.clone());
+        let now = Instant::now();
+        tray.image = image(2);
+        st.chat_tray_update(&[tray.clone()], now);
+        assert!(st.chat_icons().is_empty());
+        st.tray[0] = tray.clone();
+        tray.image = image(1);
+        st.chat_tray_update(&[tray], now + Duration::from_millis(500));
+        assert_eq!(st.chat_icons().len(), 1);
+        st.chat_notes.insert("微信", ("WeChat".into(), 1));
+        st.owner.insert(12, "QQ".into());
+        st.wins.push(os::wins::Win { hwnd: 12, title: String::new(), aumid: String::new(), exe: r"C:\Tencent\QQ.exe".into(), pid: 1, minimized: true, monitor: 1 });
+        st.attention.insert(12);
+        assert_eq!(st.chat_icons().len(), 2);
+        st.active = 12;
+        assert_eq!(st.chat_icons().len(), 1);
+        st.cfg.alerts.muted.push("WeChat".into());
+        assert!(st.chat_icons().is_empty());
+        st.cfg.alerts.muted.clear();
+        st.cfg.alerts.do_not_disturb = true;
+        assert!(st.chat_icons().is_empty());
+    }
     #[test]
     fn quota_refresh_cannot_reassign_an_edited_date() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });

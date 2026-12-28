@@ -27,6 +27,8 @@ v0.5.0 新增托盘图标固定、分屏显示应用、浮动面板、应用图�
 .\target\release\smooth.exe --try
 ```
 
+本机使用 Rust GNU 工具链时，GNU `dlltool` 和 `ld` 无法读取含中文的目标文件路径。源码、测试和程序仍使用中文项目目录。构建时把 `CARGO_TARGET_DIR` 指向临时工作区的纯 ASCII 路径，让 `windres` 在该目录读取 `crates/shell/res` 中的图标和清单。仅映射目录名无效，链接器会还原实际路径。
+
 开发时可在源码目录用 `node --test crates/shell/src/tripo.test.mjs` 离线检查积分读取逻辑。
 
 试用模式保留系统任务栏。退出后直接运行 `smooth.exe` 可使用完整模式，`smooth.exe --quit` 可退出。设置中选择 **常规 → 语言 → 简体中文**。本地设置和剪贴板历史位于 `%LOCALAPPDATA%\Smooth`。安装上游官方更新会替换定制程序。
@@ -35,7 +37,7 @@ v0.5.0 新增托盘图标固定、分屏显示应用、浮动面板、应用图�
 
 在 **设置 → AI 额度** 启用数据源，选择在悬浮栏、详情面板显示或隐藏。点击组件查看积分、分项额度和本地重置时间。
 
-- **Tripo Studio 国内站** 在 Windows 上使用已登录 [国内站](https://studio.tripo3d.com/) 的 Ego 浏览器。启用后，点刷新图标读取积分，也可以打开每小时自动刷新。程序核对网页顶部与「我的积分」里的余额，单独显示积分数。刷新失败会标记上次读数。缓存只包含余额与更新时间，位于 `%LOCALAPPDATA%\Smooth\tripo-cn.json`。网页登录失效时需在 Ego 中重新登录。
+- **Tripo Studio 国内站** 在 Windows 上使用已登录 [国内站](https://studio.tripo3d.com/) 的 Ego 浏览器。启用后，点刷新图标读取积分，也可以打开每小时自动刷新。程序核对网页顶部与「我的积分」里的余额，单独显示积分数。刷新失败会标记上次读数。`%LOCALAPPDATA%\Smooth` 下的 `tripo-cn.json` 缓存余额和更新时间，`tripo-expiry.json` 记录下一批到期的积分数量、到期时间和已提醒的期限。开启额度提醒后，进入到期前 72 小时会提醒一次。仅使用「我的积分」中明确标注的日期。网页登录失效时需在 Ego 中重新登录。
 - **订阅到期时间** 可选「月订阅」或「年订阅」并填写开始日期。按一个自然月或年计算，不推定续费。目标月没有同一天时取最后一天。选择「到期日」可直接指定，保留之前填过的到期日。支持 `YYYY-MM-DD` 和 `YYYY-MM-DD HH:MM`，使用本地时间，只填日期时当天有效。回车保存，Esc 撤销，清空后回车移除。各 Codex 账号独立填写，Antigravity 的两个模型组共用一个日期。Tripo 只跟随 Ego 当前登录的一个国内站账号，换号后请刷新积分并更新日期。
 - **Antigravity** 使用已登录的 `agy.exe usage --json` 查询当前账号，按 Gemini 和 Claude/GPT 分组。两个模型组都设为在悬浮栏显示时，共用一个图标，外环和左侧百分比对应 Gemini，内环和右侧百分比对应 Claude/GPT。悬停查看名称，点开查看分项和重置时间。正常约每五分钟查询一次，失败会自动重试。启用后，程序在运行时按 Windows `PATH` 顺序查找本地绝对目录中的 `agy.exe`。请先用 `Get-Command agy.exe` 确认程序来源。也可将环境变量 `SMOOTH_AGY_EXE` 设为可信 `agy.exe` 的绝对路径，重启 Smooth 后生效。指定的路径无效时不会改用其他程序。
 - **Magpie** 读取本机 `~/.config/magpie/quotas.json` 中的 Codex 订阅快照，按账号分开显示。没有可用快照时，可启用 Codex 自带的本机会话读取功能。

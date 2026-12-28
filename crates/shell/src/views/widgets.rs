@@ -22,7 +22,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
-            let n = st.windows_on(id, ctx.monitor).len().max(1);
+            let list = st.windows_on(id, ctx.monitor);
+            let n = (list.len() + snap_groups(st, &list).len()).max(1);
             let cols = n.min(4) as f32;
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
@@ -298,7 +299,7 @@ fn agy_notice(st: &State) -> Option<&'static str> {
 const NOTICE: f32 = 58.0;
 fn plans_height(st: &State) -> f32 {
     let notice = if agy_notice(st).is_some() { NOTICE } else { 0.0 };
-    let studio = if st.cfg.ai.tripo != Seat::Hidden { STUDIO_HEIGHT } else { 0.0 };
+    let studio = if st.cfg.ai.tripo != Seat::Hidden { studio_height(st) } else { 0.0 };
     studio + notice + plans(st).map(|p| plan_height(st, p)).sum::<f32>()
 }
 
@@ -340,7 +341,9 @@ fn expiry_label(ui: &Ui, h: &mut Rect, id: &str) {
     h.cut_right(6.0);
 }
 
-const STUDIO_HEIGHT: f32 = 80.0;
+fn studio_height(st: &State) -> f32 {
+    if st.tripo.expiry_line(st.now).is_some() { 102.0 } else { 80.0 }
+}
 fn studio(ui: &mut Ui, r: Rect) {
     let st = ui.st;
     let studio = &st.tripo;
@@ -359,6 +362,10 @@ fn studio(ui: &mut Ui, r: Rect) {
     ui.text("Tripo Studio", h, 14.0, 600, c.text);
     body.cut_top(3.0);
     let stale = studio.stale(utc(st)) && studio.reading.is_some();
+    if let Some((line, soon)) = studio.expiry_line(st.now) {
+        let stamp = body.cut_bottom(22.0);
+        ui.text(&line, stamp, 12.0, 500, if soon && !stale { c.warn } else { c.dim });
+    }
     let mut points = studio.points();
     if stale {
         points = format!("{} · {points}", tr("Last reading"));
@@ -541,6 +548,98 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
     (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next)).then_some(p)
 }
 
+fn snap_groups<'a>(st: &'a State, list: &[&Win]) -> Vec<Vec<(&'a Win, Rect)>> {
+    let mut remaining: Vec<_> = st.wins.iter().filter_map(|w| Some((w, *st.snapped.get(&w.hwnd)?))).collect();
+    let mut groups = vec![];
+    while !remaining.is_empty() {
+        let mut group = vec![remaining.remove(0)];
+        while let Some(i) = remaining.iter().position(|(w, r)| {
+            if w.monitor != group[0].0.monitor {
+                return false;
+            }
+            let mut adjacent = false;
+            for (_, other) in &group {
+                let x = r.right().min(other.right()) - r.x.max(other.x);
+                let y = r.bottom().min(other.bottom()) - r.y.max(other.y);
+                if x > 12.0 && y > 12.0 {
+                    return false;
+                }
+                let vertical = x.abs() <= 12.0 && y > 32.0;
+                if !vertical && !(y.abs() <= 12.0 && x > 32.0) {
+                    continue;
+                }
+                let near = |a: f32, b: f32| (a - b).abs() <= 12.0;
+                let aligned = |a: Rect, b: Rect| {
+                    if vertical { near(a.y, b.y) && near(a.bottom(), b.bottom()) } else { near(a.x, b.x) && near(a.right(), b.right()) }
+                };
+                let has_peer = |from: Rect, to: Rect| {
+                    st.wins.iter().filter(|p| p.monitor == w.monitor).filter_map(|p| st.snapped.get(&p.hwnd)).any(|&b| {
+                        aligned(from, b) && if vertical {
+                            if from.x < to.x { near(from.right(), b.x) } else { near(from.x, b.right()) }
+                        } else if from.y < to.y {
+                            near(from.bottom(), b.y)
+                        } else {
+                            near(from.y, b.bottom())
+                        }
+                    })
+                };
+                adjacent |= aligned(*r, *other) || !has_peer(*r, *other) || !has_peer(*other, *r);
+            }
+            adjacent
+        }) {
+            group.push(remaining.remove(i));
+        }
+        if group.len() > 1 {
+            if let Some(i) = group.iter().position(|(w, _)| list.iter().any(|app| app.hwnd == w.hwnd)) {
+                group.swap(0, i);
+                groups.push(group);
+            }
+        }
+    }
+    groups
+}
+
+fn group_preview(ui: &mut Ui, group: &[(&Win, Rect)], r: Rect) {
+    let c = ui.c;
+    let label = tr("Snap group");
+    let names = group.iter().map(|(w, _)| w.title.as_str()).collect::<Vec<_>>().join(" · ");
+    let act = Act::SnapGroup(group.iter().map(|(w, _)| w.hwnd).collect());
+    ui.spot(r, &format!("{label} · {names}"), 15.0, act);
+    let mut head = rect(r.x + 10.0, r.y + 4.0, r.w - 20.0, 28.0);
+    for (win, _) in group.iter().take(5).rev() {
+        if let Some(id) = ui.st.owner.get(&win.hwnd) {
+            ui.picture(&IconRef::App(id.clone()), head.cut_right(21.0).center(16.0, 16.0));
+        }
+    }
+    ui.text(label, head, 12.0, 600, c.text);
+    let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
+    if shot.h <= 0.0 {
+        return;
+    }
+    ui.p.fill(shot, 9.0, c.card);
+    let mut bounds = group[0].1;
+    for (_, b) in &group[1..] {
+        let x = bounds.x.min(b.x);
+        let y = bounds.y.min(b.y);
+        bounds = rect(x, y, bounds.right().max(b.right()) - x, bounds.bottom().max(b.bottom()) - y);
+    }
+    let k = (shot.w / bounds.w).min(shot.h / bounds.h);
+    let area = shot.center(bounds.w * k, bounds.h * k);
+    for (win, b) in group {
+        let cell = rect(area.x + (b.x - bounds.x) * k, area.y + (b.y - bounds.y) * k, b.w * k, b.h * k).inset(1.5, 1.5);
+        if cell.w <= 0.0 || cell.h <= 0.0 {
+            continue;
+        }
+        if !win.minimized {
+            ui.out.thumbs.push((win.hwnd, cell));
+        } else if let Some(id) = ui.st.owner.get(&win.hwnd) {
+            ui.p.fill(cell, 6.0, c.track);
+            let size = 28.0f32.min(cell.w).min(cell.h);
+            ui.picture(&IconRef::App(id.clone()), cell.center(size, size));
+        }
+    }
+}
+
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
@@ -553,16 +652,21 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
-    let rows = list.len().div_ceil(4).max(1);
+    let groups = snap_groups(st, &list);
+    let rows = (list.len() + groups.len()).div_ceil(4).max(1);
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
+    let card = |n: usize| rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
+        let r = card(n);
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
         }
         ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
         preview(ui, w, r, true, player);
+    }
+    for (n, group) in groups.iter().enumerate() {
+        group_preview(ui, group, card(list.len() + n));
     }
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.
@@ -599,7 +703,7 @@ pub fn body(ui: &mut Ui, w: &What) {
     let mut a = ui.p.area();
     if *w == What::Widget(Island::Ai) {
         if st.cfg.ai.tripo != Seat::Hidden {
-            let r = a.cut_top(STUDIO_HEIGHT);
+            let r = a.cut_top(studio_height(st));
             studio(ui, rect(r.x, r.y, r.w, r.h - 10.0));
         }
         if let Some(message) = agy_notice(st) {
@@ -687,6 +791,54 @@ mod tests {
         assert!(preview_player(&st, "Player").is_none());
         st.players[0].can_next = true;
         assert!(preview_player(&st, "Player").is_some());
+    }
+
+    #[test]
+    fn group_cards_follow_snap_geometry_and_keep_individual_windows() {
+        let mut st = example();
+        for h in 2..=6 {
+            st.wins.push(Win { hwnd: h, monitor: if h == 6 { 2 } else { 1 }, minimized: h == 2, ..st.wins[0].clone() });
+            st.owner.insert(h, if h == 4 { "Player" } else { "Other" }.into());
+        }
+        let left = rect(-1920.0, 0.0, 960.0, 1080.0);
+        let right = rect(-960.0, 0.0, 960.0, 1080.0);
+        st.snapped.insert(1, left);
+        st.snapped.insert(6, right);
+        let groups = |st: &State, id: &str| {
+            snap_groups(st, &st.windows_on(id, 1)).into_iter().map(|g| g.iter().map(|(w, _)| w.hwnd).collect::<Vec<_>>()).collect::<Vec<_>>()
+        };
+        assert!(groups(&st, "Player").is_empty());
+        st.snapped.insert(2, right);
+        assert_eq!(groups(&st, "Player"), vec![vec![1, 2]]);
+        assert_eq!(groups(&st, "Other"), vec![vec![2, 1]]);
+        st.snapped.insert(2, rect(-960.0, 0.0, 960.0, 540.0));
+        st.snapped.insert(4, rect(-960.0, 540.0, 960.0, 540.0));
+        st.snapped.insert(5, right);
+        assert_eq!(groups(&st, "Player"), vec![vec![1, 2, 4]]);
+        assert_eq!(st.windows_on("Player", 1).len(), 2);
+        st.snapped.remove(&1);
+        st.snapped.remove(&4);
+        assert!(groups(&st, "Player").is_empty());
+    }
+
+    #[test]
+    fn overlapping_halves_and_quarters_stay_in_separate_groups() {
+        let mut st = example();
+        for h in 2..=6 {
+            st.wins.push(Win { hwnd: h, ..st.wins[0].clone() });
+        }
+        let frames = [
+            rect(0.0, 0.0, 1920.0, 2073.0), rect(1920.0, 0.0, 1920.0, 1037.0), rect(1920.0, 1037.0, 1920.0, 1036.0),
+            rect(0.0, 0.0, 1920.0, 1037.0), rect(0.0, 1037.0, 1920.0, 1036.0), rect(1920.0, 0.0, 1920.0, 2073.0),
+        ];
+        for (w, r) in st.wins.iter().zip(frames) {
+            st.snapped.insert(w.hwnd, r);
+        }
+        for _ in 0..6 {
+            let groups = snap_groups(&st, &st.windows_on("Player", 1));
+            assert_eq!(groups[0].iter().map(|(w, _)| w.hwnd).collect::<Vec<_>>(), [1, 6]);
+            st.wins.rotate_left(1);
+        }
     }
 
     #[test]

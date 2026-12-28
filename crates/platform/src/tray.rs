@@ -20,6 +20,7 @@ pub struct Icon {
     guid: u128,
     /// Window handles, list positions and tooltips can all change during a session.
     pub pin_key: String,
+    pub program: String,
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
@@ -128,7 +129,13 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                 return None;
             }
             let i = at.unwrap_or_else(|| {
-                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: if by_guid { r.guid } else { 0 }, pin_key: pin_key(r, by_guid), ..Default::default() });
+                let pin_key = pin_key(r, by_guid);
+                let program = if let Some(s) = pin_key.strip_prefix("app:") {
+                    s.split(':').next().unwrap_or_default().into()
+                } else {
+                    crate::util::process_path(crate::wins::pid(hwnd(r.hwnd))).map(|p| crate::util::file_stem(&p)).unwrap_or_default()
+                };
+                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: if by_guid { r.guid } else { 0 }, pin_key, program, ..Default::default() });
                 list.len() - 1
             });
             let before = list[i].clone();

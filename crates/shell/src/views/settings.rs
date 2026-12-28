@@ -175,7 +175,13 @@ impl List<'_, '_, '_> {
             spot.detail = title.into();
         }
         let hint = if mode == Cycle::Manual { tr("Expiry date") } else { tr("Start date") };
-        self.ui.field(box_area, field, hint, Some(g::CALENDAR), 13.0);
+        if mode == Cycle::Manual || st.field == Some(field) {
+            self.ui.field(box_area, field, hint, Some(g::CALENDAR), 13.0);
+        } else {
+            let date = smooth_core::subscription::Expiry::parse(input).map_or_else(|| st.today(), |e| e.day);
+            let label = if input.is_empty() { hint } else { input };
+            self.ui.button(box_area, Some(g::CALENDAR), label, Kind::Normal, Act::Open(What::Menu(Menu::Subscription(slot, date))));
+        }
         if let Some(s) = self.ui.out.spots.last_mut() {
             s.detail = format!("{} · {title}", tr("Subscription expiry"));
         }
@@ -448,7 +454,7 @@ fn rows(l: &mut List, p: Page) {
                 l.expiry(slot, id, title);
             }
             if !first {
-                l.note(tr("For monthly or yearly plans, enter the start date. Otherwise enter the expiry date."));
+                l.note(tr("For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date."));
                 l.note(tr("Add a time if needed. Enter saves, Esc cancels, clearing removes the date."));
             }
             l.section(tr("Where the numbers come from"));

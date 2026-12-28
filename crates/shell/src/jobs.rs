@@ -56,7 +56,7 @@ pub enum Msg {
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Antigravity(u64, Option<Vec<Plan>>),
-    Tripo(Result<u32, crate::tripo::Failure>),
+    Tripo(Result<crate::tripo::Reading, crate::tripo::Failure>),
     SettingsTransfer(Box<smooth_core::config::Config>, crate::cloud::Result<crate::manage::Outcome>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.

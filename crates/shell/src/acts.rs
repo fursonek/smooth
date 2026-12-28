@@ -27,11 +27,15 @@ pub struct At {
 impl App {
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
-        if at.slot == Slot::Menu {
+        if at.slot == Slot::Menu && !matches!(a, Act::SubscriptionMonth(_)) {
             self.close_menu();
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::Open(What::Menu(m @ Menu::Subscription(..))) => {
+                self.set_field(None);
+                self.open_menu(What::Menu(m), at.monitor, at.from.x, at.from.bottom() + 4.0);
+            }
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -121,6 +125,15 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::SnapGroup(group) => {
+                self.close(false);
+                for h in group.into_iter().rev() {
+                    if wins::exists(h) {
+                        wins::activate(h);
+                    }
+                }
+                self.after(Tick::Windows, 200);
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.after(Tick::Windows, 200);
@@ -198,6 +211,28 @@ impl App {
                     self.act(Act::Url(link), at);
                 }
             }
+            Act::Chat(chat) => {
+                let note = self.st.chat_notes.remove(chat);
+                let flashing = self.st.wins.iter().find(|w| self.st.attention.contains(&w.hwnd) && self.st.chat_window(w) == Some(chat)).map(|w| w.hwnd);
+                let tray = self.st.tray.iter().position(|t| {
+                    t.available() && messenger(&t.program) == Some(chat) && self.st.chat_blinks.get(&(t.hwnd, t.uid)).is_some_and(|(_, on)| *on)
+                }).or_else(|| self.st.tray.iter().position(|t| t.available() && messenger(&t.program) == Some(chat)));
+                if let Some(i) = tray {
+                    let t = &self.st.tray[i];
+                    self.st.chat_blinks.remove(&(t.hwnd, t.uid));
+                }
+                if let Some((_, id)) = note.as_ref().filter(|(_, id)| self.st.notes.iter().any(|n| n.id == *id && n.link.is_some())) {
+                    self.act(Act::NoteOpen(*id), at);
+                } else if let Some(h) = flashing {
+                    self.st.attention.remove(&h);
+                    self.act(Act::Window(h), at);
+                } else if let Some(i) = tray {
+                    self.tray_icon(i, at, tray::Click::Double);
+                } else if let Some((id, _)) = note {
+                    self.show(&id);
+                }
+                self.dirty |= topic::NOTES | topic::APPS | topic::TRAY;
+            }
             Act::NoteOpen(id) => {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
@@ -211,6 +246,7 @@ impl App {
             Act::NotesClear => {
                 let _ = self.to.notes.send(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.chat_notes.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
@@ -370,6 +406,19 @@ impl App {
             }
             Act::RefreshTripo => self.refresh_tripo(),
             Act::Manage(action) => self.manage(action),
+            Act::SubscriptionMonth(date) => {
+                if let Some(What::Menu(Menu::Subscription(_, month))) = self.shown.menu.as_mut().map(|p| &mut p.what) {
+                    *month = date;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::EditSubscription(index) => self.set_field(Some(Field::Subscription(index))),
+            Act::SubscriptionDay(index, day) => {
+                let Some((id, _)) = self.st.subscriptions.get(index).cloned() else { return };
+                self.set(|c| c.ai.pick_start(&id, day));
+                self.st.restore_subscription(index);
+                self.dirty |= topic::EDIT;
+            }
             Act::SubscriptionCycle(index, cycle) => {
                 let Some((id, _)) = self.st.subscriptions.get(index).cloned() else { return };
                 self.set_field(None);
@@ -474,6 +523,7 @@ impl App {
         if id != 0 {
             let _ = self.to.notes.send(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
+            self.st.chat_notes.retain(|_, (_, source)| *source != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
             self.st.toast = None;

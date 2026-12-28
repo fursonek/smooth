@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub const INTERVAL: i64 = 3600;
+pub type Reading = (u32, Option<(u32, i64)>);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Failure {
@@ -21,12 +22,15 @@ pub enum Failure {
 #[derive(Default)]
 pub struct Studio {
     pub reading: Option<(u32, i64)>,
+    pub expiry: Option<(u32, i64)>,
+    warned: Option<i64>,
     pub busy: bool,
     pub error: Option<Failure>,
 }
 
 impl Studio {
     pub fn load(&mut self) {
+        (self.expiry, self.warned) = store::load(&crate::app::file("tripo-expiry.json"));
         let now = util::now();
         self.reading = store::load::<Option<(u32, i64)>>(&crate::app::file("tripo-cn.json")).filter(|&(value, t)| value < 1_000_000_000 && (1..=now + 60).contains(&t));
     }
@@ -63,6 +67,30 @@ impl Studio {
         let time = clock(minutes(local), true);
         let stamp = if day == Date::of(local_now) { time } else { format!("{}/{} {time}", day.m, day.d) };
         tr("Updated {}").replace("{}", &stamp)
+    }
+
+    pub fn save_expiry(&self) -> std::io::Result<()> {
+        store::save(&crate::app::file("tripo-expiry.json"), &(self.expiry, self.warned))
+    }
+
+    pub fn expiry_line(&self, now: i64) -> Option<(String, bool)> {
+        let (points, at) = self.expiry?;
+        if at <= now || points == 0 || points > self.reading?.0 {
+            return None;
+        }
+        let date = format!("{} {}", Date::of(at).key(), clock(minutes(at), true));
+        let line = tr("{points} credits expire on {date}").replace("{points}", &points.to_string()).replace("{date}", &date);
+        Some((line, at - now <= 3 * smooth_core::date::DAY))
+    }
+
+    pub fn take_reminder(&mut self, now: i64) -> Option<String> {
+        let (_, at) = self.expiry?;
+        if self.warned == Some(at) {
+            return None;
+        }
+        let (line, true) = self.expiry_line(now)? else { return None };
+        self.warned = Some(at);
+        Some(line)
     }
 
     pub fn stale(&self, now: i64) -> bool {
@@ -104,7 +132,24 @@ fn parse(output: &str) -> Option<u32> {
     value.parse().ok()
 }
 
-fn query() -> Result<u32, Failure> {
+fn parse_expiry(output: &str, balance: u32) -> Option<(u32, i64)> {
+    let mut rows = output.lines().filter_map(|line| line.strip_prefix("SMOOTH_EXPIRY="));
+    let (points, stamp) = rows.next()?.split_once('@')?;
+    let n = points.parse::<u32>().ok()?;
+    if rows.next().is_some() || n == 0 || n > balance || stamp.len() != 19 {
+        return None;
+    }
+    let (day, time) = stamp.split_once(' ')?;
+    let day = Date::parse(day)?;
+    let mut parts = time.split(':');
+    let (h, m, s) = (parts.next()?.parse::<u8>().ok()?, parts.next()?.parse::<u8>().ok()?, parts.next()?.parse::<u8>().ok()?);
+    if parts.next().is_some() || h > 23 || m > 59 || s > 59 {
+        return None;
+    }
+    Some((n, day.at(i64::from(h) * 60 + i64::from(m)) + i64::from(s)))
+}
+
+fn query() -> Result<Reading, Failure> {
     let program = browser().ok_or(Failure::NoBrowser)?;
     let init = format!("const space='Smooth Tripo {}-{}';\n", std::process::id(), util::now());
     let output = run(&program, &(init.clone() + include_str!("tripo.js")), 40);
@@ -112,7 +157,9 @@ fn query() -> Result<u32, Failure> {
     let close = r#"const own=(await listTaskSpaces()).find(s=>s.name===space);
         if(own?.ownership==='agent'){const task=await useTaskSpace(space);await task.finish({keep:[]});}"#;
     let _ = run(&program, &(init + close), 10);
-    parse(&output.ok_or(Failure::Unavailable)?).ok_or(Failure::NoBalance)
+    let output = output.ok_or(Failure::Unavailable)?;
+    let credits = parse(&output).ok_or(Failure::NoBalance)?;
+    Ok((credits, parse_expiry(&output, credits)))
 }
 
 pub fn refresh(link: &Link) {
@@ -126,8 +173,8 @@ mod tests {
     #[test]
     #[ignore = "Requires a signed-in Tripo China session in Ego"]
     fn read_live_studio_balance() {
-        let credits = query().expect("Read the China Studio credit counter");
-        println!("Studio credits: {credits}");
+        let (credits, next) = query().expect("Read the China Studio credit counter");
+        println!("Studio credits: {credits}, batch date available: {}", next.is_some());
     }
     #[test]
     fn accepts_only_one_explicit_integer() {
@@ -136,6 +183,26 @@ mod tests {
         for text in ["180", "SMOOTH_STUDIO=-1", "SMOOTH_STUDIO=1.3", "SMOOTH_STUDIO=1234567890", "SMOOTH_STUDIO=1\nSMOOTH_STUDIO=2"] {
             assert_eq!(parse(text), None);
         }
+    }
+    #[test]
+    fn warns_once_per_verified_deadline_and_never_for_the_whole_balance_by_default() {
+        let at = Date::new(2031, 11, 19).at(1439) + 59;
+        let mut st = Studio::default();
+        st.finish(Ok(80), 1);
+        assert!(st.take_reminder(at - 5).is_none());
+        for bad in ["81@2031-11-19 23:59:59", "0@2031-11-19 23:59:59", "10@2027-02-29 00:00:00", "10@2031-11-19 24:00:00"] {
+            assert_eq!(parse_expiry(&format!("SMOOTH_EXPIRY={bad}"), 80), None);
+        }
+        st.expiry = parse_expiry("SMOOTH_EXPIRY=30@2031-11-19 23:59:59", 80);
+        assert_eq!(st.expiry, Some((30, at)));
+        let start = at - 3 * smooth_core::date::DAY;
+        assert!(st.take_reminder(start - 1).is_none());
+        assert!(st.take_reminder(start).unwrap().contains("30"));
+        st.expiry = Some((10, at));
+        assert!(st.take_reminder(at - 1).is_none());
+        assert!(st.expiry_line(at).is_none());
+        st.expiry = Some((20, at + 3600));
+        assert!(st.take_reminder(at).is_some());
     }
     #[test]
     fn failed_checks_never_spend_or_restore_points() {

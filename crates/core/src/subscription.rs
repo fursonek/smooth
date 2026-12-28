@@ -136,6 +136,14 @@ impl crate::config::Ai {
         self.cycle(id).expiry(self.subscription_input(id))
     }
 
+    pub fn pick_start(&mut self, id: &str, day: Option<Date>) {
+        if self.cycle(id) == Cycle::Manual {
+            return;
+        }
+        let minutes = Expiry::parse(self.subscription_input(id)).and_then(|e| e.minutes);
+        self.save_subscription(id, day.map(|day| Expiry { day, minutes }));
+    }
+
     pub fn set_cycle(&mut self, id: &str, cycle: Cycle) {
         self.billing.entry(id.to_string()).or_default().cycle = cycle;
     }
@@ -158,6 +166,24 @@ impl crate::config::Ai {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picking_a_start_keeps_the_time_and_the_separate_manual_expiry() {
+        let mut ai = crate::config::Ai::default();
+        ai.pick_start("one", Some(Date::new(2028, 1, 31)));
+        assert_eq!(ai.expiry("one").unwrap().key(), "2028-02-29");
+        ai.set_cycle("one", Cycle::Yearly);
+        ai.save_subscription("one", Expiry::parse("2027-06-01 17:30"));
+        ai.pick_start("one", Some(Date::new(2028, 2, 29)));
+        assert_eq!(ai.expiry("one").unwrap().key(), "2029-02-28 17:30");
+        ai.set_cycle("one", Cycle::Manual);
+        ai.save_subscription("one", Expiry::parse("2030-04-01"));
+        ai.pick_start("one", None);
+        assert_eq!(ai.subscription_input("one"), "2030-04-01");
+        ai.set_cycle("one", Cycle::Monthly);
+        assert_eq!(ai.subscription_input("one"), "2028-02-29 17:30");
+        ai.pick_start("one", None);
+        assert!(ai.expiry("one").is_none());
+    }
     #[test]
     fn calendar_billing_clamps_short_months_and_keeps_local_time() {
         for (cycle, input, expected) in [

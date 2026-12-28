@@ -184,12 +184,24 @@ fn quota_text(st: &State) -> (String, Option<String>) {
     (text, tip)
 }
 
+fn quota_ring(c: &Palette, used: f32) -> (Color, Color) {
+    let color = if used >= 0.9 {
+        c.bad
+    } else if used >= 0.5 {
+        smooth_core::color::rgb(if c.dark { 0xfacc15 } else { 0xd4a600 })
+    } else {
+        c.good
+    };
+    (color, color.alpha(0.36))
+}
+
 fn antigravity_rings(f: &mut Flow, cfg: &Ai, used: [f32; 2]) {
     let c = f.c;
     let colors = [load_color(&c, used[0]), if used[1] > 0.8 { load_color(&c, used[1]) } else { c.text.mix(c.accent, 0.15) }];
     f.add(28.0, |ui, r| {
         for (i, radius) in [12.7, 9.2].into_iter().enumerate() {
-            ui.p.ring(r.cx(), r.cy(), radius, 2.2, cfg.shown(used[i]), colors[i], load_track(&c, used[i]));
+            let (color, track) = quota_ring(&c, used[i]);
+            ui.p.ring(r.cx(), r.cy(), radius, 2.2, cfg.shown(used[i]), color, track);
         }
         ui.provider("Antigravity", r.center(13.0, 13.0));
     });
@@ -350,6 +362,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            for (name, icon) in st.chat_icons() {
+                f.add(29.0, |ui, r| {
+                    let q = r.center(28.0, 32.0);
+                    let spot = ui.spot(q, name, 10.0, Act::Chat(name));
+                    spot.tip = Some(name.to_string());
+                    if let Some(i) = st.tray.iter().position(|t| t.available() && messenger(&t.program) == Some(name)) {
+                        spot.alt = Act::TrayMenu(i);
+                    }
+                    ui.picture(&icon, q.center(17.0, 17.0));
+                    ui.p.circle(q.cx() + 8.0, q.cy() - 7.0, 4.5, c.card);
+                    ui.p.circle(q.cx() + 8.0, q.cy() - 7.0, 3.4, c.bad);
+                });
+            }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
@@ -444,7 +469,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
                     for (i, &(_, v)) in limits.singles.iter().take(3).enumerate() {
-                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
+                        let (color, track) = quota_ring(&c, v);
+                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), color, track);
                     }
                 });
                 f.x += (f.h - 24.0) / 2.0;
@@ -470,7 +496,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
                 f.add(22.0, |ui, r| {
-                    ui.p.ring(r.cx(), r.cy(), 9.7, 2.6, shown, load_color(&c, v), load_track(&c, v));
+                    let (color, track) = quota_ring(&c, v);
+                    ui.p.ring(r.cx(), r.cy(), 9.7, 2.6, shown, color, track);
                     if crate::icons::provider(&p.maker, c.dark).is_some() {
                         ui.provider(&p.maker, r.center(13.0, 13.0));
                     }
@@ -873,6 +900,21 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quota_colors_follow_remaining_credit_even_when_the_ring_is_empty() {
+        use smooth_core::color::{rgb, Color, Palette};
+        for dark in [false, true] {
+            let c = Palette::new(dark, Color::WHITE, 0.6);
+            let yellow = rgb(if dark { 0xfacc15 } else { 0xd4a600 });
+            for (used, expected) in [(0.0, c.good), (0.49, c.good), (0.5, yellow), (0.89, yellow), (0.90, c.bad), (1.0, c.bad)] {
+                let (color, track) = super::quota_ring(&c, used);
+                assert_eq!(color, expected);
+                assert!(track.a > 0.0 && track.a < 1.0);
+                assert_eq!(track.alpha(1.0), expected);
+            }
+        }
+    }
+
     #[test]
     fn dual_ring_order_respects_seats_and_selected_windows() {
         use smooth_core::config::{Ai, Number, Seat};
