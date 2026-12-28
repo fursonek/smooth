@@ -10,6 +10,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Arrange, Edge, Island};
+use smooth_core::layout::Placed;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -53,10 +54,22 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     }
 }
 
-/// Whether a panel that could grow out of an island floats over the bar instead. Start does when the apps stand apart from
-/// the pill: it belongs to its button.
+/// Whether a panel that could grow out of an island floats over the bar instead. Start and the home panel do when the islands
+/// stand apart: they belong to the button that opened them.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floating_panels || matches!(w, What::Start) && st.cfg.bar.arrange != Arrange::Together)
+    let apart = st.cfg.bar.arrange != Arrange::Together && matches!(w, What::Start | What::Home);
+    panel_owner(w).is_some() && (st.cfg.bar.floating_panels || apart)
+}
+
+/// The islands with one of them dragged to `x`, the others out of its way.
+fn carry(places: &mut [(Island, Rect)], who: Island, x: f32, w: f32) {
+    let row: Vec<_> = places.iter().map(|p| Placed { kind: p.0, x: p.1.x, w: p.1.w }).collect();
+    for p in smooth_core::layout::carry(&row, who, x, w, layout::GAP, layout::MARGIN) {
+        if let Some(q) = places.iter_mut().find(|q| q.0 == p.kind) {
+            q.1.x = p.x;
+        }
+    }
+    places.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -120,7 +133,7 @@ pub struct Shown {
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
-    /// An island under the pointer while it is being dragged, and the pointer's place.
+    /// An island under the pointer while it is being dragged, and where its left end goes.
     pub held: Option<(Island, f32)>,
     /// The whole bar is being pulled along the edge.
     pub sliding: bool,
@@ -347,8 +360,10 @@ impl Overlay {
             }
         }
         if let Some((i, x)) = shown.held {
-            if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
-                p.1.x = x - p.1.w / 2.0;
+            if st.cfg.bar.arrange == Arrange::Free {
+                carry(&mut places, i, x, self.ctx.w);
+            } else if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
+                p.1.x = x;
             }
         }
         let bottom = st.cfg.bar.edge == Edge::Bottom;
@@ -696,6 +711,15 @@ impl Overlay {
         let f = self.surface(s)?;
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
     }
+    /// Where the islands stand without any panel, from left to right, `held` where it is dragged to.
+    pub fn row(&self, st: &State, held: Option<(Island, f32)>) -> Vec<Placed<Island>> {
+        let mut ctx = self.ctx;
+        let mut places = layout::islands(st, &self.gfx.shared, &mut ctx, None);
+        if let Some((i, x)) = held {
+            carry(&mut places, i, x, ctx.w);
+        }
+        places.into_iter().map(|p| Placed { kind: p.0, x: p.1.x, w: p.1.w }).collect()
+    }
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
@@ -1007,13 +1031,14 @@ mod tests {
         }
     }
     #[test]
-    fn start_opens_at_apps_that_stand_apart() {
+    fn panels_open_at_their_buttons_when_islands_stand_apart() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
-        for arrange in [Arrange::AppsLeft, Arrange::AppsMiddle] {
+        for arrange in [Arrange::AppsLeft, Arrange::AppsMiddle, Arrange::Free] {
             st.cfg.bar.arrange = arrange;
             assert_eq!(grows_from(&st, &What::Start), None);
-            assert_eq!(grows_from(&st, &What::Home), Some(Island::Pill));
+            assert_eq!(grows_from(&st, &What::Home), None);
+            assert_eq!(grows_from(&st, &What::Clips), Some(Island::Pill));
             assert!(!floats(&st, &What::Widget(Island::Github)));
         }
     }

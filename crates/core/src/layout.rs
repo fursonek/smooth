@@ -78,6 +78,83 @@ pub fn spread<K: Copy>(left: &[Item<K>], mid: Option<Item<K>>, right: &[Item<K>]
     out
 }
 
+/// Rows of islands, each at its own place along the edge. Those that would lie on each other move apart.
+pub fn scatter<K: Copy>(rows: &[(f32, Vec<Item<K>>)], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let mut out: Vec<_> = rows.iter().flat_map(|(along, r)| row(r, width, gap, *along, margin)).collect();
+    let mut from = margin;
+    for p in &mut out {
+        p.x = p.x.max(from);
+        from = p.x + p.w + gap;
+    }
+    let mut to = width - margin;
+    for p in out.iter_mut().rev() {
+        p.x = p.x.min(to - p.w);
+        to = p.x - gap;
+    }
+    out
+}
+
+/// How close to a neighbour, an end or the middle a dragged island has to be to go there.
+const PULL: f32 = 10.0;
+
+/// One island of `row` is dragged to `x`. The others stay where they are, or make room; one that is passed by half goes to
+/// the other side.
+pub fn carry<K: Copy + PartialEq>(row: &[Placed<K>], who: K, x: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
+    let w = row[at].w;
+    let x = x.min(width - margin - w).max(margin);
+    let before = |(k, p): &(usize, &Placed<K>)| {
+        let mid = p.x + p.w / 2.0;
+        if *k < at {
+            x > mid
+        } else {
+            x + w > mid
+        }
+    };
+    let (left, right): (Vec<_>, Vec<_>) = row.iter().enumerate().filter(|(k, _)| *k != at).partition(before);
+    let (mut left, right): (Vec<_>, Vec<_>) = (left.into_iter().map(|p| *p.1).collect(), right.into_iter().map(|p| *p.1).collect());
+    let ends = [Some(margin), Some(width - margin - w), Some(((width - w) / 2.0).round())];
+    let next = [left.last().map(|p| p.x + p.w + gap), right.first().map(|p| p.x - gap - w)];
+    let near = next.into_iter().chain(ends).flatten().filter(|to| (to - x).abs() <= PULL).min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()));
+    left.push(Placed { x: near.unwrap_or(x), ..row[at] });
+    left.extend(right);
+    grow_apart(&left, who, w, 0.0, width, gap, margin)
+}
+
+/// What to remember of a row so that `scatter` puts it there again: the first of those that touch has a place.
+pub fn places<K: Copy>(row: &[Placed<K>], width: f32, gap: f32, margin: f32) -> Vec<(K, Option<f32>)> {
+    let mut out = Vec::with_capacity(row.len());
+    for r in row.chunk_by(|a, b| b.x - a.x - a.w <= gap + 1.0) {
+        let (first, last) = (r[0], r[r.len() - 1]);
+        let free = width - 2.0 * margin - (last.x + last.w - first.x);
+        let from = first.x - margin;
+        let along = match from {
+            _ if free < 1.0 || (from - free / 2.0).abs() <= 1.0 => 0.5,
+            f if f <= 1.0 => 0.0,
+            f if f >= free - 1.0 => 1.0,
+            f => f / free,
+        };
+        out.push((first.kind, Some(along)));
+        out.extend(r[1..].iter().map(|p| (p.kind, None)));
+    }
+    out
+}
+
+/// The new order of all islands, those that are out of sight included, after `seen` has been rearranged.
+pub fn reorder<K: Copy + PartialEq>(order: &[K], place: impl Fn(K) -> Option<f32>, seen: &[(K, Option<f32>)]) -> Vec<(K, Option<f32>)> {
+    let mut out = seen.to_vec();
+    for (n, k) in order.iter().enumerate().filter(|(_, k)| !seen.iter().any(|s| s.0 == **k)) {
+        let own = place(*k);
+        let at = match own {
+            Some(p) => out.iter().position(|o| o.1.is_some_and(|q| q >= p)).unwrap_or(out.len()),
+            // It followed somebody.
+            None => order[..n].iter().rev().find_map(|b| out.iter().position(|o| o.0 == *b)).map_or(out.len().min(1), |i| i + 1),
+        };
+        out.insert(at, (*k, own));
+    }
+    out
+}
+
 /// Like `grow`, for islands with free space between them: only those in the way move.
 pub fn grow_apart<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
     let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
@@ -197,6 +274,58 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(v: &[(char, f32, f32)]) -> Vec<Placed<char>> {
+        v.iter().map(|(kind, x, w)| Placed { kind: *kind, x: *x, w: *w }).collect()
+    }
+    fn xs(v: &[Placed<char>]) -> Vec<(char, f32)> {
+        v.iter().map(|p| (p.kind, p.x)).collect()
+    }
+    #[test]
+    fn a_dragged_island_stays_where_it_is_let_go() {
+        // Apps, batteries and clock as on a real bar.
+        let bar = at(&[('a', 8.0, 860.0), ('b', 1450.0, 126.0), ('c', 1584.0, 282.0)]);
+        let go = |x| carry(&bar, 'a', x, 1874.0, 8.0, 8.0);
+        assert_eq!(xs(&go(200.0)), [('a', 200.0), ('b', 1450.0), ('c', 1584.0)], "nobody is in the way");
+        assert_eq!(xs(&go(588.0)), [('a', 582.0), ('b', 1450.0), ('c', 1584.0)], "next to the batteries");
+        assert_eq!(xs(&go(620.0)), [('a', 582.0), ('b', 1450.0), ('c', 1584.0)], "they have no room to give");
+        assert_eq!(xs(&go(700.0)), [('b', 566.0), ('a', 700.0), ('c', 1584.0)], "between the two");
+        assert_eq!(xs(&go(5000.0)), [('b', 582.0), ('c', 716.0), ('a', 1006.0)], "past everybody");
+        assert_eq!(xs(&go(12.0))[0], ('a', 8.0));
+        for x in (0..1900).map(|x| x as f32) {
+            let v = go(x);
+            assert_eq!(v.len(), 3);
+            assert!(v.windows(2).all(|p| p[0].x + p[0].w + 8.0 <= p[1].x) && v[0].x >= 8.0 && v[2].x + v[2].w <= 1866.0, "{x}: {v:?}");
+            // Let go there, it is all found again.
+            let kept = places(&v, 1874.0, 8.0, 8.0);
+            let mut rows: Vec<(f32, Vec<Item<char>>)> = vec![];
+            for ((k, along), p) in kept.iter().zip(&v) {
+                match along {
+                    Some(a) => rows.push((*a, vec![Item { kind: *k, w: p.w }])),
+                    None => rows.last_mut().unwrap().1.push(Item { kind: *k, w: p.w }),
+                }
+            }
+            for (a, b) in scatter(&rows, 1874.0, 8.0, 8.0).iter().zip(&v) {
+                assert!(a.kind == b.kind && (a.x - b.x).abs() <= 1.5, "{x}: {a:?} {b:?}");
+            }
+        }
+    }
+    #[test]
+    fn rows_at_their_places_move_apart() {
+        let i = |kind, w| Item { kind, w };
+        let v = scatter(&[(0.5, vec![i('a', 100.0)]), (0.5, vec![i('b', 100.0), i('c', 50.0)]), (1.0, vec![i('d', 300.0)])], 1000.0, 8.0, 8.0);
+        assert!(v.windows(2).all(|p| p[0].x + p[0].w + 8.0 <= p[1].x), "{v:?}");
+        assert_eq!(v[3].x, 692.0);
+        let full = scatter(&[(1.0, vec![i('a', 400.0)]), (0.0, vec![i('b', 400.0)])], 824.0, 8.0, 8.0);
+        assert_eq!(xs(&full), [('a', 8.0), ('b', 416.0)]);
+    }
+    #[test]
+    fn who_is_out_of_sight_keeps_its_company() {
+        let seen = [('a', Some(0.0)), ('b', Some(0.9)), ('c', None)];
+        let own = |k| (k == 'q').then_some(0.5);
+        assert_eq!(reorder(&['b', 'p', 'a', 'c', 'q'], own, &seen).iter().map(|k| k.0).collect::<String>(), "aqbpc");
+        assert_eq!(reorder(&['p', 'a', 'b', 'c'], own, &seen).iter().map(|k| k.0).collect::<String>(), "apbc");
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

@@ -14,6 +14,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Arrange, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::layout::{places, reorder};
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -2111,6 +2112,17 @@ impl App {
         let was = self.st.cfg.clone();
         f(&mut self.st.cfg);
         self.st.cfg.repair();
+        if self.st.cfg.bar.arrange == Arrange::Free && was.bar.arrange != Arrange::Free {
+            // It begins with what is there, so that nothing jumps.
+            let now = std::mem::replace(&mut self.st.cfg, was.clone());
+            let row = self.screen(self.st.monitor).or(self.screens.first()).map(|s| (s.row(&self.st, None), s.ctx.w));
+            self.st.cfg = now;
+            if let Some((row, w)) = row {
+                let bar = &mut self.st.cfg.bar;
+                let all = reorder(&bar.order, |_| None, &places(&row, w, crate::layout::GAP, crate::layout::MARGIN));
+                bar.put(&all);
+            }
+        }
         let now = self.st.cfg.clone();
         if was == now {
             return;

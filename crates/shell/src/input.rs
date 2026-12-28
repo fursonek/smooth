@@ -11,7 +11,7 @@ use crate::win::{self, Button, Ev};
 use smooth_core::config::{Arrange, Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item, slide};
+use smooth_core::layout::{drop_index, move_item, places, reorder, slide};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -38,7 +38,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
-    Island(Island),
+    /// How far from its left end the pointer has it, and in which window.
+    Island(Island, f32, isize),
     /// The whole bar being pulled along the edge: where the pointer took it, and where the bar was.
     Bar(f32, f32),
     /// A window hanging on the pointer by its picture.
@@ -148,14 +149,15 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
-                        let i = *i;
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && (*i != Island::Pill || self.st.cfg.bar.arrange == Arrange::Free) && self.shown.panel.is_none() => {
+                        let (i, px) = (*i, *px);
                         let place = *place;
                         self.hide_tip();
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
-                        self.grab = Grab::Island(i);
-                        self.drag_island(n, i, x);
+                        let grip = px - self.screens[n].island(i).map_or(px, |r| r.x);
+                        self.grab = Grab::Island(i, grip, h);
+                        self.drag_island(n, i, x, grip);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -183,9 +185,9 @@ impl App {
             }
             Grab::App(..) => self.drag_app(n, x),
             Grab::Bar(..) => self.drag_bar(n, x),
-            Grab::Island(i) => {
-                let i = *i;
-                self.drag_island(n, i, x);
+            Grab::Island(i, grip, _) => {
+                let (i, grip) = (*i, *grip);
+                self.drag_island(n, i, x, grip);
             }
             Grab::Window => {}
         }
@@ -493,10 +495,7 @@ impl App {
                 self.shown.sliding = false;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
-            }
+            Grab::Island(..) => self.drop_island(n),
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -525,10 +524,10 @@ impl App {
                 self.shown.sliding = false;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
-            }
+            Grab::Island(_, _, win) => match self.index(win) {
+                Some(n) => self.drop_island(n),
+                None => self.shown.held = None,
+            },
             Grab::Window => {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
@@ -636,9 +635,28 @@ impl App {
         self.set(|c| c.bar.along = to);
         self.dirty |= topic::VIEW;
     }
-    fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((i, x));
+    fn drop_island(&mut self, n: usize) {
+        let held = self.shown.held.take();
         self.dirty |= topic::VIEW;
+        if self.st.cfg.bar.arrange == Arrange::Free {
+            self.keep_places(n, held);
+        }
+    }
+    /// From here on every island stands where it is now.
+    fn keep_places(&mut self, n: usize, held: Option<(Island, f32)>) {
+        let s = &self.screens[n];
+        let seen = places(&s.row(&self.st, held), s.ctx.w, crate::layout::GAP, crate::layout::MARGIN);
+        let bar = &self.st.cfg.bar;
+        let all = reorder(&bar.order, |i| bar.places.get(&i).copied(), &seen);
+        self.set(|c| c.bar.put(&all));
+    }
+    fn drag_island(&mut self, n: usize, i: Island, x: f32, grip: f32) {
+        self.shown.held = Some((i, x - grip));
+        self.dirty |= topic::VIEW;
+        // There it is the place that counts, and that only when it is let go.
+        if self.st.cfg.bar.arrange == Arrange::Free {
+            return;
+        }
         // The first island to the right of the pointer comes after it.
         let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();

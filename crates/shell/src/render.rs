@@ -88,9 +88,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
-        "bar-left" | "bar-middle" => {
-            st.cfg.bar.arrange = if name == "bar-left" { Arrange::AppsLeft } else { Arrange::AppsMiddle };
+        "bar-left" | "bar-middle" | "bar-free" => {
             st.cfg.bar.order = vec![Island::Pill, Island::Apps, Island::Ai, Island::Status];
+            st.cfg.bar.places = [(Island::Pill, 0.0), (Island::Apps, 0.55), (Island::Status, 1.0)].into();
+            st.cfg.bar.arrange = match name {
+                "bar-left" => Arrange::AppsLeft,
+                "bar-middle" => Arrange::AppsMiddle,
+                _ => Arrange::Free,
+            };
             return Some(vec![]);
         }
         "home" => What::Home,

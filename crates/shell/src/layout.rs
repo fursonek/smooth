@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Arrange, Edge, Island};
-use smooth_core::layout::{fit_apps, grow, grow_apart, row, spread, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, grow_apart, row, scatter, spread, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -39,9 +39,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
     // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays where it is.
-    let corner = items.pop_if(|i| i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
     let arrange = st.cfg.bar.arrange;
+    let corner = items.pop_if(|i| i.kind == Island::ShowDesktop && arrange != Arrange::Free).map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
     let lay = |items: &[Item<Island>]| match (arrange, items.iter().position(|i| i.kind == Island::Apps)) {
+        (Arrange::Free, _) => scatter(&rows(st, items), ctx.w, GAP, MARGIN),
         (Arrange::Together, _) | (_, None) => row(items, ctx.w, GAP, st.cfg.bar.along, MARGIN),
         (Arrange::AppsLeft, Some(a)) => {
             let rest = [&items[..a], &items[a + 1..]].concat();
@@ -62,6 +63,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
         let hold = match at.cmp(&mid) {
+            // Wherever it stands: at an end that end stays.
+            _ if arrange == Arrange::Free => placed.iter().find(|p| p.kind == i).map_or(0.5, |p| ((p.x - MARGIN) / (ctx.w - 2.0 * MARGIN - p.w).max(1.0)).clamp(0.0, 1.0)),
             Ordering::Less => 1.0,
             Ordering::Equal => 0.5,
             Ordering::Greater => 0.0,
@@ -84,6 +87,19 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
     placed.into_iter().map(place).collect()
+}
+
+/// The islands by the places the user gave them. A place counts also when the island that has it is out of sight.
+fn rows(st: &State, items: &[Item<Island>]) -> Vec<(f32, Vec<Item<Island>>)> {
+    let mut out = vec![(st.cfg.bar.along, vec![])];
+    for k in &st.cfg.bar.order {
+        if let Some(p) = st.cfg.bar.places.get(k) {
+            out.push((*p, vec![]));
+        }
+        out.last_mut().unwrap().1.extend(items.iter().find(|i| i.kind == *k).copied());
+    }
+    out.retain(|r| !r.1.is_empty());
+    out
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -160,11 +176,13 @@ mod tests {
         let sh = shared();
         for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (1080.0, 1920.0)] {
             let panels = [None, Some((Island::Pill, (456.0, 700.0))), Some((Island::Status, (384.0, 500.0)))];
-            for (grown, along, arrange) in
-                panels.into_iter().flat_map(|g| [0.0, 0.2, 0.5, 1.0].map(|a| (g, a, Arrange::Together)).into_iter().chain([(g, 0.5, Arrange::AppsLeft), (g, 0.5, Arrange::AppsMiddle)]))
+            for (grown, along, arrange) in panels
+                .into_iter()
+                .flat_map(|g| [0.0, 0.2, 0.5, 1.0].map(|a| (g, a, Arrange::Together)).into_iter().chain([(g, 0.5, Arrange::AppsLeft), (g, 0.5, Arrange::AppsMiddle), (g, 0.3, Arrange::Free)]))
             {
                 let (mut ctx, mut st) = screen(w, h);
                 (st.cfg.bar.along, st.cfg.bar.arrange) = (along, arrange);
+                st.cfg.bar.places = [(Island::Pill, 0.4), (Island::Apps, 0.9)].into();
                 let v = islands(&st, &sh, &mut ctx, grown);
                 assert!(v.iter().any(|i| i.0 == Island::Pill));
                 if let Some((i, s)) = grown {

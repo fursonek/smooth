@@ -19,8 +19,8 @@ choice!(Edge { Bottom, Top });
 choice!(
     /// How the islands share the edge. `Together`: one row, wherever `along` says. `AppsLeft`: the apps at the left end and
     /// everything else at the right one. `AppsMiddle`: the apps in the middle, what comes before them in the order at the
-    /// left end and the rest at the right one.
-    Arrange { Together, AppsLeft, AppsMiddle }
+    /// left end and the rest at the right one. `Free`: each island where it was put, see `places`.
+    Arrange { Together, AppsLeft, AppsMiddle, Free }
 );
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
@@ -193,6 +193,8 @@ pub struct Bar {
     /// Where along the edge the row stands: 0 is the left end, 0.5 the middle, 1 the right end.
     pub along: f32,
     pub arrange: Arrange,
+    /// Only with `Free`: where along the edge an island stands, like `along`. One without a place follows the one before it.
+    pub places: BTreeMap<Island, f32>,
     pub order: Vec<Island>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
@@ -232,6 +234,19 @@ impl Bar {
 }
 
 impl Bar {
+    /// Who stands where, as `layout::reorder` tells it.
+    pub fn put(&mut self, all: &[(Island, Option<f32>)]) {
+        self.order = all.iter().map(|i| i.0).collect();
+        self.places = all.iter().filter_map(|i| Some((i.0, i.1?))).collect();
+    }
+    /// Takes an island off the bar or puts it at the end. Who followed it stays where it is.
+    pub fn toggle(&mut self, i: Island) {
+        let Some(at) = self.order.iter().position(|o| *o == i) else { return self.order.push(i) };
+        self.order.remove(at);
+        if let (Some(p), Some(next)) = (self.places.remove(&i), self.order.get(at)) {
+            self.places.entry(*next).or_insert(p);
+        }
+    }
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -351,6 +366,7 @@ impl Default for Bar {
             edge: Edge::Bottom,
             along: 0.5,
             arrange: Arrange::Together,
+            places: BTreeMap::new(),
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
@@ -468,6 +484,8 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.along = if self.bar.along.is_finite() { self.bar.along.clamp(0.0, 1.0) } else { 0.5 };
+        self.bar.places.retain(|_, p| p.is_finite());
+        self.bar.places.values_mut().for_each(|p| *p = p.clamp(0.0, 1.0));
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -498,6 +516,17 @@ mod tests {
         for (written, read) in [("0.2", 0.2), ("-3.0", 0.0), ("7.0", 1.0), ("nan", 0.5)] {
             assert_eq!(Config::parse(&format!("[bar]\nalong = {written}")).bar.along, read);
         }
+    }
+    #[test]
+    fn who_followed_an_island_stays_when_it_goes() {
+        use Island::*;
+        let mut c = Config::parse("[bar]\norder = [\"apps\", \"cpu\", \"status\", \"pill\"]\narrange = \"free\"\n[bar.places]\napps = -1.0\ncpu = 0.7");
+        assert_eq!(c.bar.places, [(Apps, 0.0), (Cpu, 0.7)].into());
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.toggle(Cpu);
+        assert_eq!((&c.bar.order[..], c.bar.places.clone()), (&[Apps, Status, Pill][..], [(Apps, 0.0), (Status, 0.7)].into()));
+        c.bar.toggle(Cpu);
+        assert_eq!(c.bar.order.last(), Some(&Cpu));
     }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
