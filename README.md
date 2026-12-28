@@ -169,6 +169,12 @@ your computer and from the status line of Claude Code, which you can connect and
 signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
 
+## Several accounts of Claude Code
+
+If you keep them apart with `CLAUDE_CONFIG_DIR`, each account shows up on its own, named after its folder: `.claude-work` is *Claude work*.
+Smooth connects one folder by itself. For the others, copy the `statusLine` part of that `settings.json` into theirs. Claude Code inside
+WSL can use the same command, with the path of Linux and `WSLENV=CLAUDE_CONFIG_DIR` in front of it.
+
 ## Limits from anywhere
 
 *Settings → AI limits → Something else* takes the path of a JSON file or an `https://` address. Whatever can write this

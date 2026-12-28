@@ -113,10 +113,19 @@ impl ScreenTime {
     }
 }
 
+/// What Claude Code told, by account; the usual one has no name and comes first.
+pub fn claude_files(dir: &Path) -> Vec<(String, std::path::PathBuf)> {
+    let account = |p: &Path| Some(p.file_name()?.to_str()?.strip_prefix("claude")?.strip_suffix(".json")?.to_string()).filter(|n| n.is_empty() || n.len() > 1 && n.starts_with('-'));
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    let mut v: Vec<_> = files.filter_map(|p| Some((account(&p)?.trim_start_matches('-').to_string(), p))).collect();
+    v.sort();
+    v
+}
+
 /// Smooth is removed and the settings stay: what nobody would miss goes, copies of what is elsewhere and notes of the program to itself.
 pub fn forget(dir: &Path) {
-    for f in ["claude.json", "crash.txt", "update.json", "timer.json"] {
-        let _ = std::fs::remove_file(dir.join(f));
+    for f in ["crash.txt", "update.json", "timer.json"].map(|f| dir.join(f)).into_iter().chain(claude_files(dir).into_iter().map(|f| f.1)) {
+        let _ = std::fs::remove_file(f);
     }
     let _ = std::fs::remove_dir_all(dir.join("calendars"));
     // Only goes if nothing is left in it.
@@ -137,7 +146,7 @@ mod tests {
     fn forgets_only_what_is_not_the_users() {
         let dir = std::env::temp_dir().join(format!("smooth-forget-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("calendars")).unwrap();
-        for f in ["claude.json", "crash.txt", "update.json", "calendars/a.ics", "config.toml", "todos.json"] {
+        for f in ["claude.json", "claude-work.json", "crash.txt", "update.json", "calendars/a.ics", "config.toml", "todos.json"] {
             std::fs::write(dir.join(f), "x").unwrap();
         }
         forget(&dir);
@@ -147,6 +156,17 @@ mod tests {
         left.iter().for_each(|f| std::fs::remove_file(dir.join(f)).unwrap());
         forget(&dir);
         assert!(!dir.exists(), "an empty folder is of no use to anyone");
+    }
+    #[test]
+    fn finds_what_each_account_of_claude_told() {
+        let dir = std::env::temp_dir().join(format!("smooth-claude-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["claude-work.json", "claude.json", "claude-2.json", "claude-line.txt", "claude-work.tmp", "claudette.json", "claude-.json"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        assert_eq!(claude_files(&dir).into_iter().map(|f| f.0).collect::<Vec<_>>(), ["", "2", "work"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(claude_files(&dir).is_empty());
     }
     #[test]
     fn broken_file_is_kept() {

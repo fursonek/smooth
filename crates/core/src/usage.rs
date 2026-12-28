@@ -164,6 +164,48 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// The same for another account, by the name `claude_account` gave it.
+pub fn claude_of(account: &str, json: &str, seen: i64) -> Option<Plan> {
+    let p = claude(json, seen)?;
+    Some(if account.is_empty() { p } else { Plan { id: format!("claude:{account}"), name: format!("Claude {account}"), ..p } })
+}
+/// What to call the account that has this folder as its `CLAUDE_CONFIG_DIR`: `.claude-work` is `work`, and so is `work/.claude`.
+/// The folder may be one of Linux. The name is also part of a file name.
+pub fn claude_account(dir: &str) -> String {
+    let own = |part: &str| {
+        let p = part.trim_start_matches('.');
+        let p = match p.get(..6) {
+            Some(c) if c.eq_ignore_ascii_case("claude") => &p[6..],
+            _ => p,
+        };
+        let p: String = p.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).take(40).collect();
+        p.trim_matches('-').to_string()
+    };
+    dir.split(['/', '\\']).rev().filter(|p| !p.is_empty() && !p.ends_with(':')).take(2).map(own).find(|n| !n.is_empty()).unwrap_or_default()
+}
+/// What to write down when a session of Claude Code tells its limits, given what is there; `None` if it says nothing new.
+/// A session that waits repeats what it heard last, long after another one has heard more. So what counts is not who spoke last,
+/// but who said something else than before.
+pub fn claude_note(old: &str, json: &str) -> Option<String> {
+    const SESSIONS: usize = 32;
+    claude(json, 0)?;
+    let new: Value = serde_json::from_str(json).ok()?;
+    let limits = new.get("rate_limits")?;
+    let old: Value = serde_json::from_str(old).unwrap_or_default();
+    let mut said = old.get("sessions").and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Some(id) = new.get("session_id").and_then(Value::as_str) {
+        if said.get(id) == Some(limits) {
+            return None;
+        }
+        // The one that spoke last goes to the end, and those that have been quiet the longest are forgotten.
+        said.shift_remove(id);
+        said.insert(id.into(), limits.clone());
+        let quiet: Vec<String> = said.keys().take(said.len().saturating_sub(SESSIONS)).cloned().collect();
+        quiet.iter().for_each(|id| drop(said.shift_remove(id)));
+    }
+    Some(serde_json::json!({ "rate_limits": limits, "sessions": said }).to_string())
+}
+
 /// Session files arrive in descending modification order. A later write can be
 /// unrelated to limits, so compare the readings themselves until no newer one can fit.
 pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
@@ -310,6 +352,46 @@ mod tests {
         assert_eq!(p.windows, [win(34.0, 1000, 18000), win(58.5, 2000, 7 * DAY)]);
         assert_eq!(claude(r#"{"rate_limits":{}}"#, 0), None);
         assert_eq!(claude("nope", 0), None);
+    }
+    #[test]
+    fn accounts_of_claude_have_names() {
+        for (dir, name) in [
+            (r"C:\Users\me\.claude-work", "work"),
+            ("/home/me/.claude-2/", "2"),
+            (r"D:\work\.claude", "work"),
+            ("/home/me/.config/Claude_Team", "Team"),
+            (r"C:\Users\me\private", "private"),
+            ("/home/me/.claude-a:b", "a-b"),
+            ("/home/me/рабочий", "рабочий"),
+            (r"C:\.claude", ""),
+            ("", ""),
+        ] {
+            assert_eq!(claude_account(dir), name, "{dir}");
+        }
+        let json = r#"{"rate_limits":{"five_hour":{"used_percentage":34,"resets_at":1000}}}"#;
+        let (own, work) = (claude_of("", json, 5).unwrap(), claude_of("work", json, 5).unwrap());
+        assert_eq!(own, claude(json, 5).unwrap());
+        assert_eq!((work.id.as_str(), work.name.as_str(), work.maker.as_str()), ("claude:work", "Claude work", "Claude"));
+        assert_eq!(merge(vec![own, work]).len(), 2, "two accounts are not one");
+    }
+    #[test]
+    fn a_waiting_session_does_not_bring_back_old_limits() {
+        let says = |id: &str, used: i64| format!(r#"{{"session_id":"{id}","cwd":"C:\\secret","rate_limits":{{"five_hour":{{"used_percentage":{used},"resets_at":1000}}}}}}"#);
+        let used = |note: &str| claude(note, 0).unwrap().windows[0].used;
+        let a = claude_note("", &says("a", 10)).unwrap();
+        assert!(!a.contains("secret"), "only the limits are written down");
+        let b = claude_note(&a, &says("b", 40)).unwrap();
+        assert_eq!(used(&b), 40.0);
+        assert_eq!(claude_note(&b, &says("a", 10)), None);
+        // A limit may also go down before its time, and another account may be signed in.
+        assert_eq!(used(&claude_note(&b, &says("a", 3)).unwrap()), 3.0);
+        // What older versions wrote, and nonsense.
+        assert_eq!(used(&claude_note(&says("b", 90), &says("a", 10)).unwrap()), 10.0);
+        assert_eq!(used(&claude_note("nope", &says("a", 10)).unwrap()), 10.0);
+        assert_eq!((claude_note(&b, "nope"), claude_note(&b, r#"{"rate_limits":{}}"#)), (None, None));
+        let many = (0..100).fold(String::new(), |n, i| claude_note(&n, &says(&i.to_string(), i)).unwrap());
+        assert_eq!(serde_json::from_str::<Value>(&many).unwrap()["sessions"].as_object().unwrap().len(), 32);
+        assert_eq!(claude_note(&many, &says("99", 99)), None);
     }
     const APP: &str = r#"{"version":2,"samples":[{"t":100000000,"org":"a","u":{"fh":9,"sd":28}},{"t":101000000,"org":"a","u":{"fh":12,"sd":28}},{"t":99000000,"u":{}}]}"#;
     #[test]
