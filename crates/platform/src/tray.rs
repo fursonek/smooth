@@ -115,28 +115,42 @@ fn parse(b: &[u8]) -> Option<Request> {
     })
 }
 
-/// The icon clicked last and its place on screen.
-struct Clicked {
+/// Known screen position of a tray icon (from hover or click).
+struct Placed {
     hwnd: isize,
     uid: u32,
     guid: u128,
     place: RECT,
 }
-static CLICKED: Mutex<Option<Clicked>> = Mutex::new(None);
+static PLACES: Mutex<Vec<Placed>> = Mutex::new(Vec::new());
 
-/// A program asks where its icon is (`Shell_NotifyIconGetRect`), often to put a menu there. It asks
-/// twice, for the corner and for the size. Explorer would name a place on its hidden taskbar.
-/// Only the icon clicked last is known. Questions about others still go to Explorer.
-fn whereabouts(b: &[u8], clicked: &Clicked) -> Option<isize> {
+fn remember_place(list: &mut Vec<Placed>, i: &Icon, place: RECT) {
+    if let Some(p) = list.iter_mut().find(|p| i.matches(p.guid, p.hwnd, p.uid)) {
+        p.hwnd = i.hwnd;
+        p.uid = i.uid;
+        p.guid = i.guid;
+        p.place = place;
+    } else {
+        if list.len() >= 64 {
+            list.remove(0);
+        }
+        list.push(Placed { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place });
+    }
+}
+
+/// A program asks where its icon is (`Shell_NotifyIconGetRect`), often to put a menu there or check
+/// whether the cursor is over it on scroll. It asks twice, for the corner and for the size. Explorer
+/// would name a place on its hidden taskbar. Questions about icons not yet hovered or clicked still go to Explorer.
+fn whereabouts(b: &[u8], placed: &Placed) -> Option<isize> {
     let u = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
     if u(0)? != 0x3475_3423 {
         return None;
     }
     let guid = u128::from_le_bytes(b.get(24..40)?.try_into().unwrap());
-    let same = if guid != 0 { guid == clicked.guid } else { (u(16)? as i32 as isize, u(20)?) == (clicked.hwnd, clicked.uid) };
+    let same = if guid != 0 { guid == placed.guid } else { (u(16)? as i32 as isize, u(20)?) == (placed.hwnd, placed.uid) };
     let (x, y) = match u(4)? {
-        1 => (clicked.place.left, clicked.place.top),
-        2 => (clicked.place.right - clicked.place.left, clicked.place.bottom - clicked.place.top),
+        1 => (placed.place.left, placed.place.top),
+        2 => (placed.place.right - placed.place.left, placed.place.bottom - placed.place.top),
         _ => return None,
     };
     same.then_some(((y as i16 as i32) << 16 | x as u16 as i32) as isize)
@@ -409,7 +423,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let c = &*(l.0 as *const COPYDATASTRUCT);
                 if c.dwData == 3 && !c.lpData.is_null() {
                     let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
-                    if let Some(at) = CLICKED.lock().unwrap().as_ref().and_then(|i| whereabouts(bytes, i)) {
+                    if let Some(at) = PLACES.lock().unwrap().iter().find_map(|i| whereabouts(bytes, i)) {
                         return LRESULT(at);
                     }
                 }
@@ -538,44 +552,58 @@ pub enum Click {
     Middle,
 }
 
+unsafe fn send(i: &Icon, msg: u32, x: i32, y: i32) {
+    let modern = i.version >= 4;
+    let (w, l) = if modern { (((y as u16 as usize) << 16) | x as u16 as usize, ((i.uid << 16) | msg) as isize) } else { (i.uid as usize, msg as isize) };
+    unsafe {
+        let _ = SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l));
+    }
+}
+
+/// Tell the icon's owner the pointer is over it and record its screen rect for `Shell_NotifyIconGetRect`.
+pub fn hover(i: &Icon, x: i32, y: i32, place: RECT) {
+    unsafe {
+        if i.callback == 0 || !IsWindow(Some(hwnd(i.hwnd))).as_bool() {
+            return;
+        }
+        remember_place(&mut PLACES.lock().unwrap(), i, place);
+        send(i, WM_MOUSEMOVE, x, y);
+    }
+}
+
 /// Tell the icon's owner it was clicked at a point on screen. `place`: where the icon itself is.
 pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
     unsafe {
         if i.callback == 0 || !IsWindow(Some(hwnd(i.hwnd))).as_bool() {
             return;
         }
-        *CLICKED.lock().unwrap() = Some(Clicked { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place });
+        remember_place(&mut PLACES.lock().unwrap(), i, place);
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd(i.hwnd), Some(&mut pid));
         let _ = AllowSetForegroundWindow(pid);
-        let modern = i.version >= 4;
-        let send = |msg: u32| {
-            let (w, l) = if modern { (((y as u16 as usize) << 16) | x as u16 as usize, ((i.uid << 16) | msg) as isize) } else { (i.uid as usize, msg as isize) };
-            let _ = SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l));
-        };
-        send(WM_MOUSEMOVE);
+        send(i, WM_MOUSEMOVE, x, y);
         match c {
             Click::Left => {
-                send(WM_LBUTTONDOWN);
-                send(WM_LBUTTONUP);
+                send(i, WM_LBUTTONDOWN, x, y);
+                send(i, WM_LBUTTONUP, x, y);
                 if i.version >= 3 {
-                    send(NIN_SELECT);
+                    send(i, NIN_SELECT, x, y);
                 }
             }
             Click::Double => {
-                send(WM_LBUTTONDBLCLK);
-                send(WM_LBUTTONUP);
+                send(i, WM_LBUTTONDBLCLK, x, y);
+                send(i, WM_LBUTTONUP, x, y);
             }
             Click::Right => {
-                send(WM_RBUTTONDOWN);
-                send(WM_RBUTTONUP);
+                send(i, WM_RBUTTONDOWN, x, y);
+                send(i, WM_RBUTTONUP, x, y);
                 if i.version >= 3 {
-                    send(WM_CONTEXTMENU);
+                    send(i, WM_CONTEXTMENU, x, y);
                 }
             }
             Click::Middle => {
-                send(WM_MBUTTONDOWN);
-                send(WM_MBUTTONUP);
+                send(i, WM_MBUTTONDOWN, x, y);
+                send(i, WM_MBUTTONUP, x, y);
             }
         }
     }
@@ -686,7 +714,7 @@ mod tests {
             b
         };
         // On a screen to the left of the main one.
-        let mut i = Clicked { hwnd: -256, uid: 7, guid: 0, place: RECT { left: -300, top: 1030, right: -268, bottom: 1062 } };
+        let mut i = Placed { hwnd: -256, uid: 7, guid: 0, place: RECT { left: -300, top: 1030, right: -268, bottom: 1062 } };
         let pair = |v: Option<isize>| v.map(|v| (v as i16, (v >> 16) as i16));
         assert_eq!(pair(whereabouts(&ask(1, 0xFFFF_FF00, 7, 0), &i)), Some((-300, 1030)));
         assert_eq!(pair(whereabouts(&ask(2, 0xFFFF_FF00, 7, 0), &i)), Some((32, 32)), "the size and not the other corner");
@@ -696,6 +724,21 @@ mod tests {
         assert_eq!(pair(whereabouts(&ask(1, 0, 0, 5), &i)), Some((-300, 1030)));
         assert_eq!(whereabouts(&ask(1, 0, 0, 5)[..30], &i), None);
         assert_eq!(whereabouts(&[], &i), None);
+    }
+    #[test]
+    fn remember_place_tracks_multiple_icons_and_updates_in_place() {
+        let mut list = vec![];
+        let a = Icon { hwnd: 10, uid: 1, guid: 0, ..Default::default() };
+        let b = Icon { hwnd: 20, uid: 2, guid: 99, ..Default::default() };
+        let r1 = RECT { left: 10, top: 20, right: 42, bottom: 52 };
+        let r2 = RECT { left: 50, top: 20, right: 82, bottom: 52 };
+        let r3 = RECT { left: 12, top: 22, right: 44, bottom: 54 };
+        remember_place(&mut list, &a, r1);
+        remember_place(&mut list, &b, r2);
+        remember_place(&mut list, &a, r3);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].place, r3);
+        assert_eq!(list[1].place, r2);
     }
     #[test]
     fn rubbish_is_refused() {

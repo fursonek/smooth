@@ -221,6 +221,15 @@ impl App {
         }
     }
 
+    fn hover_tray(&self, n: usize, r: Rect, i: usize, (x, y): (f32, f32)) {
+        let Some(t) = self.st.tray.get(i) else { return };
+        let screen = &self.screens[n];
+        let pt = |px: f32, py: f32| (screen.m.x + (px * screen.scale).round() as i32, screen.m.y + (py * screen.scale).round() as i32);
+        let (sx, sy) = pt(x, y);
+        let ((left, top), (right, bottom)) = (pt(r.x, r.y), pt(r.right(), r.bottom()));
+        smooth_platform::tray::hover(t, sx, sy, windows::Win32::Foundation::RECT { left, top, right, bottom });
+    }
+
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
@@ -230,6 +239,13 @@ impl App {
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
+            }
+            if let (Some((_, slot, Some(place))), Some(pos)) = (hit, at) {
+                if let Some((s, r)) = self.screens[n].spot(slot, place) {
+                    if let Act::Tray(i) = s.act {
+                        self.hover_tray(n, r, i, pos);
+                    }
+                }
             }
             return;
         }
@@ -255,10 +271,15 @@ impl App {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
             }
         }
-        let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
-        win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
+        let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, r)| (s.clone(), r));
+        if let (Some((s, r)), Some(pos)) = (&spot, at) {
+            if let Act::Tray(i) = s.act {
+                self.hover_tray(n, *r, i, pos);
+            }
+        }
+        win::text_cursor(spot.as_ref().is_some_and(|(s, _)| s.role == Role::Field));
         // Pointing chooses in the switcher only after the cursor has moved.
-        if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
+        if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|(s, _)| &s.act)) {
             if self.switch_cursor.is_none() {
                 if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
                     self.st.selected = i;
@@ -266,7 +287,7 @@ impl App {
                 }
             }
         }
-        self.previews(hit, spot.map(|s| (s.act, s.tip)));
+        self.previews(hit, spot.map(|(s, _)| (s.act, s.tip)));
     }
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
@@ -606,7 +627,13 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if let Some((s, r)) = place.and_then(|p| self.screens[n].spot(slot, p)) {
+            if let Act::Tray(i) = s.act {
+                self.hover_tray(n, r, i, (x, y));
+                return;
+            }
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
