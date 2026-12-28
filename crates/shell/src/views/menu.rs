@@ -72,10 +72,64 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            if let Some(group) = crate::views::start::groups(st).iter().find(|g| g.apps.contains(id)) {
+                if let Some(index) = group.apps.iter().position(|p| p == id) {
+                    if index > 0 {
+                        v.push(i(g::LEFT, tr("Move tile left"), Act::StartTileMove(id.clone(), -1)));
+                    }
+                    if index + 1 < group.apps.len() {
+                        v.push(i(g::RIGHT, tr("Move tile right"), Act::StartTileMove(id.clone(), 1)));
+                    }
+                }
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
             }
+            v
+        }
+        Menu::StartGroups(id) => {
+            let mut v = vec![];
+            for (index, group) in crate::views::start::groups(st).iter().enumerate() {
+                v.push(i(g::APPS, &group.name, Act::StartGroupAdd(id.clone(), index)));
+            }
+            v.push(None);
+            v.push(i(g::ADD, tr("Add group"), Act::StartGroupNew(Some(id.clone()))));
+            v
+        }
+        Menu::StartGroup(index) => {
+            let mut v = vec![i(g::EDIT, tr("Rename"), Act::StartGroupEdit(*index))];
+            if *index > 0 {
+                v.push(i(g::UP, tr("Move group up"), Act::StartGroupMove(*index, -1)));
+            }
+            if *index + 1 < crate::views::start::groups(st).len() {
+                v.push(i(g::DOWN, tr("Move group down"), Act::StartGroupMove(*index, 1)));
+            }
+            v.push(bad(g::DELETE, tr("Delete group"), Act::StartGroupRemove(*index)));
+            v
+        }
+        Menu::StartSidebar => {
+            let mut v = vec![];
+            for id in &st.cfg.bar.start_sidebar {
+                v.push(i(g::UNPIN, &st.app_name(id), Act::StartSidebar(id.clone(), false)));
+            }
+            if !v.is_empty() {
+                v.push(None);
+            }
+            if st.cfg.bar.start_sidebar.len() < 12 {
+                let mut ids = Vec::new();
+                for id in st.pins().iter().chain(st.tasks.iter().map(|t| &t.id)).chain(st.apps.iter().map(|a| &a.id)) {
+                    if !st.cfg.bar.start_sidebar.contains(id) && !ids.contains(id) {
+                        ids.push(id.clone());
+                        v.push(i(g::ADD, &st.app_name(id), Act::StartSidebar(id.clone(), true)));
+                        if ids.len() == 12 {
+                            break;
+                        }
+                    }
+                }
+            }
+            v.push(None);
+            v.push(i(g::APPS, tr("All apps"), Act::Open(What::Start)));
             v
         }
         Menu::Uninstall(id) => {

@@ -10,6 +10,34 @@ pub struct Task {
     pub pinned: bool,
 }
 
+/// App ids represented in the notification area. Prefer the window's actual process
+/// to an executable match, so separate shortcuts can retain their identities.
+pub fn tray_app_ids(processes: &[(u32, String)], windows: &[(u32, String)], apps: &[(&str, &str)]) -> std::collections::HashSet<String> {
+    let mut ids = std::collections::HashSet::new();
+    for (pid, exe) in processes {
+        let host = exe.rsplit('\\').next().unwrap_or("").to_lowercase();
+        // Shared Windows hosts cannot identify the app that registered the icon.
+        if *pid == 0
+            || exe.is_empty()
+            || matches!(host.as_str(), "explorer.exe" | "svchost.exe" | "applicationframehost.exe" | "shellexperiencehost.exe" | "startmenuexperiencehost.exe" | "runtimebroker.exe" | "dllhost.exe")
+        {
+            continue;
+        }
+        let mut found = false;
+        for (_, id) in windows.iter().filter(|(p, _)| p == pid) {
+            if !id.is_empty() {
+                ids.insert(id.to_lowercase());
+                found = true;
+            }
+        }
+        if !found {
+            let id = match_app("", exe, apps).map_or(exe.as_str(), |i| apps[i].0);
+            ids.insert(id.to_lowercase());
+        }
+    }
+    ids
+}
+
 /// `order` is the user's arrangement and survives between calls; new apps go to its end.
 /// `windows` are `(window, app id)`, front to back.
 pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
@@ -170,6 +198,23 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn tray_apps_use_process_identity_and_restore_when_icon_is_removed() {
+        let apps = [("Chat", r"C:\Apps\chat.exe"), ("Other", r"C:\Apps\other.exe")];
+        let windows = [(10, "Chat".to_owned()), (20, "Other".to_owned()), (30, "Profile".to_owned())];
+        let processes = [(10, r"C:\Apps\chat.exe".to_owned()), (30, r"C:\Apps\browser.exe".to_owned())];
+        let ids = tray_app_ids(&processes, &windows, &apps);
+        assert!(ids.contains("chat") && ids.contains("profile") && !ids.contains("other"));
+        assert!(tray_app_ids(&[], &windows, &apps).is_empty());
+    }
+    #[test]
+    fn tray_apps_match_pins_without_windows_and_ignore_shared_hosts() {
+        let apps = [("Chat", r"C:\Apps\chat.exe"), ("Explorer", r"C:\Windows\explorer.exe")];
+        let processes = [(10, r"c:\apps\CHAT.exe".to_owned()), (20, r"C:\Windows\explorer.exe".to_owned())];
+        let ids = tray_app_ids(&processes, &[], &apps);
+        assert_eq!(ids.len(), 1);
+        assert!(ids.contains("chat"));
     }
     #[test]
     fn steam_shortcuts_can_have_different_titles() {

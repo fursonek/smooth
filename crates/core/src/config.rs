@@ -54,6 +54,8 @@ choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
+choice!(ClockPlace { Capsule, Tray });
+choice!(StartPlace { Capsule, Apps });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
@@ -178,6 +180,20 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    /// Fraction of the original corner radius, from square to fully rounded.
+    pub roundness: f32,
+    /// Shadow displacement and softness in device-independent pixels.
+    pub shadow_x: f32,
+    pub shadow_y: f32,
+    pub shadow_opacity: f32,
+    pub shadow_blur: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StartGroup {
+    pub name: String,
+    pub apps: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -197,6 +213,10 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    /// Hide app buttons while the app has a visible notification-area icon.
+    pub hide_tray_apps: bool,
+    /// Activate apps on file hover and open files dropped on app or tray icons.
+    pub open_dropped_files: bool,
     pub labels: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -204,8 +224,28 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    /// Start tile groups. The old pin list is used until groups are first edited.
+    pub start_groups: Option<Vec<StartGroup>>,
+    /// The groups before the last Start11 import, for undo.
+    pub start_before_import: Option<Vec<StartGroup>>,
+    /// Apps shown in the Start menu's side rail, in display order.
+    pub start_sidebar: Vec<String>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Show the active input language next to the clock.
+    pub keyboard_language: bool,
+    /// Where the date and time appear when the capsule is idle.
+    pub clock_place: ClockPlace,
+    /// Which island opens the Smooth Start panel.
+    pub start_place: StartPlace,
+    /// Start panel width in device-independent pixels.
+    pub start_width: f32,
+    /// Preferred size of Start tiles, as a percentage of the normal size.
+    pub start_tile_scale: f32,
+    /// Space between Start tiles in device-independent pixels.
+    pub start_tile_gap: f32,
+    /// Application name size on Start tiles in device-independent pixels.
+    pub start_tile_font: f32,
 }
 
 impl Bar {
@@ -225,6 +265,11 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const TILE_SCALE_MIN: f32 = 60.0;
+    pub const TILE_SCALE_MAX: f32 = 140.0;
+    pub const TILE_GAP_MAX: f32 = 24.0;
+    pub const TILE_FONT_MIN: f32 = 10.0;
+    pub const TILE_FONT_MAX: f32 = 18.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -254,6 +299,8 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Let Windows and its installed Start menu replacement handle Start.
+    pub native_start: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -332,6 +379,11 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            roundness: 1.0,
+            shadow_x: 0.0,
+            shadow_y: 6.0,
+            shadow_opacity: 1.0,
+            shadow_blur: 34.0,
         }
     }
 }
@@ -349,13 +401,25 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            hide_tray_apps: false,
+            open_dropped_files: true,
             labels: true,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            start_groups: None,
+            start_before_import: None,
+            start_sidebar: vec![],
             tray_pins: vec![],
+            keyboard_language: true,
+            clock_place: ClockPlace::Capsule,
+            start_place: StartPlace::Capsule,
+            start_width: 900.0,
+            start_tile_scale: 80.0,
+            start_tile_gap: 6.0,
+            start_tile_font: 12.5,
         }
     }
 }
@@ -371,7 +435,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, native_start: false }
     }
 }
 impl Default for Alerts {
@@ -456,6 +520,22 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        fn bounded(v: f32, min: f32, max: f32, fallback: f32) -> f32 {
+            if v.is_finite() {
+                v.clamp(min, max)
+            } else {
+                fallback
+            }
+        }
+        self.look.roundness = bounded(self.look.roundness, 0.0, 1.0, 1.0);
+        self.look.shadow_x = bounded(self.look.shadow_x, -32.0, 32.0, 0.0);
+        self.look.shadow_y = bounded(self.look.shadow_y, -32.0, 32.0, 6.0);
+        self.look.shadow_opacity = bounded(self.look.shadow_opacity, 0.0, 1.0, 1.0);
+        self.look.shadow_blur = bounded(self.look.shadow_blur, 0.0, 64.0, 34.0);
+        self.bar.start_width = bounded(self.bar.start_width, 640.0, 1400.0, 900.0).round();
+        self.bar.start_tile_scale = bounded(self.bar.start_tile_scale, Bar::TILE_SCALE_MIN, Bar::TILE_SCALE_MAX, 80.0).round();
+        self.bar.start_tile_gap = bounded(self.bar.start_tile_gap, 0.0, Bar::TILE_GAP_MAX, 6.0).round();
+        self.bar.start_tile_font = (bounded(self.bar.start_tile_font, Bar::TILE_FONT_MIN, Bar::TILE_FONT_MAX, 12.5) * 2.0).round() / 2.0;
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -488,6 +568,54 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn appearance_and_start_settings_survive_old_configs_and_round_trip() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.keyboard_language && !c.search.native_start);
+        assert_eq!((c.look.roundness, c.look.shadow_x, c.look.shadow_y, c.look.shadow_opacity, c.look.shadow_blur), (1.0, 0.0, 6.0, 1.0, 34.0));
+        c.look.roundness = 0.25;
+        c.look.shadow_x = -12.0;
+        c.look.shadow_y = 18.0;
+        c.look.shadow_opacity = 0.5;
+        c.look.shadow_blur = 12.0;
+        c.search.native_start = false;
+        c.bar.keyboard_language = false;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn start_groups_and_sidebar_survive_round_trip() {
+        let mut c = Config::parse("[bar]\nstart_pins = ['old-app']");
+        assert!(c.bar.start_groups.is_none());
+        c.bar.start_groups = Some(vec![StartGroup { name: "Design".into(), apps: vec!["draw".into(), "paint".into()] }, StartGroup { name: "Tools".into(), apps: vec![] }]);
+        c.bar.start_sidebar = vec!["draw".into()];
+        c.search.native_start = true;
+        c.bar.clock_place = ClockPlace::Tray;
+        c.bar.start_place = StartPlace::Apps;
+        c.bar.start_width = 1120.0;
+        c.bar.start_tile_scale = 105.0;
+        c.bar.start_tile_gap = 12.0;
+        c.bar.start_tile_font = 15.5;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn appearance_values_are_bounded() {
+        let mut c = Config::default();
+        c.bar.start_width = f32::NAN;
+        c.bar.start_tile_scale = f32::NAN;
+        c.bar.start_tile_gap = 100.0;
+        c.bar.start_tile_font = f32::INFINITY;
+        c.look.roundness = f32::NAN;
+        c.look.shadow_x = -1000.0;
+        c.look.shadow_y = f32::INFINITY;
+        c.look.shadow_opacity = 2.0;
+        c.look.shadow_blur = -5.0;
+        c.repair();
+        assert_eq!(c.bar.start_width, 900.0);
+        assert_eq!((c.bar.start_tile_scale, c.bar.start_tile_gap, c.bar.start_tile_font), (80.0, 24.0, 12.5));
+        assert_eq!((c.look.roundness, c.look.shadow_x, c.look.shadow_y, c.look.shadow_opacity, c.look.shadow_blur), (1.0, -32.0, 6.0, 1.0, 0.0));
     }
 
     #[test]

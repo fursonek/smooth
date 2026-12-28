@@ -37,6 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Minute,
+    /// The active input language can change in another application.
+    Keyboard,
     Second,
     Stats,
     /// Something the pill shows has run out.
@@ -83,6 +85,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// A file has hovered over an app or tray icon long enough to activate it.
+    DragApp,
 }
 
 struct TrayMenu {
@@ -211,6 +215,7 @@ pub struct App {
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
+    pub drag_hover: Option<(isize, crate::input::DragTarget)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -317,6 +322,7 @@ impl App {
             said: (String::new(), Instant::now()),
             failed: 0,
             tray_click: None,
+            drag_hover: None,
             starting: vec![],
             switch_all: vec![],
             pasting: None,
@@ -351,7 +357,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Keyboard, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -545,6 +551,16 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::Keyboard => {
+                if self.st.cfg.bar.keyboard_language {
+                    let language = util::foreground_language();
+                    if !language.is_empty() && language != self.st.keyboard_language {
+                        self.st.keyboard_language = language;
+                        self.dirty |= topic::CLOCK;
+                    }
+                }
+                self.after(Tick::Keyboard, 500);
+            }
             Tick::Minute => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
@@ -612,6 +628,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::DragApp => self.activate_drag_target(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -812,8 +829,8 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
-            Ev::Drop(h, files, text) => self.dropped(h, files, text),
-            Ev::Drag(h, at) => self.dragged(h, at),
+            Ev::Drop(h, at, files, text) => self.dropped(h, at, files, text),
+            Ev::Drag(h, at, files) => self.dragged(h, at, files),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
         }
@@ -838,7 +855,7 @@ impl App {
             self.activated();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
-                if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                if self.tray_menu.as_ref().is_none_or(|menu| menu.input != s.input) {
                     s.raise();
                 }
             }
@@ -1163,6 +1180,55 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
+            Msg::OpenDropped(files, false) => {
+                self.keep(smooth_core::stash::StashKind::Files(files));
+                self.say(tr("That did not work"), tr("The app could not be started with these files. They were kept in Stash."));
+            }
+            Msg::OpenDropped(_, true) => {}
+            Msg::StartBackup(result) => match result {
+                Ok(import) => {
+                    self.st.start_import = Some(import);
+                    self.open(What::Settings(Page::Search), None, None);
+                    self.dirty |= topic::VIEW;
+                }
+                Err(e) => self.say(tr("Could not read Start11 backup"), &e),
+            },
+            Msg::SettingsRead(result) => {
+                st.backup_busy = false;
+                match result {
+                    Ok(backup) => st.settings_backup = backup,
+                    Err(e) => st.backup_notice = Some(e),
+                }
+                self.open(What::Settings(Page::Backup), None, None);
+                self.dirty |= topic::VIEW;
+            }
+            Msg::SettingsWritten(result) => {
+                st.backup_busy = false;
+                st.backup_notice = match result {
+                    Ok(Some(0)) => Some(tr("Backup saved").into()),
+                    Ok(Some(n)) => Some(format!("{} · {}: {n}", tr("Backup saved"), tr("Skipped icons"))),
+                    Ok(None) => None,
+                    Err(e) => Some(e),
+                };
+                self.open(What::Settings(Page::Backup), None, None);
+                self.dirty |= topic::VIEW;
+            }
+            Msg::SettingsUnpacked(result) => {
+                st.backup_busy = false;
+                match result {
+                    Ok(config) => match store::save(&file("config-before-restore.json"), &st.cfg) {
+                        Ok(()) => {
+                            st.backup_can_undo = true;
+                            st.backup_notice = Some(tr("Settings restored").into());
+                            self.set(|c| *c = *config);
+                            self.save();
+                        }
+                        Err(e) => st.backup_notice = Some(e.to_string()),
+                    },
+                    Err(e) => st.backup_notice = Some(e),
+                }
+                self.dirty |= topic::VIEW;
+            }
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
@@ -1310,6 +1376,7 @@ impl App {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
         let win_only = !self.run.trial && self.game && g.win_key;
+        keys::NATIVE_START.store(self.st.cfg.search.native_start, Relaxed);
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
@@ -1431,6 +1498,9 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if st.refresh_tray_apps() && st.cfg.bar.hide_tray_apps {
+            self.dirty |= topic::APPS;
+        }
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
@@ -1629,13 +1699,13 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start => crate::overlay::panel_owner(&self.st, &what).unwrap_or(Island::Pill),
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&self.st, &what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1696,6 +1766,7 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
+                self.st.start_edit_group = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
@@ -1947,7 +2018,21 @@ impl App {
                     icons.insert(format!("tray:{i}"), b);
                 }
                 drop(icons);
+                self.st.tray_processes = v
+                    .iter()
+                    .filter(|i| i.available())
+                    .filter_map(|i| {
+                        let pid = tray::owner_pid(i);
+                        if pid == 0 || pid == std::process::id() {
+                            return None;
+                        }
+                        Some((pid, util::process_path(pid)?))
+                    })
+                    .collect();
                 self.st.tray = v;
+                if self.st.refresh_tray_apps() && self.st.cfg.bar.hide_tray_apps {
+                    self.dirty |= topic::APPS;
+                }
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Balloon { hwnd, title, body } => {
@@ -2136,6 +2221,9 @@ impl App {
             let g = &c.general;
             (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
+        if was.search.native_start != now.search.native_start {
+            keys::NATIVE_START.store(now.search.native_start, Relaxed);
+        }
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
@@ -2173,7 +2261,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();
         }
-        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
+        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins || was.bar.start_groups != now.bar.start_groups {
             crate::search::pins_changed(&mut self.st);
         }
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {

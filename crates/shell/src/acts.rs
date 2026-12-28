@@ -26,6 +26,12 @@ pub struct At {
 }
 
 impl App {
+    pub fn native_start(&mut self) {
+        self.close(false);
+        if !smooth_platform::keys::open_start() {
+            self.say(tr("Start"), tr("That did not work"));
+        }
+    }
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
@@ -39,6 +45,12 @@ impl App {
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::NativeStart => self.native_start(),
+            Act::SwitchLanguage => {
+                if !smooth_platform::keys::switch_language() {
+                    self.say(tr("Keyboard language"), tr("That did not work"));
+                }
+            }
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -56,7 +68,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&self.st, &w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -79,13 +91,167 @@ impl App {
                 v.retain(|p| *p != id);
                 self.set(|c| c.bar.pins = Some(v));
             }
-            Act::StartPin(id, on) => {
-                let mut v = crate::views::start::pinned(&self.st);
-                v.retain(|p| *p != id);
-                if on {
-                    v.push(id);
+            Act::StartImport => {
+                self.st.start_import = None;
+                let apps = self.st.apps.clone();
+                self.close(false);
+                jobs::start_backup(&self.link, apps);
+            }
+            Act::StartImportApply(replace) => {
+                if let Some((imported, _)) = self.st.start_import.take() {
+                    let previous = crate::views::start::groups(&self.st);
+                    let mut groups = if replace { vec![] } else { previous.clone() };
+                    groups.extend(imported);
+                    self.set(|c| {
+                        c.bar.start_before_import = Some(previous);
+                        c.bar.start_groups = Some(groups);
+                    });
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
+                self.dirty |= topic::VIEW;
+            }
+            Act::StartImportUndo => {
+                self.set(|c| {
+                    if let Some(previous) = c.bar.start_before_import.take() {
+                        c.bar.start_groups = Some(previous);
+                    }
+                });
+            }
+            Act::StartImportCancel => {
+                self.st.start_import = None;
+                self.dirty |= topic::VIEW;
+            }
+            Act::SettingsExport if !self.st.backup_busy => {
+                self.st.backup_busy = true;
+                self.st.backup_notice = None;
+                let config = self.st.cfg.clone();
+                self.close(false);
+                jobs::settings_export(&self.link, config);
+            }
+            Act::SettingsChoose if !self.st.backup_busy => {
+                self.st.backup_busy = true;
+                self.st.backup_notice = None;
+                self.st.settings_backup = None;
+                self.close(false);
+                jobs::settings_read(&self.link);
+            }
+            Act::SettingsApply if !self.st.backup_busy => {
+                if let Some(backup) = self.st.settings_backup.take() {
+                    self.st.backup_busy = true;
+                    self.st.backup_notice = None;
+                    jobs::settings_unpack(&self.link, backup);
+                }
+            }
+            Act::SettingsCancel => {
+                self.st.settings_backup = None;
+                self.dirty |= topic::VIEW;
+            }
+            Act::SettingsUndo if !self.st.backup_busy => {
+                let path = crate::app::file("config-before-restore.json");
+                let previous = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice::<smooth_core::config::Config>(&b).map_err(|e| e.to_string()));
+                match previous {
+                    Ok(config) => {
+                        self.set(|c| *c = config);
+                        self.save();
+                        self.st.settings_backup = None;
+                        self.st.backup_notice = Some(tr("Previous settings restored").into());
+                    }
+                    Err(e) => self.st.backup_notice = Some(e),
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::SettingsExport | Act::SettingsChoose | Act::SettingsApply | Act::SettingsUndo => {}
+            Act::StartPin(id, on) => {
+                let mut groups = crate::views::start::groups(&self.st);
+                for group in &mut groups {
+                    group.apps.retain(|p| *p != id);
+                }
+                if on {
+                    if groups.is_empty() {
+                        groups.push(smooth_core::config::StartGroup { name: tr("Pinned").into(), apps: vec![] });
+                    }
+                    groups[0].apps.push(id);
+                }
+                self.set(|c| c.bar.start_groups = Some(groups));
+            }
+            Act::StartGroupAdd(id, index) => {
+                let mut groups = crate::views::start::groups(&self.st);
+                if index < groups.len() {
+                    for group in &mut groups {
+                        group.apps.retain(|p| *p != id);
+                    }
+                    groups[index].apps.push(id);
+                    self.set(|c| c.bar.start_groups = Some(groups));
+                }
+            }
+            Act::StartGroupNew(id) => {
+                let mut groups = crate::views::start::groups(&self.st);
+                let mut n = groups.len() + 1;
+                while groups.iter().any(|g| g.name == format!("{} {n}", tr("Group"))) {
+                    n += 1;
+                }
+                let apps = id.into_iter().collect::<Vec<_>>();
+                for group in &mut groups {
+                    group.apps.retain(|p| !apps.contains(p));
+                }
+                groups.push(smooth_core::config::StartGroup { name: format!("{} {n}", tr("Group")), apps });
+                self.set(|c| c.bar.start_groups = Some(groups));
+            }
+            Act::StartGroupMove(index, delta) => {
+                let mut groups = crate::views::start::groups(&self.st);
+                let to = index as i64 + i64::from(delta);
+                if index < groups.len() && (0..groups.len() as i64).contains(&to) {
+                    groups.swap(index, to as usize);
+                    self.set(|c| c.bar.start_groups = Some(groups));
+                }
+            }
+            Act::StartGroupTarget(_) => {}
+            Act::StartTileDrop(id, index, before) => {
+                let mut groups = crate::views::start::groups(&self.st);
+                if index < groups.len() && before.as_ref() != Some(&id) {
+                    for group in &mut groups {
+                        group.apps.retain(|p| *p != id);
+                    }
+                    let pos = before.as_ref().and_then(|b| groups[index].apps.iter().position(|p| p == b)).unwrap_or(groups[index].apps.len());
+                    groups[index].apps.insert(pos, id);
+                    self.set(|c| c.bar.start_groups = Some(groups));
+                }
+            }
+            Act::StartTileMove(id, delta) => {
+                let mut groups = crate::views::start::groups(&self.st);
+                for group in &mut groups {
+                    if let Some(index) = group.apps.iter().position(|p| *p == id) {
+                        let to = index as i64 + i64::from(delta);
+                        if (0..group.apps.len() as i64).contains(&to) {
+                            group.apps.swap(index, to as usize);
+                            self.set(|c| c.bar.start_groups = Some(groups));
+                        }
+                        break;
+                    }
+                }
+            }
+            Act::StartGroupRemove(index) => {
+                let mut groups = crate::views::start::groups(&self.st);
+                if index < groups.len() {
+                    groups.remove(index);
+                    self.set(|c| c.bar.start_groups = Some(groups));
+                }
+            }
+            Act::StartGroupEdit(index) => {
+                let groups = crate::views::start::groups(&self.st);
+                if let Some(group) = groups.get(index) {
+                    self.st.start_edit_group = Some(index);
+                    self.st.drafts.insert(Field::StartGroup, TextBox::new(&group.name));
+                    self.set_field(Some(Field::StartGroup));
+                    self.dirty |= topic::VIEW | topic::EDIT;
+                }
+            }
+            Act::StartSidebar(id, on) => {
+                self.set(|c| {
+                    c.bar.start_sidebar.retain(|p| *p != id);
+                    if on && c.bar.start_sidebar.len() < 12 {
+                        c.bar.start_sidebar.push(id);
+                    }
+                });
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -532,6 +698,17 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
+            Field::StartGroup => {
+                if let Some(index) = self.st.start_edit_group.take() {
+                    let mut groups = crate::views::start::groups(&self.st);
+                    if !text.is_empty() && index < groups.len() {
+                        groups[index].name = text;
+                        self.set(|c| c.bar.start_groups = Some(groups));
+                    }
+                    self.set_field(Some(Field::Search));
+                    self.dirty |= topic::VIEW | topic::EDIT;
+                }
+            }
             Field::Search | Field::Filter | Field::Clips => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

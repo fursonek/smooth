@@ -160,6 +160,8 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    /// A second independently scrolling area.
+    pub side: Option<(Rect, f32)>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
@@ -231,7 +233,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             label: label.into(),
             detail: String::new(),
             role: Role::Button,
-            glow: Some(glow),
+            glow: Some(glow * self.st.cfg.look.roundness),
             value: 0.0,
             tip: None,
             drag: None,

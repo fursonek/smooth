@@ -41,6 +41,8 @@ pub enum Msg {
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
     Icon(String, Option<Pixels>),
+    /// Files dropped on an app, and whether the shell started it.
+    OpenDropped(Vec<String>, bool),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
@@ -67,6 +69,10 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    StartBackup(Result<(Vec<smooth_core::config::StartGroup>, usize), String>),
+    SettingsRead(Result<Option<Box<smooth_core::backup::Backup>>, String>),
+    SettingsWritten(Result<Option<usize>, String>),
+    SettingsUnpacked(Result<Box<smooth_core::config::Config>, String>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -535,5 +541,88 @@ pub fn choose_icon(link: &Link, id: String) {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
         }
+    });
+}
+
+fn backup_roots() -> smooth_core::backup::Roots {
+    ["LOCALAPPDATA", "APPDATA", "USERPROFILE", "ProgramFiles(x86)", "ProgramFiles", "ProgramData"]
+        .into_iter()
+        .filter_map(|key| Some((key.to_owned(), std::env::var(key).ok().filter(|s| !s.is_empty())?)))
+        .collect()
+}
+
+pub fn settings_export(link: &Link, config: smooth_core::config::Config) {
+    let link = link.clone();
+    thread("settings export", move || {
+        let result = (|| {
+            let Some(path) = crate::pick::settings_backup(true)? else { return Ok(None) };
+            let (backup, skipped) = smooth_core::backup::Backup::collect(&config, &backup_roots());
+            backup.write(&path)?;
+            Ok(Some(skipped))
+        })();
+        link.send(Msg::SettingsWritten(result));
+    });
+}
+
+pub fn settings_read(link: &Link) {
+    let link = link.clone();
+    thread("settings import", move || {
+        let result = (|| {
+            let Some(path) = crate::pick::settings_backup(false)? else { return Ok(None) };
+            smooth_core::backup::Backup::read(&path).map(|b| Some(Box::new(b)))
+        })();
+        link.send(Msg::SettingsRead(result));
+    });
+}
+
+pub fn settings_unpack(link: &Link, backup: Box<smooth_core::backup::Backup>) {
+    let link = link.clone();
+    thread("restore settings", move || {
+        let result = backup.unpack(&backup_roots(), &data_dir().join("restored-icons")).map(Box::new);
+        link.send(Msg::SettingsUnpacked(result));
+    });
+}
+
+/// Choose and read a backup as data. Never merge a .reg file into the registry.
+pub fn start_backup(link: &Link, apps: Vec<os::apps::App>) {
+    let link = link.clone();
+    thread("Start11 import", move || {
+        let Some(path) = crate::pick::start11_backup() else { return };
+        let result = (|| {
+            let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+            if meta.len() > 8 * 1024 * 1024 {
+                return Err("Backup is too large".into());
+            }
+            let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+            let parsed = smooth_core::start11::parse(&data).map_err(str::to_string)?;
+            let mut skipped = 0;
+            let mut groups = Vec::new();
+            for group in parsed {
+                let mut ids = Vec::new();
+                for target in group.targets {
+                    match os::apps::start11_target(&target, &apps) {
+                        Some(id) if !ids.contains(&id) => ids.push(id),
+                        _ => skipped += 1,
+                    }
+                }
+                if !ids.is_empty() {
+                    groups.push(smooth_core::config::StartGroup { name: group.name, apps: ids });
+                }
+            }
+            if groups.is_empty() {
+                return Err("No installed applications found in backup".into());
+            }
+            Ok((groups, skipped))
+        })();
+        link.send(Msg::StartBackup(result));
+    });
+}
+
+/// Opening files may invoke shell extensions, so keep it off the UI thread.
+pub fn open_dropped(link: &Link, id: String, hint: String, files: Vec<String>) {
+    let link = link.clone();
+    thread("open dropped files", move || {
+        let ok = os::apps::open_files(&id, &hint, &files);
+        link.send(Msg::OpenDropped(files, ok));
     });
 }

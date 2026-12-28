@@ -61,6 +61,9 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    StartGroups(String),
+    StartGroup(usize),
+    StartSidebar,
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -85,10 +88,11 @@ pub enum Page {
     Ai,
     Feeds,
     Privacy,
+    Backup,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::Backup, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -102,6 +106,7 @@ pub enum Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Search,
+    StartGroup,
     Todo,
     Agenda,
     Timer,
@@ -126,6 +131,15 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    StartWidth,
+    StartTileScale,
+    StartTileGap,
+    StartTileFont,
+    Roundness,
+    ShadowX,
+    ShadowY,
+    ShadowOpacity,
+    ShadowBlur,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +177,24 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    StartImport,
+    StartImportApply(bool),
+    StartImportCancel,
+    StartImportUndo,
+    SettingsExport,
+    SettingsChoose,
+    SettingsApply,
+    SettingsCancel,
+    SettingsUndo,
+    StartGroupAdd(String, usize),
+    StartGroupNew(Option<String>),
+    StartGroupRemove(usize),
+    StartGroupMove(usize, i32),
+    StartTileMove(String, i32),
+    StartTileDrop(String, usize, Option<String>),
+    StartGroupTarget(usize),
+    StartGroupEdit(usize),
+    StartSidebar(String, bool),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -172,6 +204,8 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    NativeStart,
+    SwitchLanguage,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -397,6 +431,9 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    pub tray_processes: HashMap<u32, String>,
+    pub tray_apps: HashSet<String>,
+    pub keyboard_language: String,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -420,6 +457,12 @@ pub struct State {
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
+    pub start_edit_group: Option<usize>,
+    pub start_import: Option<(Vec<smooth_core::config::StartGroup>, usize)>,
+    pub settings_backup: Option<Box<smooth_core::backup::Backup>>,
+    pub backup_busy: bool,
+    pub backup_can_undo: bool,
+    pub backup_notice: Option<String>,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
@@ -483,6 +526,9 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            tray_processes: HashMap::new(),
+            tray_apps: HashSet::new(),
+            keyboard_language: os::util::foreground_language(),
             weather: None,
             towns: vec![],
             events: vec![],
@@ -503,6 +549,12 @@ impl State {
             month: false,
             drafts: Default::default(),
             field: None,
+            start_edit_group: None,
+            start_import: None,
+            settings_backup: None,
+            backup_busy: false,
+            backup_can_undo: smooth_platform::util::data_dir().join("config-before-restore.json").is_file(),
+            backup_notice: None,
             results: vec![],
             clips: vec![],
             sort: Sort::All,
@@ -576,10 +628,25 @@ impl State {
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
+        let tasks: Vec<_> = self.tasks.iter().filter(|t| !self.cfg.bar.hide_tray_apps || !self.tray_apps.contains(&t.id.to_lowercase())).cloned().collect();
         if !self.own_only(monitor) {
-            return self.tasks.clone();
+            return tasks;
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+        smooth_core::tasks::only(&tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+    }
+    pub fn refresh_tray_apps(&mut self) -> bool {
+        if self.tray_processes.is_empty() {
+            return !std::mem::take(&mut self.tray_apps).is_empty();
+        }
+        let processes: Vec<_> = self.tray_processes.iter().map(|(pid, exe)| (*pid, exe.clone())).collect();
+        let windows: Vec<_> = self.wins.iter().filter_map(|w| Some((w.pid, self.owner.get(&w.hwnd)?.clone()))).collect();
+        let apps: Vec<_> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        let ids = smooth_core::tasks::tray_app_ids(&processes, &windows, &apps);
+        if self.tray_apps == ids {
+            return false;
+        }
+        self.tray_apps = ids;
+        true
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {

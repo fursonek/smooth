@@ -69,6 +69,9 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     let mut v = vec![];
     let start = crate::views::start::pinned(st).iter().any(|p| p == id);
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
+    v.push((g::APPS, tr("Add to group"), Act::Open(What::Menu(Menu::StartGroups(id.into())))));
+    let sidebar = st.cfg.bar.start_sidebar.iter().any(|p| p == id);
+    v.push(if sidebar { (g::UNPIN, tr("Remove from sidebar"), Act::StartSidebar(id.into(), false)) } else { (g::PIN, tr("Add to sidebar"), Act::StartSidebar(id.into(), true)) });
     let bar = st.pins().iter().any(|p| p == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {

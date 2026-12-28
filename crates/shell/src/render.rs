@@ -338,6 +338,11 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                         views::draw(&mut ui, &what);
                         out = ui.out;
                     });
+                    if let Some((a, h)) = out.side {
+                        p.clip(a);
+                        p.inner(rect(a.x, a.y, a.w, h), |p| views::side(&mut Ui::new(p, &st, ctx), &what));
+                        p.unclip();
+                    }
                     if let Some((a, h)) = out.body {
                         p.clip(a);
                         p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
@@ -358,7 +363,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h, st.cfg.look.roundness), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -395,9 +400,12 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
-    for i in (1..=14).rev() {
-        let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+    let look = &st.cfg.look;
+    if look.shadow_opacity > 0.0 {
+        for i in (1..=14).rev() {
+            let g = i as f32 * look.shadow_blur / 14.0;
+            p.fill(rect(r.x - g + look.shadow_x, r.y - g + look.shadow_y, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(look.shadow_opacity * if st.pal.dark { 0.018 } else { 0.007 }));
+        }
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
     p.stroke(r, radius, 1.0, st.pal.rim);
@@ -430,6 +438,21 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         for (_, r) in &out.thumbs {
             p.fill_gradient(*r, 9.0, &[(0.0, rgb(0x2b3350)), (1.0, rgb(0x10131f))], false);
+        }
+        if let Some((r, h)) = out.side {
+            p.clip(r);
+            p.inner(rect(r.x, r.y, r.w, h), |p| {
+                let mut ui = Ui::new(p, st, ctx);
+                views::side(&mut ui, w);
+                let o = ui.out;
+                if let Some((r, q)) = o.ring {
+                    p.stroke(r, q, 2.0, st.pal.accent);
+                }
+                if let Some(c) = o.caret {
+                    p.fill(c, 0.8, st.pal.accent);
+                }
+            });
+            p.unclip();
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
@@ -471,13 +494,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    glass(p, st, r, views::radius(&what, r.h, st.cfg.look.roundness));
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, r, views::radius(x, r.h, st.cfg.look.roundness));
                 view(p, st, ctx, x, r);
             }
         }
@@ -518,6 +541,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
+    st.keyboard_language = "en-US".into();
     st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![

@@ -161,6 +161,23 @@ fn language_name(id: u16) -> String {
     unsafe { windows::Win32::Globalization::LCIDToLocaleName(id as u32, Some(&mut name), 0) };
     text(&name)
 }
+/// The input language of the foreground window, including its region when available.
+/// Keyboard layouts belong to threads, so querying the shell's own thread is insufficient.
+pub fn foreground_language() -> String {
+    unsafe {
+        let h = GetForegroundWindow();
+        if h.0.is_null() {
+            return String::new();
+        }
+        let thread = GetWindowThreadProcessId(h, None);
+        if thread == 0 {
+            return String::new();
+        }
+        let layout = GetKeyboardLayout(thread);
+        language_name(layout.0 as usize as u16)
+    }
+}
+
 /// The languages of the keyboards the user can switch between.
 pub fn typed_languages() -> Vec<String> {
     let mut all = [windows::Win32::UI::Input::KeyboardAndMouse::HKL::default(); 32];

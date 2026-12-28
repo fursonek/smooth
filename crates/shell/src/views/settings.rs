@@ -29,6 +29,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
+        Page::Backup => (g::STASH, tr("Backup and restore")),
         Page::About => (g::INFO, tr("About")),
     }
 }
@@ -181,7 +182,7 @@ pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
         Island::Tray => tr("Tray icons"),
-        Island::Pill => tr("Pill"),
+        Island::Pill => tr("Greetings and notifications"),
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
@@ -226,6 +227,33 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            l.section(tr("Corners and shadow"));
+            for (title, value, slide, display) in [
+                (tr("Corner roundness"), cfg.look.roundness, Slide::Roundness, format!("{:.0}%", cfg.look.roundness * 100.0)),
+                (tr("Shadow X offset"), (cfg.look.shadow_x + 32.0) / 64.0, Slide::ShadowX, format!("{:.0} px", cfg.look.shadow_x)),
+                (tr("Shadow Y offset"), (cfg.look.shadow_y + 32.0) / 64.0, Slide::ShadowY, format!("{:.0} px", cfg.look.shadow_y)),
+                (tr("Shadow opacity"), cfg.look.shadow_opacity, Slide::ShadowOpacity, format!("{:.0}%", cfg.look.shadow_opacity * 100.0)),
+                (tr("Shadow blur"), cfg.look.shadow_blur / 64.0, Slide::ShadowBlur, format!("{:.0} px", cfg.look.shadow_blur)),
+            ] {
+                if let Some(q) = l.row(title, "", 250.0) {
+                    l.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), value, None, title, slide);
+                    let color = l.ui.c.text;
+                    l.ui.right(&display, rect(q.right() - 62.0, q.y, 62.0, q.h), 12.5, 400, color);
+                }
+            }
+            l.button(
+                tr("Restore corners and shadow"),
+                "",
+                tr("Reset"),
+                Act::Set(Rc::new(|c| {
+                    let d = Look::default();
+                    c.look.roundness = d.roundness;
+                    c.look.shadow_x = d.shadow_x;
+                    c.look.shadow_y = d.shadow_y;
+                    c.look.shadow_opacity = d.shadow_opacity;
+                    c.look.shadow_blur = d.shadow_blur;
+                })),
+            );
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
@@ -259,6 +287,8 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            l.pick(tr("Clock location"), "", picks!(cfg.bar.clock_place, bar.clock_place; tr("Capsule") => ClockPlace::Capsule, tr("Tray") => ClockPlace::Tray));
+            l.toggle(tr("Keyboard language"), tr("Show the active input language beside the clock"), cfg.bar.keyboard_language, |c| c.bar.keyboard_language ^= true);
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
@@ -270,6 +300,10 @@ fn rows(l: &mut List, p: Page) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
             l.section(tr("Apps"));
+            l.toggle(tr("Open apps when dragging files"), tr("Hover to activate an app or tray icon, or drop files to open them there"), cfg.bar.open_dropped_files, |c| {
+                c.bar.open_dropped_files ^= true
+            });
+            l.toggle(tr("Hide taskbar apps with tray icons"), tr("Hide taskbar buttons while their apps have a tray icon"), cfg.bar.hide_tray_apps, |c| c.bar.hide_tray_apps ^= true);
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
                 let size = cfg.bar.icon_size;
@@ -279,7 +313,7 @@ fn rows(l: &mut List, p: Page) {
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
-            l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
+            l.toggle(tr("Magnify icons"), tr("Enlarge icons on hover and hide their background"), cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
@@ -306,6 +340,39 @@ fn rows(l: &mut List, p: Page) {
             );
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
+            l.pick(tr("Start location"), tr("Choose which panel Start opens from"), picks!(cfg.bar.start_place, bar.start_place; tr("Capsule") => StartPlace::Capsule, tr("Apps") => StartPlace::Apps));
+            if let Some(q) = l.row(tr("Start panel width"), "", 250.0) {
+                let width = cfg.bar.start_width;
+                l.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), (width - 640.0) / 760.0, None, tr("Start panel width"), Slide::StartWidth);
+                let color = l.ui.c.text;
+                l.ui.right(&format!("{width:.0} px"), rect(q.right() - 62.0, q.y, 62.0, q.h), 12.5, 400, color);
+            }
+            for (title, value, min, max, slide, display) in [
+                (tr("Start tile scale"), cfg.bar.start_tile_scale, Bar::TILE_SCALE_MIN, Bar::TILE_SCALE_MAX, Slide::StartTileScale, format!("{:.0}%", cfg.bar.start_tile_scale)),
+                (tr("Start tile spacing"), cfg.bar.start_tile_gap, 0.0, Bar::TILE_GAP_MAX, Slide::StartTileGap, format!("{:.0} px", cfg.bar.start_tile_gap)),
+                (tr("Start tile name size"), cfg.bar.start_tile_font, Bar::TILE_FONT_MIN, Bar::TILE_FONT_MAX, Slide::StartTileFont, format!("{:.1} px", cfg.bar.start_tile_font)),
+            ] {
+                if let Some(q) = l.row(title, "", 250.0) {
+                    l.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), (value - min) / (max - min), None, title, slide);
+                    let color = l.ui.c.text;
+                    l.ui.right(&display, rect(q.right() - 62.0, q.y, 62.0, q.h), 12.5, 400, color);
+                }
+            }
+            l.button(tr("Start11 backup"), tr("Import groups and shortcuts from a backup file"), tr("Choose"), Act::StartImport);
+            if cfg.bar.start_before_import.is_some() {
+                l.button(tr("Undo last import"), "", tr("Undo"), Act::StartImportUndo);
+            }
+            if let Some((groups, skipped)) = &st.start_import {
+                let count: usize = groups.iter().map(|g| g.apps.len()).sum();
+                l.note(&format!("{}: {} · {}: {} · {}: {}", tr("Groups"), groups.len(), tr("Apps"), count, tr("Skipped"), skipped));
+                for group in groups {
+                    l.note(&format!("{} · {}", group.name, group.apps.len()));
+                }
+                l.button(tr("Replace current groups"), "", tr("Replace"), Act::StartImportApply(true));
+                l.button(tr("Add to existing groups"), "", tr("Add"), Act::StartImportApply(false));
+                l.button(tr("Cancel"), "", tr("Cancel"), Act::StartImportCancel);
+            }
+            l.toggle(tr("Use Windows Start"), tr("Open the Windows Start menu or its installed replacement, such as Start11"), cfg.search.native_start, |c| c.search.native_start ^= true);
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
@@ -465,6 +532,32 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
+        }
+        Page::Backup => {
+            l.section(tr("Settings backup"));
+            l.note(tr("Back up Smooth settings, Start groups, pinned apps and custom icons to a file for another PC."));
+            l.note(tr("The backup can contain private calendar links and paths. Clipboard history, notes and files are not included."));
+            if !st.backup_busy {
+                l.button(tr("Export settings"), "", tr("Save"), Act::SettingsExport);
+                l.button(tr("Restore settings"), "", tr("Choose"), Act::SettingsChoose);
+                if st.backup_can_undo {
+                    l.button(tr("Restore previous settings"), tr("Return to the settings before the last restore"), tr("Restore"), Act::SettingsUndo);
+                }
+            } else {
+                l.note(tr("Working…"));
+            }
+            if let Some(backup) = &st.settings_backup {
+                l.section(tr("Backup preview"));
+                let groups = backup.settings.bar.start_groups.as_ref();
+                let tiles: usize = groups.map_or_else(|| backup.settings.bar.start_pins.as_ref().map_or(0, Vec::len), |g| g.iter().map(|x| x.apps.len()).sum());
+                l.note(&format!("{}: {} · {}: {} · {}: {}", tr("Groups"), groups.map_or(0, Vec::len), tr("Tiles"), tiles, tr("Icons"), backup.icon_count()));
+                l.note(tr("Restoring replaces the current Smooth settings. A copy of the previous settings is kept for undo."));
+                l.button(tr("Replace settings"), "", tr("Restore"), Act::SettingsApply);
+                l.button(tr("Cancel"), "", tr("Cancel"), Act::SettingsCancel);
+            }
+            if let Some(notice) = &st.backup_notice {
+                l.note(notice);
+            }
         }
         Page::About => {
             l.section(smooth_core::APP);

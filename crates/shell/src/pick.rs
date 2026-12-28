@@ -14,15 +14,80 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Blocks, so call it on its own thread.
 pub fn file() -> Option<String> {
-    unsafe {
-        CoUninitialize();
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let name = HSTRING::from(tr("Picture"));
-        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp") }]).ok()?;
-        d.Show(None).ok()?;
-        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
+    file_type(tr("Picture"), "*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp")
+}
+pub fn start11_backup() -> Option<String> {
+    file_type("Start11 backup", "*.S11Backup")
+}
+// Shell file dialogs require an STA. Jobs run in the MTA, so use a fresh thread.
+fn sta_dialog<T: Send + 'static>(dialog: impl FnOnce() -> windows::core::Result<T> + Send + 'static) -> std::result::Result<T, String> {
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
+        }
     }
+    let worker = std::thread::Builder::new()
+        .name("file dialog".into())
+        .spawn(move || unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().map_err(|e| format!("Cannot initialize file dialog: {e}"))?;
+            let _apartment = Apartment;
+            dialog().map_err(|e| format!("File dialog failed: {e}"))
+        })
+        .map_err(|e| format!("Cannot start file dialog: {e}"))?;
+    worker.join().map_err(|_| "File dialog stopped unexpectedly".to_owned())?
+}
+
+fn show_dialog(d: &IFileDialog) -> windows::core::Result<bool> {
+    match unsafe { d.Show(None) } {
+        Ok(()) => Ok(true),
+        Err(e) if e.code().0 as u32 == 0x800704c7 => Ok(false), // User cancelled.
+        Err(e) => Err(e),
+    }
+}
+
+/// A settings backup can be chosen for reading or saved under a new name.
+pub fn settings_backup(save: bool) -> std::result::Result<Option<std::path::PathBuf>, String> {
+    sta_dialog(move || unsafe {
+        let d: IFileDialog = if save {
+            let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)?;
+            d.cast()?
+        } else {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+            d.cast()?
+        };
+        let label = HSTRING::from("Smooth backup");
+        let pattern = HSTRING::from("*.json");
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(label.as_ptr()), pszSpec: PCWSTR(pattern.as_ptr()) }])?;
+        d.SetDefaultExtension(&HSTRING::from("json"))?;
+        if save {
+            d.SetFileName(&HSTRING::from("Smooth-settings.json"))?;
+            let flags = d.GetOptions()?;
+            d.SetOptions(flags | FOS_OVERWRITEPROMPT)?;
+        }
+        if !show_dialog(&d)? {
+            return Ok(None);
+        }
+        let path = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        Ok(Some(std::path::PathBuf::from(smooth_platform::util::take(path))))
+    })
+}
+fn file_type(label: &str, pattern: &str) -> Option<String> {
+    let (label, pattern) = (label.to_owned(), pattern.to_owned());
+    sta_dialog(move || unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+        let name = HSTRING::from(label);
+        let spec = HSTRING::from(pattern);
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }])?;
+        let dialog: IFileDialog = d.cast()?;
+        if !show_dialog(&dialog)? {
+            return Ok(None);
+        }
+        let path = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        Ok(Some(smooth_platform::util::take(path)))
+    })
+    .ok()
+    .flatten()
 }
 
 /// Where the pointer is while a colour is being picked: x above, y below.

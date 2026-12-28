@@ -185,15 +185,16 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 /// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
-    match w {
+pub fn radius(w: &What, h: f32, roundness: f32) -> f32 {
+    let radius = match w {
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
-    }
+    };
+    radius.min(h / 2.0) * roundness.clamp(0.0, 1.0)
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
@@ -233,6 +234,13 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Update => update::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
+    }
+}
+
+/// The second scroll area in Start.
+pub fn side(ui: &mut Ui, w: &What) {
+    if matches!(w, What::Start) {
+        start::tiles(ui);
     }
 }
 

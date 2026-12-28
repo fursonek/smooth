@@ -349,6 +349,58 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
+/// Open files in the chosen desktop app. Preserve shortcut arguments when available.
+pub fn open_files(id: &str, hint: &str, files: &[String]) -> bool {
+    if files.is_empty() || id.is_empty() {
+        return false;
+    }
+    // Packaged apps receive shell items through Windows file activation.
+    if id.contains('!') {
+        let activated = || -> Result<()> {
+            struct Items(Vec<*mut Common::ITEMIDLIST>);
+            impl Drop for Items {
+                fn drop(&mut self) {
+                    for p in &self.0 {
+                        unsafe { CoTaskMemFree(Some(*p as _)) };
+                    }
+                }
+            }
+            unsafe {
+                let mut items = Items(Vec::new());
+                for file in files {
+                    let mut p = std::ptr::null_mut();
+                    SHParseDisplayName(&HSTRING::from(file), None, &mut p, 0, None)?;
+                    items.0.push(p);
+                }
+                let ptrs: Vec<_> = items.0.iter().map(|p| *p as *const Common::ITEMIDLIST).collect();
+                let array = SHCreateShellItemArrayFromIDLists(&ptrs)?;
+                let manager: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+                manager.ActivateForFile(&HSTRING::from(id), &array, w!("open"))?;
+            }
+            Ok(())
+        };
+        if activated().is_ok() {
+            return true;
+        }
+    }
+    let executable = |p: &str| p.to_ascii_lowercase().ends_with(".exe") && std::path::Path::new(p).is_file();
+    let (target, existing) = if executable(id) {
+        (id.to_owned(), String::new())
+    } else {
+        let (target, args) = behind(id);
+        if executable(&target) {
+            (target, args)
+        } else if executable(hint) {
+            (hint.to_owned(), String::new())
+        } else {
+            return false;
+        }
+    };
+    let paths = files.iter().map(|p| smooth_core::file_drop::quote_arg(p)).collect::<Vec<_>>().join(" ");
+    let args = if existing.trim().is_empty() { paths } else { format!("{existing} {paths}") };
+    crate::util::run(&target, &args, false)
+}
+
 pub fn launch(id: &str, admin: bool) -> bool {
     if id.starts_with("steam:") {
         return crate::util::open(id);
@@ -513,6 +565,55 @@ impl Drop for Source {
 fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
+/// Resolve a Start11 layout target on this computer. Never import registry settings or run the target.
+pub fn start11_target(target: &str, apps: &[App]) -> Option<String> {
+    let target = target.trim();
+    if target.is_empty() {
+        return None;
+    }
+    if let Some(a) = apps.iter().find(|a| a.id.eq_ignore_ascii_case(target) || a.target.eq_ignore_ascii_case(target)) {
+        return Some(a.id.clone());
+    }
+    if let Some(id) = target.strip_prefix("steam://rungameid/").filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
+        return Some(format!("steam://rungameid/{id}"));
+    }
+    let mut path = target.to_string();
+    if let Some(rest) = target.strip_prefix('{') {
+        let (guid, tail) = rest.split_once('}')?;
+        let hex: String = guid.chars().filter(|c| *c != '-').collect();
+        if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let folder = known_dir(&GUID::from_u128(u128::from_str_radix(&hex, 16).ok()?))?;
+        path = folder.join(tail.trim_start_matches(['\\', '/'])).to_string_lossy().into_owned();
+    }
+    // A pinned shortcut may contain the Windows profile name from the source computer.
+    let lower = path.to_ascii_lowercase();
+    if let Some(at) = lower.find(r"\appdata\roaming\") {
+        if let Some(root) = std::env::var_os("APPDATA") {
+            let tail = &path[at + r"\appdata\roaming\".len()..];
+            let rebased = PathBuf::from(root).join(tail);
+            if rebased.is_file() {
+                path = rebased.to_string_lossy().into_owned();
+            }
+        }
+    }
+    if let Some(a) = apps.iter().find(|a| a.target.eq_ignore_ascii_case(&path) || a.id.eq_ignore_ascii_case(&path)) {
+        return Some(a.id.clone());
+    }
+    let p = Path::new(&path);
+    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    if p.is_absolute() && p.is_file() && matches!(ext.as_str(), "exe" | "lnk" | "url") {
+        return Some(path);
+    }
+    // A missing pinned shortcut can still correspond to an installed app.
+    if ext == "lnk" {
+        let stem = p.file_stem()?.to_str()?;
+        return apps.iter().find(|a| a.name.eq_ignore_ascii_case(stem)).map(|a| a.id.clone());
+    }
+    None
+}
+
 fn steam_dirs() -> Vec<PathBuf> {
     steam_libs().into_iter().map(|l| l.join("steamapps")).filter(|d| d.is_dir()).take(8).collect()
 }

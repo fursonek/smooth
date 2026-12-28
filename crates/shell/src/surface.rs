@@ -53,10 +53,12 @@ pub fn px(r: Rect, k: f32) -> Rect {
 pub enum Place {
     Chrome(usize),
     Body(usize),
+    Side(usize),
 }
 
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Body {
+    side: bool,
     clip: ContainerVisual,
     scroller: ContainerVisual,
     strips: BTreeMap<i32, Layer>,
@@ -72,7 +74,7 @@ struct Body {
 }
 
 impl Body {
-    fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32) -> Result<Body> {
+    fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32, side: bool) -> Result<Body> {
         let c = &cx.gfx.compositor;
         let k = cx.scale;
         let a = px(area, k);
@@ -89,7 +91,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { side, clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -119,7 +121,11 @@ impl Body {
             l.paint(self.area.w, h, k, |p| {
                 p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
                     let mut ui = Ui::new(p, cx.st, cx.ctx);
-                    views::body(&mut ui, w);
+                    if self.side {
+                        views::side(&mut ui, w);
+                    } else {
+                        views::body(&mut ui, w);
+                    }
                     *out = ui.out;
                 })
             })?;
@@ -243,6 +249,7 @@ pub struct Page {
     chrome: Layer,
     size: Rect,
     body: Option<Body>,
+    side: Option<Body>,
     hover: Option<Frame>,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -272,6 +279,7 @@ impl Page {
             chrome,
             size: Rect::default(),
             body: None,
+            side: None,
             hover: None,
             ring: None,
             focus: None,
@@ -323,34 +331,42 @@ impl Page {
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
-        match self.out.body {
-            Some((area, total)) => {
-                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
-                    let was = self.body.take();
-                    let mut b = Body::new(cx, &self.root, area, total)?;
-                    if swap {
-                        b.scroll = 0.0;
-                        fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-                        if let Some(old) = was {
-                            self.retire(cx, old)?;
+        for side in [false, true] {
+            let spec = if side { self.out.side } else { self.out.body };
+            let current = if side { self.side.as_ref() } else { self.body.as_ref() };
+            match spec {
+                Some((area, total)) => {
+                    if swap || current.is_none_or(|b| b.area != area || b.total != total) {
+                        let was = if side { self.side.take() } else { self.body.take() };
+                        let mut b = Body::new(cx, &self.root, area, total, side)?;
+                        if swap {
+                            fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                            if let Some(old) = was {
+                                self.retire(cx, old)?;
+                            }
+                        } else if let Some(old) = was {
+                            self.drop_part(&old.clip);
+                            b.scroll = old.scroll.clamp(0.0, b.limit());
+                            glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
                         }
-                    } else if let Some(old) = was {
-                        self.drop_part(&old.clip);
-                        b.scroll = old.scroll.clamp(0.0, b.limit());
-                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                        b.mark(k, None)?;
+                        if side {
+                            self.side = Some(b);
+                        } else {
+                            self.body = Some(b);
+                        }
                     }
-                    // It must be in its place before it is seen for the first time.
-                    b.mark(k, None)?;
-                    self.body = Some(b);
+                    let b = if side { self.side.as_mut() } else { self.body.as_mut() };
+                    b.unwrap().paint(cx, w, true)?;
                 }
-                self.body.as_mut().unwrap().paint(cx, w, true)?;
-            }
-            None => {
-                if let Some(b) = self.body.take() {
-                    if swap {
-                        self.retire(cx, b)?;
-                    } else {
-                        self.drop_part(&b.clip);
+                None => {
+                    let was = if side { self.side.take() } else { self.body.take() };
+                    if let Some(b) = was {
+                        if swap {
+                            self.retire(cx, b)?;
+                        } else {
+                            self.drop_part(&b.clip);
+                        }
                     }
                 }
             }
@@ -583,12 +599,27 @@ impl Page {
         }
     }
 
+    fn body_at(&self, p: Place) -> Option<&Body> {
+        match p {
+            Place::Body(_) => self.body.as_ref(),
+            Place::Side(_) => self.side.as_ref(),
+            _ => None,
+        }
+    }
+    fn body_at_mut(&mut self, p: Place) -> Option<&mut Body> {
+        match p {
+            Place::Body(_) => self.body.as_mut(),
+            Place::Side(_) => self.side.as_mut(),
+            _ => None,
+        }
+    }
+
     /// A place gives way under the finger and lights up from there; `None` when it is let go.
     pub fn press(&mut self, cx: &Cx, p: Place, at: Option<(f32, f32)>) -> Result<()> {
         let k = cx.scale;
         let frame = match p {
             Place::Chrome(_) => self.hover.as_ref(),
-            Place::Body(_) => self.body.as_ref().map(|b| &b.hover),
+            Place::Body(_) | Place::Side(_) => self.body_at(p).map(|b| &b.hover),
         };
         if let Some(f) = frame {
             let (by, on) = if at.is_some() { (2.0 * k, cx.motion.feedback()) } else { (0.0, cx.motion.bounce()) };
@@ -599,8 +630,8 @@ impl Page {
         let c = cx.st.pal.glow;
         let light = c.alpha((c.a * 3.2).min(0.5));
         // Above what is painted, below what moves.
-        let (host, above, x, y): (_, Visual, _, _) = match (p, &self.body) {
-            (Place::Body(_), Some(b)) => (b.scroller.clone(), b.hover.visual.cast()?, x - b.area.x, y - b.area.y + b.scroll),
+        let (host, above, x, y): (_, Visual, _, _) = match self.body_at(p) {
+            Some(b) => (b.scroller.clone(), b.hover.visual.cast()?, x - b.area.x, y - b.area.y + b.scroll),
             _ => (self.root.clone(), self.chrome.visual.cast()?, x, y),
         };
         let v = play::bloom(cx.gfx, px(r, k), q * k, (x * k, y * k), light, time)?;
@@ -620,51 +651,50 @@ impl Page {
 
     /// What is at a point of the page. Later spots lie on top of earlier ones.
     pub fn hit(&self, x: f32, y: f32) -> Option<Place> {
-        if let Some(b) = self.body.as_ref().filter(|b| b.area.contains(x, y)) {
+        if let Some(b) = [self.body.as_ref(), self.side.as_ref()].into_iter().flatten().find(|b| b.area.contains(x, y)) {
             let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
-            return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(Place::Body);
+            return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(|n| if b.side { Place::Side(n) } else { Place::Body(n) });
         }
         self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
     }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
             Place::Chrome(i) => self.out.spots.get(i),
-            Place::Body(i) => self.body.as_ref()?.out.spots.get(i),
+            Place::Body(i) | Place::Side(i) => self.body_at(p)?.out.spots.get(i),
         }
     }
     /// Where a spot is on the page, scrolling included.
     pub fn place(&self, p: Place) -> Option<Rect> {
         let r = self.spot(p)?.r;
-        Some(match (p, &self.body) {
-            (Place::Body(_), Some(b)) => r.offset(b.area.x, b.area.y - b.scroll),
-            _ => r,
-        })
+        Some(self.body_at(p).map_or(r, |b| r.offset(b.area.x, b.area.y - b.scroll)))
     }
     /// Whether something in the scrolled part can be seen.
     pub fn in_view(&self, r: Rect) -> bool {
-        self.body.as_ref().is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)
+        [self.body.as_ref(), self.side.as_ref()]
+            .into_iter()
+            .flatten()
+            .find(|b| r.cx() >= b.area.x && r.cx() < b.area.right())
+            .is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)
     }
     /// All places in reading order: what is above the scrolled part, the part itself, the rest.
     pub fn order(&self) -> Vec<Place> {
         let chrome = (0..self.out.spots.len()).map(Place::Chrome);
-        let Some(b) = &self.body else { return chrome.collect() };
+        let Some(b) = self.body.as_ref().or(self.side.as_ref()) else { return chrome.collect() };
         let (top, bottom): (Vec<_>, Vec<_>) = chrome.partition(|p| matches!(p, Place::Chrome(i) if self.out.spots[*i].r.y < b.area.y));
-        top.into_iter().chain((0..b.out.spots.len()).map(Place::Body)).chain(bottom).collect()
+        top.into_iter()
+            .chain((0..self.body.as_ref().map_or(0, |b| b.out.spots.len())).map(Place::Body))
+            .chain((0..self.side.as_ref().map_or(0, |b| b.out.spots.len())).map(Place::Side))
+            .chain(bottom)
+            .collect()
     }
     /// The place of a field's text on the page and the size of its letters.
     pub fn edit(&self, f: Field) -> Option<(Rect, f32)> {
         let find = |o: &Out| o.edits.iter().find(|e| e.0 == f).map(|e| (e.1, e.2));
-        find(&self.out).or_else(|| {
-            let b = self.body.as_ref()?;
-            find(&b.out).map(|(r, s)| (r.offset(b.area.x, b.area.y - b.scroll), s))
-        })
+        find(&self.out).or_else(|| [self.body.as_ref(), self.side.as_ref()].into_iter().flatten().find_map(|b| find(&b.out).map(|(r, s)| (r.offset(b.area.x, b.area.y - b.scroll), s))))
     }
     /// The caret on the page, for input methods.
     pub fn caret(&self) -> Option<Rect> {
-        self.out.caret.or_else(|| {
-            let b = self.body.as_ref()?;
-            b.out.caret.map(|r| r.offset(b.area.x, b.area.y - b.scroll))
-        })
+        self.out.caret.or_else(|| [self.body.as_ref(), self.side.as_ref()].into_iter().flatten().find_map(|b| b.out.caret.map(|r| r.offset(b.area.x, b.area.y - b.scroll))))
     }
 
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
@@ -677,7 +707,7 @@ impl Page {
                 f.at().is_some_and(|a| (a.w - r.w).abs() < 1.0 && (a.cx() - r.cx()).abs().min((a.cy() - r.cy()).abs()) < 1.0 && (a.cx() - r.cx()).hypot(a.cy() - r.cy()) < r.w.max(r.h) * 1.6)
             })
         };
-        let mut done = [false; 2];
+        let mut done = [false; 3];
         match glow {
             Some((Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
@@ -690,11 +720,11 @@ impl Page {
                 f.go(r, q * k, near(f, r), time)?;
                 done[0] = true;
             }
-            Some((Place::Body(_), r, q)) => {
-                if let Some(b) = &self.body {
+            Some((p @ (Place::Body(_) | Place::Side(_)), r, q)) => {
+                if let Some(b) = self.body_at(p) {
                     let r = px(r, k);
                     b.hover.go(r, q * k, near(&b.hover, r), time)?;
-                    done[1] = true;
+                    done[if b.side { 2 } else { 1 }] = true;
                 }
             }
             None => {}
@@ -705,6 +735,9 @@ impl Page {
         if let Some(b) = self.body.as_ref().filter(|_| !done[1]) {
             b.hover.hide(time)?;
         }
+        if let Some(b) = self.side.as_ref().filter(|_| !done[2]) {
+            b.hover.hide(time)?;
+        }
         Ok(())
     }
 
@@ -713,7 +746,7 @@ impl Page {
         if let Some(f) = &self.focus {
             f.hide(Duration::ZERO)?;
         }
-        if let Some(f) = self.body.as_ref().and_then(|b| b.focus.as_ref()) {
+        for f in [self.body.as_ref(), self.side.as_ref()].into_iter().flatten().filter_map(|b| b.focus.as_ref()) {
             f.hide(Duration::ZERO)?;
         }
         let Some((p, r, q)) = p.and_then(|p| self.spot(p).map(|s| (p, s.r, s.glow.unwrap_or(10.0)))) else { return Ok(()) };
@@ -728,8 +761,8 @@ impl Page {
                 }
                 self.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)
             }
-            Place::Body(_) => {
-                let Some(b) = &mut self.body else { return Ok(()) };
+            Place::Body(_) | Place::Side(_) => {
+                let Some(b) = self.body_at_mut(p) else { return Ok(()) };
                 if b.focus.is_none() {
                     let f = make(b.area.w * k, b.total * k)?;
                     b.scroller.Children()?.InsertAtTop(&f.visual)?;
@@ -749,9 +782,17 @@ impl Page {
         }
     }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
-    pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
+    pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32, x: f32, y: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
-        match self.body.as_mut().filter(|b| b.limit() > 0.0) {
+        let side = self.side.as_ref().is_some_and(|b| b.area.contains(x, y));
+        let body = if side {
+            self.side.as_mut()
+        } else if self.side.is_some() && !self.body.as_ref().is_some_and(|b| b.area.contains(x, y)) {
+            None
+        } else {
+            self.body.as_mut()
+        };
+        match body.filter(|b| b.limit() > 0.0) {
             Some(b) => b.go(cx, w, b.scroll + by, spring).map(|_| true),
             None => Ok(false),
         }
@@ -804,7 +845,7 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h, cx.st.cfg.look.roundness) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -858,12 +899,20 @@ impl Surface {
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &cx.st.pal)?;
+        // Apply a changed corner radius even when the surface geometry has not moved.
+        let shape = self.shape(cx, self.rect);
+        if self.glass.target().radius != shape.radius {
+            self.glass.move_to(shape, None)?;
+        }
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
         next.paint(cx, &self.glass, &self.what, self.rect, false)?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
+            b.resume(cx, &self.what, old.scroll)?;
+        }
+        if let (Some(b), Some(old)) = (&mut next.side, &self.page.side) {
             b.resume(cx, &self.what, old.scroll)?;
         }
         std::mem::replace(&mut self.page, next).remove(&self.glass);
