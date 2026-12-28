@@ -367,9 +367,24 @@ pub fn visible(h: isize, on: bool) {
         let _ = ShowWindow(hwnd(h), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
     }
 }
-pub fn raise(h: isize) {
+fn below_drag(visible: bool, ex_style: u32) -> bool {
+    visible && (ex_style & WS_EX_TOPMOST.0) != 0
+}
+/// Keep the overlay below an active shell drag preview without leaving the topmost band.
+fn raise_after(target: HWND) -> HWND {
     unsafe {
-        let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        if let Ok(w) = FindWindowW(w!("SysDragImage"), None) {
+            if w != target && below_drag(IsWindowVisible(w).as_bool(), GetWindowLongW(w, GWL_EXSTYLE) as u32) {
+                return w;
+            }
+        }
+    }
+    HWND_TOPMOST
+}
+pub fn raise(h: isize) {
+    let target = hwnd(h);
+    unsafe {
+        let _ = SetWindowPos(target, Some(raise_after(target)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
 pub fn destroy(h: isize) {
@@ -507,5 +522,11 @@ mod tests {
         assert_eq!(utf16_to_char_offset("a😀b", 3), 2);
         assert_eq!(utf16_to_char_offset("a😀b", 4), 3);
         assert_eq!(utf16_to_char_offset("a😀b", 99), 3);
+    }
+    #[test]
+    fn raise_only_yields_to_visible_topmost_drag_image() {
+        assert!(below_drag(true, WS_EX_TOPMOST.0 | WS_EX_LAYERED.0));
+        assert!(!below_drag(false, WS_EX_TOPMOST.0));
+        assert!(!below_drag(true, WS_EX_LAYERED.0));
     }
 }
