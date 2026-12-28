@@ -557,3 +557,7 @@ Auto = 自動
 Show first on the bar = Show first on the bar
 Drag onto the bar or right-click to show first = Drag onto the bar or right-click to show first
 Keyboard layout: {} ({}) = Keyboard layout: {} ({})
+Keyboard layout = 鍵盤配置
+Flag = 國旗
+Text = 文字
+Hide = 隱藏

@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Island, KeyboardIndicator};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [layout=ru|en|gb] [indicator=flag|text|hidden]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -48,6 +48,17 @@ pub fn run(args: &[String]) -> Result<()> {
                 _ => 0,
             });
         }
+        if let Some(mode) = val("indicator") {
+            st.cfg.bar.keyboard_indicator = match mode {
+                "flag" => KeyboardIndicator::Flag,
+                "text" => KeyboardIndicator::Text,
+                "hidden" => KeyboardIndicator::Hidden,
+                _ => {
+                    eprintln!("unknown indicator: {mode}");
+                    std::process::exit(2);
+                }
+            };
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -58,7 +69,10 @@ pub fn run(args: &[String]) -> Result<()> {
             let mut icons = std::collections::HashMap::from([("Notes".to_string(), picture("icon"))]);
             icons.insert(format!("{}{}", crate::icons::FACE, val("face").unwrap_or("")), picture("face"));
             let staged = || {
-                let mut st = demo(!has("light"), None, val("accent").and_then(Color::parse));
+                let mut layer = demo(!has("light"), None, val("accent").and_then(Color::parse));
+                layer.keyboard = st.keyboard.clone();
+                layer.cfg.bar.keyboard_indicator = st.cfg.bar.keyboard_indicator;
+                let mut st = layer;
                 st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
                 if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
                     let tint = smooth_core::color::accent(&p.rgba());
@@ -96,6 +110,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "status" => What::Island(Island::Status),
         "home" => What::Home,
         "month" => {
             st.month = true;

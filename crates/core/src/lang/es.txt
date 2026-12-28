@@ -557,3 +557,7 @@ Auto = Auto
 Show first on the bar = Show first on the bar
 Drag onto the bar or right-click to show first = Drag onto the bar or right-click to show first
 Keyboard layout: {} ({}) = Keyboard layout: {} ({})
+Keyboard layout = Distribución del teclado
+Flag = Bandera
+Text = Texto
+Hide = Ocultar

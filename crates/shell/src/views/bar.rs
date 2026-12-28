@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, KeyboardIndicator};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -310,8 +310,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            // Постоянная ширина сохраняет положение часов при смене раскладки.
-            f.add(super::keyboard::WIDTH, |ui, r| super::keyboard::draw(ui, r, &st.keyboard));
+            // Оба видимых режима одной ширины. Скрытый не занимает места и не получает область подсказки.
+            if st.cfg.bar.keyboard_indicator != KeyboardIndicator::Hidden {
+                f.add(super::keyboard::WIDTH, |ui, r| super::keyboard::draw(ui, r, &st.keyboard));
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);

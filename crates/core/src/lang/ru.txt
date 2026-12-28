@@ -554,3 +554,7 @@ Auto = Авто
 Show first on the bar = Показывать первым на панели
 Drag onto the bar or right-click to show first = Перетащите на панель или нажмите правой кнопкой для выбора приоритета
 Keyboard layout: {} ({}) = Раскладка: {} ({})
+Keyboard layout = Раскладка клавиатуры
+Flag = Флаг
+Text = Текст
+Hide = Скрыть

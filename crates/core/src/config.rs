@@ -54,6 +54,10 @@ choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
+choice!(
+    /// В старых профилях сохраняем привычный флаг рядом с часами.
+    KeyboardIndicator { Flag, Text, Hidden }
+);
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
@@ -199,6 +203,7 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    pub keyboard_indicator: KeyboardIndicator,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -351,6 +356,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
+            keyboard_indicator: KeyboardIndicator::default(),
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -480,6 +486,35 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_profiles_keep_the_flag_and_their_bar_settings() {
+        let c = Config::parse("[general]\nname = 'Ada'\n[bar]\nedge = 'top'\nicon_size = 24.0\npins = ['chat', 'notes']");
+        assert_eq!(c.bar.keyboard_indicator, KeyboardIndicator::Flag);
+        assert_eq!(c.general.name, "Ada");
+        assert_eq!(c.bar.edge, Edge::Top);
+        assert_eq!(c.bar.icon_size, 24.0);
+        assert_eq!(c.bar.pins.unwrap(), ["chat", "notes"]);
+    }
+
+    #[test]
+    fn keyboard_indicator_round_trips_without_reordering_apps() {
+        let mut c = Config::parse("[bar]\norder = ['apps', 'pill', 'status']\npins = ['notes', 'chat']\nmagnify = false");
+        for (mode, key) in [(KeyboardIndicator::Flag, "flag"), (KeyboardIndicator::Text, "text"), (KeyboardIndicator::Hidden, "hidden")] {
+            c.bar.keyboard_indicator = mode;
+            let saved = toml::to_string_pretty(&c).unwrap();
+            assert!(saved.contains(&format!("keyboard_indicator = \"{key}\"")));
+            assert_eq!(Config::parse(&saved), c);
+        }
+    }
+
+    #[test]
+    fn unknown_keyboard_indicator_does_not_reset_the_bar() {
+        let c = Config::parse("[bar]\nkeyboard_indicator = 'future-mode'\nlabels = false\npins = ['chat']");
+        assert_eq!(c.bar.keyboard_indicator, KeyboardIndicator::Flag);
+        assert!(!c.bar.labels);
+        assert_eq!(c.bar.pins.unwrap(), ["chat"]);
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

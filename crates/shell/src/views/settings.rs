@@ -259,6 +259,12 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            l.section(tr("Clock and status"));
+            l.pick(
+                tr("Keyboard layout"),
+                "",
+                picks!(cfg.bar.keyboard_indicator, bar.keyboard_indicator; tr("Flag") => KeyboardIndicator::Flag, tr("Text") => KeyboardIndicator::Text, tr("Hide") => KeyboardIndicator::Hidden),
+            );
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
