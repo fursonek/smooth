@@ -551,6 +551,8 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::StartSize => self.set(|c| c.bar.start_button.size_percent = 70 + (55.0 * v).round() as u8),
+            Slide::StartOffset => self.set(|c| c.bar.start_button.offset_y = (6.0 * v).round() as i8 - 3),
         }
     }
     fn slide_end(&mut self, s: &Slide) {

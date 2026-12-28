@@ -26,6 +26,16 @@ pub struct At {
 }
 
 impl App {
+    /// Play on the pinned settings sample and on the actual button, without
+    /// opening Start or stealing keyboard focus from the settings window.
+    fn preview_start(&mut self, at: At) {
+        for screen in self.screens.iter_mut().filter(|s| s.m.id == at.monitor) {
+            for slot in [at.slot, Slot::Bar(smooth_core::config::Island::Apps)] {
+                let _ = screen.with(&self.st, self.motion, slot, |cx, s| s.page.start_animation(cx, None));
+            }
+        }
+    }
+
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
@@ -98,6 +108,14 @@ impl App {
                 }
             }
             Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::ChooseAvatar => {
+                self.close(false);
+                jobs::choose_picture(&self.link, jobs::Msg::Avatar);
+            }
+            Act::ChooseStartIcon => {
+                self.close(false);
+                jobs::choose_picture(&self.link, jobs::Msg::StartIcon);
+            }
             Act::ChoosePack => {
                 self.close(false);
                 self.st.pack_request += 1;
@@ -388,7 +406,15 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
-            Act::Set(f) => self.set(|c| f(c)),
+            Act::PreviewStart => self.preview_start(at),
+            Act::Set(f) => {
+                let effect = |b: &smooth_core::config::Bar| (b.start_icon, b.start_button.motion, b.start_button.speed, b.start_button.amount);
+                let old = effect(&self.st.cfg.bar);
+                self.set(|c| f(c));
+                if old != effect(&self.st.cfg.bar) && self.panel() == Some(&What::Settings(Page::StartButton)) {
+                    self.preview_start(at);
+                }
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());

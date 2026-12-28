@@ -316,6 +316,33 @@ pub fn idle_seconds() -> u32 {
     }
 }
 
+/// Read only the signed-in user's local Windows picture. Do not persist the SID or
+/// the resolved file name in the portable settings.
+pub fn account_picture() -> Option<String> {
+    use windows::Win32::Security::{Authorization::ConvertSidToStringSidW, *};
+    #[repr(C)]
+    struct UserBuffer {
+        user: TOKEN_USER,
+        sid: [u8; SECURITY_MAX_SID_SIZE as usize],
+    }
+    let sid = unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        let mut buf = UserBuffer { user: TOKEN_USER::default(), sid: [0; SECURITY_MAX_SID_SIZE as usize] };
+        let mut n = 0;
+        let result = GetTokenInformation(token, TokenUser, Some(&mut buf as *mut _ as _), size_of::<UserBuffer>() as u32, &mut n);
+        let _ = CloseHandle(token);
+        result.ok()?;
+        let mut p = PWSTR::null();
+        ConvertSidToStringSidW(buf.user.User.Sid, &mut p).ok()?;
+        let s = p.to_string();
+        let _ = LocalFree(Some(HLOCAL(p.0 as _)));
+        s.ok()?
+    };
+    let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{sid}");
+    [192, 240, 96, 208, 448, 424, 64, 48, 40, 32, 1080].into_iter().filter_map(|size| reg_text(HKEY_LOCAL_MACHINE, &key, &format!("Image{size}"))).find(|path| std::path::Path::new(path).is_file())
+}
+
 pub fn user_name() -> String {
     use windows::Win32::Security::Authentication::Identity::*;
     unsafe {

@@ -2,10 +2,10 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_compose::Align;
+use smooth_compose::{Align, Painter};
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{ActiveMark, Ai, Count, Detail, DiskShows, Island, StartBack};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -15,7 +15,7 @@ pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
-const START: &str = "start:";
+pub(crate) const START: &str = "start:";
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -456,13 +456,52 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// The bar and the settings samples share the same geometry. Only the light
+/// lives on the background. The solid part remains an animated dot sprite.
+pub(super) fn active_mark(p: &Painter, style: ActiveMark, x: f32, y: f32, tint: Color) -> Rect {
+    let (w, h) = match style {
+        ActiveMark::Standard => (16.0, 3.4),
+        ActiveMark::Glow => {
+            p.glow(rect(x - 17.0, y - 8.7, 34.0, 13.0), tint.alpha(0.42));
+            (3.4, 3.4)
+        }
+        ActiveMark::Beam => {
+            p.glow(rect(x - 20.0, y - 13.5, 40.0, 17.5), tint.alpha(0.32));
+            p.glow(rect(x - 20.0, y - 3.8, 40.0, 7.6), tint.alpha(0.82));
+            (25.0, 1.6)
+        }
+        ActiveMark::Dot => (4.0, 4.0),
+    };
+    rect(x - w / 2.0, y - h / 2.0, w, h)
+}
+
+/// Keep the hit target and neighbouring icons fixed while the picture moves.
+pub(super) fn start_button(ui: &mut Ui, r: Rect, preview: bool) {
+    let bar = &ui.st.cfg.bar;
+    let b = &bar.start_button;
+    let tint = b.tint(ui.c.accent);
+    let size = b.diameter(bar.icon_size);
+    let dy = (b.offset_y as f32).clamp(size / 2.0 - 20.0, 20.0 - size / 2.0);
+    let plate = r.center(35.0, 35.0);
+    if b.glow {
+        ui.p.glow(r.center(41.0, 39.0), tint.alpha(0.55));
+    }
+    match b.background {
+        StartBack::Off => {}
+        StartBack::Glass => ui.p.fill_gradient(plate, 11.0, &[(0.0, ui.c.text.alpha(0.16)), (1.0, ui.c.text.alpha(0.065))], false),
+        StartBack::Tinted => ui.p.fill_gradient(plate, 11.0, &[(0.0, tint.alpha(0.32)), (1.0, tint.alpha(0.12))], false),
+        StartBack::Circle => ui.p.circle(r.cx(), r.cy(), 17.5, tint.alpha(0.22)),
+    }
+    ui.out.sprites.push(Sprite { key: START.into(), r: r.center(size, size).offset(0.0, dy), draw: start_icon(ui.st, bar.start_icon), magnify: !preview && b.magnify });
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
     f.gap(5.0);
     f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
+        start_button(ui, a, false);
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
@@ -487,13 +526,6 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
-                let w = if on {
-                    16.0
-                } else if t.windows.len() > 1 {
-                    9.0
-                } else {
-                    4.0
-                };
                 let col = if alert {
                     c.warn
                 } else if on {
@@ -501,7 +533,13 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                let mark = if on {
+                    active_mark(ui.p, st.cfg.bar.active_mark, r.cx(), r.bottom() - 4.3, col)
+                } else {
+                    let w = if t.windows.len() > 1 { 9.0 } else { 4.0 };
+                    rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4)
+                };
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: mark, draw: Drawn::Dot(col), magnify: false });
             }
         });
     }

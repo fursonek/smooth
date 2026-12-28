@@ -67,6 +67,8 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    Avatar(String, Option<Pixels>),
+    StartIcon(String, Option<Pixels>),
     IconPack {
         folder: String,
         pack: std::io::Result<smooth_core::icon_pack::Pack>,
@@ -530,6 +532,18 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
             })
             .collect();
         link.send(Msg::Wallpaper(small, accent, blurred));
+    });
+}
+
+/// Decode before changing settings. Cancelling or choosing a broken picture
+/// leaves the current selection in place.
+pub fn choose_picture(link: &Link, reply: fn(String, Option<Pixels>) -> Msg) {
+    let link = link.clone();
+    thread("picture", move || {
+        if let Some(path) = crate::pick::file() {
+            let image = os::image::load(&path, 160).ok();
+            link.send(reply(path, image));
+        }
     });
 }
 

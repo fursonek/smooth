@@ -21,6 +21,7 @@ fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
+        Page::StartButton => (g::WINDOW, tr("Start button")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
@@ -63,6 +64,23 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    if p == Page::StartButton {
+        // The live sample stays in the header while the settings scroll.
+        let reset = Act::Set(Rc::new(|c| c.bar.start_button = StartButton::default()));
+        let label = tr("Reset button style");
+        ui.icon_button(head.cut_right(40.0).center(32.0, 32.0), g::REFRESH, label, reset).tip = Some(label.into());
+        head.cut_right(10.0);
+        let label = tr("Play");
+        let w = (ui.p.measure(label, 13.0, 600) + 94.0).min(250.0);
+        let mut preview = head.cut_right(w).center(w, 40.0);
+        ui.p.fill(preview, 20.0, c.well);
+        ui.spot(preview, label, 20.0, Act::PreviewStart);
+        super::bar::start_button(ui, preview.cut_left(52.0), true);
+        ui.p.icon(g::PLAY, preview.cut_left(20.0), 13.0, c.accent);
+        preview.cut_left(4.0);
+        ui.text(label, preview, 13.0, 600, c.text);
+        head.cut_right(10.0);
+    }
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -152,6 +170,99 @@ impl List<'_, '_, '_> {
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
     }
+    fn start_icon(&mut self) {
+        let row = self.a.cut_top(66.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let ui = &mut self.ui;
+        let c = ui.c;
+        let title = tr("Start icon");
+        let bar = &ui.st.cfg.bar;
+        let name = |style| match style {
+            StartIcon::Smooth => "Smooth",
+            StartIcon::Windows => "Windows",
+            StartIcon::Grid => tr("Grid"),
+            StartIcon::Bloom => tr("Bloom"),
+            StartIcon::Custom => tr("Picture"),
+        };
+        let saved = !bar.start_image.is_empty();
+        ui.p.fill(row, ROW_RADIUS, c.card);
+        let mut q = row.inset(ROW_PAD, 0.0);
+        let mut controls = q.cut_right(q.w * 0.65);
+        q.cut_right(10.0);
+        ui.text(title, rect(q.x, q.y + 9.0, q.w, 20.0), 13.5, 400, c.text);
+        ui.text(name(bar.start_icon), rect(q.x, q.y + 29.0, q.w, 18.0), 12.0, 400, c.faint);
+        if saved {
+            let forget = Act::Set(Rc::new(|c| {
+                c.bar.start_image.clear();
+                if c.bar.start_icon == StartIcon::Custom {
+                    c.bar.start_icon = StartIcon::Smooth;
+                }
+            }));
+            let remove = ui.icon_button(controls.cut_right(36.0).center(32.0, 32.0), g::CLOSE, tr("Remove"), forget);
+            remove.tip = Some(tr("Remove").into());
+            remove.detail = title.into();
+            controls.cut_right(6.0);
+        }
+        let label = tr("Choose");
+        let w = (ui.p.measure(label, 13.0, 600) + 48.0).min(controls.w - 202.0);
+        let choose = ui.button(controls.cut_right(w).center(w, 32.0), Some(g::FOLDER), label, Kind::Normal, Act::ChooseStartIcon);
+        choose.detail = title.into();
+        choose.tip = Some(tr("Change icon…").into());
+        controls.cut_right(10.0);
+        let tray = controls.inset(0.0, 7.0);
+        ui.p.fill(tray, 12.0, c.well);
+        let choices = StartIcon::ALL.iter().copied().filter(|i| saved || *i != StartIcon::Custom);
+        let cells = tray.inset(3.0, 3.0).columns(choices.clone().count(), 3.0);
+        for (style, cell) in choices.zip(cells) {
+            let on = style == bar.start_icon;
+            if on {
+                ui.p.fill(cell, 9.5, c.raised);
+                ui.p.fill(rect(cell.cx() - 5.0, cell.bottom() - 3.5, 10.0, 2.0), 1.0, c.accent);
+            }
+            let draw = crate::ui::start_icon(ui.st, style);
+            draw_sprite(ui.p, &c, &draw, cell.center(28.0, 28.0).offset(0.0, -1.0));
+            let spot = ui.spot(cell, name(style), 9.5, Act::Set(Rc::new(move |c| c.bar.start_icon = style)));
+            spot.role = Role::Radio(on);
+            spot.detail = title.into();
+            spot.tip = Some(name(style).into());
+        }
+    }
+    fn active_mark(&mut self, selected: ActiveMark) {
+        let row = self.a.cut_top(70.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let title = tr("Active app");
+        let ui = &mut self.ui;
+        let c = ui.c;
+        ui.p.fill(row, ROW_RADIUS, c.card);
+        let mut q = row.inset(ROW_PAD, 0.0);
+        let tray = q.cut_right(q.w * 0.65).inset(0.0, 7.0);
+        q.cut_right(10.0);
+        ui.text(title, q, 13.5, 400, c.text);
+        ui.p.fill(tray, 12.0, c.well);
+        let cells = tray.inset(3.0, 3.0).columns(ActiveMark::ALL.len(), 3.0);
+        for (style, cell) in ActiveMark::ALL.iter().copied().zip(cells) {
+            let label = match style {
+                ActiveMark::Standard => tr("Normal"),
+                ActiveMark::Glow => tr("Glow"),
+                ActiveMark::Beam => tr("Beam"),
+                ActiveMark::Dot => tr("Dot"),
+            };
+            let on = style == selected;
+            if on {
+                ui.p.fill(cell, 9.5, c.raised);
+            }
+            ui.center(label, rect(cell.x + 3.0, cell.y + 2.0, cell.w - 6.0, 23.0), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+            let r = super::bar::active_mark(ui.p, style, cell.cx(), cell.bottom() - 10.0, c.accent);
+            ui.p.fill(r, r.h / 2.0, c.accent);
+            let spot = ui.spot(cell, label, 9.5, Act::Set(Rc::new(move |c| c.bar.active_mark = style)));
+            spot.role = Role::Radio(on);
+            spot.detail = title.into();
+        }
+    }
     fn icon_pack(&mut self) {
         let row = self.a.cut_top(110.0).inset(0.0, 3.0);
         if self.dry {
@@ -202,6 +313,20 @@ impl List<'_, '_, '_> {
         body.cut_right(8.0);
         ui.field(body, Field::Pack, tr("Paste a folder path"), None, 13.0);
     }
+    fn avatar(&mut self, title: &str, sub: &str, clear: Option<(&str, Act)>) {
+        let label = tr("Choose");
+        let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
+        let Some(mut q) = self.row(title, sub, w + if clear.is_none() { 46.0 } else { 88.0 }) else { return };
+        if let Some((hint, act)) = clear {
+            self.ui.icon_button(q.cut_right(36.0).center(32.0, 32.0), g::CLOSE, hint, act).tip = Some(hint.into());
+            q.cut_right(6.0);
+        }
+        self.ui.button(q.cut_right(w).center(w, 32.0), None, label, Kind::Normal, Act::ChooseAvatar).detail = title.into();
+        if let Some(photo) = self.ui.st.avatar() {
+            let pic = q.cut_right(46.0).center(30.0, 30.0);
+            self.ui.p.image(&photo, pic, 15.0, 1.0);
+        }
+    }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
@@ -222,6 +347,9 @@ impl List<'_, '_, '_> {
 }
 
 macro_rules! picks {
+    ($cur:expr, bar.start_button.$b:ident; $($label:expr => $val:expr),+ $(,)?) => {
+        &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.bar.start_button.$b = $val) as Change)),+]
+    };
     ($cur:expr, $a:ident . $b:ident; $($label:expr => $val:expr),+ $(,)?) => {
         &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.$a.$b = $val) as Change)),+]
     };
@@ -264,8 +392,12 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
+        Page::StartButton => button_page(l),
         Page::Look => {
+            l.section(tr("Apps"));
+            l.start_icon();
             l.icon_pack();
+            l.active_mark(cfg.bar.active_mark);
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
@@ -357,6 +489,14 @@ fn rows(l: &mut List, p: Page) {
             );
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
+            let custom = !cfg.general.avatar.is_empty();
+            let auto = !custom && l.ui.st.windows_avatar.is_some();
+            let clear = custom.then(|| (tr("Remove"), Act::Set(Rc::new(|c| c.general.avatar.clear()))));
+            let sub = if auto && !cfg.general.use_initial { tr("As in Windows") } else { "" };
+            l.avatar(tr("Profile picture"), sub, clear);
+            if auto {
+                l.toggle(tr("Use initial"), "", cfg.general.use_initial, |c| c.general.use_initial ^= true);
+            }
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
@@ -539,6 +679,85 @@ fn rows(l: &mut List, p: Page) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+
+fn button_page(l: &mut List) {
+    let st = l.ui.st;
+    let b = &st.cfg.bar.start_button;
+    l.start_icon();
+    l.section(tr("Motion"));
+    let r = l.a.cut_top(88.0).inset(0.0, 3.0);
+    if !l.dry {
+        let ui = &mut l.ui;
+        let c = ui.c;
+        ui.p.fill(r, ROW_RADIUS, c.card);
+        let mut rows = r.inset(5.0, 5.0);
+        for chunk in StartMotion::ALL.chunks(4) {
+            let cells = rows.cut_top(38.0).inset(0.0, 1.5).columns(4, 4.0);
+            for (&style, cell) in chunk.iter().zip(cells) {
+                let label = match style {
+                    StartMotion::Auto => tr("Auto"),
+                    StartMotion::Turn => tr("Quarter turn"),
+                    StartMotion::Spin => tr("Spin"),
+                    StartMotion::Hop => tr("Hop"),
+                    StartMotion::Pulse => tr("Pulse"),
+                    StartMotion::Swing => tr("Swing"),
+                    StartMotion::Flip => tr("Flip"),
+                    StartMotion::Off => tr("Off"),
+                };
+                let on = style == b.motion;
+                if on {
+                    ui.p.fill(cell, 10.0, c.accent.alpha(0.17));
+                }
+                ui.center(label, cell.inset(4.0, 0.0), 13.0, if on { 600 } else { 400 }, if on { c.accent } else { c.text });
+                let spot = ui.spot(cell, label, 10.0, Act::Set(Rc::new(move |c| c.bar.start_button.motion = style)));
+                spot.role = Role::Radio(on);
+                spot.detail = tr("Motion").into();
+            }
+        }
+    }
+    if !st.look.animations {
+        l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
+    }
+    l.pick(tr("Speed"), "", picks!(b.speed, bar.start_button.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+    l.pick(tr("Intensity"), "", picks!(b.amount, bar.start_button.amount; tr("Subtle") => StartAmount::Subtle, tr("Normal") => StartAmount::Normal, tr("Strong") => StartAmount::Strong));
+    l.section(tr("Appearance"));
+    for (label, value, text, slide) in [
+        (tr("Size"), (b.size_percent as f32 - 70.0) / 55.0, format!("{}%", b.size_percent), Slide::StartSize),
+        (tr("Vertical offset"), (b.offset_y as f32 + 3.0) / 6.0, format!("{} px", b.offset_y), Slide::StartOffset),
+    ] {
+        if let Some(q) = l.row(label, "", 300.0) {
+            l.ui.slider(rect(q.right() - 290.0, q.cy() - 14.0, 218.0, 28.0), value, None, label, slide);
+            l.ui.right(&text, rect(q.right() - 64.0, q.y, 64.0, q.h), 12.5, 500, l.ui.c.text);
+        }
+    }
+    l.pick(
+        tr("Background"),
+        "",
+        picks!(b.background, bar.start_button.background; tr("Off") => StartBack::Off, tr("Glass") => StartBack::Glass, tr("Tinted") => StartBack::Tinted, tr("Circle") => StartBack::Circle),
+    );
+    if let Some(q) = l.row(tr("Accent"), "", 324.0) {
+        let c = l.ui.c;
+        let colors = ["", "#60a5fa", "#a78bfa", "#e879f9", "#fb7185", "#ff9548", "#facc15", "#4ade80", "#22cfcf", "#f4f6ff"];
+        for (hex, r) in colors.into_iter().zip(rect(q.right() - 322.0, q.cy() - 15.0, 322.0, 30.0).columns(colors.len(), 2.0)) {
+            let col = smooth_core::color::Color::parse(hex).unwrap_or(c.accent);
+            let on = b.color == hex;
+            l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+            if hex.is_empty() {
+                l.ui.center("A", r, 11.0, 600, c.on_accent);
+            }
+            if on {
+                l.ui.p.ring(r.cx(), r.cy(), 12.5, 1.8, 1.0, c.text, c.text);
+            }
+            let label = if hex.is_empty() { tr("Automatic") } else { hex };
+            let s = l.ui.spot(r, label, 14.0, Act::Set(Rc::new(move |c| c.bar.start_button.color = hex.into())));
+            s.role = Role::Radio(on);
+            s.detail = tr("Accent").into();
+            s.tip = Some(label.into());
+        }
+    }
+    l.toggle(tr("Glow"), "", b.glow, |c| c.bar.start_button.glow ^= true);
+    l.toggle(tr("Magnify on hover"), "", b.magnify, |c| c.bar.start_button.magnify ^= true);
+}
 
 fn accent(l: &mut List) {
     let st = l.ui.st;

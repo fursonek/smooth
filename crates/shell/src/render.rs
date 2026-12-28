@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{ActiveMark, Agents, Config, Island, StartBack, StartIcon, StartMotion};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -28,6 +28,9 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
 /// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// Add `mark=standard|glow|beam|dot`, `pack=folder` or `avatar=photo.jpg` for the app bar and Start.
+/// `start-icon=smooth|windows|grid|bloom` or `start-image=file.png` sets the Start button.
+/// `account-picture=photo.jpg` and `initial` simulate a local profile and its privacy setting.
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -41,6 +44,41 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
+        // Exercise personalisation using explicit demo assets, never the live user's settings.
+        st.cfg.bar.active_mark = match val("mark") {
+            Some("glow") => ActiveMark::Glow,
+            Some("beam") => ActiveMark::Beam,
+            Some("dot") => ActiveMark::Dot,
+            None if has("highlight") => ActiveMark::Glow,
+            _ => ActiveMark::Standard,
+        };
+        st.cfg.bar.start_icon = match val("start-icon") {
+            Some("windows") => StartIcon::Windows,
+            Some("grid") => StartIcon::Grid,
+            Some("bloom") => StartIcon::Bloom,
+            _ => StartIcon::Smooth,
+        };
+        if let Some(path) = val("start-image") {
+            st.cfg.bar.start_image = path.into();
+            st.cfg.bar.start_icon = StartIcon::Custom;
+        }
+        let button = &mut st.cfg.bar.start_button;
+        if let Some(name) = val("effect") {
+            button.motion = StartMotion::ALL.iter().copied().find(|x| format!("{x:?}").eq_ignore_ascii_case(name)).unwrap_or_default();
+        }
+        if let Some(name) = val("plate") {
+            button.background = StartBack::ALL.iter().copied().find(|x| format!("{x:?}").eq_ignore_ascii_case(name)).unwrap_or_default();
+        }
+        button.color = val("button-color").unwrap_or("").into();
+        button.glow = has("button-glow");
+        button.size_percent = val("button-size").and_then(|s| s.parse().ok()).unwrap_or(100);
+        button.offset_y = val("button-offset").and_then(|s| s.parse().ok()).unwrap_or(0);
+        st.cfg.repair();
+        st.windows_avatar = val("account-picture").map(str::to_owned);
+        st.cfg.general.use_initial = has("initial");
+        if let Some(path) = val("avatar") {
+            st.cfg.general.avatar = path.to_owned();
+        }
         if let Some(path) = val("pack") {
             st.pack = smooth_core::icon_pack::Pack::read(std::path::Path::new(path)).map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
             st.measure_pack();
@@ -94,6 +132,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "dock" => What::Island(Island::Apps),
         "home" => What::Home,
         "month" => {
             st.month = true;

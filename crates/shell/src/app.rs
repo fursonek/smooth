@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, StartIcon, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -256,6 +256,7 @@ impl App {
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
+        st.windows_avatar = util::account_picture();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
@@ -1170,6 +1171,20 @@ impl App {
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.chosen_icons_mut().insert(id, path);
             }),
+            Msg::Avatar(path, Some(p)) => {
+                st.icons.borrow_mut().insert(format!("avatar:{path}"), Some(Bitmap::new(p.w, p.h, p.bgra)));
+                self.set(move |c| c.general.avatar = path);
+                self.dirty |= topic::ICONS;
+            }
+            Msg::StartIcon(path, Some(p)) => {
+                st.icons.borrow_mut().insert(format!("start-icon:{path}"), Some(Bitmap::new(p.w, p.h, p.bgra)));
+                self.set(move |c| {
+                    c.bar.start_icon = StartIcon::Custom;
+                    c.bar.start_image = path;
+                });
+                self.dirty |= topic::ICONS;
+            }
+            Msg::Avatar(_, None) | Msg::StartIcon(_, None) => self.say(tr("That did not work"), tr("Picture")),
             Msg::IconPack { folder, pack, request } => {
                 let same = st.cfg.bar.icon_pack.as_ref().is_some_and(|p| p.folder.trim_end_matches(['/', '\\']).eq_ignore_ascii_case(folder.trim_end_matches(['/', '\\'])));
                 let startup = request == 0;
@@ -2212,7 +2227,12 @@ impl App {
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.icon_pack != now.bar.icon_pack || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons
+            || was.bar.icon_pack != now.bar.icon_pack
+            || was.bar.magnify != now.bar.magnify
+            || was.bar.icon_size != now.bar.icon_size
+            || was.bar.start_button.magnify != now.bar.start_button.magnify
+        {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;

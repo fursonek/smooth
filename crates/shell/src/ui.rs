@@ -2,7 +2,8 @@
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::config::StartIcon;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -140,7 +141,7 @@ pub enum Drawn {
     Letter(String),
     Dot(Color),
     /// The mark of Start.
-    Mark,
+    Mark(StartIcon, Color),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -148,7 +149,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Mark(a, x), Drawn::Mark(b, y)) => a == b && x == y,
             _ => false,
         }
     }
@@ -402,17 +403,55 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// The bar and the picker share the same drawing. Keep a usable Start button
+/// even if the file has moved or the background decoder has not finished yet.
+pub fn start_icon(st: &State, style: StartIcon) -> Drawn {
+    let tint = st.cfg.bar.start_button.tint(st.pal.accent);
+    match style {
+        StartIcon::Custom => st.start_image().map_or(Drawn::Mark(StartIcon::Custom, tint), |b| Drawn::Icon(b, 1.0)),
+        built_in => Drawn::Mark(built_in, tint),
+    }
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point.
-        Drawn::Mark => {
+        Drawn::Mark(StartIcon::Windows, tint) => {
+            let a = r.center(r.w * 0.77, r.h * 0.77);
+            let step = a.w * 0.53;
+            let side = a.w - step;
+            for i in 0..4 {
+                let tile = rect(a.x + (i % 2) as f32 * step, a.y + (i / 2) as f32 * step, side, side);
+                p.fill_gradient(tile, side * 0.06, &[(0.0, tint.mix(c.text, 0.16)), (1.0, *tint)], false);
+            }
+        }
+        Drawn::Mark(StartIcon::Grid, _) => {
+            let a = r.center(r.w * 0.91, r.h * 0.91);
+            p.fill_gradient(a, a.w * 0.25, &[(0.0, rgb(0xfcfdff)), (1.0, rgb(0xc1cada))], false);
+            let colors = [0x33b4fc, 0x6957f2, 0xf9607a, 0xff9839, 0x30c477, 0x4478fa, 0xbf59ed, 0xee547c, 0x18baba];
+            let side = a.w * 0.215;
+            for (i, col) in colors.into_iter().enumerate() {
+                let step = a.w * 0.264;
+                let tile = a.center(side, side).offset((i % 3) as f32 * step - step, (i / 3) as f32 * step - step);
+                p.fill_gradient(tile, side * 0.29, &[(0.0, rgb(col).mix(Color::WHITE, 0.22)), (1.0, rgb(col))], false);
+            }
+        }
+        Drawn::Mark(StartIcon::Bloom, _) => {
+            let radius = r.w * 0.28;
+            let colors = [0xff6688, 0xff9d35, 0xffcd43, 0x62dc6d, 0x2cd8bb, 0x4da8ff, 0x8b72ff, 0xee6fe0];
+            for (i, col) in colors.into_iter().enumerate() {
+                let (x, y) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                p.circle(r.cx() + x * radius, r.cy() - y * radius, r.w * 0.156, rgb(col).alpha(0.90));
+            }
+            p.circle(r.cx(), r.cy(), r.w * 0.083, c.text);
+        }
+        Drawn::Mark(StartIcon::Smooth | StartIcon::Custom, tint) => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 let s = r.h * 0.285;
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
+                p.fill(q, s * 0.38, if dx * dy > 0.0 { *tint } else { tint.mix(c.text, 0.55) });
             }
         }
     }

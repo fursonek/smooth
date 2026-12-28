@@ -77,6 +77,7 @@ pub enum Menu {
 pub enum Page {
     General,
     Look,
+    StartButton,
     Bar,
     Home,
     Search,
@@ -88,7 +89,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::StartButton, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -107,8 +108,8 @@ pub enum Field {
     Timer,
     WifiPassword,
     Town,
-    Pack,
     Github,
+    Pack,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -127,6 +128,8 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    StartSize,
+    StartOffset,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,6 +170,9 @@ pub enum Act {
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
+    ChooseAvatar,
+    ChooseStartIcon,
+    PreviewStart,
     ChoosePack,
     RemovePack,
     ResetIcon(String),
@@ -357,7 +363,7 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
-
+    pub windows_avatar: Option<String>,
     pub pack: smooth_core::icon_pack::Pack,
     pub pack_request: u64,
     pub pack_matches: usize,
@@ -455,6 +461,7 @@ impl State {
             accent,
             now,
             user: String::new(),
+            windows_avatar: None,
             pack: Default::default(),
             pack_request: 0,
             pack_matches: 0,
@@ -569,6 +576,26 @@ impl State {
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
+    pub fn start_image(&self) -> Option<Rc<Bitmap>> {
+        let path = &self.cfg.bar.start_image;
+        if path.is_empty() {
+            return None;
+        }
+        self.icon(&format!("start-icon:{path}"))
+    }
+
+    pub fn avatar(&self) -> Option<Rc<Bitmap>> {
+        let general = &self.cfg.general;
+        let path = if !general.avatar.is_empty() {
+            &general.avatar
+        } else if general.use_initial {
+            return None;
+        } else {
+            self.windows_avatar.as_ref()?
+        };
+        self.icon(&format!("avatar:{path}"))
+    }
+
     /// Recount only after an app list or folder changes, never on the paint path.
     pub fn measure_pack(&mut self) {
         let mut preview = Vec::new();
@@ -722,6 +749,74 @@ mod tests {
         assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &new));
         st.cfg.bar.icon_pack = None;
         assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &old));
+        st.cfg.general.avatar = "missing.jpg".into();
+        assert!(st.avatar().is_none());
+        st.icons.borrow_mut().insert("avatar:missing.jpg".into(), Some(new.clone()));
+        assert!(Rc::ptr_eq(&st.avatar().unwrap(), &new));
+        st.cfg.general.avatar.clear();
+        assert!(st.avatar().is_none());
+    }
+
+    #[test]
+    fn start_picture_is_independent_of_the_avatar_and_app_pack() {
+        use crate::ui::{start_icon, Drawn};
+        use smooth_core::config::StartIcon;
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.bar.start_image = "button.png".into();
+        st.cfg.general.avatar = "button.png".into();
+        st.cfg.bar.icon_pack = Some(Default::default());
+        assert!(matches!(start_icon(&st, StartIcon::Grid), Drawn::Mark(StartIcon::Grid, _)));
+        assert!(st.wanted.borrow().is_empty());
+        let key = "start-icon:button.png";
+        assert!(matches!(start_icon(&st, StartIcon::Custom), Drawn::Mark(..)));
+        assert!(st.wanted.borrow().contains(key));
+        st.icons.borrow_mut().insert(key.into(), None);
+        assert!(matches!(start_icon(&st, StartIcon::Custom), Drawn::Mark(..)));
+        let pic = Bitmap::new(1, 1, vec![0, 255, 0, 255]);
+        st.icons.borrow_mut().insert(key.into(), Some(pic.clone()));
+        assert!(start_icon(&st, StartIcon::Custom) == Drawn::Icon(pic.clone(), 1.0));
+        assert!(st.avatar().is_none());
+        assert!(matches!(start_icon(&st, StartIcon::Smooth), Drawn::Mark(StartIcon::Smooth, _)));
+        assert!(start_icon(&st, StartIcon::Custom) == Drawn::Icon(pic, 1.0));
+        st.cfg.bar.start_image.clear();
+        assert!(matches!(start_icon(&st, StartIcon::Custom), Drawn::Mark(..)));
+    }
+
+    #[test]
+    fn start_can_use_windows_a_chosen_photo_or_an_initial() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let win = Bitmap::new(1, 1, vec![0, 0, 255, 255]);
+        let custom = Bitmap::new(1, 1, vec![0, 255, 0, 255]);
+        st.windows_avatar = Some("windows.jpg".into());
+        assert!(st.avatar().is_none());
+        assert!(st.wanted.borrow().contains("avatar:windows.jpg"));
+        st.icons.borrow_mut().insert("avatar:windows.jpg".into(), Some(win.clone()));
+        assert!(Rc::ptr_eq(&st.avatar().unwrap(), &win));
+        st.icons.borrow_mut().insert("avatar:custom.png".into(), Some(custom.clone()));
+        st.cfg.general.avatar = "custom.png".into();
+        assert!(Rc::ptr_eq(&st.avatar().unwrap(), &custom));
+        st.cfg.general.avatar.clear();
+        assert!(Rc::ptr_eq(&st.avatar().unwrap(), &win));
+        st.cfg.general.use_initial = true;
+        assert!(st.avatar().is_none());
+    }
+
+    #[test]
+    #[ignore = "requires a local Windows account picture"]
+    fn local_account_picture_loads_in_start() {
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.windows_avatar = os::util::account_picture();
+        assert!(st.windows_avatar.is_some());
+        assert!(st.avatar().is_none());
+        let key = st.wanted.borrow_mut().drain().next().unwrap();
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+        let pixels = crate::icons::load(&key, None);
+        unsafe { CoUninitialize() };
+        let p = pixels.expect("decode account picture");
+        assert!(p.w > 0 && p.h > 0);
+        st.icons.borrow_mut().insert(key, Some(Bitmap::new(p.w, p.h, p.bgra)));
+        assert!(st.avatar().is_some());
     }
 
     #[test]

@@ -219,6 +219,8 @@ impl Body {
 struct Live {
     sprite: Sprite,
     pic: Option<(ContainerVisual, Layer)>,
+    /// Independent of the holder's pointer lens and the picture's press animation.
+    start: Option<ContainerVisual>,
     dot: Option<Frame>,
 }
 
@@ -454,7 +456,7 @@ impl Page {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
+            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, start: None });
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -473,7 +475,14 @@ impl Page {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
                     if live.pic.is_none() {
                         let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
-                        holder.Children()?.InsertAtTop(&l.visual)?;
+                        if s.key == views::bar::START {
+                            let anim = cx.gfx.compositor.CreateContainerVisual()?;
+                            anim.Children()?.InsertAtTop(&l.visual)?;
+                            holder.Children()?.InsertAtTop(&anim)?;
+                            live.start = Some(anim);
+                        } else {
+                            holder.Children()?.InsertAtTop(&l.visual)?;
+                        }
                         kids.InsertAtTop(&holder)?;
                         live.pic = Some((holder, l));
                     }
@@ -489,16 +498,19 @@ impl Page {
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
-                    if fresh {
-                        // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
-                        l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
-                    }
-                    if fresh && s.magnify {
-                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
-                        if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                    if fresh || changed {
+                        if let Some(anim) = &live.start {
+                            anim.SetSize(Vector2 { X: r.w, Y: r.h })?;
+                            anim.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
                         }
+                        let ground = if live.start.is_some() { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
+                        if s.magnify {
+                            holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
+                        }
+                    }
+                    if fresh && s.magnify && cx.st.cfg.bar.magnify && !cx.motion.reduced {
+                        cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
                     }
                     if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
@@ -572,15 +584,17 @@ impl Page {
         }
         Ok(())
     }
-    /// The mark lies on its side while Start is open.
+    pub fn start_animation(&self, cx: &Cx, open: Option<bool>) -> Result<()> {
+        let Some(layer) = self.sprites.get(views::bar::START).and_then(|s| s.start.as_ref()) else { return Ok(()) };
+        crate::start_motion::play(layer, &cx.st.cfg.bar, cx.motion, cx.scale, open)
+    }
+
+    /// Shared by clicks, keyboard toggles and dismissing Start by clicking away.
     pub fn turn(&mut self, cx: &Cx, on: bool) -> Result<()> {
         if std::mem::replace(&mut self.turned, on) == on {
             return Ok(());
         }
-        match self.sprites.values().find(|l| l.sprite.draw == Drawn::Mark).and_then(|l| l.pic.as_ref()) {
-            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
-            None => Ok(()),
-        }
+        self.start_animation(cx, Some(on))
     }
 
     /// A place gives way under the finger and lights up from there; `None` when it is let go.
