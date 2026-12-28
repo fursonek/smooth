@@ -1810,6 +1810,10 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        if matches!(self.grab, crate::input::Grab::Settings { .. }) {
+            win::capture(None);
+            self.let_go();
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;

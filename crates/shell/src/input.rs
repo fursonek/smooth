@@ -36,6 +36,11 @@ pub enum Grab {
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
+    /// Pointer offset from the top left of Settings, in the sheet's own units.
+    Settings {
+        grip: (f32, f32),
+        before: Option<(f32, f32)>,
+    },
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
@@ -108,8 +113,20 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
-        self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
+        if let Grab::Settings { grip, .. } = self.grab {
+            let screen = &mut self.screens[n];
+            let Some(sheet) = screen.surface(Slot::Sheet).filter(|s| matches!(s.what, What::Settings(_))) else { return };
+            let r = sheet.rect;
+            let at = (x - grip.0, y - grip.1);
+            let next = crate::layout::settings(screen.ctx, (r.w, r.h), self.st.cfg.bar.edge, Some(at));
+            if next != r || self.dirty & topic::POSITION != 0 {
+                screen.settings_at = Some((next.x, next.y));
+                self.dirty |= topic::POSITION;
+            }
+            return;
+        }
+        self.at_the_edge(n);
         match &self.grab {
             Grab::None => {
                 self.point(n, Some((x, y)));
@@ -176,7 +193,7 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
-            Grab::Window => {}
+            Grab::Window | Grab::Settings { .. } => {}
         }
     }
 
@@ -354,6 +371,19 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        // Controls in the title area (Close, Play and Reset) always win the hit test.
+        if slot == Slot::Sheet && place.is_none() && button == Button::Left {
+            if let Some(grip) = self.screens[n].surface(slot).and_then(|s| settings_grip(&s.what, s.rect, s.page.out.body?.0.y, x, y)) {
+                self.set_field(None);
+                self.resume_tray_input(h);
+                if wins::foreground() != h {
+                    self.keep_open(h);
+                }
+                win::capture(Some(h));
+                self.grab = Grab::Settings { grip, before: self.screens[n].settings_at };
+                return;
+            }
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -423,7 +453,7 @@ impl App {
 
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window) {
+        if matches!(self.grab, Grab::Window | Grab::Settings { .. }) {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -511,7 +541,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            Grab::Text(..) | Grab::Settings { .. } => {}
         }
     }
 
@@ -789,6 +819,16 @@ impl App {
 
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
+        if k == VK_ESCAPE {
+            if let Grab::Settings { before, .. } = self.grab {
+                if let Some(screen) = self.screens.iter_mut().find(|s| s.m.id == self.st.monitor) {
+                    screen.settings_at = before;
+                    self.dirty |= topic::POSITION;
+                }
+                win::capture(None);
+                return self.let_go();
+            }
+        }
         self.key_used = false;
         if self.composing() {
             return;
@@ -1313,6 +1353,10 @@ fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> A
     }
 }
 
+fn settings_grip(what: &What, r: Rect, header: f32, x: f32, y: f32) -> Option<(f32, f32)> {
+    (matches!(what, What::Settings(_)) && r.contains(x, y) && y < r.y + header).then_some((x - r.x, y - r.y))
+}
+
 fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     match *origin {
         Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
@@ -1327,6 +1371,16 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_settings_header_provides_a_grip() {
+        let r = rect(410.0, 158.0, 880.0, 620.0);
+        let page = What::Settings(Page::Bar);
+        assert_eq!(settings_grip(&page, r, 66.0, 460.0, 180.0), Some((50.0, 22.0)));
+        assert_eq!(settings_grip(&page, r, 66.0, 935.5, 185.0), Some((525.5, 27.0)));
+        assert_eq!(settings_grip(&page, r, 66.0, 460.0, 224.0), None);
+        assert_eq!(settings_grip(&What::Switcher, r, 66.0, 460.0, 180.0), None);
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {

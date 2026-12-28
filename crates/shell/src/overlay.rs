@@ -154,6 +154,8 @@ pub struct Overlay {
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
     sheet: Option<Surface>,
+    /// Session-local position in this monitor's logical coordinates. Shared by all settings pages.
+    pub settings_at: Option<(f32, f32)>,
     menu: Option<Surface>,
     tip: Option<Surface>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
@@ -222,6 +224,7 @@ impl Overlay {
             carriers: vec![],
             pop: None,
             sheet: None,
+            settings_at: None,
             menu: None,
             tip: None,
             cargo: None,
@@ -410,6 +413,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Settings(_) => layout::settings(cx.ctx, s, st.cfg.bar.edge, self.settings_at),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -423,7 +427,7 @@ impl Overlay {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
-                    let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
+                    let jump = matches!(p.what, What::Menu(_)) && s.what != p.what || matches!(p.what, What::Settings(_)) && dirty & views::topic::POSITION != 0;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;

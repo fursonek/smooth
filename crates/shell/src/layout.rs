@@ -107,6 +107,14 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
 
+/// Keep the sheet on the current monitor, clear of either edge of the bar.
+pub fn settings(ctx: Ctx, size: (f32, f32), edge: Edge, at: Option<(f32, f32)>) -> Rect {
+    let Some((x, y)) = at else { return middle(ctx, size) };
+    let top = if edge == Edge::Top { STRIP } else { MARGIN };
+    let work = rect(MARGIN, top, ctx.w - MARGIN * 2.0, ctx.h - STRIP - MARGIN);
+    smooth_core::layout::land(size, (x + size.0 / 2.0, y + size.1 / 2.0), work)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +125,18 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn dragged_settings_stay_clear_of_the_bar_after_resizing() {
+        let (ctx, _) = screen(1706.0, 960.0);
+        let size = (880.0, 620.0);
+        assert_eq!(settings(ctx, size, Edge::Bottom, None), middle(ctx, size));
+        assert_eq!(settings(ctx, size, Edge::Bottom, Some((80.0, 150.0))), rect(80.0, 150.0, 880.0, 620.0));
+        let top = settings(ctx, size, Edge::Top, Some((-600.0, -100.0)));
+        assert_eq!((top.x, top.y), (MARGIN, STRIP));
+        let small = Ctx { w: 800.0, h: 600.0, ..ctx };
+        let bottom = settings(small, (776.0, 510.0), Edge::Bottom, Some((1400.0, 1100.0)));
+        assert_eq!((bottom.right(), bottom.bottom()), (small.w - MARGIN, small.h - STRIP));
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {

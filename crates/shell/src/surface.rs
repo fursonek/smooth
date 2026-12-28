@@ -905,6 +905,45 @@ impl Surface {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires a Windows desktop compositor"]
+    fn compositor_handles_start_effects_and_moving_settings() -> Result<()> {
+        use crate::state::{Act, Page as SettingsPage};
+        use windows::Win32::System::WinRT::*;
+        unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
+        let options = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(options)? };
+        let gfx = Gfx::new()?;
+        // Run both scenarios on the same dispatcher and compositor, as in the desktop shell.
+        crate::start_motion::tests::check_start_previews_and_interruptions(&gfx.compositor)?;
+        let st = State::new(Default::default(), smooth_platform::util::system_look());
+        let ctx = Ctx { apps: 0, monitor: 1, w: 2560.0 / 1.5, h: 960.0 };
+        let lens = Lens::new(&gfx)?;
+        let cx = Cx { gfx: &gfx, st: &st, motion: Motion::default(), ctx, scale: 1.5, lens: &lens };
+        let style = GlassStyle::new(&gfx, smooth_compose::Backdrop::Solid, cx.scale, 1.0)?;
+        let size = (views::settings::W, views::settings::H);
+        let page = What::Settings(SettingsPage::Bar);
+        let mut s = Surface::new(&cx, &style, (2560.0, 1440.0), &page, crate::layout::middle(ctx, size), (0.5, 0.5))?;
+        assert!(s.page.scroll(&cx, &page, 120.0)?);
+        let scroll = s.page.body.as_ref().unwrap().scroll;
+        let moved = crate::layout::settings(ctx, size, Edge::Bottom, Some((25.0, 150.0)));
+        s.update(&cx, &page, moved, views::topic::POSITION, None)?;
+        assert_eq!(s.page.body.as_ref().unwrap().scroll, scroll);
+        assert_eq!(s.local(60.0, 175.0), Some((35.0, 25.0)));
+        assert_eq!(s.page.hit(35.0, 25.0), None);
+        assert_eq!(s.page.hit(380.0, 25.0), None);
+        assert!(s.page.out.body.unwrap().0.y > 50.0);
+        s.update(&cx, &What::Settings(SettingsPage::StartButton), moved, views::topic::VIEW, None)?;
+        assert_eq!(s.rect, moved);
+        let mut controls = 0;
+        for (i, spot) in s.page.out.spots.iter().enumerate().filter(|(_, b)| matches!(b.act, Act::Close | Act::PreviewStart | Act::Set(_))) {
+            assert_eq!(s.page.hit(spot.r.cx(), spot.r.cy()), Some(Place::Chrome(i)));
+            controls += 1;
+        }
+        assert_eq!(controls, 3);
+        Ok(())
+    }
+
+    #[test]
     fn strips_meet_without_sharing_a_pixel() {
         for screen in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {
             for size in [0.88, 1.0, 1.14, 1.3] {

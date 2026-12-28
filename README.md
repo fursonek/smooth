@@ -45,6 +45,9 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
 
+**Move Settings** by dragging the logo, page title or empty header space. Press Esc while dragging to undo
+the move. Each screen keeps its position across settings pages until the shell or display is reset.
+
 **Personalise your apps** in *Settings → Appearance*. Under *Start icon*, pick Smooth, Windows, Grid or Bloom,
 or choose a PNG, ICO, JPEG, WebP or BMP file. Keep the file in place. If it becomes unavailable, the Smooth mark
 appears instead. Selecting a built-in icon keeps the last picture available. The × forgets it and leaves the file intact.

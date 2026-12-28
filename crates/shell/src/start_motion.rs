@@ -117,18 +117,11 @@ pub fn play(layer: &ContainerVisual, bar: &Bar, motion: Motion, dpi: f32, open: 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use smooth_core::config::StartIcon;
 
-    #[test]
-    #[ignore = "requires a Windows desktop compositor"]
-    fn compositor_accepts_start_previews_and_interruptions() -> Result<()> {
-        use windows::Win32::System::WinRT::*;
-        unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
-        let options = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
-        let _queue = unsafe { CreateDispatcherQueueController(options)? };
-        let compositor = Compositor::new()?;
+    pub(crate) fn check_start_previews_and_interruptions(compositor: &Compositor) -> Result<()> {
         let layer = compositor.CreateContainerVisual()?;
         let mut bar = Bar::default();
         for &effect in StartMotion::ALL {
