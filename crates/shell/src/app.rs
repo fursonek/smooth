@@ -1433,7 +1433,7 @@ impl App {
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
-        if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
+        if matches!(&self.shown.panel, Some(p) if matches!(&p.what, What::Windows(id) if self.st.windows_on(id, p.monitor).is_empty())) {
             self.close(!self.soft);
         }
         if let Some(p) = &self.passing {
@@ -1635,6 +1635,14 @@ impl App {
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
+            if let What::Windows(id) = &what {
+                if let Some(bar) = s.surface(Slot::Bar(Island::Apps)) {
+                    if let Some(b) = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::App(x) if x == id)) {
+                        return Some(b.r.offset(bar.rect.x, bar.rect.y));
+                    }
+                }
+                return s.island(Island::Apps).or_else(|| s.island(Island::Pill));
+            }
             if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }

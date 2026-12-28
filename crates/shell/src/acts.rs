@@ -62,7 +62,7 @@ impl App {
             }
             Act::Close => self.close(true),
 
-            Act::App(id) => self.app(&id, at.monitor),
+            Act::App(id) => self.app(&id, at),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
@@ -429,30 +429,28 @@ impl App {
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
-    /// A click on an app: start it, bring it forward, put it away, or go to its next window.
-    fn app(&mut self, id: &str, monitor: isize) {
-        let w = self.windows_of(id, monitor);
-        let front = w.iter().position(|h| *h == self.st.active);
-        let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
-        let Some(first) = w.first().copied() else {
-            return self.launch(id.to_string(), false);
-        };
-        match front.filter(|_| !away) {
-            Some(i) if w.len() == 1 => {
+    /// A click on an app: start it, toggle its single window, or show its windows to pick from.
+    fn app(&mut self, id: &str, at: At) {
+        let w = self.windows_of(id, at.monitor);
+        let away = w.contains(&self.st.active) && self.st.wins.iter().any(|x| x.hwnd == self.st.active && x.minimized);
+        let what = What::Windows(id.to_string());
+        let picker_pinned = self.is_open(&what, at.monitor) && !self.soft;
+        match app_click(&w, self.st.active, away, picker_pinned) {
+            AppClick::Launch => self.launch(id.to_string(), false),
+            AppClick::Minimize(h) => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
-                wins::minimize(w[i]);
+                wins::minimize(h);
             }
-            Some(_) => {
+            AppClick::Activate(h) => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                wins::activate(h);
             }
-            None => {
-                self.close(false);
-                self.poke(id, Poke::Hop(STEP));
-                wins::activate(first);
+            AppClick::CloseWindows => self.close(true),
+            AppClick::OpenWindows => {
+                let from = matches!(at.slot, Slot::Bar(_)).then_some(at.from);
+                self.open(what, Some(at.monitor), from);
             }
         }
     }
@@ -647,5 +645,53 @@ impl App {
         self.st.todos.retain(|t| !(t.done && t.day < today));
         let old = self.st.now - 90 * 86400;
         self.st.own.retain(|e| e.start > old);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppClick {
+    Launch,
+    Minimize(isize),
+    Activate(isize),
+    OpenWindows,
+    CloseWindows,
+}
+
+fn app_click(windows: &[isize], active: isize, active_minimized: bool, picker_pinned: bool) -> AppClick {
+    match windows {
+        [] => AppClick::Launch,
+        [only] => {
+            if *only == active && !active_minimized {
+                AppClick::Minimize(*only)
+            } else {
+                AppClick::Activate(*only)
+            }
+        }
+        _ => {
+            if picker_pinned {
+                AppClick::CloseWindows
+            } else {
+                AppClick::OpenWindows
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{app_click, AppClick};
+
+    #[test]
+    fn app_click_picks_windows_for_multi_window_apps() {
+        assert_eq!(app_click(&[], 0, false, false), AppClick::Launch);
+        assert_eq!(app_click(&[10], 99, false, false), AppClick::Activate(10));
+        assert_eq!(app_click(&[10], 10, true, false), AppClick::Activate(10));
+        assert_eq!(app_click(&[10], 10, false, false), AppClick::Minimize(10));
+        // Multi-window app opens the picker whether active or inactive, and even if hover-preview is soft-open.
+        assert_eq!(app_click(&[10, 20], 99, false, false), AppClick::OpenWindows);
+        assert_eq!(app_click(&[10, 20], 10, false, false), AppClick::OpenWindows);
+        assert_eq!(app_click(&[10, 20, 30], 20, false, false), AppClick::OpenWindows);
+        // Clicking the same app again while its picker is pinned closes it.
+        assert_eq!(app_click(&[10, 20], 10, false, true), AppClick::CloseWindows);
     }
 }

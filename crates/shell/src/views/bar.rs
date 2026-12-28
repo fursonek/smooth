@@ -456,6 +456,32 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// Bottom indicator segments for a running app: 1 dot/pill for 1 window, 2 for 2, 3 for 3+.
+pub fn window_dots(count: usize, on: bool, alert: bool, cx: f32, y: f32, h: f32, c: &Palette) -> Vec<(Rect, Color)> {
+    let n = count.min(3);
+    if n == 0 {
+        return vec![];
+    }
+    let col = if alert {
+        c.warn
+    } else if on {
+        c.accent
+    } else {
+        c.dim
+    };
+    let (seg, gap) = match (n, on) {
+        (1, true) => (16.0, 0.0),
+        (1, false) => (4.0, 0.0),
+        (2, true) => (8.4, 3.2),
+        (2, false) => (4.0, 3.2),
+        (_, true) => (6.0, 3.0),
+        (_, false) => (4.0, 3.0),
+    };
+    let total = n as f32 * seg + (n - 1) as f32 * gap;
+    let start = cx - total / 2.0;
+    (0..n).map(|i| (rect(start + i as f32 * (seg + gap), y, seg, h), col)).collect()
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
@@ -487,22 +513,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 None => Drawn::Letter(name),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
-            if !t.windows.is_empty() {
-                let w = if on {
-                    16.0
-                } else if t.windows.len() > 1 {
-                    9.0
-                } else {
-                    4.0
-                };
-                let col = if alert {
-                    c.warn
-                } else if on {
-                    c.accent
-                } else {
-                    c.faint
-                };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+            for (i, (dot_r, col)) in window_dots(t.windows.len(), on, alert, r.cx(), r.bottom() - 6.0, 3.4, &c).into_iter().enumerate() {
+                let key = if i == 0 { format!("dot:{}", t.id) } else { format!("dot{i}:{}", t.id) };
+                ui.out.sprites.push(Sprite { key, r: dot_r, draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
@@ -784,5 +797,40 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn window_dots_distinguish_window_counts_active_and_inactive() {
+        use super::*;
+        let pal = Palette::new(true, smooth_core::color::rgb(0x4c8bf5), 0.72);
+        let cx = 21.0;
+        assert!(window_dots(0, false, false, cx, 42.0, 3.4, &pal).is_empty());
+        assert!(window_dots(0, true, true, cx, 42.0, 3.4, &pal).is_empty());
+
+        for (count, expected) in [(1, 1), (2, 2), (3, 3), (5, 3)] {
+            for on in [false, true] {
+                let dots = window_dots(count, on, false, cx, 42.0, 3.4, &pal);
+                assert_eq!(dots.len(), expected);
+                // Centered around cx and fitting comfortably inside SLOT.
+                let left = dots.first().unwrap().0.x;
+                let right = dots.last().unwrap().0.right();
+                assert!(((left + right) / 2.0 - cx).abs() < 0.01);
+                assert!(right - left < SLOT - 12.0);
+                // Strict positive gap between adjacent segments.
+                for pair in dots.windows(2) {
+                    assert!(pair[1].0.x - pair[0].0.right() >= 2.9);
+                }
+                let want_col = if on { pal.accent } else { pal.dim };
+                assert!(dots.iter().all(|(_, col)| *col == want_col));
+            }
+            // Active segments are wider than inactive dots for every count.
+            let active = window_dots(count, true, false, cx, 42.0, 3.4, &pal);
+            let idle = window_dots(count, false, false, cx, 42.0, 3.4, &pal);
+            assert!(active[0].0.w > idle[0].0.w);
+        }
+
+        let alerted = window_dots(2, false, true, cx, 42.0, 3.4, &pal);
+        assert_eq!(alerted.len(), 2);
+        assert!(alerted.iter().all(|(_, col)| *col == pal.warn));
     }
 }
