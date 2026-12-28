@@ -28,6 +28,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Page::Manage => (g::FOLDER, tr("Backups")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
@@ -457,6 +458,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
+        Page::Manage => management(l),
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
@@ -464,6 +466,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("Smooth only syncs when you ask, using your own private smooth-config repository."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
@@ -526,4 +529,106 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+fn management(l: &mut List) {
+    use crate::manage::Action::*;
+    let m = &l.ui.st.manager;
+    if let Some(action) = m.busy {
+        let text = match action {
+            Connect => tr("Connecting to GitHub…"),
+            Upload => tr("Uploading settings…"),
+            Download => tr("Downloading settings…"),
+            _ => tr("Working on settings…"),
+        };
+        l.row(text, "", 0.0);
+        return;
+    }
+    if let Some(p) = &m.pending {
+        let (title, sub, confirm) = match p.action {
+            Upload => {
+                let Some(remote) = m.remote.as_ref() else { return };
+                let note = if remote.needs_repo() {
+                    tr("Create a private repository and upload settings?")
+                } else if remote.revision.is_none() {
+                    tr("Upload this computer's settings?")
+                } else {
+                    tr("Replace the settings on GitHub with this computer's copy?")
+                };
+                (tr("Private GitHub sync"), note, tr("Confirm upload"))
+            }
+            Download => (tr("Apply settings from GitHub?"), tr("The current settings will be backed up first."), tr("Apply settings")),
+            Restore => (tr("Restore previous settings?"), tr("The current settings will be backed up first."), tr("Restore")),
+            _ => (tr("Import this file?"), tr("The current settings will be backed up first."), tr("Import")),
+        };
+        l.row(title, sub, 0.0);
+        let destination = m.remote.as_ref().filter(|_| matches!(p.action, Download | Upload)).map(|r| format!("{}/settings.toml", r.name()));
+        if let Some(path) = &destination {
+            l.note(path);
+        }
+        let q = l.a.cut_top(47.0);
+        if !l.dry {
+            let mut q = q.inset(0.0, 6.0);
+            let w = l.ui.p.measure(confirm, 13.0, 600) + 38.0;
+            l.ui.button(q.cut_right(w), None, confirm, Kind::Primary, Act::Manage(Confirm)).detail = format!("{}, {sub}", destination.as_deref().unwrap_or(title));
+            q.cut_right(8.0);
+            let w = l.ui.p.measure(tr("Cancel"), 13.0, 600) + 32.0;
+            l.ui.button(q.cut_right(w), None, tr("Cancel"), Kind::Normal, Act::Manage(Cancel));
+        }
+        transfer_notes(l);
+        return;
+    }
+    l.section(tr("Local files"));
+    transfer_buttons(l, tr("Smooth configuration"), "TOML", &[(tr("Export"), g::UPLOAD, Export), (tr("Import"), g::DOWNLOAD, Import)]);
+    if m.backup {
+        l.button(tr("Previous settings"), tr("Saved before the last change"), tr("Restore"), Act::Manage(Restore));
+    } else {
+        l.row(tr("Previous settings"), tr("A backup will be created before settings are replaced."), 0.0);
+    }
+    l.section(tr("Private GitHub sync"));
+    if let Some(r) = &m.remote {
+        let status = if r.needs_repo() {
+            tr("Create the private repository on first upload")
+        } else if r.revision.is_some() {
+            tr("Private repository with saved settings")
+        } else {
+            tr("No configuration on GitHub yet.")
+        };
+        l.button(&r.name(), status, tr("Reconnect"), Act::Manage(Connect));
+        let mut buttons = vec![];
+        if m.can_upload() {
+            buttons.push((tr("Upload"), g::UPLOAD, Upload));
+        }
+        if r.revision.is_some() {
+            buttons.push((tr("Download"), g::DOWNLOAD, Download));
+        }
+        let title = if m.can_upload() { tr("Sync settings") } else { tr("Download first to prevent overwriting changes.") };
+        transfer_buttons(l, title, "settings.toml", &buttons);
+    } else {
+        l.button("GitHub", tr("Use Git Credential Manager from Git for Windows"), tr("Connect"), Act::Manage(Connect));
+        l.note(tr("Smooth only syncs when you ask, using your own private smooth-config repository."));
+    }
+    if !m.notice.is_empty() {
+        let q = l.a.cut_top(32.0).inset(5.0, 0.0);
+        if !l.dry {
+            let color = if m.error { l.ui.c.bad } else { l.ui.c.good };
+            l.ui.text(tr(m.notice), q, 12.5, 600, color);
+        }
+    }
+    transfer_notes(l);
+}
+fn transfer_notes(l: &mut List) {
+    l.section(tr("What is transferred"));
+    l.note(tr("Layout, appearance and shortcuts travel with you. Accounts, locations, feeds, pins, paths and privacy settings stay on this PC."));
+}
+fn transfer_buttons(l: &mut List, title: &str, sub: &str, choices: &[(&str, char, crate::manage::Action)]) {
+    let widths: Vec<f32> = choices.iter().map(|(label, _, _)| (l.ui.p.measure(label, 13.0, 600) + 48.0).max(86.0)).collect();
+    let total = widths.iter().sum::<f32>() + 8.0 * (choices.len() - 1) as f32;
+    if let Some(q) = l.row(title, sub, total) {
+        let mut x = q.right() - total;
+        for ((label, icon, action), w) in choices.iter().zip(widths) {
+            l.ui.button(rect(x, q.cy() - 16.0, w, 32.0), Some(*icon), label, Kind::Normal, Act::Manage(*action)).detail = title.into();
+            x += w + 8.0;
+        }
+    }
 }

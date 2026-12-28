@@ -85,10 +85,11 @@ pub enum Page {
     Ai,
     Feeds,
     Privacy,
+    Manage,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::Manage, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -226,6 +227,7 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     Claude(Claude),
+    Manage(crate::manage::Action),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -405,6 +407,7 @@ pub struct State {
     pub todos: Vec<Todo>,
     pub stash: Stash,
     pub screen: ScreenTime,
+    pub manager: crate::manage::Manager,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
@@ -490,6 +493,7 @@ impl State {
             todos: vec![],
             stash: Default::default(),
             screen: Default::default(),
+            manager: Default::default(),
             accounts: vec![],
             found: Default::default(),
             github: vec![],

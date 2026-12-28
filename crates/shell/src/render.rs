@@ -138,6 +138,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
+        "settings-sync" | "settings-upload" | "settings-changed" => {
+            st.manager = crate::manage::Manager::example(&st.cfg, name == "settings-upload", name == "settings-changed");
+            What::Settings(Page::Manage)
+        }
         "about" => {
             st.update = new_version(true);
             What::Settings(Page::About)

@@ -132,6 +132,25 @@ Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
+## Moving settings to another PC
+
+Open *Settings → Backups*. **Export** saves a TOML file. On another PC, choose **Import**, open the file and confirm.
+You can also import a complete `config.toml` from Smooth. Only open files you trust. **Restore** brings back the previous settings.
+Each import, download or restore saves a local backup before it replaces anything, so you can undo a restore too.
+
+You can also move settings through your own private GitHub repository. This is manual. If you have changed settings on both PCs,
+export a copy first. Smooth replaces the shared settings together and does not merge edits.
+
+1. Install [Git for Windows](https://gitforwindows.org/) with Git Credential Manager on both PCs. File transfers work without Git.
+2. Choose **Connect** and check the GitHub account shown. Choose **Upload** and confirm the destination. The first upload creates
+   a private `smooth-config` repository if needed and commits `settings.toml`. GitHub keeps the history.
+3. On the other PC, connect to the same account, choose **Download** and confirm. Download before uploading if the file has changed
+   since the last sync or this PC has never seen it.
+
+Layout, appearance, keyboard shortcuts, language and display preferences travel. Names, accounts, location, calendar links, data
+sources, privacy choices, startup, taskbar replacement, installed fonts, pins, app paths and custom icons stay on this PC.
+Keep the repository private and check who else has access to it.
+
 ## What it costs
 
 Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
@@ -150,7 +169,7 @@ time at rest comes from reading the load for the islands every two seconds, and 
 
 ## Privacy
 
-There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
+There is no telemetry and no Smooth account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
 day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
 else talks to the network only once you switch it on:
 
@@ -158,6 +177,7 @@ else talks to the network only once you switch it on:
 |---|---|
 | New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
+| Settings sync | on request, selected preferences in your own private GitHub repository |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |

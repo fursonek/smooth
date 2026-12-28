@@ -255,6 +255,7 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        st.manager.init();
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
@@ -1122,6 +1123,7 @@ impl App {
                 }
                 self.limits();
             }
+            Msg::SettingsTransfer(before, result) => self.transfer_done(before, result),
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
                 if st.update.busy() {
@@ -2160,7 +2162,8 @@ impl App {
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
         }
-        if was.ai != now.ai {
+        // Applying display preferences should never re-read a user's accounts or feeds.
+        if was.ai.t3 != now.ai.t3 || was.ai.claude != now.ai.claude || was.ai.codex != now.ai.codex || was.ai.sources != now.ai.sources {
             self.after(Tick::Limits, 0);
         }
         if now.general.updates && !was.general.updates {

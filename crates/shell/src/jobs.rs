@@ -56,6 +56,7 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
+    SettingsTransfer(Box<smooth_core::config::Config>, smooth_core::cloud::Result<crate::manage::Outcome>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),

@@ -2,6 +2,7 @@
 pub mod agents;
 pub mod bubble;
 pub mod calc;
+pub mod cloud;
 pub mod codes;
 pub mod config;
 pub mod date;
@@ -19,6 +20,7 @@ pub mod stash;
 pub mod store;
 pub mod tasks;
 pub mod toast;
+pub mod transfer;
 pub mod tray_menu;
 pub mod usage;
 
