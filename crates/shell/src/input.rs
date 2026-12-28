@@ -897,7 +897,7 @@ impl App {
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
         let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
-        let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Pill)).unwrap_or_default();
+        let r = self.screen(monitor).and_then(|s| s.island(Island::Pill).or_else(|| s.island(Island::Status))).unwrap_or_default();
         At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
     }
     /// The surface that has the keyboard.
@@ -1265,11 +1265,19 @@ impl App {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
-                    (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
-                    if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
-                        self.open_soft(What::Home, m, r);
+                if self.shown.panel.is_none() && self.st.cfg.home.stash {
+                    let screen = &self.screens[n];
+                    // Когда капсулы нет, перетаскивание на часы открывает те же сохранённые элементы.
+                    let from = match screen.hit(&self.st, x, y) {
+                        Some((Slot::Bar(Island::Pill), _)) => screen.island(Island::Pill),
+                        Some((slot @ Slot::Bar(Island::Status), Some(place))) if !self.st.cfg.bar.show_greeting => {
+                            screen.spot(slot, place).filter(|(s, _)| matches!(s.act, Act::Toggle(What::Home))).map(|(_, r)| r)
+                        }
+                        _ => None,
+                    };
+                    if let Some(r) = from {
+                        (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
+                        self.open_soft(What::Home, screen.m.id, r);
                     }
                 }
                 self.cancel(Tick::Unhover);

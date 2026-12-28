@@ -109,6 +109,7 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    Clipboard,
 }
 
 impl Island {
@@ -126,6 +127,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::Clipboard,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -204,6 +206,8 @@ pub struct Bar {
     pub labels: bool,
     pub disk: DiskShows,
     pub keyboard_indicator: KeyboardIndicator,
+    /// Приветствие на панели, пока капсула не показывает события.
+    pub show_greeting: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -214,6 +218,16 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// Кнопка открывает существующую историю без изменения настроек приватности.
+    pub fn toggle_clipboard(&mut self) {
+        if self.order.contains(&Island::Clipboard) {
+            self.order.retain(|i| *i != Island::Clipboard);
+        } else {
+            let at = self.order.iter().position(|i| *i == Island::Pill).map_or(0, |i| i + 1);
+            self.order.insert(at, Island::Clipboard);
+        }
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -357,6 +371,7 @@ impl Default for Bar {
             labels: true,
             disk: DiskShows::Free,
             keyboard_indicator: KeyboardIndicator::default(),
+            show_greeting: true,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -486,6 +501,33 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clipboard_button_is_opt_in_movable_and_independent_of_history() {
+        let old = Config::parse("[bar]\norder = ['status', 'pill', 'apps', 'show-desktop']\nshow_greeting = false\n[feeds]\nclipboard = false");
+        let mut c = old.clone();
+        c.bar.toggle_clipboard();
+        use Island::*;
+        assert_eq!(c.bar.order, [Status, Pill, Clipboard, Apps, ShowDesktop]);
+        assert!(!c.feeds.clipboard && !c.bar.show_greeting);
+        crate::layout::move_item(&mut c.bar.order, 2, 0);
+        let mut saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved, c);
+        saved.bar.toggle_clipboard();
+        assert_eq!(saved, old);
+    }
+
+    #[test]
+    fn greeting_is_optional_without_losing_the_name_or_pill_position() {
+        let old = Config::parse("[general]\nname = 'Ada'\n[bar]\norder = ['status', 'pill', 'apps']\nkeyboard_indicator = 'text'");
+        assert!(old.bar.show_greeting);
+        let mut c = old.clone();
+        c.bar.show_greeting = false;
+        let mut saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved, c);
+        saved.bar.show_greeting = true;
+        assert_eq!(saved, old);
+    }
+
     #[test]
     fn old_profiles_keep_the_flag_and_their_bar_settings() {
         let c = Config::parse("[general]\nname = 'Ada'\n[bar]\nedge = 'top'\nicon_size = 24.0\npins = ['chat', 'notes']");

@@ -78,7 +78,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::ShowDesktop | Island::Clipboard => Some(s.label.clone()),
             _ => None,
         };
     }
@@ -140,6 +140,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Clipboard => Some((tr("Clipboard").into(), Act::Toggle(What::Clips))),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -268,6 +269,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        // На панели не отображаем ни содержимое, ни число сохранённых записей.
+        Island::Clipboard => return f.add(H, |ui, r| ui.p.icon(g::PASTE, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -559,6 +562,7 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
+        Pill::Idle if !st.cfg.bar.show_greeting => {}
         Pill::Idle => {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
@@ -775,6 +779,65 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clock_clipboard_and_start_are_independent_buttons() {
+        use super::*;
+        use smooth_compose::Gfx;
+        use smooth_core::stash::StashKind;
+        use windows::Win32::System::WinRT::*;
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = Gfx::new().unwrap();
+        let ctx = Ctx { apps: 4, monitor: 1, w: 1366.0, h: 768.0 };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.stash.push(StashKind::Text("sample text".into()), 1, None);
+        let controls = |st: &State| {
+            let mut out = Out::default();
+            gfx.offscreen(612, 620, 1.0, |p| {
+                let mut ui = Ui::new(p, st, ctx);
+                crate::views::settings::body(&mut ui, Page::Bar);
+                out = ui.out;
+            })
+            .unwrap();
+            out.spots
+        };
+        let original = st.cfg.clone();
+        // Два независимых переключателя, у каждого ровно один пункт в настройках.
+        for (label, before) in [("Show greeting", true), ("Clipboard", false)] {
+            let items = controls(&st);
+            let mut matching = items.iter().filter(|s| s.label == tr(label));
+            let spot = matching.next().unwrap();
+            assert!(matching.next().is_none());
+            assert_eq!(spot.role, Role::Toggle(before));
+            let Act::Set(change) = &spot.act else { panic!("missing toggle") };
+            change(&mut st.cfg);
+            assert!(controls(&st).iter().any(|s| s.label == tr(label) && s.role == Role::Toggle(!before)));
+        }
+        assert!(!st.cfg.bar.show_greeting);
+        assert!(st.cfg.bar.order.contains(&Island::Clipboard));
+        assert_eq!(st.cfg.feeds, original.feeds);
+        assert_eq!(st.cfg.home, original.home);
+        assert_eq!(st.cfg.general, original.general);
+        for (i, target) in [(Island::Status, What::Home), (Island::Clipboard, What::Clips), (Island::Apps, What::Start)] {
+            let (w, h) = size(&st, &gfx.shared, ctx, i);
+            gfx.offscreen(w as u32, h as u32, 1.0, |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                draw(&mut ui, i);
+                let buttons = ui.out.spots;
+                assert_eq!(buttons.iter().filter(|s| matches!(&s.act, Act::Toggle(w) if *w == target)).count(), 1);
+                if i == Island::Clipboard {
+                    assert_eq!(buttons.len(), 1);
+                    assert_eq!(buttons[0].role, Role::Button);
+                    assert_eq!(buttons[0].label, tr("Clipboard"));
+                    assert_eq!(buttons[0].tip.as_deref(), Some(tr("Clipboard")));
+                    assert!(buttons[0].detail.is_empty());
+                }
+            })
+            .unwrap();
+        }
+    }
+
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

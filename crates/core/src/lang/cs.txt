@@ -559,3 +559,4 @@ Keyboard layout = Rozložení klávesnice
 Flag = Vlajka
 Text = Text
 Hide = Skrýt
+Show greeting = Zobrazovat pozdrav

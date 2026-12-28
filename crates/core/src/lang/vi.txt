@@ -562,3 +562,4 @@ Keyboard layout = Bố cục bàn phím
 Flag = Cờ
 Text = Văn bản
 Hide = Ẩn
+Show greeting = Hiện lời chào

@@ -1,5 +1,5 @@
 //! Where the islands of one screen go.
-use crate::state::State;
+use crate::state::{Pill, State};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
@@ -18,7 +18,9 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    // Убираем только пустую капсулу. Для событий и раскрытых панелей сохраняем её место в порядке островков.
+    let show_pill = st.cfg.bar.show_greeting || matches!(grown, Some((Island::Pill, _))) || st.pill() != Pill::Idle;
+    let mut items: Vec<_> = order.iter().filter(|i| **i != Island::Pill || show_pill).map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
@@ -32,7 +34,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
         let far = |i: &Item<Island>| order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
-        let Some(out) = items.iter().filter(|i| !i.kind.fixed()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
+        // Даже на узком экране нельзя удалить островок с открытым окном буфера обмена.
+        let removable = |i: &&Item<Island>| !i.kind.fixed() && grown.is_none_or(|(owner, _)| owner != i.kind);
+        let Some(out) = items.iter().filter(removable).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
         items.retain(|i| i.kind != out);
     }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
@@ -118,6 +122,62 @@ mod tests {
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
     }
+    #[test]
+    fn idle_greeting_releases_space_but_events_and_open_panels_keep_their_anchor() {
+        use crate::state::{Timer, What};
+        use crate::views;
+        use std::time::{Duration, Instant};
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1366.0, 768.0);
+        st.cfg.bar.order = vec![Island::Status, Island::Pill, Island::Apps];
+        st.cfg.bar.toggle_clipboard();
+        let order = st.cfg.bar.order.clone();
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.show_greeting = true;
+            let before = islands(&st, &sh, &mut ctx, None);
+            assert_eq!(before.iter().map(|p| p.0).collect::<Vec<_>>(), order);
+            st.cfg.bar.show_greeting = false;
+            let compact = islands(&st, &sh, &mut ctx, None);
+            assert_eq!(compact.iter().map(|p| p.0).collect::<Vec<_>>(), [Island::Status, Island::Clipboard, Island::Apps]);
+            assert_eq!(compact[0].1.right() + GAP, compact[1].1.x);
+            assert_eq!(compact[1].1.right() + GAP, compact[2].1.x);
+            assert_eq!(compact[1].1.w, bar::H);
+            let until = Instant::now() + Duration::from_secs(30);
+            st.volume_until = Some(until);
+            assert_eq!(islands(&st, &sh, &mut ctx, None)[1].0, Island::Pill);
+            st.volume_until = None;
+            st.timer = Some(Timer { total: 30, ends: until, paused: None, focus: false });
+            assert_eq!(islands(&st, &sh, &mut ctx, None)[1].0, Island::Pill);
+            st.timer = None;
+            for what in [What::Home, What::Start, What::Clips] {
+                let owner = crate::overlay::grows_from(&st, &what).unwrap();
+                let size = views::size(&st, &sh, ctx, &what);
+                let open = islands(&st, &sh, &mut ctx, Some((owner, size)));
+                let r = open.iter().find(|p| p.0 == owner).unwrap().1;
+                assert_eq!((r.w, r.h), size);
+                assert!(r.x >= 0.0 && r.right() <= ctx.w && r.y >= 0.0 && r.bottom() <= ctx.h);
+            }
+            assert_eq!(islands(&st, &sh, &mut ctx, None), compact);
+            assert_eq!(st.cfg.bar.order, order);
+        }
+    }
+
+    #[test]
+    fn clipboard_can_open_on_a_narrow_screen_even_when_its_button_does_not_fit() {
+        use crate::state::What;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(540.0, 960.0);
+        st.cfg.bar.show_greeting = false;
+        st.cfg.bar.toggle_clipboard();
+        st.tasks = (0..20).map(|i| smooth_core::tasks::Task { id: i.to_string(), ..Default::default() }).collect();
+        let size = crate::views::size(&st, &sh, ctx, &What::Clips);
+        let open = islands(&st, &sh, &mut ctx, Some((Island::Clipboard, size)));
+        let r = open.iter().find(|p| p.0 == Island::Clipboard).unwrap().1;
+        assert_eq!((r.w, r.h), size);
+        assert!(r.x >= 0.0 && r.right() <= ctx.w);
+    }
+
     #[test]
     fn tray_only_takes_space_for_visible_pins() {
         let sh = shared();

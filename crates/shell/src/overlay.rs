@@ -48,6 +48,8 @@ pub struct Cargo {
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     if st.cfg.bar.floating_panels {
         None
+    } else if *w == What::Clips && st.cfg.bar.order.contains(&Island::Clipboard) {
+        Some(Island::Clipboard)
     } else {
         panel_owner(w)
     }
@@ -998,6 +1000,23 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }
     }
+    #[test]
+    fn clipboard_button_keeps_start_and_clock_actions_separate() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.bar.show_greeting = false;
+        st.cfg.bar.toggle_clipboard();
+        assert_eq!(grows_from(&st, &What::Clips), Some(Island::Clipboard));
+        for other in [What::Home, What::Start] {
+            assert_eq!(grows_from(&st, &other), Some(Island::Pill));
+        }
+        st.cfg.bar.floating_panels = true;
+        assert_eq!(grows_from(&st, &What::Clips), None);
+        st.cfg.bar.toggle_clipboard();
+        st.cfg.bar.floating_panels = false;
+        assert_eq!(grows_from(&st, &What::Clips), Some(Island::Pill));
+    }
+
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {
         let away = Scene { away: true, ..Default::default() };

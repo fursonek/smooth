@@ -561,3 +561,4 @@ Keyboard layout = Klavye düzeni
 Flag = Bayrak
 Text = Metin
 Hide = Gizle
+Show greeting = Karşılamayı göster

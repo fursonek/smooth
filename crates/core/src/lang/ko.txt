@@ -560,3 +560,4 @@ Keyboard layout = 키보드 레이아웃
 Flag = 국기
 Text = 텍스트
 Hide = 숨기기
+Show greeting = 인사말 표시

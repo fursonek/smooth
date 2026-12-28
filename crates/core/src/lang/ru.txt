@@ -558,3 +558,4 @@ Keyboard layout = Раскладка клавиатуры
 Flag = Флаг
 Text = Текст
 Hide = Скрыть
+Show greeting = Показывать приветствие

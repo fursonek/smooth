@@ -558,3 +558,4 @@ Keyboard layout = Układ klawiatury
 Flag = Flaga
 Text = Tekst
 Hide = Ukryj
+Show greeting = Pokaż powitanie

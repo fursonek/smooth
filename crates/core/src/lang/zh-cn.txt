@@ -561,3 +561,4 @@ Keyboard layout = 键盘布局
 Flag = 国旗
 Text = 文本
 Hide = 隐藏
+Show greeting = 显示问候语

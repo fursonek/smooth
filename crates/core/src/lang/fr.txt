@@ -559,3 +559,4 @@ Keyboard layout = Disposition du clavier
 Flag = Drapeau
 Text = Texte
 Hide = Masquer
+Show greeting = Afficher le message de bienvenue

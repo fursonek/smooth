@@ -561,3 +561,4 @@ Keyboard layout = Distribución del teclado
 Flag = Bandera
 Text = Texto
 Hide = Ocultar
+Show greeting = Mostrar saludo

@@ -558,3 +558,4 @@ Keyboard layout = Layout tastiera
 Flag = Bandiera
 Text = Testo
 Hide = Nascondi
+Show greeting = Mostra saluto

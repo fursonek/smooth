@@ -559,3 +559,4 @@ Keyboard layout = Billentyűzetkiosztás
 Flag = Zászló
 Text = Szöveg
 Hide = Elrejtés
+Show greeting = Üdvözlés megjelenítése

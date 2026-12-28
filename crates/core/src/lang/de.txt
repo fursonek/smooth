@@ -559,3 +559,4 @@ Keyboard layout = Tastaturlayout
 Flag = Flagge
 Text = Text
 Hide = Ausblenden
+Show greeting = Begrüßung anzeigen

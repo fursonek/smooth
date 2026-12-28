@@ -40,6 +40,10 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        st.cfg.bar.show_greeting = !has("no-greeting");
+        if has("clipboard") {
+            st.cfg.bar.toggle_clipboard();
+        }
         if let Some(layout) = val("layout") {
             st.keyboard = os::keyboard::from_language_id(match layout {
                 "ru" => 0x0419,
@@ -71,7 +75,7 @@ pub fn run(args: &[String]) -> Result<()> {
             let staged = || {
                 let mut layer = demo(!has("light"), None, val("accent").and_then(Color::parse));
                 layer.keyboard = st.keyboard.clone();
-                layer.cfg.bar.keyboard_indicator = st.cfg.bar.keyboard_indicator;
+                layer.cfg.bar = st.cfg.bar.clone();
                 let mut st = layer;
                 st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
                 if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
@@ -90,7 +94,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, name, scale)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -111,6 +115,57 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "status" => What::Island(Island::Status),
+        "bar-idle" | "bar-volume" | "apps-before" | "apps-after" | "apps-menu" => {
+            // Для иллюстраций используем только стандартные приложения и вымышленные окна.
+            let ru = smooth_core::i18n::language_code() == "ru";
+            if ru {
+                st.cfg.general.name = "Ада".into();
+                for (i, title) in [(0, "Проводник"), (1, "Блокнот"), (2, "Калькулятор"), (4, "Терминал"), (5, "Edge"), (7, "Параметры")] {
+                    st.apps[i].name = title.into();
+                }
+            }
+            st.apps[5].name = "Edge".into();
+            let terminal = st.apps[4].id.clone();
+            st.code = None;
+            st.track = None;
+            st.events.clear();
+            st.own.clear();
+            st.cfg.bar.order.retain(|i| matches!(i, Island::Status | Island::Pill | Island::Clipboard | Island::Apps));
+            st.tasks.retain(|t| t.id != "Notes");
+            if name == "apps-menu" {
+                return Some(vec![What::Menu(Menu::App(terminal))]);
+            }
+            if name == "apps-after" {
+                let mut order: Vec<_> = st.tasks.iter().map(|t| t.id.clone()).collect();
+                let position = order.iter().position(|id| *id == terminal)?;
+                smooth_core::layout::move_item(&mut order, position, 0);
+                let pins = smooth_core::tasks::priority_pins(&order, st.pins(), &terminal);
+                let windows = st.tasks.iter().enumerate().map(|(i, t)| (i as isize + 1, t.id.clone())).collect::<Vec<_>>();
+                let apps = smooth_core::tasks::arrange(&mut order, &pins, &windows, &[]);
+                st.tasks.sort_by_key(|t| apps.iter().position(|a| a.id == t.id));
+                st.cfg.bar.pins = Some(pins);
+            }
+            if name == "bar-volume" {
+                st.volume_until = Some(Instant::now() + Duration::from_secs(60));
+            }
+            return Some(vec![]);
+        }
+        "clips-demo" => {
+            st.stash = Default::default();
+            let lines = if smooth_core::i18n::language_code() == "ru" {
+                ["Проверить макеты в светлой теме", "https://github.com/fursonek/smooth", "Встреча в пятницу в 15:00", "Отправить фотографии с прогулки", "Наброски для новой панели"]
+            } else {
+                ["Check layouts in light mode", "https://github.com/fursonek/smooth", "Meet on Friday at 3 pm", "Send the photos from our walk", "Ideas for the new bar"]
+            };
+            for (i, text) in lines.into_iter().enumerate() {
+                st.stash.push(StashKind::Text(text.into()), os::util::now() - 60 * (lines.len() - i) as i64, None);
+            }
+            st.stash.items[0].pinned = true;
+            st.field = Some(Field::Clips);
+            st.clips = st.stash.find("", st.sort);
+            st.selected = st.newest();
+            What::Clips
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -472,10 +527,13 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], name: &str, scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
+        None if matches!(name, "apps-before" | "apps-after") => (352.0, 222.0),
+        None if name == "bar-idle" => (800.0, 100.0),
+        None if name == "bar-volume" => (904.0, 100.0),
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -489,10 +547,22 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
         }
         match list.first() {
+            None if matches!(name, "apps-before" | "apps-after") => {
+                // На обоих кадрах оставляем четыре места и один и тот же масштаб.
+                ctx.apps = 4;
+                for (what, y) in [(What::Island(Island::Apps), 26.0), (What::Widget(Island::Apps), 80.0)] {
+                    let (width, height) = views::size(st, sh, ctx, &what);
+                    let r = rect((w - width) / 2.0, y, width, height);
+                    glass(p, st, r, views::radius(&what, height));
+                    view(p, st, ctx, &what, r);
+                }
+            }
             None => {
+                ctx.w = w;
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    let dy = if name == "bar" { h - ctx.h } else { (h - r.h) / 2.0 - r.y };
+                    let r = r.offset(0.0, dy);
                     let what = What::Island(i);
                     glass(p, st, r, views::radius(&what, r.h));
                     view(p, st, ctx, &what, r);
