@@ -123,6 +123,14 @@ impl Animated {
         *self = Self { spring, from: x, velocity: v, target, start: now, instant: (x - target).abs() < 1e-4 && v.abs() < 1e-3 };
         v
     }
+    /// Head for `target` from an explicit position and velocity (e.g. after shifting coordinates).
+    pub fn go_from(&mut self, now: Instant, from: f32, velocity: f32, target: f32, spring: Option<Spring>) {
+        let Some(spring) = spring else {
+            self.set(target);
+            return;
+        };
+        *self = Self { spring, from, velocity, target, start: now, instant: (from - target).abs() < 1e-4 && velocity.abs() < 1e-3 };
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -289,6 +297,24 @@ mod tests {
         a.go(mid, 20.0, Some(Spring::new(19.0, 1.0)));
         let (x2, v2) = a.at(mid);
         assert!((x - x2).abs() < 1e-3 && (v - v2).abs() < 1e-2 && v > 0.0);
+    }
+
+    #[test]
+    fn go_from_preserves_shifted_position_and_velocity() {
+        let t0 = Instant::now();
+        let spring = Spring::new(15.0, 1.0);
+        let mut a = Animated::new(5000.0);
+        a.go(t0, 6200.0, Some(spring));
+        let mid = t0 + Duration::from_millis(80);
+        let (x, v) = a.at(mid);
+        let shift = 3000.0;
+        let mut b = Animated::new(0.0);
+        b.go_from(mid, x - shift, v, 6200.0 - shift, Some(spring));
+        let later = mid + Duration::from_millis(60);
+        let (xa, va) = a.at(later);
+        let (xb, vb) = b.at(later);
+        assert!((xa - shift - xb).abs() < 1e-2, "position mismatch: {} vs {}", xa - shift, xb);
+        assert!((va - vb).abs() < 1e-1, "velocity mismatch: {va} vs {vb}");
     }
 
     #[test]

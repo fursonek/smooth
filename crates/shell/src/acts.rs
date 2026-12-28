@@ -37,7 +37,7 @@ impl App {
         self.st.cal_month = (y, m);
         let first = smooth_core::date::Date::new(y, m, 1).week_start(self.st.cfg.general.week_starts_monday);
         let weeks = (first.days() - self.st.cal_origin().days()) / 7;
-        let recentered = !(8..=140).contains(&weeks);
+        let recentered = !(16..=186).contains(&weeks);
         if recentered {
             self.st.cal_anchor = smooth_core::date::Date::new(y, m, 1);
         }
@@ -47,7 +47,11 @@ impl App {
             if let Some((n, slot)) = self.front() {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
                     let what = s.what.clone();
-                    s.page.cal_scroll_to(cx, &what, to, animate && !recentered)
+                    if recentered {
+                        s.page.cal_recenter(cx, &what, to)
+                    } else {
+                        s.page.cal_scroll_to(cx, &what, to, animate)
+                    }
                 });
             }
         }
@@ -66,7 +70,11 @@ impl App {
             if let Some((n, slot)) = self.front() {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
                     let what = s.what.clone();
-                    s.page.cal_scroll_to(cx, &what, to, animate && !recentered)
+                    if recentered {
+                        s.page.cal_recenter(cx, &what, to)
+                    } else {
+                        s.page.cal_scroll_to(cx, &what, to, animate)
+                    }
                 });
             }
         }

@@ -633,10 +633,46 @@ impl App {
             let months = full && self.st.cal_view == CalendarView::Months;
             let rows = if full || self.st.month { 6 } else { 1 };
             let step_px = if months { crate::views::home::CAL_MONTH_ROW } else { 40.0 };
+            let delta_px = -delta as f32 / 120.0 * step_px;
+            // If this notch enters the recenter zone, shift `cal_anchor` and translate the running
+            // spring atomically so on-screen dates, position, and velocity stay identical.
+            let pos = self.screens[n].surface(slot).and_then(|s| Some((s.page.cal_scroll_y()?, s.page.cal_scroll_vis()?)));
+            let mut shift_px = None;
+            if let Some((y_px, vis_px)) = pos {
+                let next_y = y_px + delta_px;
+                if months {
+                    let row_h = crate::views::home::CAL_MONTH_ROW;
+                    let limit = ((crate::views::home::CAL_MONTH_YEARS - 1) * 4) as f32 * row_h;
+                    if next_y < row_h * 4.0 || next_y > limit - row_h * 4.0 {
+                        let old_origin = self.st.cal_months_origin_year();
+                        let mid = (0.5 * (y_px + vis_px)).clamp(0.0, limit);
+                        self.st.cal_anchor.y = self.st.cal_visible_year(mid);
+                        let shift = self.st.cal_months_origin_year() - old_origin;
+                        if shift != 0 {
+                            shift_px = Some((shift * 4) as f32 * row_h);
+                        }
+                    }
+                } else {
+                    let limit = (crate::views::home::CAL_WEEKS - rows) as f32 * 40.0;
+                    if next_y < 640.0 || next_y > limit - 640.0 {
+                        let old_origin = self.st.cal_origin();
+                        let mid = (0.5 * (y_px + vis_px)).clamp(0.0, limit);
+                        let vis = self.st.cal_visible_month(mid, rows);
+                        self.st.cal_anchor = smooth_core::date::Date::new(vis.0, vis.1, 1);
+                        let shift = (self.st.cal_origin().days() - old_origin.days()) / 7;
+                        if shift != 0 {
+                            shift_px = Some(shift as f32 * 40.0);
+                        }
+                    }
+                }
+            }
             let mut scroll_y = None;
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
                 let what = s.what.clone();
-                let res = s.page.cal_scroll(cx, &what, -delta as f32 / 120.0 * step_px);
+                let res = match shift_px {
+                    Some(shift) => s.page.cal_recenter_and_scroll(cx, &what, shift, delta_px),
+                    None => s.page.cal_scroll(cx, &what, delta_px),
+                };
                 scroll_y = s.page.cal_scroll_y();
                 res
             });
@@ -647,35 +683,10 @@ impl App {
                         self.st.cal_month.0 = vis_y;
                         self.dirty |= topic::VIEW;
                     }
-                    let row_h = crate::views::home::CAL_MONTH_ROW;
-                    let limit = ((crate::views::home::CAL_MONTH_YEARS - 1) * 4) as f32 * row_h;
-                    if y_px < row_h * 4.0 || y_px > limit - row_h * 4.0 {
-                        let old_origin = self.st.cal_months_origin_year();
-                        self.st.cal_anchor.y = vis_y;
-                        let shift = self.st.cal_months_origin_year() - old_origin;
-                        let new_y = (y_px - (shift * 4) as f32 * row_h).clamp(0.0, limit);
-                        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
-                            let what = s.what.clone();
-                            s.page.cal_scroll_to(cx, &what, new_y, false)
-                        });
-                        self.dirty |= topic::VIEW;
-                    }
                 } else {
                     let vis = self.st.cal_visible_month(y_px, rows);
                     if vis != self.st.cal_month {
                         self.st.cal_month = vis;
-                        self.dirty |= topic::VIEW;
-                    }
-                    let limit = (crate::views::home::CAL_WEEKS - rows) as f32 * 40.0;
-                    if y_px < 160.0 || y_px > limit - 160.0 {
-                        let old_origin = self.st.cal_origin();
-                        self.st.cal_anchor = smooth_core::date::Date::new(vis.0, vis.1, 1);
-                        let shift = (self.st.cal_origin().days() - old_origin.days()) / 7;
-                        let new_y = (y_px - shift as f32 * 40.0).clamp(0.0, limit);
-                        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
-                            let what = s.what.clone();
-                            s.page.cal_scroll_to(cx, &what, new_y, false)
-                        });
                         self.dirty |= topic::VIEW;
                     }
                 }

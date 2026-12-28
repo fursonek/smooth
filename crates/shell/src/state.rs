@@ -677,27 +677,54 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
+    /// Number of events (own ones included) on each day in `[origin, origin + days)`.
+    pub fn cal_day_counts(&self, origin: Date, days: usize) -> Vec<u8> {
+        let mut counts = vec![0u8; days];
+        if days == 0 {
+            return counts;
+        }
+        let o = origin.days();
+        let last = days as i64 - 1;
+        let day_secs = smooth_core::date::DAY;
+        for e in &self.events {
+            let d0 = e.start.div_euclid(day_secs) - o;
+            let d1 = e.end.max(e.start.saturating_add(1)).saturating_sub(1).div_euclid(day_secs) - o;
+            if d1 < 0 || d0 > last {
+                continue;
+            }
+            for i in d0.max(0)..=d1.min(last) {
+                counts[i as usize] = counts[i as usize].saturating_add(1);
+            }
+        }
+        for e in &self.own {
+            let d = e.start.div_euclid(day_secs) - o;
+            if (0..=last).contains(&d) {
+                counts[d as usize] = counts[d as usize].saturating_add(1);
+            }
+        }
+        counts
+    }
     /// Whether a calendar month has any events, own ones included.
     pub fn month_has_events(&self, y: i32, m: u8) -> bool {
         let first = Date::new(y, m, 1);
         let (a, b) = (first.at(0), first.add(first.month_len() as i64).at(0));
         self.events.iter().any(|e| e.start < b && e.end.max(e.start + 1) > a) || self.own.iter().any(|e| e.start >= a && e.start < b)
     }
-    /// First day of the continuous scrollable calendar strip (52 weeks before `cal_anchor`).
+    /// First day of the continuous scrollable calendar strip (104 weeks before `cal_anchor`).
     pub fn cal_origin(&self) -> Date {
-        Date::new(self.cal_anchor.y, self.cal_anchor.m, 1).week_start(self.cfg.general.week_starts_monday).add(-52 * 7)
+        Date::new(self.cal_anchor.y, self.cal_anchor.m, 1).week_start(self.cfg.general.week_starts_monday).add(-104 * 7)
     }
     /// Scroll offset in UI pixels where `cal_month` starts at row 0.
     pub fn cal_month_scroll(&self) -> f32 {
         let first = Date::new(self.cal_month.0, self.cal_month.1, 1).week_start(self.cfg.general.week_starts_monday);
         let weeks = (first.days() - self.cal_origin().days()) / 7;
-        weeks.clamp(0, 150) as f32 * 40.0
+        weeks.clamp(0, (crate::views::home::CAL_WEEKS - 6) as i64) as f32 * 40.0
     }
     /// Scroll offset in UI pixels where `day`'s week sits at row 0 (for 1-week compact mode).
     pub fn cal_week_scroll(&self, day: Date) -> f32 {
         let first = day.week_start(self.cfg.general.week_starts_monday);
         let weeks = (first.days() - self.cal_origin().days()) / 7;
-        weeks.clamp(0, 155) as f32 * 40.0
+        weeks.clamp(0, (crate::views::home::CAL_WEEKS - 1) as i64) as f32 * 40.0
     }
     /// Which `(year, month)` owns the middle of the visible calendar viewport at `scroll_y`.
     pub fn cal_visible_month(&self, scroll_y: f32, rows: usize) -> (i32, u8) {
@@ -803,5 +830,106 @@ mod tests {
         let y_2026 = st.cal_year_scroll();
         assert_eq!(st.cal_visible_year(y_2026), 2026);
         assert_eq!(st.cal_visible_year(y_2026 + 4.0 * 65.5), 2027);
+    }
+    #[test]
+    fn calendar_recenter_preserves_dates_when_scrolling_fast_up_or_down() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let start = Date::new(2026, 12, 28);
+        st.day = start;
+        st.cal_anchor = start;
+        st.cal_month = (2026, 12);
+        let rows = 6usize;
+        let limit = (crate::views::home::CAL_WEEKS - rows) as f32 * 40.0;
+        let day_at = |st: &State, y_px: f32| st.cal_origin().add((y_px / 40.0).round() as i64 * 7);
+        // Simulate scrolling down rapidly across 10 years with visual position lagging 600px behind target.
+        let mut y_px = st.cal_month_scroll();
+        for _ in 0..550 {
+            let delta_px = 40.0;
+            let vis_px = (y_px - 600.0).max(0.0);
+            let before_vis = day_at(&st, vis_px);
+            let before_y = day_at(&st, y_px);
+            if y_px + delta_px > limit - 640.0 {
+                let old_origin = st.cal_origin();
+                let mid = (0.5 * (y_px + vis_px)).clamp(0.0, limit);
+                let m = st.cal_visible_month(mid, rows);
+                st.cal_anchor = Date::new(m.0, m.1, 1);
+                let shift = (st.cal_origin().days() - old_origin.days()) / 7;
+                let shift_px = shift as f32 * 40.0;
+                let new_vis = vis_px - shift_px;
+                let new_y = y_px - shift_px;
+                assert!(new_vis >= 0.0 && new_vis <= limit, "new_vis out of range: {new_vis}");
+                assert!(new_y >= 0.0 && new_y <= limit, "new_y out of range: {new_y}");
+                assert_eq!(day_at(&st, new_vis), before_vis, "visible date jumped on downward recenter");
+                assert_eq!(day_at(&st, new_y), before_y, "target date jumped on downward recenter");
+                y_px = new_y;
+            }
+            y_px += delta_px;
+        }
+        // Now scroll up rapidly across 10 years with visual position lagging 600px behind target.
+        for _ in 0..550 {
+            let delta_px = -40.0;
+            let vis_px = (y_px + 600.0).min(limit);
+            let before_vis = day_at(&st, vis_px);
+            let before_y = day_at(&st, y_px);
+            if y_px + delta_px < 640.0 {
+                let old_origin = st.cal_origin();
+                let mid = (0.5 * (y_px + vis_px)).clamp(0.0, limit);
+                let m = st.cal_visible_month(mid, rows);
+                st.cal_anchor = Date::new(m.0, m.1, 1);
+                let shift = (st.cal_origin().days() - old_origin.days()) / 7;
+                let shift_px = shift as f32 * 40.0;
+                let new_vis = vis_px - shift_px;
+                let new_y = y_px - shift_px;
+                assert!(new_vis >= 0.0 && new_vis <= limit, "new_vis out of range: {new_vis}");
+                assert!(new_y >= 0.0 && new_y <= limit, "new_y out of range: {new_y}");
+                assert_eq!(day_at(&st, new_vis), before_vis, "visible date jumped on upward recenter");
+                assert_eq!(day_at(&st, new_y), before_y, "target date jumped on upward recenter");
+                y_px = new_y;
+            }
+            y_px += delta_px;
+        }
+    }
+    #[test]
+    fn cal_day_counts_matches_agenda() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let origin = Date::new(2026, 12, 20);
+        st.events = vec![
+            // Before range
+            Event { title: "Past".into(), place: String::new(), start: origin.add(-3).at(60), end: origin.add(-2).at(60), all_day: false },
+            // Multi-day spanning across origin
+            Event { title: "SpanStart".into(), place: String::new(), start: origin.add(-1).at(12 * 60), end: origin.add(1).at(12 * 60), all_day: false },
+            // Two-day all-day event (days 2 and 3, not day 4)
+            Event { title: "Holiday".into(), place: String::new(), start: origin.add(2).at(0), end: origin.add(4).at(0), all_day: true },
+            // Zero-length event at midnight on day 4
+            Event { title: "Zero".into(), place: String::new(), start: origin.add(4).at(0), end: origin.add(4).at(0), all_day: false },
+            // After range
+            Event { title: "Future".into(), place: String::new(), start: origin.add(20).at(60), end: origin.add(21).at(60), all_day: false },
+        ];
+        st.own = vec![
+            OwnEvent { title: "Own1".into(), start: origin.add(2).at(9 * 60) },
+            OwnEvent { title: "Own2".into(), start: origin.add(2).at(18 * 60) },
+            OwnEvent { title: "OwnMidnight".into(), start: origin.add(5).at(0) },
+        ];
+        let days = 10;
+        let counts = st.cal_day_counts(origin, days);
+        for i in 0..days {
+            assert_eq!(counts[i] as usize, st.agenda(origin.add(i as i64)).len(), "day offset {i}");
+        }
+    }
+    #[test]
+    fn cal_day_counts_handles_dense_calendar() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let origin = Date::new(2026, 1, 1);
+        let days = crate::views::home::CAL_WEEKS * 7;
+        st.events = (0..2000)
+            .map(|i| {
+                let d = origin.add((i % days) as i64);
+                Event { title: format!("Event {i}"), place: String::new(), start: d.at(9 * 60), end: d.at(10 * 60), all_day: false }
+            })
+            .collect();
+        let counts = st.cal_day_counts(origin, days);
+        assert_eq!(counts.iter().map(|&c| c as usize).sum::<usize>(), 2000);
+        assert_eq!(counts[0], 2);
+        assert_eq!(counts[days - 1], 1);
     }
 }

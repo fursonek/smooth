@@ -1,7 +1,7 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, span, ui_color};
+use crate::glass::{fade, go, put, single, span, ui_color};
 use crate::painter::TextStyle;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -32,6 +32,27 @@ pub fn glide(v: &impl Interface, x: f32, y: f32, on: Option<Spring>) -> Result<(
             v.SetOffset(v3(x, y))?;
             put(&v, h!("Offset.X"), x)?;
             put(&v, h!("Offset.Y"), y)
+        }
+    }
+}
+
+/// Move a visual along Y from an explicit starting position and velocity, on a spring or at once.
+pub fn glide_y(v: &impl Interface, from: f32, velocity: f32, to: f32, on: Option<Spring>) -> Result<()> {
+    let v: Visual = v.cast()?;
+    match on {
+        Some(s) if (from - to).abs() >= 0.5 || velocity.abs() >= 1.0 => {
+            let c = v.Compositor()?;
+            let a = c.CreateSpringScalarAnimation()?;
+            a.SetDampingRatio(s.zeta)?;
+            a.SetPeriod(span(s.period()))?;
+            a.SetInitialValue(&single(from)?)?;
+            a.SetInitialVelocity(velocity)?;
+            a.SetFinalValue(&single(to)?)?;
+            v.StartAnimation(h!("Offset.Y"), &a)
+        }
+        _ => {
+            v.SetOffset(v3(0.0, to))?;
+            put(&v, h!("Offset.Y"), to)
         }
     }
 }

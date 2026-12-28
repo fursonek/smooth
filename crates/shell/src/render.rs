@@ -348,6 +348,12 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                         p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
                         p.unclip();
                     }
+                    if let Some((a, h, start)) = out.cal {
+                        let scroll = start.clamp(0.0, (h - a.h).max(0.0));
+                        p.clip(a);
+                        p.inner(rect(a.x, a.y - scroll, a.w, h), |p| views::cal(&mut Ui::new(p, &st, ctx), &what));
+                        p.unclip();
+                    }
                 })?;
                 os::image::save_png(&dir.join(file("")), &Pixels { w, h, bgra })?;
                 for k in st.wanted.borrow_mut().drain() {
@@ -451,6 +457,15 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
             });
             p.unclip();
         }
+        if let Some((r, h, start)) = out.cal {
+            let scroll = start.clamp(0.0, (h - r.h).max(0.0));
+            p.clip(r);
+            p.inner(rect(r.x, r.y - scroll, r.w, h), |p| {
+                let mut ui = Ui::new(p, st, ctx);
+                views::cal(&mut ui, w);
+            });
+            p.unclip();
+        }
     });
     out
 }
@@ -500,7 +515,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
     let day = Date::new(2026, 5, 14);
-    (st.now, st.day) = (day.at(16 * 60 + 29), day);
+    (st.now, st.day, st.cal_anchor, st.cal_month) = (day.at(16 * 60 + 29), day, day, (day.y, day.m));
     st.user = "Ada Nowak".into();
     let picture = match wall {
         Some(f) => os::image::load(f, if accent.is_some() { 4096 } else { 480 }).ok(),

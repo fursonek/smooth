@@ -4,13 +4,13 @@ use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, glide_y, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Spring};
+use smooth_motion::{Animated, Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -69,6 +69,7 @@ struct Body {
     area: Rect,
     total: f32,
     scroll: f32,
+    anim: Animated,
     is_cal: bool,
     out: Out,
 }
@@ -91,17 +92,21 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, is_cal, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, anim: Animated::new(0.0), is_cal, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
         let tile = tile(k);
         let last = ((self.total / tile).ceil() as i32 - 1).max(0);
-        let from = (((self.scroll - tile * 0.5) / tile).floor() as i32).clamp(0, last);
-        let to = (((self.scroll + self.area.h + tile * 0.5) / tile).floor() as i32).clamp(0, last);
+        let vis = self.anim.value(Instant::now()).clamp(0.0, self.limit());
+        let lo = self.scroll.min(vis);
+        let hi = self.scroll.max(vis);
+        let from = (((lo - tile * 0.5) / tile).floor() as i32).clamp(0, last);
+        let to = (((hi + self.area.h + tile * 0.5) / tile).floor() as i32).clamp(0, last);
         let kids = self.scroller.Children()?;
+        let keep_pad = if self.is_cal && !again { 2 } else { !again as i32 };
         self.strips.retain(|i, l| {
-            let keep = (from - !again as i32..=to + !again as i32).contains(i);
+            let keep = (from - keep_pad..=to + keep_pad).contains(i);
             if !keep {
                 let _ = kids.Remove(&l.visual);
             }
@@ -183,13 +188,13 @@ impl Body {
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
         // Clear of the edges, where everything fades. At the top the heading above it comes along.
-        const EDGE: f32 = 24.0;
-        if r.y < 60.0 {
+        let edge = if self.is_cal { 0.0 } else { 24.0 };
+        if !self.is_cal && r.y < 60.0 {
             self.go(cx, w, 0.0, spring)
-        } else if r.y - EDGE < self.scroll {
-            self.go(cx, w, r.y - EDGE, spring)
-        } else if r.bottom() + EDGE > self.scroll + self.area.h {
-            self.go(cx, w, r.bottom() + EDGE - self.area.h, spring)
+        } else if r.y - edge < self.scroll {
+            self.go(cx, w, r.y - edge, spring)
+        } else if r.bottom() + edge > self.scroll + self.area.h {
+            self.go(cx, w, r.bottom() + edge - self.area.h, spring)
         } else {
             Ok(())
         }
@@ -212,9 +217,13 @@ impl Body {
         if to == self.scroll {
             return Ok(());
         }
+        let now = Instant::now();
+        let (vis, vel) = self.anim.at(now);
         self.scroll = to;
+        self.anim.go_from(now, vis, vel, to, spring);
         self.paint(cx, w, false)?;
-        glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
+        let k = cx.scale;
+        glide_y(&self.scroller, -(vis * k), -(vel * k), -(to * k).round(), spring)?;
         if self.is_cal {
             return Ok(());
         }
@@ -227,9 +236,23 @@ impl Body {
         a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
         self.thumb.StartAnimation(h!("Opacity"), &a)
     }
+    /// Shift coordinates after recentering `cal_anchor`, preserving exact on-screen position and velocity.
+    fn recenter_and_go(&mut self, cx: &Cx, w: &What, shift_px: f32, delta_px: f32, spring: Option<Spring>) -> Result<()> {
+        let now = Instant::now();
+        let (vis, vel) = self.anim.at(now);
+        let limit = self.limit();
+        let new_vis = (vis - shift_px).clamp(0.0, limit);
+        let new_to = (self.scroll - shift_px + delta_px).clamp(0.0, limit);
+        self.scroll = new_to;
+        self.anim.go_from(now, new_vis, vel, new_to, spring);
+        self.paint(cx, w, true)?;
+        let k = cx.scale;
+        glide_y(&self.scroller, -(new_vis * k), -(vel * k), -(new_to * k).round(), spring)
+    }
     /// Begin where the page before this one had got to.
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
         self.scroll = at.clamp(0.0, self.limit());
+        self.anim.set(self.scroll);
         self.paint(cx, w, false)?;
         glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
         self.mark(cx.scale, None)
@@ -361,6 +384,7 @@ impl Page {
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
                         b.scroll = old.scroll.clamp(0.0, b.limit());
+                        b.anim.set(b.scroll);
                         glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
                     }
                     // It must be in its place before it is seen for the first time.
@@ -388,6 +412,7 @@ impl Page {
                         self.drop_part(&old.clip);
                     }
                     b.scroll = start.clamp(0.0, b.limit());
+                    b.anim.set(b.scroll);
                     glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
                     self.cal = Some(b);
                 }
@@ -696,12 +721,18 @@ impl Page {
     pub fn in_view(&self, r: Rect) -> bool {
         self.body.as_ref().is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)
     }
-    /// All places in reading order: what is above the scrolled part, the part itself, the rest.
+    /// All places in reading order: chrome and scrolled parts interleaved by vertical position.
     pub fn order(&self) -> Vec<Place> {
-        let chrome = (0..self.out.spots.len()).map(Place::Chrome);
-        let Some(b) = &self.body else { return chrome.collect() };
-        let (top, bottom): (Vec<_>, Vec<_>) = chrome.partition(|p| matches!(p, Place::Chrome(i) if self.out.spots[*i].r.y < b.area.y));
-        top.into_iter().chain((0..b.out.spots.len()).map(Place::Body)).chain(bottom).collect()
+        let chrome: Vec<(usize, f32)> = self.out.spots.iter().enumerate().map(|(i, s)| (i, s.r.y)).collect();
+        let mut regions = Vec::new();
+        if let Some(b) = &self.body {
+            regions.push((b.area.y, (0..b.out.spots.len()).map(Place::Body).collect()));
+        }
+        if let Some(b) = &self.cal {
+            let visible = b.out.spots.iter().enumerate().filter(|(_, s)| cal_spot_in_view(s.r, b.scroll, b.area.h)).map(|(i, _)| Place::Cal(i)).collect();
+            regions.push((b.area.y, visible));
+        }
+        order_places(&chrome, regions)
     }
     /// The place of a field's text on the page and the size of its letters.
     pub fn edit(&self, f: Field) -> Option<(Rect, f32)> {
@@ -841,10 +872,32 @@ impl Page {
     pub fn cal_scroll_y(&self) -> Option<f32> {
         self.cal.as_ref().map(|b| b.scroll)
     }
+    pub fn cal_scroll_vis(&self) -> Option<f32> {
+        self.cal.as_ref().map(|b| b.anim.value(Instant::now()).clamp(0.0, b.limit()))
+    }
     pub fn cal_scroll_to(&mut self, cx: &Cx, w: &What, to: f32, animate: bool) -> Result<bool> {
         let spring = animate.then(|| cx.motion.follow().map(|s| Spring::new(s.omega * 0.68, 1.0))).flatten();
         match self.cal.as_mut().filter(|b| b.limit() > 0.0) {
             Some(b) => b.go(cx, w, to, spring).map(|_| true),
+            None => Ok(false),
+        }
+    }
+    /// Reposition the calendar strip after shifting `cal_anchor`, repainting all visible strips cleanly.
+    pub fn cal_recenter(&mut self, cx: &Cx, w: &What, to: f32) -> Result<bool> {
+        let Some(b) = self.cal.as_mut().filter(|b| b.limit() > 0.0) else { return Ok(false) };
+        let to = to.clamp(0.0, b.limit());
+        b.scroll = to;
+        b.anim.set(to);
+        b.paint(cx, w, true)?;
+        let _ = b.scroller.StopAnimation(h!("Offset.Y"));
+        glide(&b.scroller, 0.0, -(to * cx.scale).round(), None)?;
+        Ok(true)
+    }
+    /// Seamlessly shift the calendar strip after updating `cal_anchor` and continue scrolling on a spring.
+    pub fn cal_recenter_and_scroll(&mut self, cx: &Cx, w: &What, shift_px: f32, delta_px: f32) -> Result<bool> {
+        let spring = cx.motion.follow().map(|s| Spring::new(s.omega * 0.68, 1.0));
+        match self.cal.as_mut().filter(|b| b.limit() > 0.0) {
+            Some(b) => b.recenter_and_go(cx, w, shift_px, delta_px, spring).map(|_| true),
             None => Ok(false),
         }
     }
@@ -985,6 +1038,27 @@ impl Surface {
     }
 }
 
+fn cal_spot_in_view(r: Rect, scroll: f32, view_h: f32) -> bool {
+    r.bottom() > scroll + 2.0 && r.y < scroll + view_h - 2.0
+}
+
+fn order_places(chrome: &[(usize, f32)], mut regions: Vec<(f32, Vec<Place>)>) -> Vec<Place> {
+    if regions.is_empty() {
+        return chrome.iter().map(|(i, _)| Place::Chrome(*i)).collect();
+    }
+    regions.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out = Vec::with_capacity(chrome.len() + regions.iter().map(|r| r.1.len()).sum::<usize>());
+    let mut rest: Vec<(usize, f32)> = chrome.to_vec();
+    for (y, places) in regions {
+        let (above, below): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(_, sy)| *sy < y);
+        out.extend(above.into_iter().map(|(i, _)| Place::Chrome(i)));
+        out.extend(places);
+        rest = below;
+    }
+    out.extend(rest.into_iter().map(|(i, _)| Place::Chrome(i)));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1001,5 +1075,26 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn order_places_interleaves_body_and_calendar() {
+        let chrome = [(0, 10.0), (1, 20.0), (2, 220.0), (3, 250.0), (4, 520.0)];
+        let got = order_places(&chrome, vec![(100.0, vec![Place::Body(0), Place::Body(1)]), (280.0, vec![Place::Cal(14), Place::Cal(15)])]);
+        assert_eq!(got, vec![Place::Chrome(0), Place::Chrome(1), Place::Body(0), Place::Body(1), Place::Chrome(2), Place::Chrome(3), Place::Cal(14), Place::Cal(15), Place::Chrome(4),]);
+    }
+    #[test]
+    fn cal_spot_in_view_selects_only_visible_rows() {
+        let row = |week: usize| rect(0.0, week as f32 * 40.0 + 2.0, 36.0, 36.0);
+        // 1-week compact view scrolled to week 52.
+        let scroll = 52.0 * 40.0;
+        assert!(!cal_spot_in_view(row(51), scroll, 40.0));
+        assert!(cal_spot_in_view(row(52), scroll, 40.0));
+        assert!(!cal_spot_in_view(row(53), scroll, 40.0));
+        // 6-week expanded view scrolled to week 52.
+        assert!(!cal_spot_in_view(row(51), scroll, 240.0));
+        for w in 52..58 {
+            assert!(cal_spot_in_view(row(w), scroll, 240.0));
+        }
+        assert!(!cal_spot_in_view(row(58), scroll, 240.0));
     }
 }

@@ -13,7 +13,7 @@ const CAL_W: f32 = 380.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
 const WEEKS: usize = 6;
-pub const CAL_WEEKS: usize = 156;
+pub const CAL_WEEKS: usize = 208;
 pub const CAL_MONTH_YEARS: usize = 11;
 pub const CAL_MONTH_ROW: f32 = 65.5;
 
@@ -62,41 +62,45 @@ pub fn calendar_body(ui: &mut Ui, full: bool) {
         let mut a = ui.p.area();
         for row in 0..(CAL_MONTH_YEARS * 4) {
             let y = origin_year + (row / 4) as i32;
-            let cols = a.cut_top(CAL_MONTH_ROW).columns(3, 8.0);
+            let row_rect = a.cut_top(CAL_MONTH_ROW);
+            let show = ui.p.sees(row_rect);
+            let cols = row_rect.columns(3, 8.0);
             for (col, r) in cols.into_iter().enumerate() {
                 let m = ((row % 4) * 3 + col + 1) as u8;
                 let selected = (y, m) == (st.day.y, st.day.m);
-                let is_now = (y, m) == (today.y, today.m);
-                let in_year = y == st.cal_month.0;
                 let q = r.inset(0.0, 5.0);
-                if selected {
-                    ui.p.fill(q, 14.0, c.accent);
-                } else {
-                    if in_year {
-                        ui.p.fill(q, 14.0, c.card);
-                    }
-                    if is_now {
-                        ui.p.stroke(q, 14.0, 1.5, c.accent);
-                    }
-                }
                 let name = capital(smooth_core::i18n::month(m));
-                let col_text = if selected {
-                    c.on_accent
-                } else if in_year {
-                    c.text
-                } else {
-                    c.faint
-                };
-                ui.center(&name, rect(q.x + 4.0, q.y - 2.0, q.w - 8.0, q.h - 4.0), 13.0, 600, col_text);
-                if st.month_has_events(y, m) {
-                    let dot = if selected {
+                if show {
+                    let is_now = (y, m) == (today.y, today.m);
+                    let in_year = y == st.cal_month.0;
+                    if selected {
+                        ui.p.fill(q, 14.0, c.accent);
+                    } else {
+                        if in_year {
+                            ui.p.fill(q, 14.0, c.card);
+                        }
+                        if is_now {
+                            ui.p.stroke(q, 14.0, 1.5, c.accent);
+                        }
+                    }
+                    let col_text = if selected {
                         c.on_accent
                     } else if in_year {
-                        c.accent
+                        c.text
                     } else {
                         c.faint
                     };
-                    ui.p.circle(q.cx(), q.bottom() - 8.5, 2.2, dot);
+                    ui.center(&name, rect(q.x + 4.0, q.y - 2.0, q.w - 8.0, q.h - 4.0), 13.0, 600, col_text);
+                    if st.month_has_events(y, m) {
+                        let dot = if selected {
+                            c.on_accent
+                        } else if in_year {
+                            c.accent
+                        } else {
+                            c.faint
+                        };
+                        ui.p.circle(q.cx(), q.bottom() - 8.5, 2.2, dot);
+                    }
                 }
                 ui.spot(q, &format!("{name} {y}"), 14.0, Act::PickMonth(y, m)).role = Role::Radio(selected);
             }
@@ -104,28 +108,34 @@ pub fn calendar_body(ui: &mut Ui, full: bool) {
         return;
     }
     let origin = st.cal_origin();
+    let counts = st.cal_day_counts(origin, CAL_WEEKS * 7);
     let mut a = ui.p.area();
     for week in 0..CAL_WEEKS {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
-            let d = origin.add((week * 7 + i) as i64);
+        let row_rect = a.cut_top(40.0);
+        let show = ui.p.sees(row_rect);
+        for (i, r) in row_rect.inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
+            let idx = week * 7 + i;
+            let d = origin.add(idx as i64);
             let on = d == st.day;
             let q = r.center(36.0, 36.0);
-            if on {
-                ui.p.fill(q, 12.0, c.accent);
-            } else if d == today {
-                ui.p.stroke(q, 12.0, 1.5, c.accent);
-            }
-            let col = if on {
-                c.on_accent
-            } else if expanded && (d.y, d.m) != st.cal_month {
-                c.faint
-            } else {
-                c.text
-            };
-            ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
-            for k in 0..st.agenda(d).len().min(3) {
-                let n = st.agenda(d).len().min(3) as f32;
-                ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+            if show {
+                if on {
+                    ui.p.fill(q, 12.0, c.accent);
+                } else if d == today {
+                    ui.p.stroke(q, 12.0, 1.5, c.accent);
+                }
+                let col = if on {
+                    c.on_accent
+                } else if expanded && (d.y, d.m) != st.cal_month {
+                    c.faint
+                } else {
+                    c.text
+                };
+                ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
+                let n = counts[idx].min(3);
+                for k in 0..n {
+                    ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+                }
             }
             ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
         }
@@ -465,7 +475,9 @@ fn calendar(ui: &mut Ui, mut a: Rect, full: bool) {
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::DOWN, tr("Later"), step(1));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::UP, tr("Earlier"), step(-1));
     if st.day != today || st.cal_month != (today.y, today.m) || months {
-        ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
+        let label = tr("Today");
+        let w = (ui.p.measure(label, 13.0, 600).ceil() + 26.0).max(68.0);
+        ui.button(head.cut_right(w).inset(2.0, 3.0), None, label, Kind::Normal, Act::Day(today));
     }
     let title = if months { shown.y.to_string() } else { smooth_core::i18n::month_year(shown) };
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
