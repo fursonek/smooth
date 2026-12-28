@@ -87,6 +87,34 @@ impl App {
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
             }
+            Act::StartPinMode => {
+                self.st.start_pin_mode ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::StartSystem(on) => {
+                self.st.start_system = on;
+                self.dirty |= topic::VIEW;
+            }
+            Act::StartCategory(cat) => {
+                self.st.start_system = false;
+                self.st.start_cat = cat;
+                self.dirty |= topic::VIEW;
+            }
+            Act::HideStartApp(id) => {
+                let mut pins = crate::views::start::pinned(&self.st);
+                let had_pin = pins.iter().any(|p| p == &id);
+                if had_pin {
+                    pins.retain(|p| p != &id);
+                }
+                self.set(|c| {
+                    if !c.search.hidden_apps.contains(&id) {
+                        c.search.hidden_apps.push(id.clone());
+                    }
+                    if had_pin {
+                        c.bar.start_pins = Some(pins);
+                    }
+                });
+            }
             Act::Uninstall(id) => {
                 self.expect();
                 self.close(false);

@@ -1,6 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::apps::Category;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
@@ -163,6 +164,10 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    StartPinMode,
+    StartSystem(bool),
+    StartCategory(Category),
+    HideStartApp(String),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -424,6 +429,9 @@ pub struct State {
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
+    pub start_cat: Category,
+    pub start_pin_mode: bool,
+    pub start_system: bool,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
@@ -506,6 +514,9 @@ impl State {
             results: vec![],
             clips: vec![],
             sort: Sort::All,
+            start_cat: Category::All,
+            start_pin_mode: false,
+            start_system: false,
             selected: 0,
             screen_day: 0,
             wifi_ask: None,

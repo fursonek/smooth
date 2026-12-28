@@ -59,8 +59,11 @@ pub enum Place {
 struct Body {
     clip: ContainerVisual,
     scroller: ContainerVisual,
-    strips: BTreeMap<i32, Layer>,
+    strips: BTreeMap<i32, (Layer, Vec<Sprite>)>,
     hover: Frame,
+    sprites_host: ContainerVisual,
+    sprites: HashMap<String, Live>,
+    hovered_pic: Option<String>,
     ring: Option<Frame>,
     focus: Option<Frame>,
     caret: Option<Caret>,
@@ -84,12 +87,30 @@ impl Body {
         clip.Children()?.InsertAtTop(&scroller)?;
         let hover = Frame::new(cx.gfx, (a.w, total * k), 0.0, cx.st.pal.glow)?;
         scroller.Children()?.InsertAtTop(&hover.visual)?;
+        let sprites_host = c.CreateContainerVisual()?;
+        scroller.Children()?.InsertAtTop(&sprites_host)?;
         let thumb = c.CreateSpriteVisual()?;
         thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body {
+            clip,
+            scroller,
+            strips: BTreeMap::new(),
+            hover,
+            sprites_host,
+            sprites: HashMap::new(),
+            hovered_pic: None,
+            ring: None,
+            focus: None,
+            caret: None,
+            thumb,
+            area,
+            total,
+            scroll: 0.0,
+            out: Out::default(),
+        })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -98,7 +119,7 @@ impl Body {
         let from = (((self.scroll - tile * 0.5) / tile).floor() as i32).clamp(0, last);
         let to = (((self.scroll + self.area.h + tile * 0.5) / tile).floor() as i32).clamp(0, last);
         let kids = self.scroller.Children()?;
-        self.strips.retain(|i, l| {
+        self.strips.retain(|i, (l, _)| {
             let keep = (from - !again as i32..=to + !again as i32).contains(i);
             if !keep {
                 let _ = kids.Remove(&l.visual);
@@ -112,26 +133,31 @@ impl Body {
             let (y, h) = strip(i, self.total, k);
             let fresh = !self.strips.contains_key(&i);
             if fresh {
-                self.strips.insert(i, cx.gfx.layer()?);
+                self.strips.insert(i, (cx.gfx.layer()?, vec![]));
             }
-            let l = &self.strips[&i];
+            let limit = self.limit();
+            let (l, strip_sprites) = self.strips.get_mut(&i).unwrap();
             let out = &mut self.out;
+            let mut gathered = vec![];
             l.paint(self.area.w, h, k, |p| {
                 p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
                     let mut ui = Ui::new(p, cx.st, cx.ctx);
                     views::body(&mut ui, w);
+                    gathered = std::mem::take(&mut ui.out.sprites);
                     *out = ui.out;
                 })
             })?;
+            *strip_sprites = gathered;
             if fresh {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
-                if self.limit() > 0.0 {
+                if limit > 0.0 {
                     soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
                 }
                 kids.InsertAtBottom(&l.visual)?;
             }
         }
+        self.sync_sprites(cx)?;
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
@@ -163,6 +189,82 @@ impl Body {
         }
         Ok(())
     }
+    /// Keep floating tile icons in sync with the painted strips.
+    fn sync_sprites(&mut self, cx: &Cx) -> Result<()> {
+        let k = cx.scale;
+        let kids = self.sprites_host.Children()?;
+        let mut old = std::mem::take(&mut self.sprites);
+        for (_, strip_sprites) in self.strips.values() {
+            for s in strip_sprites {
+                if self.sprites.contains_key(&s.key) {
+                    continue;
+                }
+                let r = px(s.r, k);
+                let was = old.remove(&s.key);
+                let fresh = was.is_none();
+                let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
+                let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
+                if live.pic.is_none() {
+                    let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
+                    holder.Children()?.InsertAtTop(&l.visual)?;
+                    kids.InsertAtTop(&holder)?;
+                    live.pic = Some((holder, l));
+                }
+                let (holder, l) = live.pic.as_ref().unwrap();
+                if fresh || changed || l.stale() {
+                    // Slight oversampling keeps icons sharp while lifted and scaled on hover.
+                    l.paint(s.r.w, s.r.h, k * 1.25, |p| {
+                        let a = p.area();
+                        draw_sprite(p, &cx.st.pal, &s.draw, a)
+                    })?;
+                    l.stretch()?;
+                    l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
+                    holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
+                }
+                if fresh {
+                    l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
+                }
+                glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
+                live.sprite = s.clone();
+                self.sprites.insert(s.key.clone(), live);
+            }
+        }
+        for (_, l) in old {
+            if let Some((holder, _)) = l.pic {
+                let _ = kids.Remove(&holder);
+            }
+        }
+        if self.hovered_pic.as_ref().is_some_and(|key| !self.sprites.contains_key(key)) {
+            self.hovered_pic = None;
+        }
+        Ok(())
+    }
+
+    /// Gently lifts and scales the hovered app icon on a compositor spring.
+    fn hover_pic(&mut self, cx: &Cx, key: Option<&str>) -> Result<()> {
+        if self.hovered_pic.as_deref() == key {
+            return Ok(());
+        }
+        let lift = cx.motion.follow().map(|s| Spring::new(s.omega * 1.15, if cx.motion.style == smooth_motion::Style::Calm { 1.0 } else { 0.72 }));
+        let rest = cx.motion.feedback();
+        if let Some(old) = self.hovered_pic.take() {
+            if let Some((_, l)) = self.sprites.get(&old).and_then(|s| s.pic.as_ref()) {
+                scale(&l.visual, None, 1.0, rest, Duration::ZERO)?;
+                go(&l.visual, h!("Offset.Y"), None, 0.0, rest, Duration::ZERO)?;
+            }
+        }
+        if let Some(new) = key {
+            if let Some((_, l)) = self.sprites.get(new).and_then(|s| s.pic.as_ref()) {
+                if !cx.motion.reduced {
+                    scale(&l.visual, None, 1.16, lift, Duration::ZERO)?;
+                    go(&l.visual, h!("Offset.Y"), None, -4.0 * cx.scale, lift, Duration::ZERO)?;
+                }
+                self.hovered_pic = Some(new.to_string());
+            }
+        }
+        Ok(())
+    }
+
     /// Scroll no further than it takes to see all of `r`.
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
@@ -546,17 +648,35 @@ impl Page {
     }
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
-        let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
-        let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
-        let v: Visual = l.visual.cast()?;
+        if let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) {
+            let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
+            let v: Visual = l.visual.cast()?;
+            return match p {
+                _ if cx.motion.reduced => Ok(()),
+                Poke::Down => scale(&v, None, 0.8, cx.motion.feedback(), Duration::ZERO),
+                Poke::Up => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
+                Poke::Hop(_) if cx.motion.hop().is_zero() => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
+                // A smaller hop takes less time.
+                Poke::Hop(high) => play::hop(&v, high * up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
+                Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
+            };
+        }
+        let Some(b) = &self.body else { return Ok(()) };
+        let Some((_, l)) = b.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
+        if cx.motion.reduced {
+            return Ok(());
+        }
         match p {
-            _ if cx.motion.reduced => Ok(()),
-            Poke::Down => scale(&v, None, 0.8, cx.motion.feedback(), Duration::ZERO),
-            Poke::Up => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
-            Poke::Hop(_) if cx.motion.hop().is_zero() => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
-            // A smaller hop takes less time.
-            Poke::Hop(high) => play::hop(&v, high * up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
-            Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
+            Poke::Down => {
+                scale(&l.visual, None, 0.88, cx.motion.feedback(), Duration::ZERO)?;
+                go(&l.visual, h!("Offset.Y"), None, 0.0, cx.motion.feedback(), Duration::ZERO)
+            }
+            Poke::Up => {
+                let hovered = b.hovered_pic.as_deref() == Some(key);
+                scale(&l.visual, None, if hovered { 1.16 } else { 1.0 }, cx.motion.bounce(), Duration::ZERO)?;
+                go(&l.visual, h!("Offset.Y"), None, if hovered { -4.0 * cx.scale } else { 0.0 }, cx.motion.bounce(), Duration::ZERO)
+            }
+            _ => Ok(()),
         }
     }
     /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
@@ -670,12 +790,20 @@ impl Page {
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
+        let body_pic = match p {
+            Some(Place::Body(_)) => self.spot(p.unwrap()).and_then(|s| s.pic.clone()),
+            _ => None,
+        };
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| {
             spring.filter(|_| {
                 f.at().is_some_and(|a| (a.w - r.w).abs() < 1.0 && (a.cx() - r.cx()).abs().min((a.cy() - r.cy()).abs()) < 1.0 && (a.cx() - r.cx()).hypot(a.cy() - r.cy()) < r.w.max(r.h) * 1.6)
             })
+        };
+        // In a grid (like Start apps), let the highlight glide smoothly even diagonally or across category headers.
+        let near_grid = |f: &Frame, r: Rect| {
+            cx.motion.follow().filter(|_| f.at().is_some_and(|a| (a.w - r.w).abs() < 1.0 && (a.h - r.h).abs() < 1.0 && (a.cx() - r.cx()).hypot(a.cy() - r.cy()) < r.w.max(r.h) * 4.5))
         };
         let mut done = [false; 2];
         match glow {
@@ -693,7 +821,8 @@ impl Page {
             Some((Place::Body(_), r, q)) => {
                 if let Some(b) = &self.body {
                     let r = px(r, k);
-                    b.hover.go(r, q * k, near(&b.hover, r), time)?;
+                    let glide_spring = if body_pic.is_some() { near_grid(&b.hover, r) } else { near(&b.hover, r) };
+                    b.hover.go(r, q * k, glide_spring, time)?;
                     done[1] = true;
                 }
             }
@@ -702,8 +831,11 @@ impl Page {
         if let Some(f) = self.hover.as_ref().filter(|_| !done[0]) {
             f.hide(time)?;
         }
-        if let Some(b) = self.body.as_ref().filter(|_| !done[1]) {
-            b.hover.hide(time)?;
+        if let Some(b) = &mut self.body {
+            if !done[1] {
+                b.hover.hide(time)?;
+            }
+            b.hover_pic(cx, body_pic.as_deref())?;
         }
         Ok(())
     }

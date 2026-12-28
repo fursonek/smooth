@@ -1698,6 +1698,9 @@ impl App {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
+                self.st.start_cat = smooth_core::apps::Category::All;
+                self.st.start_pin_mode = false;
+                self.st.start_system = false;
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
