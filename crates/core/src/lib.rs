@@ -4,6 +4,7 @@ pub mod bubble;
 pub mod calc;
 pub mod codes;
 pub mod config;
+pub mod custom;
 pub mod date;
 pub mod edit;
 pub mod feeds;

@@ -79,6 +79,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Custom if super::custom::cut(st, sh) => Some(super::custom::label(st).into()),
             _ => None,
         };
     }
@@ -102,6 +103,7 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Custom => st.cfg.custom.open.clone(),
         _ => String::new(),
     }
 }
@@ -139,6 +141,11 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Custom => {
+            let open = st.cfg.custom.open.clone();
+            // With nowhere to go, the panel says how to give it one.
+            Some((super::custom::label(st).into(), if open.is_empty() { Act::Toggle(What::Widget(i)) } else { Act::Url(open) }))
+        }
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
@@ -439,6 +446,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
             f.gap(5.0);
             return;
+        }
+        Island::Custom => {
+            f.text(&super::custom::glyph(st), 14.0, 400, c.dim);
+            f.gap(7.0);
+            let name = super::custom::label(st);
+            let w = f.sh.measure(name, 13.0, 600, None).0.ceil() + 1.0;
+            f.add(w.min(super::custom::NAME_MAX), |ui, r| ui.text(name, r, 13.0, 600, c.text));
         }
         _ => {}
     }
@@ -777,6 +791,20 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn a_custom_island_opens_its_address_or_its_panel() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.custom.name = "My shortcut".into();
+        let (name, act) = whole(&st, Island::Custom).unwrap();
+        assert_eq!(name, "My shortcut");
+        assert_eq!(super::super::custom::glyph(&st), "M");
+        assert!(matches!(act, Act::Toggle(What::Widget(Island::Custom))));
+        st.cfg.custom.open = "https://example.com/".into();
+        assert!(matches!(whole(&st, Island::Custom).unwrap().1, Act::Url(u) if u == "https://example.com/"));
     }
 
     #[test]

@@ -204,6 +204,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "custom" => {
+            // The panel, as it is while no address is set.
+            st.cfg.custom.open.clear();
+            What::Widget(Island::Custom)
+        }
+        "custom-bar" => {
+            let at = st.cfg.bar.order.iter().position(|i| *i == Island::ShowDesktop).unwrap_or(st.cfg.bar.order.len());
+            st.cfg.bar.order.insert(at, Island::Custom);
+            return Some(vec![]);
+        }
+        "custom-settings" => {
+            st.cfg.bar.order.push(Island::Custom);
+            let c = &st.cfg.custom;
+            for (f, t) in [(Field::CustomName, &c.name), (Field::CustomGlyph, &c.glyph), (Field::CustomOpen, &c.open)] {
+                st.drafts.insert(f, TextBox::new(t));
+            }
+            What::Settings(Page::Bar)
+        }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
@@ -433,7 +451,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
-            p.inner(rect(r.x, r.y, r.w, h), |p| {
+            let custom = matches!(w, What::Settings(Page::Bar)) && st.cfg.bar.order.contains(&Island::Custom);
+            let scroll = if custom { (h - r.h - 158.0).max(0.0) } else { 0.0 };
+            p.inner(rect(r.x, r.y - scroll, r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
@@ -493,6 +513,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
+    cfg.custom.name = "My shortcut".into();
+    cfg.custom.glyph = "★".into();
+    cfg.custom.open = "https://example.com/".into();
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);

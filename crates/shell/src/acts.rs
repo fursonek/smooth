@@ -607,7 +607,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::CustomName | Field::CustomGlyph | Field::CustomOpen => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -617,6 +617,21 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::CustomName | Field::CustomGlyph | Field::CustomOpen => {
+                self.set(|c| match f {
+                    Field::CustomName => c.custom.name = t,
+                    Field::CustomGlyph => c.custom.glyph = t,
+                    _ => c.custom.open = t,
+                });
+                // Show the value kept by Config::repair, including a cleared address.
+                let custom = &self.st.cfg.custom;
+                let value = match f {
+                    Field::CustomName => &custom.name,
+                    Field::CustomGlyph => &custom.glyph,
+                    _ => &custom.open,
+                };
+                self.st.drafts.insert(f, TextBox::new(value));
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

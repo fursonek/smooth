@@ -108,6 +108,9 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    CustomName,
+    CustomGlyph,
+    CustomOpen,
     Calendar,
     /// A file or address with limits.
     Limits,

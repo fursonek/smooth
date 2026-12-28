@@ -191,6 +191,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Custom => tr("Custom island"),
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -269,6 +270,11 @@ fn rows(l: &mut List, p: Page) {
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
+            l.section(tr("Custom island"));
+            l.note(tr("Set a name and where it opens"));
+            l.field(tr("Name"), "", Field::CustomName, tr("Custom island"));
+            l.field(tr("Icon"), "", Field::CustomGlyph, "⭐");
+            l.field(tr("Opens"), "", Field::CustomOpen, "https://…");
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
