@@ -137,7 +137,7 @@ impl App {
                 }
                 // Icons pinned in the tray island move the whole island through the ordinary bar
                 // reorder, not one icon into the tray dock.
-                if let Some(i) = dragged_island(*slot, drag.as_deref(), far, self.shown.panel.is_none()) {
+                if let Some(i) = dragged_island(*slot, drag.as_deref(), far, self.shown.panel.is_some()) {
                     let (slot, place) = (*slot, *place);
                     self.hide_tip();
                     self.squeeze(n, slot, false);
