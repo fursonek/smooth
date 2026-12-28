@@ -204,6 +204,7 @@ pub enum Act {
     Disconnect,
     Output(String),
     Mixer,
+    SwitchInput,
     Mute,
     MuteApp(String, bool),
     Mode(os::power::Mode),
