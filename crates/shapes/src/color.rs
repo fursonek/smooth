@@ -130,6 +130,8 @@ pub struct Palette {
     /// What fields and pickers sit in, and what lies on top there: the chosen item.
     pub well: Color,
     pub raised: Color,
+    /// What the search of the start menu is sunk into, and the shadow that falls into it.
+    pub sunk: (Color, Color),
     /// Under the pointer.
     pub glow: Color,
     pub line: Color,
@@ -162,6 +164,7 @@ impl Palette {
                 track: Color::WHITE.alpha(0.12),
                 well: Color::WHITE.alpha(0.065),
                 raised: Color::WHITE.alpha(0.17),
+                sunk: (Color::from_hsl(h, 0.28, 0.035).alpha(0.46), Color::BLACK.alpha(0.13)),
                 glow: Color::WHITE.alpha(0.065),
                 line: Color::WHITE.alpha(0.09),
                 accent,
@@ -190,6 +193,7 @@ impl Palette {
                 track: Color::BLACK.alpha(0.08),
                 well: Color::BLACK.alpha(0.055),
                 raised: Color::WHITE.alpha(0.88),
+                sunk: (Color::from_hsl(h, 0.35, 0.14).alpha(0.13), Color::from_hsl(h, 0.35, 0.10).alpha(0.06)),
                 glow: Color::BLACK.alpha(0.045),
                 line: Color::BLACK.alpha(0.08),
                 accent,

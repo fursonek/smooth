@@ -441,6 +441,11 @@ impl App {
             if let Some(t) = s.tick(now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
+            let owed = s.owed();
+            if owed != 0 {
+                self.dirty |= owed;
+                next = Some(now);
+            }
         }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }

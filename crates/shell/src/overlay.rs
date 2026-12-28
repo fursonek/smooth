@@ -2,16 +2,16 @@
 use crate::clips::Flight;
 use crate::layout;
 use crate::state::*;
-use crate::surface::{px, Cx, Place, Surface};
+use crate::surface::{px, Cx, Place, Surface, Turn};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
-use smooth_compose::play::{Away, Carrier, Held, Touch};
+use smooth_compose::play::{Carrier, Held, Touch, SHADOW};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
-use smooth_motion::Motion;
+use smooth_motion::{Motion, Pair, AWAY};
 use smooth_platform::taskbar::Strip;
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
@@ -53,11 +53,31 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     }
 }
 
+/// The side a panel comes from when it takes the place of another one in the same island: 1 is right.
+/// The start menu belongs to the apps, wherever they are. A page of the switches lies right of them.
+fn comes_from(old: &What, new: &What, places: &[(Island, Rect)]) -> f32 {
+    let x = |i: Island| places.iter().find(|p| p.0 == i).map(|p| p.1.cx());
+    let start = match (x(Island::Pill), x(Island::Apps)) {
+        (Some(pill), Some(apps)) if apps < pill => -1.0,
+        _ => 1.0,
+    };
+    match (old, new) {
+        (_, What::Start) => start,
+        (What::Start, _) => -start,
+        // The weather lies left of the switches.
+        (What::Weather, _) => 1.0,
+        (_, What::Home | What::Weather | What::Quick(Quick::Main)) => -1.0,
+        _ => 1.0,
+    }
+}
+
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
         What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
-        What::Quick(_) => Some(Island::Status),
+        What::Quick(_) | What::Weather => Some(Island::Status),
+        // The apps that found no room stay next to those that did.
+        What::Widget(i) if *i != Island::Apps => Some(*i),
         _ => None,
     }
 }
@@ -351,6 +371,8 @@ impl Overlay {
         let unseen = std::mem::take(&mut self.unseen);
 
         let mut old = std::mem::take(&mut self.bar);
+        // Another panel in the same island: its neighbours keep their distance on the way.
+        let switches = grown.zip(panel.as_ref()).is_some_and(|((owner, _), p)| old.iter().any(|(i, s)| *i == owner && !matches!(s.what, What::Island(_)) && s.what != p.what));
         for (i, r) in &places {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
             match old.iter().position(|b| b.0 == *i) {
@@ -358,13 +380,38 @@ impl Overlay {
                     let (_, mut s) = old.remove(k);
                     let held = shown.held.is_some_and(|h| h.0 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
-                    // Growing swings a little, going back does not.
-                    let spring = match panel {
-                        _ if held || unseen => None,
-                        None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
-                        _ => motion.panel(),
+                    let back = panel.is_none() && r.w <= s.rect.w && r.h <= s.rect.h;
+                    // From where it is now, which may be halfway.
+                    let is = s.glass.shape(Instant::now()).rect;
+                    let (dw, dh) = (r.w - is.w / self.scale, r.h - is.h / self.scale);
+                    let springs = match back {
+                        _ if held || unseen => Pair::default(),
+                        // Only pushed aside: that swings when something opens, and not on the way back.
+                        true if (r.w, r.h) == (s.rect.w, s.rect.h) => motion.retreat().into(),
+                        false if (r.w, r.h) == (s.rect.w, s.rect.h) => {
+                            if switches {
+                                motion.switch().into()
+                            } else {
+                                motion.panel().into()
+                            }
+                        }
+                        true => motion.close((dw, r.w), (dh, r.h)),
+                        false if opens => motion.open(dw, dh),
+                        // An open panel that only changes its size stays on its edge.
+                        false => Pair { heave: None, ..motion.open(dw, dh) },
                     };
-                    s.update(&cx, &what, *r, dirty, spring)?;
+                    // What is in the island goes out over the edge of the screen, and the panel follows it.
+                    let edge = if bottom { 1.0 } else { -1.0 };
+                    let closes = !matches!(s.what, What::Island(_)) && matches!(what, What::Island(_));
+                    let from = match () {
+                        _ if opens => Some((0.0, -edge)),
+                        _ if closes => Some((0.0, edge)),
+                        // Another panel in the same island, such as the brief after the start menu.
+                        _ if s.what != what && !matches!(what, What::Island(_)) => Some((comes_from(&s.what, &what, &places), 0.0)),
+                        _ => None,
+                    };
+                    let turn = from.filter(|_| !unseen).and_then(|from| Turn::new(motion, from));
+                    s.update(&cx, &what, *r, dirty, springs, turn)?;
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;
                         // Panels lie above the other islands.
@@ -426,11 +473,18 @@ impl Overlay {
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
+                    let spring = if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) };
+                    // From one island to the next, the content comes from the side that one is on.
+                    let side = p.from.cx() - s.owner;
+                    let beside = side.abs() > 1.0 && !in_the_middle(&p.what) && !matches!(p.what, What::Menu(_) | What::Tip(_));
+                    let turn = spring.filter(|_| beside).and_then(|_| Turn::new(motion, (side.signum(), 0.0)));
+                    s.owner = p.from.cx();
+                    s.update(&cx, &p.what, r, dirty, spring, turn)?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
-                    let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
+                    let mut s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
+                    s.owner = p.from.cx();
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
@@ -477,7 +531,7 @@ impl Overlay {
         let size = (self.m.w as f32, self.m.h as f32);
         let card = cargo.and_then(|c| Some((What::Carried(c.win), self.card(c)?)));
         match (self.cargo.as_mut(), &card) {
-            (Some(s), Some((what, r))) => s.update(&cx, what, *r, dirty, None)?,
+            (Some(s), Some((what, r))) => s.update(&cx, what, *r, dirty, None, None)?,
             (None, Some((what, r))) => {
                 // At once: it takes the place of what the pointer was on.
                 let s = Surface::new(&cx, &self.style, size, what, *r, (0.0, 0.0))?;
@@ -720,34 +774,25 @@ impl Overlay {
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
-        let dy = if st.cfg.bar.edge == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
+        let dy = if st.cfg.bar.edge == Edge::Bottom { AWAY } else { -AWAY } * self.scale;
         // The pill alone comes out from below itself.
         let far = |r: Rect| if self.alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
-        let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
-        let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
+        let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
+        let (first, last) = list.iter().map(|l| far(l.0.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
-        for (i, s, c, on) in list {
+        for (s, c, on) in list {
             let f = far(s.rect);
-            // Gathered under the pointer, from where they spread out.
-            let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
             let _ = if on {
-                let after = motion.wave(f - first);
-                if i == Island::Apps {
-                    let _ = s.page.emerge(&cx, x - s.rect.x, after);
-                }
-                // What grows from less swings further, so the place of the pointer stands out.
-                let near = (1.0 - f / 600.0).max(0.0);
-                c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out())
+                c.enter(dy, motion.reveal(), motion.wave(f - first))
             } else {
                 // The furthest go first, the last one is where the pointer was.
                 let after = motion.wave((last - f) * 0.4);
                 longest = longest.max(after);
-                c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.popover())
+                c.leave(dy, motion.hide(), after)
             };
         }
-        longest + motion.popover()
+        longest + motion.hide().time() + SHADOW
     }
 
     /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
@@ -874,6 +919,10 @@ impl Overlay {
         win::visible(self.input, !gone);
     }
 
+    /// What had to wait for something to slide into place.
+    pub fn owed(&mut self) -> u32 {
+        self.bar.iter_mut().map(|b| &mut b.1).chain(self.pop.as_mut()).fold(0, |all, s| all | s.owed())
+    }
     /// Finish what was scheduled. Returns when to look again.
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
         let mut next: Option<Instant> = None;
@@ -968,6 +1017,16 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 mod tests {
     use super::*;
     #[test]
+    fn panels_of_one_island_come_from_their_side() {
+        let (pill, apps) = ((Island::Pill, rect(100.0, 0.0, 50.0, 46.0)), (Island::Apps, rect(300.0, 0.0, 50.0, 46.0)));
+        for (places, start) in [(vec![pill, apps], 1.0), (vec![(Island::Pill, apps.1), (Island::Apps, pill.1)], -1.0), (vec![pill], 1.0)] {
+            assert_eq!(comes_from(&What::Home, &What::Start, &places), start);
+            assert_eq!(comes_from(&What::Start, &What::Home, &places), -start);
+        }
+        let (main, sound) = (What::Quick(Quick::Main), What::Quick(Quick::Sound));
+        assert_eq!((comes_from(&main, &sound, &[]), comes_from(&sound, &main, &[])), (1.0, -1.0));
+    }
+    #[test]
     fn refreshes_do_not_starve_pending_window_previews() {
         let t0 = Instant::now();
         let delay = Duration::from_millis(180);
@@ -994,8 +1053,14 @@ mod tests {
             for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
-            assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
-            assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
+            for what in [What::Quick(Quick::Main), What::Weather] {
+                assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Status));
+            }
+            assert_eq!(grows_from(&st, &What::Widget(Island::Github)), (!floating).then_some(Island::Github));
+            // These belong to icons, which have to stay in sight.
+            for what in [What::Widget(Island::Apps), What::Windows("a".into())] {
+                assert_eq!(grows_from(&st, &what), None);
+            }
         }
     }
     #[test]

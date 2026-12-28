@@ -102,6 +102,23 @@ impl Gfx {
             painted: Cell::new(0),
         })
     }
+    /// One picture of a visual and all that is in it, `w`×`h` pixels large. The visual itself need not be
+    /// on screen any more. The graphics card makes it, so nothing is painted again.
+    pub fn picture(&self, of: &Visual, w: f32, h: f32) -> Result<SpriteVisual> {
+        let c = &self.compositor;
+        let size = Vector2 { X: w, Y: h };
+        let surface = c.CreateVisualSurface()?;
+        surface.SetSourceVisual(of)?;
+        surface.SetSourceSize(size)?;
+        let brush = c.CreateSurfaceBrushWithSurface(&surface)?;
+        brush.SetStretch(CompositionStretch::None)?;
+        brush.SetHorizontalAlignmentRatio(0.0)?;
+        brush.SetVerticalAlignmentRatio(0.0)?;
+        let v = c.CreateSpriteVisual()?;
+        v.SetSize(size)?;
+        v.SetBrush(&brush)?;
+        Ok(v)
+    }
     /// Paint into memory instead of on screen. Pixels are premultiplied BGRA.
     pub fn offscreen(&self, w: u32, h: u32, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<Vec<u8>> {
         unsafe {

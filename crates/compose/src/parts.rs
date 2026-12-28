@@ -175,10 +175,14 @@ impl Wave {
 /// A line of text too long for its place, passing by with soft edges.
 pub struct Marquee {
     pub visual: SpriteVisual,
-    _text: Layer,
+    text: Layer,
     _mask: Layer,
 }
 impl Marquee {
+    /// Stay where it has got to.
+    pub fn stop(&self) -> Result<()> {
+        self.text.brush().StopAnimation(h!("Offset.X"))
+    }
     pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, text: &str, style: TextStyle) -> Result<Marquee> {
         let c = &gfx.compositor;
         // The edge on the left lies before the text, so its first letter is whole at rest.
@@ -213,7 +217,7 @@ impl Marquee {
         a.SetDuration(span(Duration::from_secs_f32(rest + go)))?;
         a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
         line.brush().StartAnimation(h!("Offset.X"), &a)?;
-        Ok(Marquee { visual, _text: line, _mask: mask })
+        Ok(Marquee { visual, text: line, _mask: mask })
     }
 }
 

@@ -334,8 +334,11 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 let (w, h) = ((r.w * scale).ceil() as u32, (r.h * scale).ceil() as u32);
                 let bgra = gfx.offscreen(w, h, scale, |p| {
                     p.inner(rect(0.0, 0.0, r.w, r.h), |p| {
-                        let mut ui = Ui::new(p, &st, ctx);
+                        let mut ui = Ui { flat: true, ..Ui::new(p, &st, ctx) };
                         views::draw(&mut ui, &what);
+                        if let Some(still) = views::still(&what) {
+                            still(&mut ui);
+                        }
                         out = ui.out;
                     });
                     if let Some((a, h)) = out.body {
@@ -407,8 +410,11 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
-        let mut ui = Ui::new(p, st, ctx);
+        let mut ui = Ui { flat: true, ..Ui::new(p, st, ctx) };
         views::draw(&mut ui, w);
+        if let Some(still) = views::still(w) {
+            still(&mut ui);
+        }
         out = ui.out;
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);

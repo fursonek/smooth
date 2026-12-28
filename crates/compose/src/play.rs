@@ -1,29 +1,25 @@
 //! What makes the bar feel alive: coming out from under the pointer, icons that give way and hop,
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
-use crate::glass::{fade, go, scale, single, span, ui_color, Glass};
+use crate::glass::{fade, go, scale, single, span, ui_color, Glass, Slide};
 use crate::{Bitmap, Gfx, Painter};
-use smooth_motion::Spring;
+use smooth_motion::{Path, Spring};
 use smooth_shapes::color::Color;
 use smooth_shapes::Rect;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
 
-/// How far something is from its place, and how large.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Away {
-    pub x: f32,
-    pub y: f32,
-    pub scale: f32,
-}
+/// How long the shadow of what left takes to go.
+pub const SHADOW: Duration = Duration::from_millis(50);
 
 /// Takes a piece of glass over the edge of the screen and back. What the glass does by itself
 /// happens inside, so neither has to know about the other.
 pub struct Carrier {
     pub visual: ContainerVisual,
+    slide: RefCell<Slide>,
     /// From when on nothing of it can be seen.
     gone: Cell<Option<Instant>>,
 }
@@ -32,31 +28,33 @@ impl Carrier {
     pub fn new(gfx: &Gfx, glass: &Glass) -> Result<Carrier> {
         let visual = gfx.compositor.CreateContainerVisual()?;
         visual.Children()?.InsertAtTop(&glass.root)?;
-        glass.rest(&visual.cast()?)?;
-        Ok(Carrier { visual, gone: Cell::new(None) })
+        let slide = Slide::new(gfx)?;
+        slide.carries(&visual)?;
+        Ok(Carrier { visual, slide: slide.into(), gone: Cell::new(None) })
     }
     /// Out of sight, at once.
     pub fn stow(&self) -> Result<()> {
         self.gone.set(Some(Instant::now()));
         fade(&self.visual, None, 0.0, Duration::ZERO, Duration::ZERO)
     }
-    /// Come from there to where it belongs. If it has not quite left yet, it just turns around.
-    pub fn enter(&self, from: Away, on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
-        let hidden = self.gone.take().is_some_and(|t| Instant::now() >= t);
-        let start = |v| hidden.then_some(v);
-        let after = if hidden { after } else { Duration::ZERO };
-        go(&self.visual, h!("Offset.X"), start(from.x), 0.0, on, after)?;
-        go(&self.visual, h!("Offset.Y"), start(from.y), 0.0, on, after)?;
-        scale(&self.visual, start(from.scale), 1.0, on, after)?;
-        fade(&self.visual, start(0.0), 1.0, time, after)
+    /// Come from `from` below its place to where it belongs. If it has not quite left yet, it just turns around.
+    pub fn enter(&self, from: f32, how: Path, after: Duration) -> Result<()> {
+        let (now, mut slide) = (Instant::now(), self.slide.borrow_mut());
+        let hidden = self.gone.take().is_some_and(|t| now >= t);
+        if hidden {
+            slide.go(now, (0.0, from), Path::Jump, Duration::ZERO)?;
+        }
+        fade(&self.visual, None, 1.0, Duration::ZERO, Duration::ZERO)?;
+        slide.go(now, (0.0, 0.0), how, if hidden { after } else { Duration::ZERO })
     }
-    /// Go there and disappear.
-    pub fn leave(&self, to: Away, on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
-        self.gone.set(Some(Instant::now() + after + time));
-        go(&self.visual, h!("Offset.X"), None, to.x, on, after)?;
-        go(&self.visual, h!("Offset.Y"), None, to.y, on, after)?;
-        scale(&self.visual, None, to.scale, on, after)?;
-        fade(&self.visual, None, 0.0, time, after)
+    /// Go there. Only its shadow can still be seen then, and that disappears.
+    pub fn leave(&self, to: f32, how: Path, after: Duration) -> Result<()> {
+        let now = Instant::now();
+        let mut slide = self.slide.borrow_mut();
+        slide.go(now, (0.0, to), how, after)?;
+        let (there, time) = (slide.left(now), if how == Path::Jump { Duration::ZERO } else { SHADOW });
+        self.gone.set(Some(now + there + time));
+        fade(&self.visual, None, 0.0, time, there)
     }
 }
 
