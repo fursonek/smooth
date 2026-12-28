@@ -1,6 +1,6 @@
 //! Where pictures come from. A key is an app id, a path, or one of these prefixes.
 use smooth_platform::image::Pixels;
-use smooth_platform::{apps, image};
+use smooth_platform::{apps, image, wins};
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 /// Pixels of an app icon; depends on how fine the screens are.
@@ -51,8 +51,8 @@ fn antigravity_logo() -> Option<Pixels> {
     image::load(icon.to_str()?, 64).ok()
 }
 
-/// Slow; runs on a worker thread.
-pub fn load(key: &str) -> Option<Pixels> {
+/// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
+pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     match key {
         CODEX_DARK | CODEX_LIGHT => {
             let suffix = if key == CODEX_DARK { "unplated" } else { "lightunplated" };
@@ -88,7 +88,9 @@ pub fn load(key: &str) -> Option<Pixels> {
     if key.contains(":\\") && ["png", "jpg", "jpeg", "ico", "webp", "bmp"].contains(&ext.as_str()) {
         return image::load(key, 96).ok();
     }
-    apps::icon(key, SIZE.load(Relaxed)).or_else(|| apps::sender_icon(key))
+    // Without an icon in the program Windows would only give a blank one.
+    let own = window.filter(|_| ext == "exe" && !apps::has_icon(key)).and_then(wins::icon);
+    own.or_else(|| apps::icon(key, SIZE.load(Relaxed))).or_else(|| apps::sender_icon(key))
 }
 
 #[cfg(test)]
@@ -97,6 +99,9 @@ mod tests {
 
     #[test]
     fn provider_keys_stay_distinct() {
+        assert_eq!(provider("Codex", true), Some(CODEX_DARK));
+        assert_eq!(provider("Codex", false), Some(CODEX_LIGHT));
+        assert_eq!(provider("Antigravity", true), Some(AGY));
         assert_eq!(provider("Tripo Studio", true), Some(TRIPO));
         assert_eq!(provider("Tripo Studio", false), Some(TRIPO));
         assert!(is_skydive(SKYDIVE));

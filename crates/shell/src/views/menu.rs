@@ -18,6 +18,8 @@ const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
+/// Leaves the place of the icon empty.
+const NONE: char = '\0';
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
@@ -101,6 +103,17 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::Language => {
+            let now = st.cfg.general.language.as_str();
+            let line = |code: &str, label: &str| {
+                let chosen = code.to_string();
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.general.language = chosen.clone()));
+                i(if now == code { g::CHECK } else { NONE }, label, act)
+            };
+            let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
+            v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
+            v
+        }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
@@ -159,14 +172,14 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
 
 fn subscription_calendar(ui: &mut Ui, slot: usize, month: smooth_core::date::Date) {
     use smooth_core::date::Date;
-    use smooth_core::i18n::{chinese, long_date, month as name, weekday_short};
+    use smooth_core::i18n::{long_date, month_year, weekday_short};
     let (st, c) = (ui.st, ui.c);
     let Some((id, _)) = st.subscriptions.get(slot) else { return };
     let today = st.today();
     let selected = smooth_core::subscription::Expiry::parse(st.cfg.ai.subscription_input(id)).map(|e| e.day);
     let mut a = ui.p.area().inset(14.0, 12.0);
     let mut head = a.cut_top(36.0);
-    let title = if chinese() { format!("{}年{}", month.y, name(month.m)) } else { format!("{} {}", name(month.m), month.y) };
+    let title = month_year(month);
     for (n, arrow, label) in [(1, g::RIGHT, tr("Next month")), (-1, g::LEFT, tr("Previous month"))] {
         let next = month.add_months(n);
         let r = head.cut_right(32.0);
@@ -191,7 +204,13 @@ fn subscription_calendar(ui: &mut Ui, slot: usize, month: smooth_core::date::Dat
             } else if d == today {
                 ui.p.stroke(r, 12.0, 1.5, c.accent);
             }
-            let col = if on { c.on_accent } else if !valid || d.m != month.m { c.faint } else { c.text };
+            let col = if on {
+                c.on_accent
+            } else if !valid || d.m != month.m {
+                c.faint
+            } else {
+                c.text
+            };
             ui.center(&d.d.to_string(), r, 13.5, 600, col);
             if valid {
                 ui.spot(r, &long_date(d), 12.0, Act::SubscriptionDay(slot, Some(d))).role = Role::Radio(on);
@@ -226,7 +245,10 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
-        ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
+        let place = q.cut_left(16.0);
+        if i.glyph != NONE {
+            ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
+        }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
     }

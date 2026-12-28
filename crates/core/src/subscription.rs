@@ -1,5 +1,6 @@
 //! Manually entered subscription dates use local calendar time, unlike quota reset timestamps.
-use crate::date::{span, Date};
+use crate::date::Date;
+use crate::i18n::span;
 use crate::i18n::tr;
 
 pub const TRIPO: &str = "tripo-studio-cn";

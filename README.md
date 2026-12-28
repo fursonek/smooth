@@ -1,10 +1,10 @@
 ## Smooth 简体中文定制版
 
-[下载 Windows 11 x64 便携版](https://github.com/sev7eny/smooth/releases/latest) · 在 **Assets** 中选择 **Smooth-ZH.exe**。
+[下载最新中文版 Smooth-ZH.exe](https://github.com/sev7eny/smooth/releases/latest/download/Smooth-ZH.exe) · [版本说明](https://github.com/sev7eny/smooth/releases/latest) · Windows 11 x64
 
-本分支基于 [fursonek/smooth v0.5.0](https://github.com/fursonek/smooth/releases/tag/v0.5.0)。保留英文与波兰文，新增简体中文、Antigravity 额度和 Magpie 多账号 Codex 额度。悬浮栏的圆环显示服务图标，设置行高亮与卡片对齐，退出键盘焦点后清除白框，悬浮栏采用更柔和的阴影。
+本版合并了 [fursonek/smooth v0.6.0](https://github.com/fursonek/smooth/releases/tag/v0.6.0)，支持简体中文、繁体中文等 16 种语言，改进了中文输入、剪贴板、显示桌面和托盘菜单。原有输入法切换、分屏组合预览、消息提醒、AI 多账号额度、订阅日历、服务图标、柔和阴影和私有配置同步都保留。
 
-v0.5.0 新增托盘图标固定、分屏显示应用、浮动面板、应用图标大小、中键关闭应用、音量合成器入口、预览媒体控制、磁盘活动率和跟随 Windows 强调色。升级时先退出旧版，再用新版 `Smooth-ZH.exe` 替换原文件。已有设置和订阅日期会保留。
+升级时先退出旧版，再用新版 `Smooth-ZH.exe` 替换原文件。程序会识别旧版的简体中文设置、订阅日期和悬浮栏布局。需要显示桌面按钮时，在 **设置 → 悬浮栏** 中开启。切换输入法仍使用快捷设置面板底部的键盘按钮。
 
 ### 配置管理与跨电脑同步
 
@@ -37,6 +37,7 @@ v0.5.0 新增托盘图标固定、分屏显示应用、浮动面板、应用图�
 
 在 **设置 → AI 额度** 启用数据源，选择在悬浮栏、详情面板显示或隐藏。点击组件查看积分、分项额度和本地重置时间。
 
+- **Claude** 在 **设置 → AI 额度 → 数据来源** 选 **应用**，即可读取本机 Claude 桌面应用保存的额度记录。首次使用时先登录桌面应用并等待记录生成。Smooth 无需登录 Claude 或填写 API Key。选择 **Claude Code** 才会配置状态栏。旧版没有该选项时，升级后默认关闭。
 - **Tripo Studio 国内站** 在 Windows 上使用已登录 [国内站](https://studio.tripo3d.com/) 的 Ego 浏览器。启用后，点刷新图标读取积分，也可以打开每小时自动刷新。程序核对网页顶部与「我的积分」里的余额，单独显示积分数。刷新失败会标记上次读数。`%LOCALAPPDATA%\Smooth` 下的 `tripo-cn.json` 缓存余额和更新时间，`tripo-expiry.json` 记录下一批到期的积分数量、到期时间和已提醒的期限。开启额度提醒后，进入到期前 72 小时会提醒一次。仅使用「我的积分」中明确标注的日期。网页登录失效时需在 Ego 中重新登录。
 - **订阅到期时间** 可选「月订阅」或「年订阅」并填写开始日期。按一个自然月或年计算，不推定续费。目标月没有同一天时取最后一天。选择「到期日」可直接指定，保留之前填过的到期日。支持 `YYYY-MM-DD` 和 `YYYY-MM-DD HH:MM`，使用本地时间，只填日期时当天有效。回车保存，Esc 撤销，清空后回车移除。各 Codex 账号独立填写，Antigravity 的两个模型组共用一个日期。Tripo 只跟随 Ego 当前登录的一个国内站账号，换号后请刷新积分并更新日期。
 - **Antigravity** 使用已登录的 `agy.exe usage --json` 查询当前账号，按 Gemini 和 Claude/GPT 分组。两个模型组都设为在悬浮栏显示时，共用一个图标，外环和左侧百分比对应 Gemini，内环和右侧百分比对应 Claude/GPT。悬停查看名称，点开查看分项和重置时间。正常约每五分钟查询一次，失败会自动重试。启用后，程序在运行时按 Windows `PATH` 顺序查找本地绝对目录中的 `agy.exe`。请先用 `Get-Command agy.exe` 确认程序来源。也可将环境变量 `SMOOTH_AGY_EXE` 设为可信 `agy.exe` 的绝对路径，重启 Smooth 后生效。指定的路径无效时不会改用其他程序。
@@ -50,14 +51,17 @@ v0.5.0 新增托盘图标固定、分屏显示应用、浮动面板、应用图�
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
+<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.5, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: 0.6, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
+
+<p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
 
 ## What it does
 
@@ -100,7 +104,7 @@ its file is, or uninstalls it.
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
 quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
 this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
-(every account you use in it), Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
+(every account you use in it), the Claude app, Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
@@ -110,14 +114,20 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
-Colours follow the wallpaper. There is a dark and a light theme, English and Polish, keyboard control everywhere, names
-and values for screen readers, and no movement when Windows is told to show no animations.
+Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
+and no movement when Windows is told to show no animations.
+
+**Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, 日本語,
+简体中文, 繁體中文 and 한국어. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
+or another language is [a small change](CONTRIBUTING.md#languages).
 
 | Keys | |
 |---|---|
-| <kbd>Win</kbd> | Start and search |
+| <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
+| <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
+| <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> | volume of each app, and where the sound goes |
 | <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
@@ -132,6 +142,9 @@ If the bar is at the top, panels open below it. Turn the switch off to let the i
 
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen.
+
+Turn on *Settings → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
+Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
 
 To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
@@ -160,13 +173,13 @@ smooth.exe --install    copies it to your programs, with a shortcut
 The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
-`--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it. Settings, to-dos and the rest live in
-`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand.
+`--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
+`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand. They are only deleted if you say so.
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with a running timer still running. If the new version does not start, the old one takes its place
+it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
 ## What it costs
@@ -175,7 +188,7 @@ Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, Dece
 
 | | |
 |---|---|
-| Program file | 3.1 MB, nothing beside it |
+| Program file | 4.2 MB, nothing beside it |
 | From starting it to seeing the bar | 120–150 ms |
 | Private memory, one 1080p screen | 25 MB; 36 MB after Start has shown its apps |
 | Private memory, three screens | 37 MB |
@@ -199,10 +212,12 @@ else talks to the network only once you switch it on:
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
 
-Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
-a folder on your computer and nothing else. It can be switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the
-status line of Claude Code, which you can connect in the settings; Smooth never signs in anywhere for them. The pictures of
-people in notifications come from the list of notifications Windows keeps.
+Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
+pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
+leaves out what password managers mark as private. AI plan limits come from files T3 Code, the Claude app and Codex keep on
+your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
+signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
+is only read while the home panel, the pill or login codes need it.
 
 ## Limits from anywhere
 

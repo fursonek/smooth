@@ -17,6 +17,7 @@ impl Config {
         let mut copy = self.clone();
         copy.feeds.calendars.clear();
         copy.ai.sources.clear();
+        copy.ai.claude_code = false;
         copy.ai.accounts.retain(|key, _| !local_id(key));
         copy.ai.expires.retain(|key, _| !local_id(key));
         copy.ai.billing.retain(|key, _| !local_id(key));
@@ -62,6 +63,8 @@ impl Config {
     pub fn keep_local(&mut self, old: &Config) {
         self.feeds.calendars.clone_from(&old.feeds.calendars);
         self.ai.sources.clone_from(&old.ai.sources);
+        // A portable snapshot cannot enable a status-line command on another PC.
+        self.ai.claude_code = self.ai.claude && old.ai.claude && old.ai.claude_code;
         restore_private(&mut self.ai.accounts, &old.ai.accounts);
         restore_private(&mut self.ai.expires, &old.ai.expires);
         restore_private(&mut self.ai.billing, &old.ai.billing);
@@ -73,13 +76,13 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Lang, Seat};
+    use crate::config::Seat;
     use crate::subscription::{Cycle, Expiry, TRIPO};
 
     #[test]
     fn transfers_layout_and_dates_but_keeps_local_sources() {
         let mut a = Config::default();
-        a.general.language = Lang::Zh;
+        a.general.language = "zh-cn".into();
         a.bar.floating_panels = true;
         a.bar.icon_size = 30.0;
         a.bar.toggle_tray_pin("music");
@@ -105,6 +108,39 @@ mod tests {
         assert_eq!(b.bar.icons, local.bar.icons);
         assert_eq!(b.ai.billing, a.ai.billing);
         assert_eq!(b.ai.expires, a.ai.expires);
+    }
+
+    #[test]
+    fn importing_preferences_cannot_authorize_claude_code() {
+        let mut sender = Config::default();
+        sender.ai.claude = true;
+        sender.ai.claude_code = true;
+        let mut received = Config::from_snapshot(sender.portable_text().unwrap().as_bytes()).unwrap();
+        received.keep_local(&Config::default());
+        assert!(received.ai.claude && !received.ai.claude_code);
+        received.ai.claude = false;
+        received.keep_local(&sender);
+        assert!(!received.ai.claude_code);
+    }
+
+    #[test]
+    fn legacy_chinese_snapshot_retains_the_bar_and_accounts() {
+        let mut a = Config::default();
+        a.general.language = "zh".into();
+        a.ai.magpie = true;
+        a.ai.antigravity = true;
+        a.ai.tripo = Seat::Bar;
+        a.ai.tripo_auto = true;
+        a.ai.set_cycle(TRIPO, Cycle::Yearly);
+        a.ai.save_subscription(TRIPO, Expiry::parse("2028-02-29"));
+        let raw = a.portable_text().unwrap().lines().filter(|s| !s.starts_with("claude =") && !s.starts_with("claude_code =")).collect::<Vec<_>>().join("\n");
+        let loaded = Config::parse(&raw);
+        assert_eq!(loaded.general.language, "zh-cn");
+        assert!(!loaded.ai.claude);
+        assert_eq!(loaded.ai, a.ai);
+        assert_eq!(loaded.bar, a.bar);
+        assert_eq!(Config::from_snapshot(raw.as_bytes()).unwrap(), loaded);
+        assert_eq!(Config::parse(&loaded.portable_text().unwrap()), loaded);
     }
 
     #[test]

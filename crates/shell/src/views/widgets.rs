@@ -3,8 +3,8 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
-use smooth_core::date::{span, Date, DAY};
-use smooth_core::i18n::{capital, plural, tr, weekday, weekday_short};
+use smooth_core::date::{Date, DAY};
+use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::subscription;
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
@@ -121,7 +121,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 let mut q = r.inset(14.0, 11.0);
                 let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
                 let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} {} · {} {}", percent(d.busy), tr("active"), bytes(d.free), tr("free")), t.cut_right(180.0), 12.0, 400, c.dim);
+                ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
                 ui.text(&name, t, 13.0, 600, c.text);
                 let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
                 let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
@@ -179,12 +179,8 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 /// Small loads with a digit after the point, or everything would be 0%.
 fn share(v: f32) -> String {
     let p = v * 100.0;
-    let s = if p < 9.95 { format!("{p:.1}%") } else { format!("{p:.0}%") };
-    if smooth_core::i18n::polish() {
-        s.replace('.', ",")
-    } else {
-        s
-    }
+    let s = if p < 9.95 { format!("{p:.1}") } else { format!("{p:.0}") };
+    smooth_core::i18n::percent(if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
 }
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
@@ -211,7 +207,9 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
     a.cut_top(8.0);
     let row = a.cut_top(24.0).columns(3, 4.0);
-    for (r, (l, v)) in row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} km/h", w.wind)), (tr("Humidity"), format!("{:.0}%", w.humidity))]) {
+    for (r, (l, v)) in
+        row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} {}", w.wind, tr("km/h"))), (tr("Humidity"), smooth_core::i18n::percent(w.humidity.round()))])
+    {
         let lw = ui.p.measure(l, 12.0, 400) + 5.0;
         ui.text(l, r, 12.0, 400, c.faint);
         ui.text(&v, rect(r.x + lw, r.y, r.w - lw, r.h), 12.0, 600, c.dim);
@@ -223,7 +221,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         ui.center(&st.clock(*h as i64 * 60), rect(r.x, r.y, r.w, 16.0), 10.8, 400, c.faint);
         ui.p.text(sky_glyph(*s, (6..21).contains(h)), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, smooth_compose::Align::Center));
         ui.center(&degrees(st, *t), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
-        ui.center(&if *rain >= 10.0 { format!("{rain:.0}%") } else { String::new() }, rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
+        ui.center(&if *rain >= 10.0 { smooth_core::i18n::percent(rain.round()) } else { String::new() }, rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
     }
     a.cut_top(10.0);
     let (lo, hi) = w.days.iter().take(5).fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.1), m.1.max(d.2)));
@@ -258,6 +256,8 @@ pub fn window_name(w: &Window) -> String {
     match w.length / DAY {
         _ if !w.label.is_empty() => &w.label,
         _ if w.length == 0 => tr("Limit"),
+        _ if smooth_core::i18n::language_code() == "zh-tw" && w.length == 18000 => "5 小時",
+        _ if smooth_core::i18n::language_code() == "zh-tw" && w.length == 604800 => "每週",
         _ if smooth_core::i18n::chinese() && w.length == 18000 => "5 小时",
         _ if smooth_core::i18n::chinese() && w.length == 604800 => "每周",
         0 | 1 => tr("Session"),
@@ -276,7 +276,7 @@ const LINE: f32 = 20.0;
 /// The worst that is about to happen to an account.
 fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
-    soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {} {}", window_name(w), tr("at this pace runs out in"), span(s)))
+    soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {}", window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
 fn separate_update(st: &State, p: &Plan) -> bool {
     utc(st) - p.seen > 1800 && st.cfg.ai.expiry(&p.id).is_some()
@@ -342,7 +342,11 @@ fn expiry_label(ui: &Ui, h: &mut Rect, id: &str) {
 }
 
 fn studio_height(st: &State) -> f32 {
-    if st.tripo.expiry_line(st.now).is_some() { 102.0 } else { 80.0 }
+    if st.tripo.expiry_line(st.now).is_some() {
+        102.0
+    } else {
+        80.0
+    }
 }
 fn studio(ui: &mut Ui, r: Rect) {
     let st = ui.st;
@@ -385,7 +389,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     h.cut_left(9.0);
     expiry_label(ui, &mut h, &p.id);
     if now - p.seen > 1800 {
-        let old = format!("{} {}", tr("Last seen"), span(now - p.seen));
+        let old = tr("Last seen {} ago").replace("{}", &span(now - p.seen));
         // Leave the account name readable when both the expiry and the last update are shown.
         let row = if separate_update(st, p) { q.cut_bottom(LINE) } else { h.cut_right(ui.p.measure(&old, 11.5, 400) + 4.0) };
         ui.right(&old, row, 11.5, 400, c.faint);
@@ -411,7 +415,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
                 let time = smooth_core::date::clock(smooth_core::date::minutes(local), true);
                 format!("{} {}/{} {time}", tr("Resets"), d.m, d.d)
             }
-            1.. => format!("{} {}", tr("resets in"), span(left)),
+            1.. => tr("resets in {}").replace("{}", &span(left)),
             _ => tr("just reset").into(),
         };
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
@@ -432,13 +436,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);
     }
     if p.spare > 0 {
-        ui.text(
-            &plural(p.spare as u64, "reset left to use", "resets left to use", ["reset do wykorzystania", "resety do wykorzystania", "resetów do wykorzystania"]),
-            q.cut_top(LINE),
-            12.0,
-            400,
-            c.dim,
-        );
+        ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
     }
 }
 
@@ -549,56 +547,18 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
 }
 
 fn snap_groups<'a>(st: &'a State, list: &[&Win]) -> Vec<Vec<(&'a Win, Rect)>> {
-    let mut remaining: Vec<_> = st.wins.iter().filter_map(|w| Some((w, *st.snapped.get(&w.hwnd)?))).collect();
-    let mut groups = vec![];
-    while !remaining.is_empty() {
-        let mut group = vec![remaining.remove(0)];
-        while let Some(i) = remaining.iter().position(|(w, r)| {
-            if w.monitor != group[0].0.monitor {
-                return false;
-            }
-            let mut adjacent = false;
-            for (_, other) in &group {
-                let x = r.right().min(other.right()) - r.x.max(other.x);
-                let y = r.bottom().min(other.bottom()) - r.y.max(other.y);
-                if x > 12.0 && y > 12.0 {
-                    return false;
-                }
-                let vertical = x.abs() <= 12.0 && y > 32.0;
-                if !vertical && !(y.abs() <= 12.0 && x > 32.0) {
-                    continue;
-                }
-                let near = |a: f32, b: f32| (a - b).abs() <= 12.0;
-                let aligned = |a: Rect, b: Rect| {
-                    if vertical { near(a.y, b.y) && near(a.bottom(), b.bottom()) } else { near(a.x, b.x) && near(a.right(), b.right()) }
-                };
-                let has_peer = |from: Rect, to: Rect| {
-                    st.wins.iter().filter(|p| p.monitor == w.monitor).filter_map(|p| st.snapped.get(&p.hwnd)).any(|&b| {
-                        aligned(from, b) && if vertical {
-                            if from.x < to.x { near(from.right(), b.x) } else { near(from.x, b.right()) }
-                        } else if from.y < to.y {
-                            near(from.bottom(), b.y)
-                        } else {
-                            near(from.y, b.bottom())
-                        }
-                    })
-                };
-                adjacent |= aligned(*r, *other) || !has_peer(*r, *other) || !has_peer(*other, *r);
-            }
-            adjacent
-        }) {
-            group.push(remaining.remove(i));
-        }
-        if group.len() > 1 {
-            if let Some(i) = group.iter().position(|(w, _)| list.iter().any(|app| app.hwnd == w.hwnd)) {
-                group.swap(0, i);
-                groups.push(group);
-            }
-        }
-    }
-    groups
+    let snapped: Vec<_> = st.wins.iter().filter(|w| !st.owner.get(&w.hwnd).is_some_and(|id| st.cfg.bar.hidden_apps.contains(id))).filter_map(|w| Some((w, *st.snapped.get(&w.hwnd)?))).collect();
+    let frames: Vec<_> = snapped.iter().map(|(w, r)| (w.monitor, *r)).collect();
+    smooth_core::snap::groups(&frames)
+        .into_iter()
+        .filter_map(|indices| {
+            let mut group: Vec<_> = indices.iter().map(|&i| snapped[i]).collect();
+            let first = group.iter().position(|(w, _)| list.iter().any(|app| app.hwnd == w.hwnd))?;
+            group.swap(0, first);
+            Some(group)
+        })
+        .collect()
 }
-
 fn group_preview(ui: &mut Ui, group: &[(&Win, Rect)], r: Rect) {
     let c = ui.c;
     let label = tr("Snap group");
@@ -744,13 +704,25 @@ mod tests {
     use super::*;
 
     fn example() -> State {
-        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.owner.insert(1, "Player".into());
         st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
         st
+    }
+
+    #[test]
+    fn hidden_neighbors_do_not_appear_in_snap_previews() {
+        let mut st = example();
+        st.owner.insert(2, "Work".into());
+        st.wins.push(Win { hwnd: 2, ..st.wins[0].clone() });
+        st.snapped.insert(1, rect(0.0, 0.0, 900.0, 1080.0));
+        st.snapped.insert(2, rect(900.0, 0.0, 1020.0, 1080.0));
+        assert_eq!(snap_groups(&st, &[&st.wins[0]]).len(), 1);
+        st.cfg.bar.hidden_apps.push("Work".into());
+        assert!(snap_groups(&st, &[&st.wins[0]]).is_empty());
     }
 
     #[test]
@@ -804,9 +776,7 @@ mod tests {
         let right = rect(-960.0, 0.0, 960.0, 1080.0);
         st.snapped.insert(1, left);
         st.snapped.insert(6, right);
-        let groups = |st: &State, id: &str| {
-            snap_groups(st, &st.windows_on(id, 1)).into_iter().map(|g| g.iter().map(|(w, _)| w.hwnd).collect::<Vec<_>>()).collect::<Vec<_>>()
-        };
+        let groups = |st: &State, id: &str| snap_groups(st, &st.windows_on(id, 1)).into_iter().map(|g| g.iter().map(|(w, _)| w.hwnd).collect::<Vec<_>>()).collect::<Vec<_>>();
         assert!(groups(&st, "Player").is_empty());
         st.snapped.insert(2, right);
         assert_eq!(groups(&st, "Player"), vec![vec![1, 2]]);
@@ -828,8 +798,12 @@ mod tests {
             st.wins.push(Win { hwnd: h, ..st.wins[0].clone() });
         }
         let frames = [
-            rect(0.0, 0.0, 1920.0, 2073.0), rect(1920.0, 0.0, 1920.0, 1037.0), rect(1920.0, 1037.0, 1920.0, 1036.0),
-            rect(0.0, 0.0, 1920.0, 1037.0), rect(0.0, 1037.0, 1920.0, 1036.0), rect(1920.0, 0.0, 1920.0, 2073.0),
+            rect(0.0, 0.0, 1920.0, 2073.0),
+            rect(1920.0, 0.0, 1920.0, 1037.0),
+            rect(1920.0, 1037.0, 1920.0, 1036.0),
+            rect(0.0, 0.0, 1920.0, 1037.0),
+            rect(0.0, 1037.0, 1920.0, 1036.0),
+            rect(1920.0, 0.0, 1920.0, 2073.0),
         ];
         for (w, r) in st.wins.iter().zip(frames) {
             st.snapped.insert(w.hwnd, r);

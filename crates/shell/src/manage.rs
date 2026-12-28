@@ -233,10 +233,16 @@ impl App {
         let remote = self.st.manager.remote.clone();
         self.st.manager.busy = Some(action);
         let link = self.link.clone();
-        util::thread("settings transfer", move || {
+        if util::try_thread("settings transfer", move || {
             let result = work(action, &cfg, remote.as_ref());
             link.send(Msg::SettingsTransfer(cfg, result));
-        });
+        })
+        .is_err()
+        {
+            self.st.manager.busy = None;
+            self.st.manager.error = true;
+            self.st.manager.notice = "Try again";
+        }
     }
     pub fn transfer_done(&mut self, original: Box<Config>, answer: Result<Outcome>) {
         let Some(action) = self.st.manager.busy.take() else { return };
