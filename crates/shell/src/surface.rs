@@ -813,6 +813,8 @@ pub struct Surface {
     painted: Option<Palette>,
     /// Whether the glass material is the lens one (hidden compositor visuals).
     lens: bool,
+    /// Whether the glass material is bare (no visuals of its own, like the switcher).
+    bare: bool,
 }
 
 static NEXT_SURFACE: AtomicU64 = AtomicU64::new(1);
@@ -841,6 +843,7 @@ impl Surface {
             ink_changed: None,
             painted: None,
             lens: style.lens,
+            bare: style.bare,
         };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
@@ -863,9 +866,10 @@ impl Surface {
 
     /// Change the glass material without touching the content.
     pub fn restyle(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        if self.lens != style.lens {
+        if self.lens != style.lens || self.bare != style.bare {
             self.glass.style(style, &cx.pal)?;
             self.lens = style.lens;
+            self.bare = style.bare;
         }
         Ok(())
     }
@@ -1005,6 +1009,7 @@ impl Surface {
         std::mem::replace(&mut self.page, next).remove(&self.glass);
         self.painted = Some(cx.pal);
         self.lens = style.lens;
+        self.bare = style.bare;
         Ok(())
     }
     /// A point of the overlay as a point of the page, if it is on this glass.

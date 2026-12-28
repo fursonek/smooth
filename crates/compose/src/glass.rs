@@ -45,6 +45,9 @@ pub struct GlassStyle {
     /// The glass theme's shader material draws this surface in its own window; the
     /// composition shapes here only carry what is in it.
     pub lens: bool,
+    /// No material of its own: only the content is drawn (the window switcher floats
+    /// directly over the desktop).
+    pub bare: bool,
 }
 
 impl GlassStyle {
@@ -59,7 +62,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, lens })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, lens, bare: false })
     }
 }
 
@@ -215,9 +218,10 @@ impl Glass {
     }
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
-        if s.lens {
+        if s.lens || s.bare {
             // The shader glass window behind this surface already carries the
-            // backdrop, tint, rim and shadow. Only the content shows here.
+            // backdrop, tint, rim and shadow, or this surface is bare (switcher).
+            // Only the content shows here.
             self.backdrop.SetIsVisible(false)?;
             self.tint.SetIsVisible(false)?;
             self.shadow.SetIsVisible(false)?;

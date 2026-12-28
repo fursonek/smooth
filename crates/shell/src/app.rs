@@ -64,6 +64,8 @@ pub enum Tick {
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
+    /// One step of the window-switcher carousel animation.
+    SwitchMove,
     Apps,
     Files,
     Towns,
@@ -94,6 +96,15 @@ struct TrayMenu {
     pid: u32,
     input: isize,
     focus: MenuFocus,
+}
+
+/// Motion of the Alt+Tab carousel between two selected windows.
+#[derive(Clone, Copy)]
+struct SwitchAnim {
+    from: f32,
+    to: f32,
+    start: Instant,
+    len: Duration,
 }
 
 /// After this many failures the taskbar comes back while we keep trying.
@@ -221,6 +232,9 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
+    /// Unwrapped target index of the window switcher, and its running motion.
+    switch_to: f32,
+    switch_anim: Option<SwitchAnim>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -327,6 +341,8 @@ impl App {
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
+            switch_to: 0.0,
+            switch_anim: None,
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -651,6 +667,7 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::SwitchMove => self.step_switch(),
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
@@ -876,6 +893,62 @@ impl App {
         }
     }
 
+    /// Start a fresh window-switcher carousel.
+    pub fn reset_switch(&mut self) {
+        self.cancel(Tick::SwitchMove);
+        self.switch_to = 0.0;
+        self.switch_anim = None;
+        self.st.switch_pos = 0.0;
+        self.st.switch_dir = 0.0;
+    }
+
+    /// Put the carousel exactly on the current selection, without motion.
+    pub fn snap_switch(&mut self) {
+        self.cancel(Tick::SwitchMove);
+        self.switch_to = self.st.selected as f32;
+        self.switch_anim = None;
+        self.st.switch_pos = self.switch_to;
+    }
+
+    /// Move the switcher wheel one window around, wrapping and easing there.
+    pub fn choose_switch(&mut self, by: isize) {
+        let n = self.st.switch.len();
+        if n == 0 {
+            return;
+        }
+        let from = self.st.switch_pos;
+        let to = self.switch_to + by as f32;
+        self.switch_to = to;
+        self.st.switch_dir = if by == 0 { self.st.switch_dir } else { by.signum() as f32 };
+        self.st.selected = to.rem_euclid(n as f32).round() as usize;
+        if self.motion.reduced || by == 0 {
+            self.cancel(Tick::SwitchMove);
+            self.st.switch_pos = to;
+            self.switch_anim = None;
+        } else {
+            let dist = (to - from).abs().max(0.25);
+            let ms = (110.0 + 55.0 * dist).clamp(140.0, 230.0);
+            self.switch_anim = Some(SwitchAnim { from, to, start: Instant::now(), len: Duration::from_millis(ms as u64) });
+            self.after(Tick::SwitchMove, 0);
+        }
+        self.dirty |= topic::VIEW;
+    }
+
+    fn step_switch(&mut self) {
+        let Some(a) = self.switch_anim else { return };
+        let elapsed = Instant::now().saturating_duration_since(a.start).as_secs_f32();
+        let t = (elapsed / a.len.as_secs_f32().max(0.001)).clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - t).powi(3);
+        self.st.switch_pos = a.from + (a.to - a.from) * eased;
+        self.dirty |= topic::VIEW;
+        if t >= 1.0 {
+            self.st.switch_pos = a.to;
+            self.switch_anim = None;
+        } else {
+            self.after(Tick::SwitchMove, 8);
+        }
+    }
+
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
@@ -906,15 +979,20 @@ impl App {
     /// the keyboard can be had; once a program that runs as administrator has it back, no longer.
     fn claim(&mut self) {
         let Some((asked, here)) = self.claiming.take() else { return };
-        let Some(h) = self.shown.panel.as_ref().filter(|p| p.what == What::Start).and_then(|p| self.screen(p.monitor)).map(|s| s.input) else { return };
+        let Some((what, h)) = self.shown.panel.as_ref().filter(|p| matches!(p.what, What::Start | What::Switcher)).and_then(|p| Some((p.what.clone(), self.screen(p.monitor)?.input))) else { return };
         if self.run.hands_off || asked >= 60 || here >= 14 {
+            return;
+        }
+        if what == What::Switcher && !keys::alt_held() {
+            // Alt was let go before we could take the keyboard.
+            self.key(keys::Key::SwitchDone);
             return;
         }
         if wins::foreground() == h {
             self.claiming = Some((asked, here + 1));
         } else {
             // It may not have been listening yet when it had just come.
-            if asked.is_multiple_of(6) && wins::start_in_front() {
+            if asked.is_multiple_of(6) && (wins::start_in_front() || what == What::Switcher && wins::alt_tab_in_front()) {
                 keys::escape();
             }
             win::focus(h);
@@ -1071,6 +1149,20 @@ impl App {
                 // administrator.
                 if keys::WIN.load(Relaxed) && !self.game && self.panel() != Some(&What::Start) {
                     self.open(What::Start, Some(self.here()), None);
+                    self.before = before;
+                    self.claiming = Some((0, 0));
+                    self.claim();
+                }
+            }
+            Msg::Windows(wins::Change::AltTab(before)) => {
+                // The Windows Alt+Tab switcher came up where the hook could not see keys
+                // (an administrator window in front): replace it with ours.
+                if keys::ALT_TAB.load(Relaxed) && !self.game && self.panel() != Some(&What::Switcher) && keys::alt_held() {
+                    keys::SWITCHING.store(true, Relaxed);
+                    keys::prime_alt();
+                    self.key(keys::Key::Switch(false));
+                    self.open(What::Switcher, Some(self.here()), None);
+                    self.cancel(Tick::Switcher);
                     self.before = before;
                     self.claiming = Some((0, 0));
                     self.claim();

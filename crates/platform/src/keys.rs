@@ -102,6 +102,18 @@ pub fn since_snip() -> Option<u64> {
     (t != 0).then(|| unsafe { GetTickCount64() }.saturating_sub(t) / 1000)
 }
 
+/// Whether the Alt key is physically held.
+pub fn alt_held() -> bool {
+    (unsafe { GetAsyncKeyState(VK_MENU.0 as i32) }) < 0
+}
+
+/// Remember that Alt is down when the hook starts seeing keys only after a native Alt+Tab.
+pub fn prime_alt() {
+    PRIME_ALT.store(true, Relaxed);
+}
+
+static PRIME_ALT: AtomicBool = AtomicBool::new(false);
+
 /// What to do with one key event. No system calls, so it can be tested.
 #[derive(Debug)]
 struct Machine {
@@ -410,6 +422,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
                 };
                 let v = STATE.with_borrow_mut(|(m, post)| {
+                    if PRIME_ALT.swap(false, Relaxed) {
+                        m.alt = alt_held();
+                    }
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {

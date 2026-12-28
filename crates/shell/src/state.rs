@@ -429,6 +429,10 @@ pub struct State {
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
+    /// Continuous position in the window-switcher carousel; `selected` is its target.
+    pub switch_pos: f32,
+    /// Direction of the last switcher step: -1 backwards, 1 forwards.
+    pub switch_dir: f32,
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
@@ -525,6 +529,8 @@ impl State {
             screen_day: 0,
             wifi_ask: None,
             switch: vec![],
+            switch_pos: 0.0,
+            switch_dir: 0.0,
             monitor: 0,
             main: 0,
             claude_ready: false,

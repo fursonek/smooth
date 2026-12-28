@@ -18,6 +18,7 @@ use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
 use windows::Win32::UI::Shell::PropertiesSystem::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -535,6 +536,8 @@ pub enum Change {
     Taskbar,
     /// The Start menu of Windows, or its search, has come to the front; who was there before.
     Start(isize),
+    /// The Alt+Tab switcher of Windows has appeared; who was in front before.
+    AltTab(isize),
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
 }
@@ -550,6 +553,23 @@ fn is_start(h: HWND) -> bool {
 /// Is the Start menu of Windows, or its search, in front?
 pub fn start_in_front() -> bool {
     is_start(unsafe { GetForegroundWindow() })
+}
+
+/// Is the Alt+Tab switcher of Windows showing on top of the foreground?
+fn is_alt_tab(h: HWND) -> bool {
+    if (unsafe { GetAsyncKeyState(VK_MENU.0 as i32) }) >= 0 {
+        return false;
+    }
+    match class(h).as_str() {
+        "MultitaskingViewFrame" => true,
+        ISLAND => !is_bubble(h),
+        _ => false,
+    }
+}
+
+/// Is the Alt+Tab switcher of Windows currently in front?
+pub fn alt_tab_in_front() -> bool {
+    is_alt_tab(unsafe { GetForegroundWindow() })
 }
 
 /// Report `Change::Moved` as well.
@@ -574,7 +594,9 @@ pub fn watch(post: Post<Change>) {
         let what = match ev {
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
-                if is_start(h) {
+                if is_alt_tab(h) {
+                    Change::AltTab(FRONT.get())
+                } else if is_start(h) {
                     Change::Start(FRONT.get())
                 } else {
                     FRONT.set(h.0 as isize);
@@ -592,6 +614,9 @@ pub fn watch(post: Post<Change>) {
                 Change::Moved
             }
             EVENT_OBJECT_SHOW => {
+                if is_alt_tab(h) {
+                    return tell(Change::AltTab(FRONT.get()));
+                }
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
