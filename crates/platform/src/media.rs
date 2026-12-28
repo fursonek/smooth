@@ -26,7 +26,9 @@ pub struct Track {
     pub can_next: bool,
     pub can_prev: bool,
     pub can_seek: bool,
-    /// How many apps offer something to play.
+    /// Position in the session list, when Windows' current player is in it.
+    pub source: Option<usize>,
+    /// How many sessions offer something to play.
     pub sources: usize,
 }
 impl Track {
@@ -46,6 +48,7 @@ impl PartialEq for Track {
             (a, b) => a.is_none() && b.is_none(),
         };
         same_cover
+            && self.source == o.source
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
             && (self.now() - o.now()).abs() < 1.5
@@ -197,7 +200,7 @@ impl Drop for Watch {
     }
 }
 
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usize) -> Result<Track> {
+fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), source: Option<usize>, sources: usize) -> Result<Track> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
@@ -219,7 +222,16 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        source,
         sources,
+    })
+}
+
+fn source_index(all: &[Session], current: &Session) -> Option<usize> {
+    let app = |s: &Session| s.SourceAppUserModelId().ok().filter(|id| !id.is_empty());
+    smooth_core::media::source_index(all, current, app, |s| {
+        let song = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+        Some((song.Title().ok()?, song.Artist().unwrap_or_default()))
     })
 }
 
@@ -239,7 +251,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             Ok(())
         }));
         let mut watch: Option<Watch> = None;
-        let mut picked: Option<String> = None;
+        let mut picked = false;
+        let mut source = None;
         let mut song = (String::new(), String::new(), None);
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
@@ -271,16 +284,24 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     post_players(players.clone());
                 }
             }
-            let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
-            if cmd == Cmd::Other && all.len() > 1 {
-                let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
-                picked = Some(name(&all[(at + 1) % all.len()]));
-            }
             if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+                let index = |s: &Session| source_index(&all, s);
+                let chosen = if cmd == Cmd::Other && all.len() > 1 {
+                    let next = source.map_or(0, |i: usize| (i + 1) % all.len());
+                    picked = true;
+                    source = Some(next);
+                    Some(all[next].clone())
+                } else {
+                    let keep = watch.as_ref().filter(|_| picked).and_then(|w| index(&w.session));
+                    picked = keep.is_some();
+                    let current = keep.map(|i| all[i].clone()).or_else(|| m.GetCurrentSession().ok());
+                    source = current.as_ref().and_then(index);
+                    current
+                };
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
+                    song = Default::default();
                     cmd = Cmd::Song;
                 }
             }
@@ -308,7 +329,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            let now = watch.as_ref().and_then(|w| read(&w.session, &song, source, all.len()).ok()).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
                 post(now);

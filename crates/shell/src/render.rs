@@ -580,7 +580,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_next: true,
         can_prev: true,
         can_seek: true,
-        sources: 2,
+        source: Some(1),
+        sources: 3,
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };

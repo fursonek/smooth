@@ -11,6 +11,12 @@ use smooth_core::{rect, Rect};
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+const PLAYER: f32 = 116.0;
+
+fn media_height(st: &State) -> Option<f32> {
+    let t = st.track.as_ref().filter(|_| st.cfg.home.media)?;
+    Some(PLAYER + if t.sources > 1 { 6.0 } else { 0.0 })
+}
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -41,8 +47,8 @@ fn agenda_height(st: &State) -> f32 {
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
-    if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
+    if let Some(height) = media_height(st) {
+        y += height + 10.0;
     }
     if h.timer {
         y += 52.0 + 10.0;
@@ -78,8 +84,8 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
-    if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+    if let Some(height) = media_height(st) {
+        media(ui, a.cut_top(height));
         a.cut_top(10.0);
     }
     if h.timer {
@@ -147,7 +153,7 @@ fn media(ui: &mut Ui, r: Rect) {
     let tint = music_color(st);
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
-    let mut a = r.inset(12.0, 12.0);
+    let mut a = rect(r.x, r.y, r.w, PLAYER).inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
@@ -165,6 +171,18 @@ fn media(ui: &mut Ui, r: Rect) {
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+        if let Some(current) = t.source {
+            let y = r.bottom() - 9.0;
+            if t.sources > 15 {
+                ui.center(&format!("{} / {}", current + 1, t.sources), rect(r.x, y - 6.0, r.w, 12.0), 10.0, 600, c.dim);
+            } else {
+                let start = r.cx() - (t.sources - 1) as f32 * 5.0;
+                for i in 0..t.sources {
+                    let (radius, color) = if i == current { (3.0, c.text) } else { (2.0, c.faint) };
+                    ui.p.circle(start + i as f32 * 10.0, y, radius, color);
+                }
+            }
+        }
     }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
