@@ -249,15 +249,7 @@ mod tests {
         let mon = |id: isize, name: &str, primary: bool| smooth_platform::util::Monitor { id, name: name.into(), x: 0, y: 0, w: 1920, h: 1080, scale: 1.0, primary };
         st.monitors = vec![mon(1, r"\\.\DISPLAY1", true), mon(2, r"\\.\DISPLAY2", false)];
         st.main = 1;
-        st.cfg.bar.screens.insert(
-            "DISPLAY2".into(),
-            BarScreen {
-                edge: Some(Edge::Top),
-                order: Some(vec![Island::Status, Island::Pill, Island::Apps]),
-                magnify: Some(false),
-                ..Default::default()
-            },
-        );
+        st.cfg.bar.screens.insert("DISPLAY2".into(), BarScreen { edge: Some(Edge::Top), order: Some(vec![Island::Status, Island::Pill, Island::Apps]), magnify: Some(false), ..Default::default() });
         let main = islands(&st, &sh, &mut ctx, None);
         ctx.monitor = 2;
         let second = islands(&st, &sh, &mut ctx, None);

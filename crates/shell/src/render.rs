@@ -142,7 +142,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Settings(Page::About)
         }
-
         "newer" => {
             st.update = new_version(true);
             What::Home
@@ -207,7 +206,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
-        "menu-screens" => What::Menu(Menu::BarScreen),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
@@ -496,18 +494,6 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
-    // Two made-up screens, named as Windows names them. The views are drawn for the first.
-    st.monitors = vec![
-        os::util::Monitor { id: 1, name: r"\\.\DISPLAY1".into(), x: 0, y: 0, w: 1920, h: 1080, scale: 1.0, primary: true },
-        os::util::Monitor { id: 2, name: r"\\.\DISPLAY2".into(), x: 1920, y: 0, w: 1920, h: 1080, scale: 1.0, primary: false },
-    ];
-    (st.monitor, st.main) = (1, 1);
-    // A second screen with a bar of its own, so the settings can be seen for it.
-    st.bar_screen = Some("DISPLAY2".into());
-    st.cfg.bar.screens.insert(
-        "DISPLAY2".into(),
-        smooth_core::config::BarScreen { edge: Some(smooth_core::config::Edge::Top), ..Default::default() },
-    );
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();

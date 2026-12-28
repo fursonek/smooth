@@ -553,7 +553,7 @@ impl App {
             Slide::IconSize(screen) => {
                 let (screen, main) = (screen.clone(), self.st.main_screen());
                 let size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round();
-                self.set(|c| c.bar.set_icon_size(&screen, &main, size));
+                self.set(|c| c.bar.edit(&screen, &main, |b| b.icon_size = Some(size)));
             }
         }
     }
@@ -607,7 +607,7 @@ impl App {
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
         order.insert(at, i);
         if order != current {
-            self.set(|c| c.bar.change_order(&key, &main, |o| *o = order));
+            self.set(|c| c.bar.edit(&key, &main, |b| b.order = Some(order)));
         }
     }
 

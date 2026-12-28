@@ -149,10 +149,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(Page::Bar) => {
-            // Rows depend on the screen being edited and on whether it has settings of its own.
-            let screen = st.edited_screen();
-            let own = st.cfg.bar.screens.contains_key(&smooth_core::config::screen_key(&screen));
-            ("settings".into(), format!("{:?}:{screen}:{own}", Page::Bar))
+            // Rows depend on the screen whose bar is being edited.
+            ("settings".into(), format!("{:?}:{}", Page::Bar, st.edited_screen()))
         }
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
@@ -256,7 +254,7 @@ mod tests {
         st.month = true;
         assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
-        // The bar page is drawn again when another screen is chosen or that screen gets settings of its own.
+        // The bar page is drawn again when another screen is chosen; editing that screen keeps the list in place.
         let mon = |id: isize, name: &str, primary: bool| smooth_platform::util::Monitor { id, name: name.into(), x: 0, y: 0, w: 1920, h: 1080, scale: 1.0, primary };
         st.monitors = vec![mon(1, r"\\.\DISPLAY1", true), mon(2, r"\\.\DISPLAY2", false)];
         st.main = 1;
@@ -265,8 +263,7 @@ mod tests {
         let second_bar = key(&st, &What::Settings(Page::Bar));
         assert_eq!(change(&main_bar, &second_bar), Change::Content);
         st.cfg.bar.screens.insert("DISPLAY2".into(), Default::default());
-        assert_eq!(change(&second_bar, &key(&st, &What::Settings(Page::Bar))), Change::Content);
-        assert_eq!(change(&main_bar, &second_bar), Change::Content, "the main bar page is unchanged by another screen");
+        assert_eq!(change(&second_bar, &key(&st, &What::Settings(Page::Bar))), Change::InPlace);
         let clips = key(&st, &What::Clips);
         st.sort = smooth_core::stash::Sort::Pictures;
         assert_eq!(change(&clips, &key(&st, &What::Clips)), Change::Content);

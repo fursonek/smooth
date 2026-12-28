@@ -566,10 +566,12 @@ impl App {
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let shows_disk = |b: BarSettings<'_>| b.order().contains(&Island::Disk);
                 let disk_bar = bar && self.st.bar_ids().into_iter().any(|id| shows_disk(self.st.bar_for(id)));
-                let disk_activity = widget == Some(Island::Disk) || bar && self.st.bar_ids().into_iter().any(|id| {
-                    let b = self.st.bar_for(id);
-                    shows_disk(b) && b.disk() == DiskShows::Activity
-                });
+                let disk_activity = widget == Some(Island::Disk)
+                    || bar
+                        && self.st.bar_ids().into_iter().any(|id| {
+                            let b = self.st.bar_for(id);
+                            shows_disk(b) && b.disk() == DiskShows::Activity
+                        });
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity,
@@ -2138,27 +2140,20 @@ impl App {
             self.after(Tick::Restyle, 25);
         }
         // How the bar is on every screen, as each screen sees it.
-        type Snap = (Edge, Vec<Island>, bool, Hide, bool, f32, bool, bool, bool, DiskShows);
-        let keys: Vec<String> = if self.st.monitors.is_empty() {
-            vec![self.st.main_screen()]
-        } else {
-            self.st.monitors.iter().map(|m| screen_key(&m.name)).collect()
-        };
-        let snap = |c: &Config, key: &str| -> Snap {
-            let b = c.bar.on(key);
-            (b.edge(), b.order().to_vec(), b.floating_panels(), b.hide(), b.reserve_space(), b.icon_size(), b.magnify(), b.middle_click_closes(), b.labels(), b.disk())
-        };
-        let before: Vec<Snap> = keys.iter().map(|k| snap(&was, k)).collect();
-        let after: Vec<Snap> = keys.iter().map(|k| snap(&now, k)).collect();
-        let changed = |f: &dyn Fn(&Snap, &Snap) -> bool| before.iter().zip(&after).any(|(a, b)| f(a, b));
-        let (edge, order, hide, reserve) = (
-            changed(&|a, b| a.0 != b.0),
-            changed(&|a, b| a.1 != b.1),
-            changed(&|a, b| a.3 != b.3),
-            changed(&|a, b| a.4 != b.4),
-        );
-        let (icon_size, magnify, disk) = (changed(&|a, b| a.5 != b.5), changed(&|a, b| a.6 != b.6), changed(&|a, b| a.9 != b.9));
-        let any_disk = after.iter().any(|b| b.1.contains(&Island::Disk));
+        let keys: Vec<String> = if self.st.monitors.is_empty() { vec![self.st.main_screen()] } else { self.st.monitors.iter().map(|m| screen_key(&m.name)).collect() };
+        let (mut edge, mut order, mut hide, mut reserve) = (false, false, false, false);
+        let (mut icon_size, mut magnify, mut disk, mut any_disk) = (false, false, false, false);
+        for key in &keys {
+            let (a, b) = (was.bar.on(key), now.bar.on(key));
+            edge |= a.edge() != b.edge();
+            order |= a.order() != b.order();
+            hide |= a.hide() != b.hide();
+            reserve |= a.reserve_space() != b.reserve_space();
+            icon_size |= a.icon_size() != b.icon_size();
+            magnify |= a.magnify() != b.magnify();
+            disk |= a.disk() != b.disk();
+            any_disk |= b.order().contains(&Island::Disk);
+        }
         if was.general.size != now.general.size || was.bar.all_screens != now.bar.all_screens || edge {
             let open = self.shown.panel.clone();
             self.start_over();

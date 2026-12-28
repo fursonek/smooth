@@ -743,9 +743,11 @@ mod tests {
         assert_eq!(st.bar_ids(), vec![1, 2]);
         // A screen's changes apply there only.
         st.cfg.bar.edge = Edge::Bottom;
-        st.cfg.bar.set_icon_size("DISPLAY2", "DISPLAY1", 20.0);
-        st.cfg.bar.change_order(r"\\.\DISPLAY2", "DISPLAY1", |o| o.retain(|i| *i != Island::Cpu));
-        st.cfg.bar.screens.get_mut("DISPLAY2").unwrap().hide = Some(Hide::Always);
+        st.cfg.bar.edit("DISPLAY2", "DISPLAY1", |b| {
+            b.icon_size = Some(20.0);
+            b.order.as_mut().unwrap().retain(|i| *i != Island::Cpu);
+            b.hide = Some(Hide::Always);
+        });
         assert_eq!(st.bar_for(1).edge(), Edge::Bottom);
         assert_eq!(st.bar_for(1).icon_size(), st.cfg.bar.icon_size);
         assert!(st.bar_for(1).order().contains(&Island::Cpu));

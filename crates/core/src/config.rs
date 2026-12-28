@@ -267,6 +267,14 @@ impl Bar {
                 self.order.insert(at, Island::Tray);
             }
         }
+        for over in self.screens.values_mut() {
+            if let Some(order) = &mut over.order {
+                if !order.contains(&Island::Tray) {
+                    let at = order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+                    order.insert(at, Island::Tray);
+                }
+            }
+        }
     }
 }
 
@@ -279,33 +287,79 @@ impl Bar {
         let key = screen_key(screen);
         BarSettings { base: self, screen: self.screens.get(&key) }
     }
-    fn screen_mut(&mut self, screen: &str) -> &mut BarScreen {
-        let key = screen_key(screen);
-        self.screens.entry(key).or_default()
-    }
-    /// A screen uses the main settings until it has changes of its own.
-    pub fn edits_main(&self, screen: &str, main: &str) -> bool {
-        screen_key(screen) == screen_key(main) && !self.screens.contains_key(&screen_key(screen))
-    }
-    /// Set the order for one screen, starting from the main order when it has none of its own yet.
-    pub fn change_order(&mut self, screen: &str, main: &str, f: impl FnOnce(&mut Vec<Island>)) {
-        if self.edits_main(screen, main) {
-            f(&mut self.order);
-        } else {
-            let base = self.order.clone();
-            let over = self.screen_mut(screen);
-            f(over.order.get_or_insert(base));
+    /// Every setting of the bar on one screen, filled in from `[bar]` where the screen has none.
+    fn filled(&self, screen: &str) -> BarScreen {
+        let b = self.on(screen);
+        BarScreen {
+            edge: Some(b.edge()),
+            order: Some(b.order().to_vec()),
+            floating_panels: Some(b.floating_panels()),
+            hide: Some(b.hide()),
+            reserve_space: Some(b.reserve_space()),
+            icon_size: Some(b.icon_size()),
+            magnify: Some(b.magnify()),
+            middle_click_closes: Some(b.middle_click_closes()),
+            labels: Some(b.labels()),
+            disk: Some(b.disk()),
         }
     }
-    pub fn set_icon_size(&mut self, screen: &str, main: &str, size: f32) {
-        if self.edits_main(screen, main) {
-            self.icon_size = size;
+    /// Change the bar on one screen. The main screen edits `[bar]` itself until it has a block of
+    /// its own; any other screen keeps only what differs from `[bar]`.
+    pub fn edit(&mut self, screen: &str, main: &str, f: impl FnOnce(&mut BarScreen)) {
+        let key = screen_key(screen);
+        let mut bar = self.filled(&key);
+        f(&mut bar);
+        if key == screen_key(main) && !self.screens.contains_key(&key) {
+            self.edge = bar.edge.unwrap_or(self.edge);
+            self.order = bar.order.unwrap_or_else(|| self.order.clone());
+            self.floating_panels = bar.floating_panels.unwrap_or(self.floating_panels);
+            self.hide = bar.hide.unwrap_or(self.hide);
+            self.reserve_space = bar.reserve_space.unwrap_or(self.reserve_space);
+            self.icon_size = bar.icon_size.unwrap_or(self.icon_size);
+            self.magnify = bar.magnify.unwrap_or(self.magnify);
+            self.middle_click_closes = bar.middle_click_closes.unwrap_or(self.middle_click_closes);
+            self.labels = bar.labels.unwrap_or(self.labels);
+            self.disk = bar.disk.unwrap_or(self.disk);
         } else {
-            self.screen_mut(screen).icon_size = Some(size);
+            let over = BarScreen {
+                edge: bar.edge.filter(|v| *v != self.edge),
+                order: bar.order.filter(|v| v != &self.order),
+                floating_panels: bar.floating_panels.filter(|v| *v != self.floating_panels),
+                hide: bar.hide.filter(|v| *v != self.hide),
+                reserve_space: bar.reserve_space.filter(|v| *v != self.reserve_space),
+                icon_size: bar.icon_size.filter(|v| *v != self.icon_size),
+                magnify: bar.magnify.filter(|v| *v != self.magnify),
+                middle_click_closes: bar.middle_click_closes.filter(|v| *v != self.middle_click_closes),
+                labels: bar.labels.filter(|v| *v != self.labels),
+                disk: bar.disk.filter(|v| *v != self.disk),
+            };
+            if over.is_empty() {
+                self.screens.remove(&key);
+            } else {
+                self.screens.insert(key, over);
+            }
         }
     }
     pub fn reset_screen(&mut self, screen: &str) {
         self.screens.remove(&screen_key(screen));
+    }
+    /// Forget the fields a screen sets to the same as `[bar]`.
+    fn prune(&self, s: &mut BarScreen) {
+        fn drop_same<T: PartialEq>(value: &mut Option<T>, base: &T) {
+            if value.as_ref().is_some_and(|v| v == base) {
+                *value = None;
+            }
+        }
+        drop_same(&mut s.edge, &self.edge);
+        drop_same(&mut s.order, &self.order);
+        drop_same(&mut s.floating_panels, &self.floating_panels);
+        drop_same(&mut s.hide, &self.hide);
+        drop_same(&mut s.reserve_space, &self.reserve_space);
+        drop_same(&mut s.icon_size, &self.icon_size);
+        drop_same(&mut s.magnify, &self.magnify);
+        drop_same(&mut s.middle_click_closes, &self.middle_click_closes);
+        drop_same(&mut s.labels, &self.labels);
+        drop_same(&mut s.disk, &self.disk);
     }
 }
 
@@ -597,6 +651,7 @@ impl Config {
             self.general.language = crate::i18n::AUTO.into();
         }
         repair_order(&mut self.bar.order);
+        self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         let screens = std::mem::take(&mut self.bar.screens);
         for (name, mut settings) in screens {
             let key = screen_key(&name);
@@ -609,12 +664,12 @@ impl Config {
             if let Some(size) = &mut settings.icon_size {
                 *size = if size.is_finite() { size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
             }
+            self.bar.prune(&mut settings);
             if !settings.is_empty() {
                 self.bar.screens.insert(key, settings);
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -755,52 +810,53 @@ edge = "bottom"
     }
 
     #[test]
-    fn screen_blocks_are_saved_and_read_back() {
+    fn screen_blocks_keep_only_what_differs_from_main() {
         let mut c = Config::default();
         c.bar.edge = Edge::Top;
-        c.bar.set_icon_size("DISPLAY2", "DISPLAY1", 20.0);
-        c.bar.change_order("DISPLAY2", "DISPLAY1", |o| o.rotate_left(1));
-        c.bar.screens.get_mut("DISPLAY2").unwrap().hide = Some(Hide::Always);
+        c.bar.edit("DISPLAY2", "DISPLAY1", |b| {
+            b.icon_size = Some(20.0);
+            b.order.as_mut().unwrap().rotate_left(1);
+            b.hide = Some(Hide::Always);
+        });
         let text = toml::to_string_pretty(&c).unwrap();
         assert!(text.contains("[bar.screens.DISPLAY2]"));
-        assert!(text.contains("hide = \"always\""), "{text}");
-        // Only what differs on that screen is written.
         let block = text.split("[bar.screens.DISPLAY2]").nth(1).unwrap();
         let block = block.split("\n[").next().unwrap();
         assert!(!block.contains("edge ="), "{block}");
+        assert!(block.contains("hide = \"always\""), "{block}");
         assert!(block.contains("icon_size = 20.0"), "{block}");
         assert!(block.contains("order = ["), "{block}");
-        let back = Config::parse(&text);
-        assert_eq!(back, c);
-        assert_eq!(c.bar.on("DISPLAY2").edge(), Edge::Top);
-        assert_eq!(c.bar.on("DISPLAY2").hide(), Hide::Always);
+        assert_eq!(Config::parse(&text), c);
+        let second = c.bar.on("DISPLAY2");
+        assert_eq!((second.edge(), second.hide(), second.icon_size()), (Edge::Top, Hide::Always, 20.0));
         assert_eq!(c.bar.on("DISPLAY1").hide(), Hide::Never);
-        assert_eq!(c.bar.on("DISPLAY2").icon_size(), 20.0);
-        assert_eq!(c.bar.on("DISPLAY1").icon_size(), c.bar.icon_size);
+        // Put back to what the main bar says, a setting stops being the screen's own.
+        c.bar.edit("DISPLAY2", "DISPLAY1", |b| b.hide = Some(Hide::Never));
+        assert_eq!(c.bar.screens["DISPLAY2"].hide, None);
+        c.bar.reset_screen("DISPLAY2");
+        assert!(c.bar.screens.is_empty());
+        assert_eq!(c.bar.on("DISPLAY2").icon_size(), c.bar.icon_size);
     }
 
     #[test]
-    fn main_screen_edits_the_main_bar_until_it_has_its_own_block() {
+    fn the_main_screen_edits_main_bar_and_others_start_from_it() {
         let mut c = Config::default();
-        assert!(c.bar.edits_main("DISPLAY1", "DISPLAY1"));
-        assert!(c.bar.edits_main(r"\\.\DISPLAY1", "display1"));
-        assert!(!c.bar.edits_main("DISPLAY2", "DISPLAY1"));
-        c.bar.change_order("DISPLAY1", "DISPLAY1", |o| o.rotate_left(1));
-        c.bar.set_icon_size("DISPLAY1", "DISPLAY1", 18.0);
+        c.bar.edit(r"\\.\DISPLAY1", "display1", |b| {
+            b.icon_size = Some(18.0);
+            b.order.as_mut().unwrap().rotate_left(1);
+        });
         assert!(c.bar.screens.is_empty());
         assert_eq!(c.bar.icon_size, 18.0);
-        let before = c.bar.order.clone();
-        // A screen of its own starts from the main order and leaves the main one alone.
-        c.bar.change_order("DISPLAY2", "DISPLAY1", |o| o.rotate_left(1));
-        assert_eq!(c.bar.order, before);
-        let mut expected = before.clone();
+        let main = c.bar.order.clone();
+        c.bar.edit("DISPLAY2", "DISPLAY1", |b| b.order.as_mut().unwrap().rotate_left(1));
+        assert_eq!(c.bar.order, main);
+        let mut expected = main.clone();
         expected.rotate_left(1);
         assert_eq!(c.bar.screens["DISPLAY2"].order.as_deref(), Some(expected.as_slice()));
         assert_eq!(c.bar.on("DISPLAY2").order(), expected.as_slice());
-        assert_eq!(c.bar.on("DISPLAY1").order(), before.as_slice());
+        assert_eq!(c.bar.on("DISPLAY1").order(), main.as_slice());
         c.bar.reset_screen("DISPLAY2");
-        assert!(!c.bar.screens.contains_key("DISPLAY2"));
-        assert_eq!(c.bar.on("DISPLAY2").order(), before.as_slice());
+        assert_eq!(c.bar.on("DISPLAY2").order(), main.as_slice());
     }
 
     #[test]
@@ -830,9 +886,9 @@ edge = "top"
         }
         assert_eq!(c.bar.screens["DISPLAY3"].edge, Some(Edge::Top));
         assert_eq!(c.bar.on("DISPLAY2").edge(), Edge::Bottom);
-        // A block where nothing is left after repair disappears.
-        let empty = Config::parse("[bar.screens.DISPLAY2]\nedge = \"top\"\n[bar.screens.DISPLAY3]\n");
-        assert_eq!(empty.bar.screens.len(), 1);
-        assert!(empty.bar.screens.contains_key("DISPLAY2"));
+        // A block with nothing of its own left, or with no fields at all, disappears.
+        let pruned = Config::parse("[bar.screens.DISPLAY2]\nedge = \"top\"\n[bar.screens.DISPLAY3]\n[bar.screens.DISPLAY4]\nedge = \"bottom\"\n");
+        assert_eq!(pruned.bar.screens.len(), 1);
+        assert!(pruned.bar.screens.contains_key("DISPLAY2"));
     }
 }

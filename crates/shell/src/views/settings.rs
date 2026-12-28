@@ -177,36 +177,33 @@ macro_rules! picks {
     };
 }
 
-/// Change one bar setting on the edited screen: the main bar while it has no changes of its own,
-/// otherwise that screen's block in `[bar.screens]`.
-macro_rules! bar_set {
-    ($key:expr, $main:expr, |$b:ident| $base:expr, |$s:ident| $over:expr) => {{
-        let (key, main) = ($key.clone(), $main.clone());
-        Rc::new(move |c: &mut Config| {
-            if c.bar.edits_main(&key, &main) {
-                let $b = &mut c.bar;
-                $base
-            } else {
-                let $s = c.bar.screens.entry(key.clone()).or_default();
-                $over
-            }
-        }) as Change
-    }};
+/// Change the bar on the screen being edited in Settings.
+fn bar_change(key: &str, main: &str, f: impl Fn(&mut BarScreen) + 'static) -> Change {
+    let (key, main) = (key.to_string(), main.to_string());
+    Rc::new(move |c: &mut Config| c.bar.edit(&key, &main, &f))
 }
 
-/// One field of the bar on the edited screen set to a value, as a switch changes it.
+/// A switch for one field of the bar on the screen being edited.
 macro_rules! bar_toggle {
     ($key:expr, $main:expr, $cur:expr, $field:ident) => {{
         let on = !$cur;
-        bar_set!($key, $main, |b| b.$field = on, |s| s.$field = Some(on))
+        Act::Set(bar_change(&$key, &$main, move |b| b.$field = Some(on)))
     }};
 }
 
-/// A choice of one value for a field of the bar on the edited screen.
-macro_rules! bar_pick {
+/// Choices for one field of the bar on the screen being edited, like `picks!`.
+macro_rules! bar_picks {
     ($key:expr, $main:expr, $cur:expr; $field:ident; $($label:expr => $val:expr),+ $(,)?) => {
-        &[$(($label, $cur == $val, bar_set!($key, $main, |b| b.$field = $val, |s| s.$field = Some($val)))),+]
+        &[$(($label, $cur == $val, bar_change(&$key, &$main, move |b| b.$field = Some($val)))),+]
     };
+}
+
+/// The screen whose bar is being edited, at the top of a page about the bar.
+fn screen_row(l: &mut List, key: &str, main: &str, own: bool) {
+    let st = l.ui.st;
+    let widest = st.monitors.iter().map(|m| st.screen_key(m.id)).chain([key.to_string()]).map(|n| l.ui.p.measure(&n, 13.0, 600)).fold(0.0, f32::max);
+    let sub = if own || key != main { tr("Edits here apply only to this screen") } else { tr("Used on every screen without its own settings") };
+    l.select(tr("Screen"), sub, key, widest, Menu::BarScreen);
 }
 
 pub fn island_name(i: Island) -> &'static str {
@@ -270,22 +267,19 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Bar => {
-            // Which screen's bar is being set up, by the name Windows gives it.
-            let screen = st.edited_screen();
-            let key = screen_key(&screen);
+            // The settings below are those of the screen chosen here.
+            let key = screen_key(&st.edited_screen());
             let main = st.main_screen();
             let own = cfg.bar.screens.contains_key(&key);
             let bar = cfg.bar.on(&key);
             let order = bar.order().to_vec();
-            let widest = st.monitors.iter().map(|m| st.screen_key(m.id)).chain([key.clone()]).map(|n| l.ui.p.measure(&n, 13.0, 600)).fold(0.0, f32::max);
-            let sub = if own || key != main { tr("Edits here apply only to this screen") } else { tr("Used on every screen without its own settings") };
-            l.select(tr("Screen"), sub, &key, widest, Menu::BarScreen);
+            screen_row(l, &key, &main, own);
             if own {
                 let k = key.clone();
                 l.button(tr("Reset for this screen"), tr("Back to the main bar settings"), tr("Reset"), Act::Set(Rc::new(move |c| c.bar.reset_screen(&k))));
             }
             l.section(tr("Position"));
-            l.pick(tr("Place on the screen"), "", bar_pick!(key, main, bar.edge(); edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.pick(tr("Place on the screen"), "", bar_picks!(key, main, bar.edge(); edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
@@ -294,24 +288,14 @@ fn rows(l: &mut List, p: Page) {
                     picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
                 );
             }
-            l.switch(
-                tr("Floating panels"),
-                tr("Open panels without moving the icons on the bar"),
-                bar.floating_panels(),
-                Act::Set(bar_toggle!(key, main, bar.floating_panels(), floating_panels)),
-            );
+            l.switch(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), bar.floating_panels(), bar_toggle!(key, main, bar.floating_panels(), floating_panels));
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the screen edge to bring it back"),
-                bar_pick!(key, main, bar.hide(); hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
+                bar_picks!(key, main, bar.hide(); hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
             );
             match bar.hide() {
-                Hide::Never => l.switch(
-                    tr("Keep space for the bar"),
-                    tr("Maximised windows end above it"),
-                    bar.reserve_space(),
-                    Act::Set(bar_toggle!(key, main, bar.reserve_space(), reserve_space)),
-                ),
+                Hide::Never => l.switch(tr("Keep space for the bar"), tr("Maximised windows end above it"), bar.reserve_space(), bar_toggle!(key, main, bar.reserve_space(), reserve_space)),
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
@@ -326,17 +310,17 @@ fn rows(l: &mut List, p: Page) {
                 } else {
                     next.push(i);
                 }
-                l.switch(island_name(i), "", on, Act::Set(bar_set!(key, main, |b| b.order = next.clone(), |s| s.order = Some(next.clone()))));
+                l.switch(island_name(i), "", on, Act::Set(bar_change(&key, &main, move |b| b.order = Some(next.clone()))));
             }
             if order.contains(&Island::Disk) {
-                l.pick(tr("On the disk island"), "", bar_pick!(key, main, bar.disk(); disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+                l.pick(tr("On the disk island"), "", bar_picks!(key, main, bar.disk(); disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
             l.section(tr("Apps"));
             l.switch(
                 tr("Middle-click to close an app"),
                 tr("Closes all its windows instead of opening a new one"),
                 bar.middle_click_closes(),
-                Act::Set(bar_toggle!(key, main, bar.middle_click_closes(), middle_click_closes)),
+                bar_toggle!(key, main, bar.middle_click_closes(), middle_click_closes),
             );
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
                 let size = bar.icon_size();
@@ -346,8 +330,8 @@ fn rows(l: &mut List, p: Page) {
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
-            l.switch(tr("Magnify icons"), "", bar.magnify(), Act::Set(bar_toggle!(key, main, bar.magnify(), magnify)));
-            l.switch(tr("Show names while pointing"), "", bar.labels(), Act::Set(bar_toggle!(key, main, bar.labels(), labels)));
+            l.switch(tr("Magnify icons"), "", bar.magnify(), bar_toggle!(key, main, bar.magnify(), magnify));
+            l.switch(tr("Show names while pointing"), "", bar.labels(), bar_toggle!(key, main, bar.labels(), labels));
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
@@ -490,9 +474,11 @@ fn rows(l: &mut List, p: Page) {
             );
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
-            let (screen, main) = (st.edited_screen(), st.main_screen());
-            let key = screen_key(&screen);
+            let key = screen_key(&st.edited_screen());
+            let main = st.main_screen();
+            let own = cfg.bar.screens.contains_key(&key);
             let order = cfg.bar.on(&key).order().to_vec();
+            screen_row(l, &key, &main, own);
             let on = order.contains(&Island::Ai);
             let mut next = order;
             if on {
@@ -500,7 +486,7 @@ fn rows(l: &mut List, p: Page) {
             } else {
                 next.push(Island::Ai);
             }
-            l.switch(tr("Show this island"), "", on, Act::Set(bar_set!(key, main, |b| b.order = next.clone(), |s| s.order = Some(next.clone()))));
+            l.switch(tr("Show this island"), "", on, Act::Set(bar_change(&key, &main, move |b| b.order = Some(next.clone()))));
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
