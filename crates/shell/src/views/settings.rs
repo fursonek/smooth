@@ -212,6 +212,9 @@ fn rows(l: &mut List, p: Page) {
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
+            if st.trial {
+                l.note(tr("In a trial run the Windows taskbar stays visible. Start Smooth normally to replace it."));
+            }
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
@@ -225,6 +228,19 @@ fn rows(l: &mut List, p: Page) {
             if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+            }
+            if let Some(q) = l.row(tr("Shadow size"), tr("How far the shadow spreads"), 250.0) {
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                l.ui.slider(slider, (cfg.look.shadow_size - 0.5) / 1.5, None, tr("Shadow size"), Slide::ShadowSize);
+                let color = l.ui.c.text;
+                l.ui.right(&format!("{}%", (cfg.look.shadow_size * 100.0).round() as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
+            if let Some(q) = l.row(tr("Shadow opacity"), tr("How dark the shadow is; 0 hides it"), 250.0) {
+                let opacity = cfg.look.shadow_opacity.unwrap_or(if st.pal.dark { 1.0 } else { 0.55 }).clamp(0.0, 1.0);
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                l.ui.slider(slider, opacity, None, tr("Shadow opacity"), Slide::ShadowOpacity);
+                let color = l.ui.c.text;
+                l.ui.right(&format!("{}%", (opacity * 100.0).round() as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
@@ -240,6 +256,15 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            let label = if cfg.bar.edge == Edge::Bottom { tr("Distance from the bottom") } else { tr("Distance from the top") };
+            if let Some(q) = l.row(label, "", 250.0) {
+                let distance = cfg.bar.edge_distance;
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                let range = Bar::EDGE_DISTANCE_MAX - Bar::EDGE_DISTANCE_MIN;
+                l.ui.slider(slider, (distance - Bar::EDGE_DISTANCE_MIN) / range, None, label, Slide::BarDistance);
+                let color = l.ui.c.text;
+                l.ui.right(&format!("{} px", distance.round() as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
@@ -262,12 +287,13 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+            l.toggle(tr("Input method status"), tr("Shows Chinese or English mode and the input method beside the network and sound icons"), cfg.bar.input_method, |c| c.bar.input_method ^= true);
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
             if cfg.bar.order.contains(&Island::Disk) {
-                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity, tr("Speed") => DiskShows::Speed));
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
@@ -404,7 +430,7 @@ fn rows(l: &mut List, p: Page) {
             if !st.accounts.is_empty() {
                 l.section(tr("Accounts"));
                 for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
-                    let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| limit(&cfg.ai, w.used));
+                    let used = p.balance.clone().or_else(|| p.main(cfg.ai.number, utc(st)).map(|w| limit(&cfg.ai, w.used))).unwrap_or_default();
                     let sub = if p.maker == p.name { used } else { format!("{}, {used}", p.maker) };
                     let to = |s: Seat| -> Change {
                         let id = p.id.clone();

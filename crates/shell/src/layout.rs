@@ -10,8 +10,20 @@ use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
-/// The strip kept free for the bar.
-pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
+
+/// Distance from the edge the bar is on to the bar's resting line.
+pub fn edge_distance(st: &State) -> f32 {
+    use smooth_core::config::Bar;
+    st.cfg.bar.edge_distance.clamp(Bar::EDGE_DISTANCE_MIN, Bar::EDGE_DISTANCE_MAX)
+}
+/// Height from the screen edge to the far side of the bar.
+pub fn bar_height(st: &State) -> f32 {
+    edge_distance(st) + bar::PILL_H
+}
+/// Height from the screen edge that has to stay clear for the bar.
+pub fn strip_height(st: &State) -> f32 {
+    bar_height(st) + 4.0
+}
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
@@ -62,7 +74,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // Like everything next to a panel, it leaves when there is no room for both.
     placed.extend(corner.filter(|c| placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x)));
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
+    let distance = edge_distance(st);
+    let line = if bottom { ctx.h - distance - bar::PILL_H / 2.0 } else { distance + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {
@@ -79,7 +92,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
-    let inset = MARGIN + bar::pill_height(st) + gap;
+    let inset = edge_distance(st) + bar::pill_height(st) + gap;
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
@@ -90,15 +103,17 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
+    let distance = edge_distance(st);
+    let bottom = ctx.h - distance - bar::PILL_H;
+    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(distance + bar::PILL_H - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
-        return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
+    let strip = strip_height(st);
+    if if bottom { y > ctx.h - strip } else { y < strip } {
+        return above(st, ctx, rect(x, if bottom { ctx.h - strip } else { strip }, 0.0, 0.0), s, 4.0);
     }
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
@@ -119,30 +134,46 @@ mod tests {
         Gfx::fonts().unwrap()
     }
     #[test]
-    fn tray_only_takes_space_for_visible_pins() {
+    fn status_takes_space_for_the_tray_icons_it_shows() {
         let sh = shared();
-        let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        let original = islands(&st, &sh, &mut ctx, None);
-        st.cfg.bar.toggle_tray_pin("app:chat:1");
-        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        let base = bar::size(&st, &sh, ctx, Island::Status).0;
         let mut icon = smooth_platform::tray::Icon::default();
         icon.pin_key = "app:chat:1".into();
         icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
-        st.tray.push(icon);
-        let shown = islands(&st, &sh, &mut ctx, None);
-        assert!(shown.iter().any(|(i, r)| *i == Island::Tray && r.w > 0.0));
-        st.tray[0].hidden = true;
-        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
-        st.tray[0].hidden = false;
-        assert_eq!(islands(&st, &sh, &mut ctx, None), shown);
+        st.tray.push(icon.clone());
+        // An icon that could be shown gives the status island its tray button.
+        let button = bar::size(&st, &sh, ctx, Island::Status).0;
+        assert!(button > base);
+        // Pinning adds the icon's place; hiding takes it off again; showing does not pin it back.
+        let running = vec![icon.pin_key.clone()];
+        st.cfg.bar.set_tray_pin(&icon.pin_key, true, &running);
+        let pinned = bar::size(&st, &sh, ctx, Island::Status).0;
+        assert!(pinned > button);
+        st.cfg.bar.toggle_tray_hidden(&icon.pin_key);
+        assert_eq!(bar::size(&st, &sh, ctx, Island::Status).0, button);
+        st.cfg.bar.toggle_tray_hidden(&icon.pin_key);
+        st.cfg.bar.set_tray_pin(&icon.pin_key, false, &running);
+        assert_eq!(bar::size(&st, &sh, ctx, Island::Status).0, button);
+        // At most three icons take room.
+        let mut all = running.clone();
         for i in 2..=30 {
-            let mut other = st.tray[0].clone();
+            let mut other = icon.clone();
             other.pin_key = format!("app:chat:{i}");
-            st.cfg.bar.toggle_tray_pin(&other.pin_key);
+            all.push(other.pin_key.clone());
             st.tray.push(other);
         }
-        let width = bar::size(&st, &sh, ctx, Island::Tray).0;
-        assert!(width > 42.0 && width <= ctx.w * 0.2);
+        for key in &all {
+            st.cfg.bar.set_tray_pin(key, true, &all);
+        }
+        assert_eq!(st.cfg.bar.tray_pins.len(), 3);
+        let width = bar::size(&st, &sh, ctx, Island::Status).0;
+        assert!((width - button - 3.0 * 28.0 - 2.0).abs() < 0.01, "{width} against {button}");
+        // Icons that are gone leave the tray button; with none the status is as before.
+        st.tray.clear();
+        assert_eq!(bar::size(&st, &sh, ctx, Island::Status).0, base);
+        // The separate tray island is only kept for old settings and takes no room.
+        assert_eq!(bar::size(&st, &sh, ctx, Island::Tray).0, 0.0);
     }
 
     #[test]
@@ -186,6 +217,25 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn bar_distance_moves_the_row_and_panels_clear_it() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.edge_distance = 48.0;
+        let row = islands(&st, &sh, &mut ctx, None);
+        let pill = row.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
+        assert_eq!(pill.bottom(), 1080.0 - 48.0);
+        let panel = popover(&st, ctx, pill, (640.0, 300.0));
+        assert_eq!(panel.bottom(), 1080.0 - 48.0 - bar::PILL_H - 16.0);
+        st.cfg.bar.edge = Edge::Top;
+        let row = islands(&st, &sh, &mut ctx, None);
+        let pill = row.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
+        assert_eq!(pill.y, 48.0);
+        let panel = popover(&st, ctx, pill, (640.0, 300.0));
+        assert_eq!(panel.y, 48.0 + bar::PILL_H + 16.0);
+        assert_eq!(strip_height(&st), 48.0 + bar::PILL_H + 4.0);
+    }
+
     #[test]
     fn start_and_search_share_an_anchor() {
         let (ctx, mut st) = screen(1920.0, 1080.0);

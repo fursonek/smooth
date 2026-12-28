@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
@@ -200,6 +201,71 @@ pub fn pid(h: HWND) -> u32 {
 }
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
+}
+/// A small picture of a visible window as it looks right now, taken for the moment when it is
+/// minimised and can no longer be shown live. Not for the thread of the interface.
+pub fn snapshot(h: isize, max: u32) -> Option<Pixels> {
+    type PrintWindowFn = unsafe extern "system" fn(HWND, HDC, u32) -> BOOL;
+    unsafe {
+        let w = hwnd(h);
+        if max == 0 || !IsWindow(Some(w)).as_bool() || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || IsHungAppWindow(w).as_bool() {
+            return None;
+        }
+        let mut r = RECT::default();
+        GetWindowRect(w, &mut r).ok()?;
+        let (width, height) = (r.right - r.left, r.bottom - r.top);
+        if !(32..=8192).contains(&width) || !(24..=8192).contains(&height) {
+            return None;
+        }
+        let print: PrintWindowFn = {
+            let f = GetProcAddress(GetModuleHandleW(w!("user32.dll")).ok()?, PCSTR(b"PrintWindow\0".as_ptr()))?;
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, PrintWindowFn>(f)
+        };
+        let dc = CreateCompatibleDC(None);
+        if dc.is_invalid() {
+            return None;
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, ..Default::default() },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut::<std::ffi::c_void>();
+        let Ok(bmp) = CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(dc);
+            return None;
+        };
+        if bits.is_null() {
+            let _ = DeleteObject(HGDIOBJ(bmp.0));
+            let _ = DeleteDC(dc);
+            return None;
+        }
+        let old = SelectObject(dc, HGDIOBJ(bmp.0));
+        let len = width as usize * height as usize * 4;
+        let read = |flag: u32| -> Option<Vec<u8>> {
+            std::ptr::write_bytes(bits, 0, len);
+            let ok = print(w, dc, flag).as_bool();
+            let raw = std::slice::from_raw_parts(bits as *const u8, len);
+            if !ok || !raw.chunks_exact(4).any(|p| p[0] != 0 || p[1] != 0 || p[2] != 0) {
+                return None;
+            }
+            let mut bytes = raw.to_vec();
+            for p in bytes.chunks_exact_mut(4) {
+                p[3] = 255;
+            }
+            Some(bytes)
+        };
+        let bytes = read(PW_RENDERFULLCONTENT).or_else(|| read(0));
+        let _ = SelectObject(dc, old);
+        let _ = DeleteObject(HGDIOBJ(bmp.0));
+        let _ = DeleteDC(dc);
+        let mut p = Pixels { w: width as u32, h: height as u32, bgra: bytes? };
+        if p.w.max(p.h) > max {
+            let k = max as f32 / p.w.max(p.h) as f32;
+            let (w, h) = (((p.w as f32 * k).round() as u32).max(1), ((p.h as f32 * k).round() as u32).max(1));
+            p = p.shrink(w, h);
+        }
+        Some(p)
+    }
 }
 pub fn activate(h: isize) {
     unsafe {
@@ -527,6 +593,8 @@ pub fn hide_bubble(h: isize) {
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
+    /// This window is about to be minimised; remember how it looks while it still can be seen.
+    Minimizing(isize),
     /// Another process took the foreground.
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
@@ -560,6 +628,7 @@ pub fn watch(post: Post<Change>) {
                 follow(h);
                 Change::Foreground
             }
+            EVENT_SYSTEM_MINIMIZESTART => Change::Minimizing(id(h)),
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
             EVENT_OBJECT_LOCATIONCHANGE => {

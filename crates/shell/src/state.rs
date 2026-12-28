@@ -126,6 +126,9 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    ShadowSize,
+    ShadowOpacity,
+    BarDistance,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,6 +209,7 @@ pub enum Act {
     Session(Session),
     Wifi(bool),
     RefreshWifi,
+    RefreshLimits,
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
@@ -217,6 +221,10 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    /// Whether the tray panel is being arranged: which icons it shows and which sit on the bar.
+    TrayEdit(bool),
+    /// Puts a tray icon on the bar beside the tray button, or takes it off.
+    TrayPin(String, bool),
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
@@ -320,6 +328,15 @@ pub struct Code {
     pub until: Instant,
 }
 
+/// The last picture of a window while it could still be seen.
+#[derive(Clone)]
+pub struct Preview {
+    pub image: Rc<Bitmap>,
+    /// Which app and title it belonged to.
+    pub key: u64,
+    pub at: Instant,
+}
+
 /// A screenshot the pill has on offer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shot {
@@ -369,6 +386,8 @@ pub struct State {
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
+    /// What windows looked like when last seen, for previews when they cannot be shown live.
+    pub previews: HashMap<isize, Preview>,
 
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
@@ -397,6 +416,12 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// The tray panel is showing its arrangement controls.
+    pub tray_edit: bool,
+    /// Tray icon identities with a message waiting, and until when each one flashes.
+    pub tray_alerts: HashMap<String, Instant>,
+    /// Input method state of the foreground window, for the language indicator.
+    pub ime: os::ime::Ime,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -407,6 +432,8 @@ pub struct State {
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
+    /// A manual limits refresh is waiting for its answer.
+    pub limits_busy: bool,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
@@ -434,6 +461,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Started with `--try`: nothing of Windows is replaced.
+    pub trial: bool,
 }
 
 impl State {
@@ -460,6 +489,7 @@ impl State {
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
+            previews: Default::default(),
             track: None,
             players: vec![],
             cover: None,
@@ -483,6 +513,9 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            tray_edit: false,
+            tray_alerts: HashMap::new(),
+            ime: Default::default(),
             weather: None,
             towns: vec![],
             events: vec![],
@@ -492,6 +525,7 @@ impl State {
             screen: Default::default(),
             accounts: vec![],
             found: Default::default(),
+            limits_busy: false,
             github: vec![],
             update: Update::default(),
             wallpaper: None,
@@ -514,6 +548,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            trial: false,
         }
     }
     pub fn today(&self) -> Date {
@@ -541,11 +576,12 @@ impl State {
     }
     /// The picture for an app or file, or nothing yet; a missing one is asked for.
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
+        let key = crate::icons::themed(key, self.pal.dark);
         let icons = self.icons.borrow();
-        match icons.get(key) {
+        match icons.get(&key) {
             Some(i) => i.clone(),
             None => {
-                self.wanted.borrow_mut().insert(key.to_string());
+                self.wanted.borrow_mut().insert(key);
                 None
             }
         }
@@ -655,6 +691,34 @@ impl State {
         v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// Every icon that could be in the tray panel, hidden ones included.
+    pub fn tray_all(&self) -> Vec<usize> {
+        self.tray.iter().enumerate().filter(|(_, t)| t.available()).map(|(i, _)| i).collect()
+    }
+    /// The tray icons the panel shows: available and not switched off.
+    pub fn tray_shown(&self) -> Vec<usize> {
+        self.tray.iter().enumerate().filter(|(_, t)| t.available() && !self.cfg.bar.is_tray_hidden(&t.pin_key)).map(|(i, _)| i).collect()
+    }
+    /// The icons shown out on the status widget, in the order they were pinned, at most three.
+    pub fn tray_external(&self) -> Vec<usize> {
+        self.cfg
+            .bar
+            .tray_pins
+            .iter()
+            .take(smooth_core::config::Bar::MAX_TRAY_PINS)
+            .filter_map(|key| self.tray.iter().position(|t| t.available() && !self.cfg.bar.is_tray_hidden(&t.pin_key) && t.pin_key == *key))
+            .collect()
+    }
+    /// Whether an icon that has a message waiting is in the dark half of its flash.
+    pub fn tray_alert_dim(&self, key: &str) -> bool {
+        self.tray_alerts.get(key).is_some_and(|until| {
+            let left = until.saturating_duration_since(Instant::now()).as_millis();
+            left > 0 && (left / 280) % 2 == 0
+        })
+    }
+    pub fn any_tray_alert(&self) -> bool {
+        self.tray_alerts.values().any(|until| *until > Instant::now())
     }
     pub fn unread(&self) -> usize {
         self.notes.len()

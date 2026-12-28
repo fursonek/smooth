@@ -78,11 +78,11 @@ fn main() {
             }
             "stats" => {
                 let mut s = stats::Sampler::default();
-                s.sample(true, true);
+                s.sample(true, true, true);
                 s.top(5, false);
                 wait(500);
                 let t = Instant::now();
-                println!("{:?} in {:?}", s.sample(true, true), t.elapsed());
+                println!("{:?} in {:?}", s.sample(true, true, true), t.elapsed());
                 let t = Instant::now();
                 println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
             }
@@ -127,6 +127,10 @@ fn main() {
                     let exe = util::process_path(tray::owner_pid(&i)).unwrap_or_default();
                     println!("{} uid={} hidden={} of windows={} picture={}", exe.rsplit('\\').next().unwrap_or(""), i.uid, i.hidden, i.of_windows(), i.image.is_some());
                 }
+            }
+            "ime" => {
+                let ime = smooth_platform::ime::current();
+                println!("{:?} label={:?}", ime, ime.label());
             }
             "wall" => {
                 let p = wallpaper::current(100, 100);

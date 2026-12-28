@@ -49,14 +49,15 @@ impl App {
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
             Act::Open(w) => {
-                let from = matches!(w, What::Windows(_)).then_some(at.from);
+                let from = matches!(w, What::Windows(_) | What::Quick(Quick::Tray)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
             }
             Act::Toggle(w) => {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from =
+                        (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps) | What::Quick(Quick::Tray))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -279,6 +280,13 @@ impl App {
                 self.dirty |= topic::NET;
             }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
+            Act::RefreshLimits => {
+                if !self.st.limits_busy {
+                    self.st.limits_busy = true;
+                    self.dirty |= topic::LIMITS;
+                    jobs::limits(&self.link, &self.st.cfg.ai, true);
+                }
+            }
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
@@ -332,6 +340,7 @@ impl App {
             }
 
             Act::Tray(i) => {
+                self.clear_tray_alert(i);
                 let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());
                 if !again {
                     self.tray_click = Some((i, Instant::now()));
@@ -339,7 +348,20 @@ impl App {
                 }
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
-            Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::TrayMenu(i) => {
+                self.clear_tray_alert(i);
+                self.tray_icon(i, at, tray::Click::Right);
+            }
+            Act::TrayEdit(on) => {
+                if self.st.tray_edit != on {
+                    self.st.tray_edit = on;
+                    self.dirty |= topic::VIEW | topic::TRAY;
+                }
+            }
+            Act::TrayPin(key, on) => {
+                let running: Vec<String> = self.st.tray.iter().filter(|t| t.available()).map(|t| t.pin_key.clone()).collect();
+                self.set(|c| c.bar.set_tray_pin(&key, on, &running));
+            }
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
@@ -492,6 +514,12 @@ impl App {
             self.st.toast = None;
         }
         self.dirty |= topic::NOTES;
+    }
+    fn clear_tray_alert(&mut self, i: usize) {
+        let Some(key) = self.st.tray.get(i).map(|t| t.pin_key.clone()) else { return };
+        if self.st.tray_alerts.remove(&key).is_some() {
+            self.dirty |= topic::TRAY;
+        }
     }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.

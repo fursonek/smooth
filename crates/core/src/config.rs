@@ -46,8 +46,8 @@ choice!(
     Seat { Bar, Panel, Hidden }
 );
 choice!(
-    /// What the disk island tells: the space that is left, or how busy the drive is.
-    DiskShows { Free, Activity }
+    /// What the disk island tells: the space that is left, how busy the drive is, or how fast it reads and writes.
+    DiskShows { Free, Activity, Speed }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
@@ -178,12 +178,18 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    /// Spread of the shadow around glass, 0.5–2.0.
+    pub shadow_size: f32,
+    /// 0–1; `None` follows the theme.
+    pub shadow_opacity: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    /// Distance of the bar from the screen edge it sits on, in interface units.
+    pub edge_distance: f32,
     pub order: Vec<Island>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
@@ -204,27 +210,58 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
-    /// Persistent notification icon identities, in the order they were pinned.
+    /// Persistent notification icon identities shown outside the tray panel, on the bar. At most three.
     pub tray_pins: Vec<String>,
+    /// Persistent notification icon identities kept out of the tray panel.
+    pub tray_hidden: Vec<String>,
+    /// Show the input method state beside the network and sound icons.
+    pub input_method: bool,
 }
 
 impl Bar {
-    pub fn toggle_tray_pin(&mut self, key: &str) {
-        if self.tray_pins.iter().any(|k| k == key) {
-            self.tray_pins.retain(|k| k != key);
+    pub const MAX_TRAY_PINS: usize = 3;
+    /// Hides an icon from the tray panel and from the bar, or brings it back.
+    pub fn toggle_tray_hidden(&mut self, key: &str) {
+        if let Some(at) = self.tray_hidden.iter().position(|k| k == key) {
+            self.tray_hidden.remove(at);
         } else {
-            self.tray_pins.push(key.to_owned());
-            if !self.order.contains(&Island::Tray) {
-                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
-                self.order.insert(at, Island::Tray);
-            }
+            self.tray_hidden.push(key.to_owned());
+            self.tray_pins.retain(|k| k != key);
         }
+    }
+    pub fn is_tray_hidden(&self, key: &str) -> bool {
+        self.tray_hidden.iter().any(|k| k == key)
+    }
+    /// Pins an icon to the status widget or takes it off. `running` are the icons there now: pins of
+    /// apps that are not running do not take one of the three places, and make room when replaced.
+    pub fn set_tray_pin(&mut self, key: &str, on: bool, running: &[String]) {
+        if !on {
+            self.tray_pins.retain(|k| k != key);
+            return;
+        }
+        if self.tray_pins.iter().any(|k| k == key) {
+            self.tray_hidden.retain(|k| k != key);
+            return;
+        }
+        let mut next: Vec<String> = self.tray_pins.iter().filter(|k| running.contains(k)).cloned().collect();
+        if next.len() < Self::MAX_TRAY_PINS {
+            next.push(key.to_owned());
+            self.tray_pins = next;
+            self.tray_hidden.retain(|k| k != key);
+        }
+    }
+    pub fn toggle_tray_pin(&mut self, key: &str, running: &[String]) {
+        let on = !self.tray_pins.iter().any(|k| k == key);
+        self.set_tray_pin(key, on, running);
     }
 }
 
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const EDGE_DISTANCE_MIN: f32 = 0.0;
+    pub const EDGE_DISTANCE_MAX: f32 = 160.0;
+    pub const EDGE_DISTANCE_DEFAULT: f32 = 8.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -332,6 +369,8 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            shadow_size: 1.0,
+            shadow_opacity: None,
         }
     }
 }
@@ -340,6 +379,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            edge_distance: Self::EDGE_DISTANCE_DEFAULT,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
@@ -356,6 +396,8 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            tray_hidden: vec![],
+            input_method: true,
         }
     }
 }
@@ -449,14 +491,23 @@ impl Config {
             self.general.language = crate::i18n::AUTO.into();
         }
         let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
+        // The tray lives in the status island now; old bars may still list its separate one.
+        self.bar.order.retain(|i| *i != Island::Tray && seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        let mut pins = std::collections::HashSet::new();
+        self.bar.tray_pins.retain(|k| !k.is_empty() && pins.insert(k.clone()));
+        self.bar.tray_pins.truncate(Bar::MAX_TRAY_PINS);
+        let mut hidden = std::collections::HashSet::new();
+        self.bar.tray_hidden.retain(|k| !k.is_empty() && !self.bar.tray_pins.contains(k) && hidden.insert(k.clone()));
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.shadow_size = if self.look.shadow_size.is_finite() { self.look.shadow_size.clamp(0.5, 2.0) } else { 1.0 };
+        self.look.shadow_opacity = self.look.shadow_opacity.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.bar.edge_distance = if self.bar.edge_distance.is_finite() { self.bar.edge_distance.clamp(Bar::EDGE_DISTANCE_MIN, Bar::EDGE_DISTANCE_MAX).round() } else { Bar::EDGE_DISTANCE_DEFAULT };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -481,6 +532,14 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn bar_edge_distance_is_clamped_and_keeps_its_default() {
+        assert_eq!(Config::parse("").bar.edge_distance, Bar::EDGE_DISTANCE_DEFAULT);
+        assert_eq!(Config::parse("[bar]\nedge_distance = -4").bar.edge_distance, Bar::EDGE_DISTANCE_MIN);
+        assert_eq!(Config::parse("[bar]\nedge_distance = 999").bar.edge_distance, Bar::EDGE_DISTANCE_MAX);
+        assert_eq!(Config::parse("[bar]\nedge_distance = 42.6").bar.edge_distance, 43.0);
+    }
+
+    #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
@@ -504,21 +563,45 @@ mod tests {
     }
 
     #[test]
-    fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
-        let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
-        assert!(c.bar.tray_pins.is_empty() && !c.bar.order.contains(&Island::Tray));
-        c.bar.toggle_tray_pin("app:chat:1");
-        c.bar.toggle_tray_pin("guid:2222");
-        assert_eq!(c.bar.tray_pins, ["app:chat:1", "guid:2222"]);
-        assert!(c.bar.order.windows(2).any(|pair| pair == [Island::Tray, Island::Status]));
-        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
-        c.bar.toggle_tray_pin("app:chat:1");
-        assert_eq!(c.bar.tray_pins, ["guid:2222"]);
-        c.bar.order.rotate_left(1);
-        c.bar.toggle_tray_pin("guid:2222");
-        c.bar.toggle_tray_pin("app:chat:1");
-        assert_eq!(c.bar.order.last(), Some(&Island::Tray));
-        assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    fn tray_pins_show_at_most_three_and_stay_out_of_the_order() {
+        let mut c = Config::parse("[bar]\norder = [\"status\", \"tray\", \"pill\", \"apps\"]");
+        assert!(!c.bar.order.contains(&Island::Tray), "the tray lives in the status island");
+        let keys = ["app:chat:1", "guid:2222", "app:mail:3", "app:calc:4", "app:note:5"];
+        let running: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
+        c.bar.set_tray_pin("app:chat:1", true, &running);
+        c.bar.set_tray_pin("guid:2222", true, &running);
+        c.bar.set_tray_pin("app:mail:3", true, &running);
+        assert_eq!(c.bar.tray_pins, ["app:chat:1", "guid:2222", "app:mail:3"]);
+        c.bar.set_tray_pin("app:calc:4", true, &running);
+        assert_eq!(c.bar.tray_pins, ["app:chat:1", "guid:2222", "app:mail:3"], "a fourth pin waits");
+        // Hiding an icon takes it off the bar, and showing it again does not bring the pin back.
+        c.bar.toggle_tray_hidden("guid:2222");
+        assert_eq!(c.bar.tray_pins, ["app:chat:1", "app:mail:3"]);
+        assert_eq!(c.bar.tray_hidden, ["guid:2222"]);
+        c.bar.toggle_tray_hidden("guid:2222");
+        assert!(c.bar.tray_hidden.is_empty() && !c.bar.tray_pins.contains(&"guid:2222".to_string()));
+        // Pinning an icon brings it out of hiding; with three pins already on the bar a fourth waits.
+        c.bar.toggle_tray_hidden("app:note:5");
+        c.bar.set_tray_pin("app:calc:4", true, &running);
+        c.bar.set_tray_pin("app:note:5", true, &running);
+        assert_eq!(c.bar.tray_pins, ["app:chat:1", "app:mail:3", "app:calc:4"]);
+        assert_eq!(c.bar.tray_hidden, ["app:note:5"]);
+        // A pin whose app is not running makes room for a new one instead of blocking it.
+        c.bar.set_tray_pin("app:calc:4", false, &running);
+        c.bar.set_tray_pin("app:note:5", true, &running);
+        assert_eq!(c.bar.tray_pins, ["app:chat:1", "app:mail:3", "app:note:5"]);
+        assert!(c.bar.tray_hidden.is_empty());
+        let now_running: Vec<String> = ["app:chat:1", "app:note:5", "guid:2222"].iter().map(|k| k.to_string()).collect();
+        c.bar.set_tray_pin("guid:2222", true, &now_running);
+        assert_eq!(c.bar.tray_pins, ["app:chat:1", "app:note:5", "guid:2222"], "the pin of an app that is gone gave way");
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!((saved.bar.tray_pins, saved.bar.tray_hidden), (c.bar.tray_pins, c.bar.tray_hidden));
+        // The old separate island is gone from saved bars.
+        let mut old = Config::default();
+        old.bar.order.insert(3, Island::Tray);
+        old.bar.order.push(Island::Tray);
+        let parsed = Config::parse(&toml::to_string_pretty(&old).unwrap());
+        assert!(!parsed.bar.order.contains(&Island::Tray));
     }
     #[test]
     fn languages_round_trip() {
@@ -557,5 +640,11 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+        let c = Config::parse("[look]\nshadow_size = 9.0\nshadow_opacity = -1.0\n");
+        assert_eq!((c.look.shadow_size, c.look.shadow_opacity), (2.0, Some(0.0)));
+        let c = Config::parse("[look]\nshadow_size = \"wide\"\n");
+        assert_eq!((c.look.shadow_size, c.look.shadow_opacity), (1.0, None));
+        let c = Config::parse("[look]\nshadow_size = 1.25\nshadow_opacity = 0.4\n");
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 }

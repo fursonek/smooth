@@ -94,11 +94,27 @@ fn detail(st: &State, i: Island) -> String {
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
+            DiskShows::Speed => {
+                let read: f64 = s.disks.iter().map(|d| d.read).sum();
+                let write: f64 = s.disks.iter().map(|d| d.write).sum();
+                format!("↓ {}  ↑ {}", speed(read), speed(write))
+            }
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
-            let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
+            let bar: Vec<_> = on_bar(st).collect();
+            let all: Vec<_> = bar
+                .iter()
+                .filter_map(|(p, w)| {
+                    let value = match w {
+                        Some(w) => percent(st.cfg.ai.shown(w.used / 100.0)),
+                        None => p.balance.clone()?,
+                    };
+                    Some(format!("{} {value}", p.name))
+                })
+                .collect();
+            let windows = bar.iter().any(|(_, w)| w.is_some());
+            let what = if windows && st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
@@ -144,10 +160,13 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     }
 }
 
-/// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
+/// The AI accounts on the bar, each with the limit that stands for it, or none when it only gives a balance.
+fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, Option<smooth_core::usage::Window>)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| match p.main(st.cfg.ai.number, utc(st)) {
+        Some(w) => Some((p, Some(w))),
+        None => p.balance.as_ref().map(|_| (p, None)),
+    })
 }
 
 pub fn percent(v: f32) -> String {
@@ -187,6 +206,62 @@ fn gauge(f: &mut Flow, v: f32, glyph: char) {
     f.add(24.0, |ui, r| {
         ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, load_color(&c, v), c.track);
         ui.p.icon(glyph, r, 10.0, c.dim);
+    });
+}
+
+/// Recent traffic as a small filled curve while the network is up.
+fn network_activity(f: &mut Flow, st: &State) {
+    const W: f32 = 38.0;
+    const H: f32 = 24.0;
+    let c = f.c;
+    let online = st.net.online;
+    let mut hist: Vec<f32> = st.traffic.iter().map(|(d, u)| d + u).collect();
+    if hist.len() > 32 {
+        hist.drain(..hist.len() - 32);
+    }
+    let peak = hist.iter().copied().fold(64.0 * 1024.0, f32::max);
+    let mut values = vec![0.0f32; 32 - hist.len().min(32)];
+    values.extend(hist.iter().map(|v| (v / peak).sqrt().clamp(0.0, 1.0)));
+    f.add(W, move |ui, r| {
+        if !online {
+            ui.p.icon(g::OFFLINE, r, 16.0, c.bad);
+            return;
+        }
+        let area = rect(r.x, r.cy() - H / 2.0 + 2.0, W, H - 4.0);
+        ui.p.chart(area, &values, 1.44, c.accent, true);
+    });
+}
+
+const PAIR_SIZE: f32 = 10.0;
+const PAIR_LINE: f32 = 16.0;
+
+/// Two small lines of transfer speed, upload above download, for the disk and network islands.
+fn speed_pair(f: &mut Flow, up: f64, down: f64) {
+    let c = f.c;
+    let glyph_w = ["↑", "↓"].into_iter().map(|g| f.sh.measure(g, PAIR_SIZE, 600, None).0).fold(0.0, f32::max).ceil() + 3.0;
+    let value_w = f.sh.measure("88.8 MB/s", PAIR_SIZE, 400, None).0.ceil() + 1.0;
+    f.add(glyph_w + value_w, move |ui, r| {
+        let top = r.cy() - PAIR_LINE;
+        for (i, (glyph, v)) in [('↑', up), ('↓', down)].into_iter().enumerate() {
+            let line = rect(r.x, top + i as f32 * PAIR_LINE, r.w, PAIR_LINE);
+            ui.p.text(&glyph.to_string(), rect(line.x, line.y, glyph_w, PAIR_LINE), Ui::style(PAIR_SIZE, 600, c.accent, Align::Left));
+            ui.p.text(&speed(v), rect(line.x + glyph_w, line.y, value_w, PAIR_LINE), Ui::style(PAIR_SIZE, 400, c.text, Align::Left));
+        }
+    });
+}
+
+/// Two small lines of a stat, such as the percentage and used memory of the memory island.
+/// The top line is a little larger; it is moved down to keep the top edge where it was.
+fn stat_pair(f: &mut Flow, top: &str, top_like: &str, bottom: &str, bottom_like: &str) {
+    const TOP_SIZE: f32 = 12.0;
+    let c = f.c;
+    let top_w = f.sh.measure(top, TOP_SIZE, 600, None).0.max(f.sh.measure(top_like, TOP_SIZE, 600, None).0).ceil() + 1.0;
+    let bottom_w = f.sh.measure(bottom, PAIR_SIZE, 400, None).0.max(f.sh.measure(bottom_like, PAIR_SIZE, 400, None).0).ceil() + 1.0;
+    let w = top_w.max(bottom_w);
+    let (top, bottom) = (top.to_string(), bottom.to_string());
+    f.add(w, move |ui, r| {
+        ui.p.text(&top, rect(r.x, r.cy() - PAIR_LINE + 1.0, w, PAIR_LINE), Ui::style(TOP_SIZE, 600, c.text, Align::Left));
+        ui.p.text(&bottom, rect(r.x, r.cy(), w, PAIR_LINE), Ui::style(PAIR_SIZE, 400, c.dim, Align::Left));
     });
 }
 
@@ -235,38 +310,13 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
-fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
-    st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
-}
-
-fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
-    let pins: Vec<_> = pinned_tray(st).collect();
-    if pins.is_empty() {
-        return;
-    }
-    let slots = ((ctx.w * 0.18 / 32.0) as usize).max(2);
-    let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
-    f.gap(5.0);
-    for &i in &pins[..visible] {
-        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
-    }
-    if visible < pins.len() {
-        f.add(36.0, |ui, r| {
-            let q = r.center(36.0, 32.0);
-            ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
-        });
-    }
-    f.gap(5.0);
-}
-
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
     match i {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
-        Island::Tray => return tray(f, st, ctx),
+        Island::Tray => return,
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -290,7 +340,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
-            let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
+            let ime = if st.cfg.bar.input_method { st.ime.label() } else { String::new() };
+            let now =
+                format!("{}, {}{}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume), if ime.is_empty() { String::new() } else { format!(", {ime}") });
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
                     f.icon(g::MIC, 13.0, c.warn);
@@ -303,6 +355,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
                 f.gap(8.0);
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
+                if st.cfg.bar.input_method && !st.ime.is_empty() {
+                    f.gap(8.0);
+                    f.text(&st.ime.mode, 12.5, 400, c.text);
+                    if !st.ime.method.is_empty() {
+                        f.gap(5.0);
+                        f.text(&st.ime.method, 12.5, 400, c.dim);
+                    }
+                }
                 if let Some(b) = &st.battery {
                     f.gap(8.0);
                     f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
@@ -310,6 +370,26 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
+            if st.tray.iter().any(|t| t.available()) {
+                let pins = st.tray_external();
+                let has_pins = !pins.is_empty();
+                f.gap(9.0);
+                for i in pins {
+                    f.add(28.0, |ui, r| super::quick::tray_icon(ui, i, r.center(28.0, 28.0)));
+                }
+                if has_pins {
+                    f.gap(2.0);
+                }
+                f.add(22.0, |ui, r| {
+                    let q = r.center(22.0, 28.0);
+                    let label = tr("Tray icons");
+                    let s = ui.spot(q, label, 10.0, Act::Toggle(What::Quick(Quick::Tray)));
+                    s.tip = Some(label.into());
+                    let col = if st.any_tray_alert() { c.accent } else { c.dim };
+                    ui.p.icon(g::UP, q, 11.0, col);
+                });
+                f.gap(9.0);
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
@@ -328,9 +408,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
             gauge(f, v, g::MEMORY);
             f.gap(8.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
-            f.gap(6.0);
-            f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
+            stat_pair(f, &percent(v), "88%", &bytes(s.mem_used), &bytes(s.mem_total));
         }
         Island::Cpu => {
             let v = st.stats.cpu;
@@ -362,24 +440,30 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(8.0);
                     f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
                 }
+                DiskShows::Speed => {
+                    let read: f64 = st.stats.disks.iter().map(|d| d.read).sum();
+                    let write: f64 = st.stats.disks.iter().map(|d| d.write).sum();
+                    gauge(f, d.busy, g::DISK);
+                    f.gap(8.0);
+                    speed_pair(f, write, read);
+                }
             }
         }
         Island::Network => {
-            for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
-                f.text(&glyph.to_string(), 13.0, 600, c.accent);
-                f.gap(4.0);
-                f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
-                f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
-            }
+            network_activity(f, st);
+            f.gap(7.0);
+            speed_pair(f, st.stats.up, st.stats.down);
         }
         Island::Ai => {
             let mut any = false;
             let cfg = &st.cfg.ai;
-            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
+            let bar: Vec<_> = on_bar(st).collect();
+            if cfg.detail == Detail::Rings && !bar.is_empty() && bar.iter().all(|(_, w)| w.is_some()) {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
-                    for (i, (_, w)) in on_bar(st).take(3).enumerate() {
+                    for (i, (_, w)) in bar.iter().take(3).enumerate() {
+                        let w = w.as_ref().unwrap();
                         let v = w.used / 100.0;
                         ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
                     }
@@ -387,18 +471,30 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.x += (f.h - 24.0) / 2.0;
                 return;
             }
-            for (p, w) in on_bar(st) {
-                let v = w.used / 100.0;
-                let shown = cfg.shown(v);
+            for (p, w) in bar {
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
+                let Some(w) = w else {
+                    if cfg.detail == Detail::Names {
+                        f.text(&p.name, 12.5, 400, c.dim);
+                        f.gap(5.0);
+                    }
+                    if let Some(balance) = &p.balance {
+                        f.sized(balance, "12.64 USD", 13.0, 600, c.text);
+                    }
+                    continue;
+                };
+                let v = w.used / 100.0;
+                let shown = cfg.shown(v);
                 f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                if cfg.detail != Detail::Rings {
+                    f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                }
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);
@@ -470,41 +566,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
-            let name = st.app_name(&t.id);
-            let on = t.windows.contains(&st.active);
-            let alert = st.alert(t);
-            let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
-            s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = Some(name.clone());
-            s.drag = Some(t.id.clone());
-            s.pic = s.drag.clone();
-            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
-            let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-            let draw = match ui.st.icon(key) {
-                Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
-            };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
-            if !t.windows.is_empty() {
-                let w = if on {
-                    16.0
-                } else if t.windows.len() > 1 {
-                    9.0
-                } else {
-                    4.0
-                };
-                let col = if alert {
-                    c.warn
-                } else if on {
-                    c.accent
-                } else {
-                    c.faint
-                };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
-            }
-        });
+        f.add(SLOT, |ui, r| app_slot(ui, t, r, true));
     }
     if n < tasks.len() {
         f.add(SLOT, |ui, r| {
@@ -514,6 +576,48 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     f.gap(5.0);
+}
+
+/// One app button, at exactly the size and with the same look wherever it appears: on the bar
+/// and in the panel of apps that did not fit there.
+pub fn app_slot(ui: &mut Ui, t: &smooth_core::tasks::Task, r: Rect, draggable: bool) {
+    let (st, c) = (ui.st, ui.c);
+    let icon = st.cfg.bar.icon_size;
+    let name = st.app_name(&t.id);
+    let on = t.windows.contains(&st.active);
+    let alert = st.alert(t);
+    let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
+    let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+    s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+    s.tip = Some(name.clone());
+    if draggable {
+        s.drag = Some(t.id.clone());
+        s.pic = s.drag.clone();
+    }
+    let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
+    let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
+    let draw = match ui.st.icon(key) {
+        Some(b) => Drawn::Icon(b, 1.0),
+        None => Drawn::Letter(name),
+    };
+    ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: draggable });
+    if !t.windows.is_empty() {
+        let w = if on {
+            16.0
+        } else if t.windows.len() > 1 {
+            9.0
+        } else {
+            4.0
+        };
+        let col = if alert {
+            c.warn
+        } else if on {
+            c.accent
+        } else {
+            c.faint
+        };
+        ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+    }
 }
 
 /// What an agent is up to.

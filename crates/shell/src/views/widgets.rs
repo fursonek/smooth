@@ -3,7 +3,7 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
-use smooth_core::date::{Date, DAY};
+use smooth_core::date::{minutes, Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
@@ -13,6 +13,8 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+const APPS_COLS: usize = 5;
+const APPS_PAD: f32 = 10.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -29,14 +31,15 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 84.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
-                (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
+                let cols = n.min(APPS_COLS);
+                (cols as f32 * SLOT + 2.0 * APPS_PAD, (n.div_ceil(APPS_COLS) as f32 * H + 2.0 * APPS_PAD).min(max))
             }
             _ => (300.0, 200.0),
         },
@@ -111,16 +114,25 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         Island::Disk => {
-            title(ui, &mut a, tr("Disks"), "");
+            let read: f64 = st.stats.disks.iter().map(|d| d.read).sum();
+            let write: f64 = st.stats.disks.iter().map(|d| d.write).sum();
+            title(ui, &mut a, tr("Disks"), &format!("↓ {}  ↑ {}", speed(read), speed(write)));
             a.cut_top(4.0);
             for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
+                let r = a.cut_top(84.0).inset(0.0, 4.0);
                 ui.card(r);
                 let mut q = r.inset(14.0, 11.0);
                 let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
                 let mut t = q.cut_top(20.0);
                 ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
                 ui.text(&name, t, 13.0, 600, c.text);
+                let mut row = q.cut_top(18.0);
+                if d.remote {
+                    let tag = tr("Network");
+                    let tw = ui.p.measure(tag, 11.0, 600) + 4.0;
+                    ui.text(tag, row.cut_left(tw), 11.0, 600, c.accent);
+                }
+                ui.right(&format!("↓ {}   ↑ {}", speed(d.read), speed(d.write)), row.cut_right(row.w), 11.5, 400, c.dim);
                 let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
                 let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
                 ui.p.fill(b, 3.5, c.track);
@@ -144,17 +156,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);
             let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
+            let a = ui.p.area();
             for (n, t) in rest.iter().enumerate() {
-                let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
-                let name = st.app_name(&t.id);
-                let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
-                s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
-                ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
-                if !t.windows.is_empty() {
-                    let col = if st.alert(t) { c.warn } else { c.accent };
-                    ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
-                }
+                let r = rect(a.x + APPS_PAD + (n % APPS_COLS) as f32 * SLOT, a.y + APPS_PAD + (n / APPS_COLS) as f32 * H, SLOT, H);
+                app_slot(ui, t, r, false);
             }
         }
         _ => {}
@@ -266,6 +271,7 @@ fn plans(st: &State) -> impl Iterator<Item = &Plan> {
 }
 const HEAD: f32 = 30.0;
 const LIMIT: f32 = 44.0;
+const BALANCE: f32 = 36.0;
 const LINE: f32 = 20.0;
 /// The worst that is about to happen to an account.
 fn trouble(p: &Plan, now: i64) -> Option<String> {
@@ -274,7 +280,8 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
 }
 fn plan_height(p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
-    26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
+    let balance = if p.balance.is_some() { BALANCE } else { 0.0 };
+    26.0 + HEAD + p.windows.len() as f32 * LIMIT + balance + lines as f32 * LINE + 10.0
 }
 fn plans_height(st: &State) -> f32 {
     plans(st).map(|p| plan_height(p, utc(st))).sum()
@@ -283,11 +290,19 @@ fn plans_height(st: &State) -> f32 {
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
+    let refresh = rect(gear.x - 30.0, gear.y, 30.0, 30.0);
     let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
     let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
-    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 400, ui.c.faint);
+    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 66.0, 24.0), 12.5, 400, ui.c.faint);
+    if st.limits_busy {
+        let s = tr("Refreshing…");
+        let tw = ui.p.measure(s, 11.5, 400) + 4.0;
+        ui.right(s, rect(refresh.x - tw - 2.0, a.y + 2.0, tw, 20.0), 11.5, 400, ui.c.faint);
+    }
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
+    let label = if st.limits_busy { tr("Refreshing…") } else { tr("Refresh") };
+    ui.icon_button(refresh, g::REFRESH, label, Act::RefreshLimits);
     a.cut_top(4.0);
     if plans(st).next().is_none() {
         let foot = a.cut_bottom(36.0);
@@ -311,11 +326,12 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         None => letter(ui.p, &c, &p.maker, icon),
     }
     h.cut_left(9.0);
-    if now - p.seen > 1800 {
-        let old = tr("Last seen {} ago").replace("{}", &span(now - p.seen));
-        let w = ui.p.measure(&old, 11.5, 400) + 4.0;
-        ui.right(&old, h.cut_right(w), 11.5, 400, c.faint);
-    }
+    let local = smooth_platform::util::to_local(p.seen);
+    let day = Date::of(local);
+    let stamp = if day == Date::of(smooth_platform::util::to_local(smooth_platform::util::now())) { st.clock(minutes(local)) } else { format!("{} {}", day.key(), st.clock(minutes(local))) };
+    let updated = tr("Updated {}").replace("{}", &stamp);
+    let w = ui.p.measure(&updated, 11.5, 400) + 4.0;
+    ui.right(&updated, h.cut_right(w), 11.5, 400, c.faint);
     let w = ui.p.measure(&p.name, 14.0, 600).min(h.w) + 7.0;
     ui.text(&p.name, h.cut_left(w), 14.0, 600, c.text);
     if p.name != p.maker {
@@ -347,6 +363,12 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
             let x = bar.x + bar.w * st.cfg.ai.shown(g);
             ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, 11.0), 1.0, c.text.alpha(0.55));
         }
+    }
+    if let Some(balance) = &p.balance {
+        let mut t = q.cut_top(BALANCE).cut_top(24.0);
+        let w = ui.p.measure(balance, 15.0, 600) + 4.0;
+        ui.right(balance, t.cut_right(w), 15.0, 600, c.accent);
+        ui.text(tr("Balance"), t, 13.0, 400, c.dim);
     }
     if let Some(t) = trouble(p, now) {
         ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);
@@ -486,6 +508,16 @@ fn app_windows(ui: &mut Ui, id: &str) {
         preview(ui, w, r, true, player);
     }
 }
+/// The picture a window had the last time it could be seen, fitted into `r`.
+pub(super) fn last_picture(ui: &Ui, hwnd: isize, r: Rect) -> bool {
+    let Some(p) = ui.st.previews.get(&hwnd) else { return false };
+    let b = &p.image;
+    let k = (r.w / b.w as f32).min(r.h / b.h as f32);
+    let at = r.center((b.w as f32 * k).round(), (b.h as f32 * k).round());
+    ui.p.image(b, at, 9.0, 1.0);
+    true
+}
+
 /// The name of a window and what it looks like now. `closes`: with a button for that.
 fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>) {
     let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
@@ -499,20 +531,26 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
         return;
     }
     ui.p.fill(shot, 9.0, ui.c.card);
-    if !w.minimized {
-        ui.out.thumbs.push((w.hwnd, shot));
-    } else if let Some(id) = ui.st.owner.get(&w.hwnd) {
-        if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
-            if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
-                let side = (shot.h - 16.0).min(104.0);
-                let tint = music_color(ui.st);
-                ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
-                ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
-                return;
+    let remembered = last_picture(ui, w.hwnd, shot);
+    if !remembered {
+        if let Some(id) = ui.st.owner.get(&w.hwnd) {
+            if w.minimized {
+                if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
+                    if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
+                        let side = (shot.h - 16.0).min(104.0);
+                        let tint = music_color(ui.st);
+                        ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
+                        ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
+                        return;
+                    }
+                }
             }
+            ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
         }
-        ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
     }
+    // The window manager paints the live picture above this; while it is on its way, or when it
+    // has none, what is already there stays visible.
+    ui.out.thumbs.push((w.hwnd, shot));
 }
 
 pub fn body(ui: &mut Ui, w: &What) {

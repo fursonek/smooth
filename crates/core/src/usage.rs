@@ -27,6 +27,8 @@ pub struct Plan {
     pub seen: i64,
     /// How often a limit can still be reset by hand.
     pub spare: u32,
+    /// What is left of an account that gives a balance in money rather than a share of a limit.
+    pub balance: Option<String>,
 }
 
 /// Something worth telling.
@@ -92,7 +94,8 @@ pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
     plans
         .iter()
         .map(|p| {
-            let first = !makers.contains(&p.maker.as_str());
+            let shown = !p.windows.is_empty() || p.balance.is_none();
+            let first = shown && !makers.contains(&p.maker.as_str());
             if first {
                 makers.push(&p.maker);
             }
@@ -161,7 +164,7 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
         Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length })
     };
     let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
-    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0, balance: None })
 }
 
 /// Session files arrive in descending modification order. A later write can be
@@ -195,7 +198,7 @@ pub fn claude_app(json: &str, now: i64) -> Option<Plan> {
         Some(Window { label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length })
     };
     let windows: Vec<_> = [win("fh", 5 * 3600), win("sd", 7 * DAY)].into_iter().flatten().collect();
-    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0, balance: None })
 }
 
 /// The last limits recorded in a Codex session file (one JSON object per line).
@@ -219,7 +222,7 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
             let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))).unwrap_or(0);
             windows.push(Window { label: String::new(), used: num(w, &["used_percent", "usedPercent"])? as f32, resets_at, length: long });
         }
-        (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
+        (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0, balance: None })
     })
 }
 
@@ -266,11 +269,13 @@ pub fn t3(json: &str) -> Option<Plan> {
         windows,
         seen: limits.get("checkedAt").and_then(moment).unwrap_or(0),
         spare: limits.pointer("/resetCredits/availableCount").and_then(Value::as_u64).unwrap_or(0) as u32,
+        balance: None,
     })
 }
 
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}]}`
+/// An account may also, or only, carry `"balance": 12.64, "unit": "USD"`.
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
     if let Some(p) = t3(json) {
         return vec![p];
@@ -291,9 +296,14 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
                 length: length(num(w, &["minutes"])),
             })
         };
-        let windows: Vec<_> = v.get("windows")?.as_array()?.iter().filter_map(one).collect();
+        let windows: Vec<_> = v.get("windows").and_then(Value::as_array).map_or_else(Vec::new, |a| a.iter().filter_map(one).collect());
+        let quota = v.get("quota");
+        let balance = num(v, &["balance", "remaining"]).or_else(|| quota.and_then(|q| num(q, &["remaining", "balance"]))).filter(|b| b.is_finite() && b.abs() < 1e12).map(|b| {
+            let unit = v.get("unit").or_else(|| v.get("currency")).or_else(|| quota.and_then(|q| q.get("unit"))).and_then(Value::as_str).map(str::trim).filter(|u| !u.is_empty()).unwrap_or("USD");
+            format!("{b:.2} {unit}")
+        });
         let seen = v.get("seen").and_then(moment).unwrap_or(seen);
-        (!windows.is_empty()).then(|| Plan { id: format!("{from}#{name}"), maker: name.clone(), name, windows, seen, spare: 0 })
+        (!windows.is_empty() || balance.is_some()).then(|| Plan { id: format!("{from}#{name}"), maker: name.clone(), name, windows, seen, spare: 0, balance })
     };
     list.iter().filter_map(plan).collect()
 }
@@ -398,6 +408,12 @@ mod tests {
         let p = own(r#"[{"name":"Budget","windows":[{"label":"Tokens","used":5,"of":20,"resets_at":"1970-01-02","minutes":60}]},{"name":"empty","windows":[]},7]"#, "f", 9);
         assert_eq!((p.len(), p[0].id.as_str(), p[0].windows[0].used, p[0].windows[0].resets_at, p[0].seen), (1, "f#Budget", 25.0, DAY, 9));
         assert_eq!(own(r#"{"accounts":[{"name":"A","windows":[{"used":300}]}]}"#, "f", 0)[0].windows[0].used, 100.0);
+        let money = own(r#"{"name":"DDP","balance":12.63707996,"unit":"USD"}"#, "f", 9);
+        assert_eq!((money.len(), money[0].balance.as_deref(), money[0].main(Number::Fullest, 0).is_none()), (1, Some("12.64 USD"), true));
+        let nested = own(r#"{"name":"A","quota":{"remaining":3,"unit":"CNY"}}"#, "f", 0);
+        assert_eq!(nested[0].balance.as_deref(), Some("3.00 CNY"));
+        assert!(own(r#"{"name":"none"}"#, "f", 0).is_empty());
+        assert_eq!(seats(&Ai::default(), &money), [crate::config::Seat::Panel], "a balance alone does not take a place on the bar");
         assert_eq!(own(T3, "f", 0)[0].id, "cursor_work");
         assert!(own("{", "f", 0).is_empty() && own("{}", "f", 0).is_empty());
     }

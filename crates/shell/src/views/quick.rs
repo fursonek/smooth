@@ -1,7 +1,8 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::Bar;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
@@ -9,11 +10,22 @@ use std::rc::Rc;
 
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
-const TRAY_COLS: usize = 8;
-
-fn tray(st: &State) -> Vec<usize> {
-    st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
-}
+const TRAY_W: f32 = 168.0;
+const TRAY_EDIT_W: f32 = 264.0;
+const TRAY_PAD: f32 = 6.0;
+const TRAY_MAX_H: f32 = 250.0;
+const TRAY_GRID_COLS: usize = 5;
+const TRAY_TILE_H: f32 = 32.0;
+const TRAY_TILE_GAP: f32 = 4.0;
+const TRAY_ROW_H: f32 = 30.0;
+const TRAY_HEAD_H: f32 = 18.0;
+const TRAY_EMPTY_H: f32 = 48.0;
+const TRAY_HEADER_H: f32 = 22.0;
+const TRAY_HEADER_GAP: f32 = 2.0;
+const TRAY_SWITCH_W: f32 = 24.0;
+const TRAY_SWITCH_H: f32 = 14.0;
+const TRAY_SHOW_W: f32 = 32.0;
+const TRAY_EXT_W: f32 = 52.0;
 
 fn tray_label(st: &State, i: usize) -> String {
     let tip = &st.tray[i].tip;
@@ -24,16 +36,67 @@ fn tray_label(st: &State, i: usize) -> String {
     }
 }
 
-pub(super) fn toggle_pin(key: String) -> Act {
-    Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_pin(&key)))
+/// Draws a tray icon's picture, dimmed while it flashes for a message.
+fn paint_tray_icon(ui: &mut Ui, i: usize, r: Rect) {
+    let key = format!("tray:{i}");
+    let opacity = ui.st.tray.get(i).map_or(1.0, |t| if ui.st.tray_alert_dim(&t.pin_key) { 0.22 } else { 1.0 });
+    match ui.st.icon(&key) {
+        Some(b) => ui.p.image_fit(&b, r, opacity),
+        None => ui.picture(&IconRef::File(key), r),
+    }
+}
+
+fn tray_tile(ui: &mut Ui, i: usize, q: Rect) {
+    let tip = tray_label(ui.st, i);
+    let s = ui.spot(q, &tip, 9.0, Act::Tray(i));
+    s.alt = Act::TrayMenu(i);
+    s.tip = Some(tip);
+    paint_tray_icon(ui, i, q.center(16.0, 16.0));
 }
 
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let tip = tray_label(ui.st, i);
-    let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
+    let s = ui.spot(q, &tip, 10.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
-    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    paint_tray_icon(ui, i, q.center(16.0, 16.0));
+}
+
+fn clip_label(ui: &mut Ui, s: &str, w: f32, size: f32, weight: u16) -> String {
+    if ui.p.measure(s, size, weight) <= w {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    for ch in s.chars() {
+        let mut next = out.clone();
+        next.push(ch);
+        next.push('…');
+        if ui.p.measure(&next, size, weight) > w {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push('…');
+    out
+}
+
+/// A compact switch in its own column, for the tray arrangement list.
+fn mini_switch(ui: &mut Ui, r: Rect, on: bool, enabled: bool, label: &str, act: Act, tip: Option<String>) {
+    let c = ui.c;
+    let t = rect(r.cx() - TRAY_SWITCH_W / 2.0, r.cy() - TRAY_SWITCH_H / 2.0, TRAY_SWITCH_W, TRAY_SWITCH_H);
+    let (bg, knob) = if !enabled {
+        (c.track.alpha(0.45), c.faint)
+    } else if on {
+        (c.accent, c.on_accent)
+    } else {
+        (c.track, c.dim)
+    };
+    ui.p.fill(t, TRAY_SWITCH_H / 2.0, bg);
+    let x = if on { t.right() - TRAY_SWITCH_H / 2.0 } else { t.x + TRAY_SWITCH_H / 2.0 };
+    ui.p.circle(x, t.cy(), TRAY_SWITCH_H * 0.32, knob);
+    let s = ui.spot(rect(t.x - 4.0, r.y, t.w + 8.0, r.h), label, 9.0, if enabled { act } else { Act::None });
+    s.role = Role::Toggle(on);
+    s.tip = tip;
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
@@ -52,33 +115,39 @@ fn brightness_never_controls_a_different_screen() {
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
-        Quick::Main => {
-            let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
-        }
+        Quick::Main => PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + 48.0 + 152.0,
         Quick::Wifi | Quick::Bluetooth => 440.0,
-        Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
+        Quick::Tray => {
+            let body = if st.tray_edit {
+                let n = st.tray_all().len();
+                if n == 0 {
+                    TRAY_EMPTY_H
+                } else {
+                    TRAY_HEAD_H + n as f32 * TRAY_ROW_H
+                }
+            } else {
+                let n = st.tray_shown().len();
+                if n == 0 {
+                    TRAY_EMPTY_H
+                } else {
+                    n.div_ceil(TRAY_GRID_COLS) as f32 * TRAY_TILE_H
+                }
+            };
+            TRAY_PAD * 2.0 + TRAY_HEADER_H + TRAY_HEADER_GAP + body
+        }
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
-    (W, h.min(ctx.h - 24.0))
+    let (w, cap) = if q == Quick::Tray { (if st.tray_edit { TRAY_EDIT_W } else { TRAY_W }, TRAY_MAX_H) } else { (W, ctx.h - 24.0) };
+    (w, h.min(ctx.h - 24.0).min(cap))
 }
 
 pub fn draw(ui: &mut Ui, q: Quick) {
-    let a = ui.p.area().inset(PAD, PAD);
+    let pad = if q == Quick::Tray { TRAY_PAD } else { PAD };
+    let a = ui.p.area().inset(pad, pad);
     match q {
         Quick::Main => main(ui, a),
-        Quick::Tray => {
-            let mut a = a;
-            head(ui, &mut a, tr("Show on the bar"), None);
-            let n = tray(ui.st).len();
-            if n == 0 {
-                ui.center(tr("No tray icons"), a, 13.0, 400, ui.c.dim);
-            } else {
-                ui.out.body = Some((a, n as f32 * 46.0));
-            }
-        }
+        Quick::Tray => tray_panel(ui, a),
         Quick::Wifi => wifi(ui, a),
         Quick::Bluetooth => bluetooth(ui, a),
         Quick::Sound => {
@@ -100,6 +169,92 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
         ui.toggle(h.cut_right(46.0), 0.0, 12.0, on, title, act);
     }
     ui.text(title, h, 15.0, 600, ui.c.text);
+}
+
+/// The tray panel: a grid of background icons, with a way into arranging them.
+fn tray_panel(ui: &mut Ui, mut a: Rect) {
+    let editing = ui.st.tray_edit;
+    let mut h = a.cut_top(TRAY_HEADER_H);
+    a.cut_top(TRAY_HEADER_GAP);
+    // Line the title and the edit button up with the icon boxes below them.
+    let inset = if editing { 8.0 } else { 6.0 };
+    h.x += inset;
+    h.w -= inset * 2.0;
+    let (label, glyph) = if editing { (tr("Done"), g::CHECK) } else { (tr("Customise"), g::EDIT) };
+    let button = h.cut_right(20.0);
+    let s = ui.spot(button, label, 9.0, Act::TrayEdit(!editing));
+    s.tip = Some(label.into());
+    ui.p.icon(glyph, button, 11.5, if editing { ui.c.accent } else { ui.c.dim });
+    ui.text(tr("Tray icons"), h, 11.5, 600, ui.c.text);
+    let total = if editing {
+        let n = ui.st.tray_all().len();
+        if n == 0 {
+            TRAY_EMPTY_H
+        } else {
+            TRAY_HEAD_H + n as f32 * TRAY_ROW_H
+        }
+    } else {
+        let n = ui.st.tray_shown().len();
+        if n == 0 {
+            TRAY_EMPTY_H
+        } else {
+            n.div_ceil(TRAY_GRID_COLS) as f32 * TRAY_TILE_H
+        }
+    };
+    ui.out.body = Some((a, total));
+}
+
+fn tray_body(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    if st.tray_edit {
+        let icons = st.tray_all();
+        if icons.is_empty() {
+            ui.center(tr("No tray icons"), rect(a.x, 0.0, a.w, TRAY_EMPTY_H), 11.0, 400, c.dim);
+            return;
+        }
+        let pinned = st.tray_external().len();
+        let mut head = a.cut_top(TRAY_HEAD_H);
+        head.x += 8.0;
+        head.w -= 16.0;
+        let ext_h = head.cut_right(TRAY_EXT_W);
+        let show_h = head.cut_right(TRAY_SHOW_W);
+        ui.text(tr("Apps in the background"), rect(head.x, head.y, (head.w - 2.0).max(0.0), head.h), 9.2, 400, c.dim);
+        ui.center(tr("Show"), show_h, 9.2, 400, c.dim);
+        ui.center(&format!("{} {}/{}", tr("On bar"), pinned, Bar::MAX_TRAY_PINS), ext_h, 9.2, 400, c.dim);
+        for i in icons {
+            let r = a.cut_top(TRAY_ROW_H).inset(0.0, 1.0);
+            ui.p.fill(r, 7.0, c.card);
+            let key = st.tray[i].pin_key.clone();
+            let shown = !st.cfg.bar.is_tray_hidden(&key);
+            let on_bar = st.cfg.bar.tray_pins.contains(&key);
+            let label = tray_label(st, i);
+            let mut row = r.inset(8.0, 0.0);
+            let icon_r = row.cut_left(16.0).center(16.0, 16.0);
+            paint_tray_icon(ui, i, icon_r);
+            row.cut_left(4.0);
+            let ext_col = row.cut_right(TRAY_EXT_W);
+            let show_col = row.cut_right(TRAY_SHOW_W);
+            let text = clip_label(ui, &label, (row.w - 2.0).max(0.0), 10.5, 400);
+            ui.text(&text, row, 10.5, 400, if shown { c.text } else { c.faint });
+            let hide_key = key.clone();
+            mini_switch(ui, show_col, shown, true, &format!("{}: {}", label, tr("Show")), Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_hidden(&hide_key))), None);
+            let can_bar = on_bar || pinned < Bar::MAX_TRAY_PINS;
+            mini_switch(ui, ext_col, on_bar, can_bar, &format!("{}: {}", label, tr("On bar")), Act::TrayPin(key, !on_bar), (!can_bar).then(|| tr("At most three icons can be on the bar").to_string()));
+        }
+    } else {
+        let icons = st.tray_shown();
+        if icons.is_empty() {
+            ui.center(tr("No tray icons"), rect(a.x, 0.0, a.w, TRAY_EMPTY_H), 11.0, 400, c.dim);
+            return;
+        }
+        for row in icons.chunks(TRAY_GRID_COLS) {
+            let line = a.cut_top(TRAY_TILE_H);
+            for (i, cell) in row.iter().zip(line.columns(TRAY_GRID_COLS, TRAY_TILE_GAP)) {
+                tray_tile(ui, *i, cell);
+            }
+        }
+    }
 }
 
 /// A wide tile: the left part switches, the arrow leads further.
@@ -188,22 +343,25 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
     a.cut_top(12.0);
-    if let Some(s) = brightness(st, ui.ctx) {
-        ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
-        a.cut_top(10.0);
+    // Brightness and volume share one line, with the mixer button at its end.
+    let mut row = a.cut_top(38.0);
+    let mixer_button = row.cut_right(34.0);
+    row.cut_right(6.0);
+    let volume = if st.sound.muted { 0.0 } else { st.sound.volume };
+    match brightness(st, ui.ctx) {
+        Some(s) => {
+            let cells = row.columns(2, 8.0);
+            ui.slider(cells[0], s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
+            ui.slider(cells[1], volume, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+        }
+        None => ui.slider(row, volume, Some(volume_glyph(st)), tr("Volume"), Slide::Volume),
     }
-    let mut volume = a.cut_top(38.0);
-    let button = volume.cut_right(38.0);
-    volume.cut_right(6.0);
-    ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
     a.cut_top(10.0);
-
     let label = tr("Volume mixer");
-    let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
+    let toggle = ui.icon_button(mixer_button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
     toggle.role = Role::Toggle(st.mixer);
     toggle.tip = Some(label.into());
 
-    // Use the tile area so the volume control and the tray stay under the pointer.
     let mut tiles = a.cut_top(152.0);
     if st.mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
@@ -211,34 +369,6 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.out.body = Some((tiles, session_height(st)));
     } else {
         shortcuts(ui, tiles);
-    }
-    let icons = tray(st);
-    if !icons.is_empty() {
-        let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
-        let label = tr("Pin icons");
-        let width = ui.p.measure(label, 13.0, 600) + 40.0;
-        ui.button(heading.cut_right(width), Some(g::PIN), label, Kind::Normal, Act::Open(What::Quick(Quick::Tray)));
-        ui.text(tr("In the background"), heading, 12.5, 600, c.dim);
-        for row in icons.chunks(TRAY_COLS) {
-            for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
-                tray_icon(ui, *i, r.center(38.0, 38.0));
-            }
-        }
-        a.cut_top(8.0);
-    }
-    let mut foot = a.cut_top(36.0);
-    ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
-    ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
-    ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
-    if let Some(b) = &st.battery {
-        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
-        foot.cut_left(6.0);
-        let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
-        ui.text(&(smooth_core::i18n::percent(b.percent) + &left), foot, 12.5, 400, c.dim);
-    } else if let Some(m) = st.in_use.microphone.first() {
-        ui.p.icon(g::MIC, foot.cut_left(20.0), 14.0, c.warn);
-        foot.cut_left(6.0);
-        ui.text(&tr("{} is listening").replace("{}", &st.app_name(m)), foot, 12.5, 400, c.dim);
     }
 }
 
@@ -366,21 +496,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     match q {
-        Quick::Tray => {
-            for i in tray(st) {
-                let r = a.cut_top(46.0).inset(0.0, 2.0);
-                let key = st.tray[i].pin_key.clone();
-                let label = tray_label(st, i);
-                let on = st.cfg.bar.tray_pins.contains(&key);
-                ui.p.fill(r, 13.0, c.card);
-                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
-                let mut row = r.inset(12.0, 0.0);
-                ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
-                row.cut_left(10.0);
-                row.cut_right(54.0);
-                ui.text(&label, row, 13.0, 500, c.text);
-            }
-        }
+        Quick::Tray => tray_body(ui),
         Quick::Wifi => {
             for w in &st.net.networks {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);

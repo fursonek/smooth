@@ -4,7 +4,9 @@ use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
 use smooth_core::tasks::Shortcut;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::DeleteObject;
@@ -229,11 +231,89 @@ fn behind(id: &str) -> (String, String) {
     (prop(&i, &PKEY_Link_TargetParsingPath), crate::util::text(&args))
 }
 
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let at = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    let rest = &tag[at..];
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+/// The executable named by a packaged app's manifest, which usually carries the app's own icon.
+fn packaged_exe(place: &str, app_id: &str) -> Option<String> {
+    let manifest = std::fs::read_to_string(Path::new(place).join("AppxManifest.xml")).ok()?;
+    for tag in manifest.split("<Application").skip(1) {
+        let tag = tag.split('>').next().unwrap_or("");
+        if attribute(tag, "Id") != Some(app_id) {
+            continue;
+        }
+        let Some(exe) = attribute(tag, "Executable") else { continue };
+        let path = Path::new(place).join(exe.replace('/', "\\"));
+        if path.is_file() {
+            return Some(path.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+/// The icon to show for an app id, when its own entry is not the one people know it by.
+/// A packaged copy shares its name with a classic install, and packaged programs often keep
+/// their icon inside the executable rather than in the package logo.
+fn icon_aliases(v: &[App]) -> HashMap<String, String> {
+    let classic: HashMap<String, &App> = v.iter().filter(|a| !a.id.contains('!') && !a.id.starts_with(STEAM) && !a.target.is_empty()).map(|a| (a.name.to_lowercase(), a)).collect();
+    let mut aliases = HashMap::new();
+    for a in v.iter().filter(|a| a.id.contains('!')) {
+        if let Some(c) = classic.get(&a.name.to_lowercase()) {
+            if Path::new(&c.target).is_file() {
+                aliases.insert(a.id.clone(), c.target.clone());
+                continue;
+            }
+        }
+        let Some((_, app)) = a.id.split_once('!') else { continue };
+        if let Some(exe) = packaged_exe(&a.place, app) {
+            aliases.insert(a.id.clone(), exe);
+        }
+    }
+    aliases
+}
+fn icon_alias(id: &str) -> Option<String> {
+    if id.contains(':') || id.contains('\\') || id.contains('/') || id.starts_with(STEAM) {
+        return None;
+    }
+    static ALIASES: OnceLock<HashMap<String, String>> = OnceLock::new();
+    ALIASES.get_or_init(|| icon_aliases(&installed())).get(id).cloned()
+}
+
+/// The ChatGPT app, whose clean knot glyph is preferable to the glossy icon in its executable.
+pub fn is_chatgpt(id: &str) -> bool {
+    let lower = id.to_lowercase();
+    let file = lower.rsplit(['\\', '/']).next().unwrap_or(&lower);
+    file == "chatgpt.exe" || lower == "chatgpt" || (lower.starts_with("openai.codex_") && lower.ends_with("!app")) || (lower.starts_with("openai.chatgpt") && lower.ends_with("!app"))
+}
+
+/// The plain knot of ChatGPT: black on light glass, white on dark glass.
+pub fn chatgpt_glyph(id: &str, white: bool, px: i32) -> Option<Pixels> {
+    let exe = if id.contains(":\\") || id.starts_with("\\\\") { id.to_string() } else { icon_alias(id)? };
+    let path = Path::new(&exe);
+    if !path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("ChatGPT.exe")) {
+        return None;
+    }
+    let app = path.parent()?;
+    let ico = app.join("resources").join(if white { "chatgpt-app-dark.ico" } else { "chatgpt-app-light.ico" });
+    if ico.is_file() {
+        if let Ok(p) = crate::image::load(&ico.to_string_lossy(), px.max(1) as u32) {
+            return Some(p);
+        }
+    }
+    let root = app.parent()?;
+    let png = root.join("assets").join(if white { "Square44x44Logo.targetsize-256_altform-unplated.png" } else { "Square44x44Logo.targetsize-256_altform-lightunplated.png" });
+    crate::image::load(&png.to_string_lossy(), px.max(1) as u32).ok()
+}
+
 /// The icon of an app id or of any file. `px` is the wanted size in pixels.
 pub fn icon(id: &str, px: i32) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
         return steam_icon(app, px);
     }
+    let aliased = icon_alias(id);
+    let id = aliased.as_deref().unwrap_or(id);
     unsafe {
         let it = item(id).ok()?;
         if let Some(p) = drawn(&it, px) {

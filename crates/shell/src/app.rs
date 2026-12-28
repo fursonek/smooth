@@ -22,6 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
+use smooth_platform::image::Pixels;
 use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -83,6 +84,10 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Flash tray icons that have a message waiting.
+    TrayFlash,
+    /// Read the input method of the foreground window.
+    Ime,
 }
 
 struct TrayMenu {
@@ -131,6 +136,7 @@ pub struct Services {
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
     pub loader: Loader,
+    pub previews: jobs::Previewer,
 }
 impl Services {
     pub fn notes(&self, c: notify::Cmd) {
@@ -233,6 +239,12 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// When each window was last asked for a picture.
+    preview_asked: HashMap<isize, (u64, Instant)>,
+    /// Which saved picture was last looked for on disk.
+    preview_loads: HashMap<isize, u64>,
+    /// A window whose picture could not be taken for this key, and when it was tried.
+    preview_failed: HashMap<isize, (u64, Instant)>,
     quit: bool,
 }
 
@@ -263,6 +275,7 @@ impl App {
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
+        st.trial = run.trial;
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -273,6 +286,7 @@ impl App {
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
+            previews: jobs::Previewer::new(&link),
         };
         let mut a = App {
             gfx,
@@ -330,6 +344,9 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            preview_asked: HashMap::new(),
+            preview_loads: HashMap::new(),
+            preview_failed: HashMap::new(),
             quit: false,
         };
         a.tidy();
@@ -351,7 +368,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look, Tick::Ime] {
             a.at(t, now);
         }
         a.arrived();
@@ -509,6 +526,14 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        // The input method of whatever is in front. Only while there is a bar to show it on.
+        if bar && self.st.cfg.bar.input_method {
+            if !self.waiting(Tick::Ime) {
+                self.after(Tick::Ime, 250);
+            }
+        } else {
+            self.cancel(Tick::Ime);
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -567,7 +592,8 @@ impl App {
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
-                    disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
+                    disk_activity: widget == Some(Island::Disk) || disk_bar && matches!(self.st.cfg.bar.disk, DiskShows::Activity | DiskShows::Speed),
+                    disk_speed: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Speed,
                     top: match widget {
                         Some(Island::Memory) => Some(true),
                         Some(Island::Cpu) => Some(false),
@@ -616,6 +642,7 @@ impl App {
                 if self.soft {
                     self.close(false);
                 }
+                self.close_hover_preview();
             }
             Tick::Reveal => {
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
@@ -673,7 +700,7 @@ impl App {
                 }
             }
             Tick::Limits => {
-                jobs::limits(&self.link, &self.st.cfg.ai);
+                jobs::limits(&self.link, &self.st.cfg.ai, false);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
@@ -714,7 +741,80 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::TrayFlash => {
+                let now = Instant::now();
+                self.st.tray_alerts.retain(|_, until| *until > now);
+                self.dirty |= topic::TRAY;
+                if !self.st.tray_alerts.is_empty() {
+                    self.after(Tick::TrayFlash, 140);
+                }
+            }
+            Tick::Ime => {
+                self.poll_ime();
+                if self.ime_wanted() {
+                    self.after(Tick::Ime, 300);
+                }
+            }
         }
+    }
+
+    fn ime_wanted(&self) -> bool {
+        self.visible && !self.game && self.st.cfg.bar.input_method && self.screens.iter().any(|s| s.side == Side::Here)
+    }
+    fn poll_ime(&mut self) {
+        let ime = os::ime::current();
+        if ime != self.st.ime {
+            self.st.ime = ime;
+            self.dirty |= topic::IME;
+        }
+    }
+    fn flash_tray(&mut self, keys: impl IntoIterator<Item = String>) {
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut any = false;
+        for key in keys {
+            if !key.is_empty() {
+                self.st.tray_alerts.insert(key, until);
+                any = true;
+            }
+        }
+        if any {
+            self.dirty |= topic::TRAY;
+            if !self.waiting(Tick::TrayFlash) {
+                self.after(Tick::TrayFlash, 140);
+            }
+        }
+    }
+    /// What tray icons a notification is about, by executable and app name.
+    fn note_tray_keys(&self, n: &notify::Note) -> Vec<String> {
+        let lower = |s: &str| s.to_lowercase();
+        let sender = self.st.sender(n);
+        let sender_l = lower(&sender);
+        let sender_exe = self.st.apps.iter().find(|a| lower(&a.id) == sender_l).map(|a| lower(&a.target)).unwrap_or_default();
+        let sender_name = self.st.apps.iter().find(|a| lower(&a.id) == sender_l).map(|a| lower(&a.name)).unwrap_or_default();
+        let aumid = lower(&n.aumid);
+        let note_stem = util::file_stem(&n.aumid).to_lowercase();
+        let note_name = lower(&n.app);
+        let mut keys = vec![];
+        for t in self.st.tray.iter().filter(|t| t.available()) {
+            let exe = util::process_path(tray::owner_pid(t)).unwrap_or_default();
+            let exe_l = lower(&exe);
+            let stem = util::file_stem(&exe).to_lowercase();
+            if exe_l.is_empty() && stem.is_empty() {
+                continue;
+            }
+            let app = self.st.apps.iter().find(|a| lower(&a.target) == exe_l && !exe_l.is_empty());
+            let app_id = app.map(|a| lower(&a.id)).unwrap_or_default();
+            let app_name = app.map(|a| lower(&a.name)).unwrap_or_default();
+            let hit = (!sender_exe.is_empty() && sender_exe == exe_l)
+                || (!app_id.is_empty() && app_id == sender_l)
+                || (!aumid.is_empty() && (aumid == exe_l || (!stem.is_empty() && (aumid == stem || note_stem == stem || stem.len() >= 3 && aumid.contains(&stem)))))
+                || (!app_name.is_empty()
+                    && ((!sender_name.is_empty() && app_name == sender_name) || (!note_name.is_empty() && (app_name == note_name || app_name.contains(&note_name) || note_name.contains(&app_name)))));
+            if hit {
+                keys.push(t.pin_key.clone());
+            }
+        }
+        keys
     }
 
     // What the system says.
@@ -982,6 +1082,10 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::Minimizing(h)) => {
+                self.remember_preview(h, true);
+                self.after(Tick::Windows, 40);
+            }
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
                 if self.game {
@@ -1027,6 +1131,7 @@ impl App {
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
             }
+            Msg::Preview(hwnd, key, p) => self.got_preview(hwnd, key, p),
             Msg::Apps(v) => {
                 if st.apps == v {
                     return;
@@ -1116,11 +1221,20 @@ impl App {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
                 }
-                if st.accounts != accounts || st.found != found {
+                let done = std::mem::replace(&mut st.limits_busy, false);
+                let changed = st.accounts != accounts || st.found != found;
+                if changed {
                     (st.accounts, st.found) = (accounts, found);
+                }
+                if done || changed {
                     self.dirty |= topic::LIMITS;
                 }
                 self.limits();
+            }
+            Msg::LimitsDone => {
+                if std::mem::replace(&mut st.limits_busy, false) {
+                    self.dirty |= topic::LIMITS;
+                }
             }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
@@ -1398,11 +1512,11 @@ impl App {
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
             let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
             let id = own.or_else(app).unwrap_or_else(|| {
-                // A pinned program that is not in the app list goes by its path.
-                if !w.exe.is_empty() {
-                    w.exe.clone()
-                } else {
+                // A pinned program that is not in the app list goes by its path, or its own id if it has one.
+                if !w.aumid.is_empty() {
                     w.aumid.clone()
+                } else {
+                    w.exe.clone()
                 }
             });
             owner.insert(w.hwnd, id);
@@ -1431,14 +1545,107 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        let live: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).collect();
+        self.st.previews.retain(|h, _| live.contains(h));
+        self.preview_asked.retain(|h, _| live.contains(h));
+        self.preview_loads.retain(|h, _| live.contains(h));
+        self.preview_failed.retain(|h, _| live.contains(h));
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
         }
+        if matches!(self.shown.hover_preview.as_ref().map(|p| &p.what), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
+            self.close_hover_preview();
+        }
         if let Some(p) = &self.passing {
             if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
                 self.pass_to(h);
+            }
+        }
+        self.preview_scan(Instant::now());
+    }
+
+    /// Remember how a window looks while it can still be seen. `urgent`: before it is minimised.
+    fn remember_preview(&mut self, hwnd: isize, urgent: bool) {
+        let Some(w) = self.st.wins.iter().find(|w| w.hwnd == hwnd && !w.minimized) else { return };
+        if wins::hung(hwnd) {
+            return;
+        }
+        let id = self.st.owner.get(&hwnd).map(String::as_str).unwrap_or("");
+        let key = jobs::preview_key(id, &w.exe, &w.title);
+        self.preview_asked.insert(hwnd, (key, Instant::now()));
+        if urgent {
+            self.to.previews.capture_now(hwnd, key);
+        } else {
+            self.to.previews.capture(hwnd, key);
+        }
+    }
+
+    /// Ask for pictures of windows that have none yet, or whose visible content changed, and look
+    /// on disk for the last picture of a minimised one.
+    fn preview_scan(&mut self, now: Instant) {
+        const ACTIVE_AGE: Duration = Duration::from_secs(5);
+        const RETRY: Duration = Duration::from_secs(2);
+        const FAILED: Duration = Duration::from_secs(30);
+        let mut captures = vec![];
+        let mut loads = vec![];
+        for w in &self.st.wins {
+            let id = self.st.owner.get(&w.hwnd).map(String::as_str).unwrap_or("");
+            let key = jobs::preview_key(id, &w.exe, &w.title);
+            let have = self.st.previews.get(&w.hwnd);
+            if w.minimized {
+                if have.is_none_or(|p| p.key != key) && self.preview_loads.get(&w.hwnd) != Some(&key) {
+                    self.preview_loads.insert(w.hwnd, key);
+                    loads.push((w.hwnd, key));
+                }
+                continue;
+            }
+            if wins::hung(w.hwnd) {
+                continue;
+            }
+            if self.preview_failed.get(&w.hwnd).is_some_and(|(k, at)| *k == key && now.duration_since(*at) < FAILED) {
+                continue;
+            }
+            let active = w.hwnd == self.st.active;
+            let due = match have {
+                None => true,
+                Some(p) if p.key != key => true,
+                Some(p) if active && now.duration_since(p.at) >= ACTIVE_AGE => true,
+                _ => false,
+            };
+            if !due {
+                continue;
+            }
+            if self.preview_asked.get(&w.hwnd).is_some_and(|(k, at)| *k == key && now.duration_since(*at) < RETRY) {
+                continue;
+            }
+            captures.push((w.hwnd, key));
+        }
+        for (hwnd, key) in loads {
+            self.to.previews.load(hwnd, key);
+        }
+        for (hwnd, key) in captures {
+            self.preview_asked.insert(hwnd, (key, now));
+            self.to.previews.capture(hwnd, key);
+        }
+    }
+
+    fn got_preview(&mut self, hwnd: isize, key: u64, p: Option<Pixels>) {
+        let Some(w) = self.st.wins.iter().find(|w| w.hwnd == hwnd) else { return };
+        let id = self.st.owner.get(&hwnd).map(String::as_str).unwrap_or("");
+        if jobs::preview_key(id, &w.exe, &w.title) != key {
+            return;
+        }
+        match p {
+            Some(p) => {
+                self.preview_failed.remove(&hwnd);
+                let image = Bitmap::new(p.w, p.h, p.bgra);
+                self.st.previews.insert(hwnd, Preview { image, key, at: Instant::now() });
+                self.dirty |= topic::PREVIEW;
+            }
+            None => {
+                self.preview_failed.insert(hwnd, (key, Instant::now()));
             }
         }
     }
@@ -1567,7 +1774,7 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
     }
     fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
+        self.depth(s).is_some_and(|d| (d as f32) < (crate::layout::edge_distance(&self.st) + 72.0) * s.scale)
     }
 
     fn power(&mut self) -> bool {
@@ -1621,6 +1828,7 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
+        self.close_hover_preview();
         // A screen that has just lost its bar cannot show anything.
         let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
             Some(p) => p.monitor,
@@ -1684,6 +1892,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.cancel(Tick::Unhover);
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -1713,6 +1922,7 @@ impl App {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
+                    Quick::Tray => self.st.tray_edit = false,
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);
@@ -1750,6 +1960,7 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
+        self.close_hover_preview();
         let Some(p) = self.shown.panel.take() else { return };
         if p.what == What::Switcher {
             self.clear_switch();
@@ -1791,8 +2002,15 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    /// Put away the preview that floats above the extra-apps panel.
+    pub fn close_hover_preview(&mut self) {
+        if self.shown.hover_preview.take().is_some() {
+            self.dirty |= topic::VIEW;
+        }
+    }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
+        self.close_hover_preview();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
@@ -1807,9 +2025,10 @@ impl App {
             }
         }
     }
-    /// Whether this is already open, in any of its variants.
+    /// Whether this is already open, in any of its variants. The tray panel is its own thing.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
-        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(_)))))
+        let quick = |what: &What| matches!(what, What::Quick(q) if *q != Quick::Tray);
+        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || quick(&p.what) && quick(w)))
     }
 
     // Things that happen to the user.
@@ -1829,6 +2048,8 @@ impl App {
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
+                    let keys = self.note_tray_keys(&n);
+                    self.flash_tray(keys);
                     self.toast(n);
                 }
             }
@@ -1876,7 +2097,7 @@ impl App {
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {
-        self.panel() == Some(&What::Quick(Quick::Main))
+        matches!(self.panel(), Some(What::Quick(Quick::Main | Quick::Tray)))
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
@@ -1954,6 +2175,9 @@ impl App {
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
+                    if let Some(key) = self.st.tray.iter().find(|t| t.hwnd == hwnd).map(|t| t.pin_key.clone()) {
+                        self.flash_tray([key]);
+                    }
                     let app = self.st.app_name(&id);
                     self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
                 }
@@ -2138,6 +2362,10 @@ impl App {
         };
         if g(&was) != g(&now) {
             self.take_over();
+            self.look_around();
+        }
+        if was.bar.edge_distance != now.bar.edge_distance && was.bar.edge == now.bar.edge {
+            self.reserve();
             self.look_around();
         }
         if !now.alerts.shots || !now.feeds.clipboard {

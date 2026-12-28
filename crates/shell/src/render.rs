@@ -40,6 +40,12 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        match val("disk") {
+            Some("free") => st.cfg.bar.disk = smooth_core::config::DiskShows::Free,
+            Some("activity") => st.cfg.bar.disk = smooth_core::config::DiskShows::Activity,
+            Some("speed") => st.cfg.bar.disk = smooth_core::config::DiskShows::Speed,
+            _ => {}
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -157,7 +163,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
-        "tray-quick" | "tray-pins" | "tray-bar" => {
+        "tray-quick" | "tray" | "tray-grid" | "tray-edit" | "tray-pins" | "tray-bar" => {
+            let mut pins = vec![];
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -175,8 +182,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 icon.image = Some(Arc::new(p));
                 st.tray.push(icon);
                 if matches!(i, 0 | 2 | 3) {
-                    st.cfg.bar.toggle_tray_pin(id);
+                    pins.push(id.to_string());
                 }
+            }
+            let running: Vec<String> = st.tray.iter().filter(|t| t.available()).map(|t| t.pin_key.clone()).collect();
+            for key in &pins {
+                st.cfg.bar.set_tray_pin(key, true, &running);
+            }
+            if name == "tray-edit" || name == "tray-pins" {
+                st.cfg.bar.toggle_tray_hidden(r"C:\Windows\System32\SnippingTool.exe");
             }
             match name {
                 "tray-bar" => {
@@ -186,7 +200,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     return Some(vec![]);
                 }
                 "tray-quick" => What::Quick(Quick::Main),
-                _ => What::Quick(Quick::Tray),
+                "tray-edit" | "tray-pins" => {
+                    st.tray_edit = true;
+                    What::Quick(Quick::Tray)
+                }
+                _ => {
+                    st.tray_edit = false;
+                    What::Quick(Quick::Tray)
+                }
             }
         }
         "wifi" | "wifi-refreshing" => {
@@ -612,8 +633,15 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
-    let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    let disk = |letter, label: &str, free, total, busy, read, write, remote| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy, read, write, remote };
+    st.stats = os::stats::Stats {
+        cpu: 0.41,
+        mem_used: 27 * GB,
+        mem_total: 32 * GB,
+        disks: vec![disk('C', "", 296, 953, 0.23, 1.8e6, 4.2e5, false), disk('D', "Games", 120, 1862, 0.04, 0.0, 0.0, false), disk('F', "zhw", 840, 4096, 0.12, 3.4e7, 1.1e7, true)],
+        down: 1.4e6,
+        up: 9.2e4,
+    };
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
@@ -660,7 +688,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
     });
     let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };
-    let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };
+    let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0, balance: None };
     st.accounts = vec![
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),

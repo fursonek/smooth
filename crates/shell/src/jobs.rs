@@ -12,10 +12,11 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -41,6 +42,8 @@ pub enum Msg {
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
     Icon(String, Option<Pixels>),
+    /// A window's last visible picture, or `None` when it could not be taken or read.
+    Preview(isize, u64, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
@@ -56,6 +59,8 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
+    /// A limits scan ended without sending its result because the account changed in between.
+    LimitsDone,
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -120,6 +125,149 @@ impl Loader {
     }
     pub fn load(&self, key: String, window: Option<isize>) {
         let _ = self.0.send((key, window));
+    }
+}
+
+/// The longest side of a remembered window picture. Small enough to keep many without spending
+/// much memory, large enough to be recognised in a preview card.
+pub const PREVIEW_MAX: u32 = 320;
+
+/// A stable name for a window between runs, so its last picture can be found again.
+pub fn preview_key(id: &str, exe: &str, title: &str) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for part in [id, exe, title] {
+        for b in part.bytes().chain([0]) {
+            let b = if b.is_ascii_uppercase() { b + 32 } else { b };
+            h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    h
+}
+
+enum PreviewAsk {
+    Capture { hwnd: isize, key: u64, save: bool },
+    Load { hwnd: isize, key: u64 },
+}
+
+#[derive(Default)]
+struct PreviewQueue {
+    urgent: VecDeque<PreviewAsk>,
+    rest: VecDeque<PreviewAsk>,
+}
+
+/// Remembers what visible windows looked like, off the interface thread. Saving a picture when a
+/// window is about to be minimised keeps hover previews useful without live thumbnails.
+pub struct Previewer {
+    queue: Arc<(Mutex<PreviewQueue>, Condvar)>,
+}
+impl Previewer {
+    pub fn new(link: &Link) -> Previewer {
+        let queue = Arc::new((Mutex::new(PreviewQueue::default()), Condvar::new()));
+        let q = queue.clone();
+        let link = link.clone();
+        thread("previews", move || {
+            prune_previews();
+            let mut saved: HashMap<u64, Instant> = HashMap::new();
+            loop {
+                let ask = {
+                    let (lock, cv) = &*q;
+                    let mut pending = lock.lock().unwrap();
+                    while pending.urgent.is_empty() && pending.rest.is_empty() {
+                        pending = cv.wait(pending).unwrap();
+                    }
+                    pending.urgent.pop_front().or_else(|| pending.rest.pop_front()).unwrap()
+                };
+                match ask {
+                    PreviewAsk::Load { hwnd, key } => {
+                        let path = preview_path(key);
+                        if let Ok(p) = os::image::load(&path.to_string_lossy(), PREVIEW_MAX) {
+                            link.send(Msg::Preview(hwnd, key, Some(p)));
+                        }
+                    }
+                    PreviewAsk::Capture { hwnd, key, save } => {
+                        let p = os::wins::snapshot(hwnd, PREVIEW_MAX);
+                        if let Some(p) = &p {
+                            let now = Instant::now();
+                            let due = save || saved.get(&key).is_none_or(|t| now.duration_since(*t) >= Duration::from_secs(30));
+                            if due && save_preview(key, p) {
+                                saved.insert(key, now);
+                            }
+                        }
+                        link.send(Msg::Preview(hwnd, key, p));
+                    }
+                }
+            }
+        });
+        Previewer { queue }
+    }
+    fn send(&self, ask: PreviewAsk, urgent: bool) {
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().unwrap();
+        if urgent {
+            q.urgent.push_back(ask);
+        } else {
+            q.rest.push_back(ask);
+        }
+        cv.notify_one();
+    }
+    pub fn capture(&self, hwnd: isize, key: u64) {
+        self.send(PreviewAsk::Capture { hwnd, key, save: false }, false);
+    }
+    /// Before a window is minimised, ahead of anything else waiting, and kept on disk at once.
+    pub fn capture_now(&self, hwnd: isize, key: u64) {
+        self.send(PreviewAsk::Capture { hwnd, key, save: true }, true);
+    }
+    pub fn load(&self, hwnd: isize, key: u64) {
+        self.send(PreviewAsk::Load { hwnd, key }, false);
+    }
+}
+
+fn preview_path(key: u64) -> PathBuf {
+    data_dir().join("previews").join(format!("{key:016x}.png"))
+}
+
+fn save_preview(key: u64, p: &Pixels) -> bool {
+    let dir = data_dir().join("previews");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    let tmp = dir.join(format!("{key:016x}.{}.tmp", std::process::id()));
+    if os::image::save_png(&tmp, p).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    let path = dir.join(format!("{key:016x}.png"));
+    if std::fs::rename(&tmp, &path).is_ok() {
+        true
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+        false
+    }
+}
+
+/// The newest pictures stay; old ones are not worth keeping forever.
+fn prune_previews() {
+    let dir = data_dir().join("previews");
+    let Ok(rd) = std::fs::read_dir(&dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let ext = p.extension()?.to_string_lossy().to_ascii_lowercase();
+            if ext == "tmp" {
+                let _ = std::fs::remove_file(&p);
+                return None;
+            }
+            if ext == "png" {
+                Some((e.metadata().ok()?.modified().ok()?, p))
+            } else {
+                None
+            }
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in files.into_iter().skip(120) {
+        let _ = std::fs::remove_file(p);
     }
 }
 
@@ -198,6 +346,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
 pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
+    pub disk_speed: bool,
     pub top: Option<bool>,
 }
 
@@ -211,7 +360,7 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
-            let now = s.sample(ask.disks, ask.disk_activity);
+            let now = s.sample(ask.disks, ask.disk_activity, ask.disk_speed);
             let list = match ask.top {
                 Some(m) => Some(s.top(6, m)),
                 None => {
@@ -405,7 +554,8 @@ pub fn agents(link: &Link) {
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
-pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
+/// `fresh` asks custom web sources again without using the short cache.
+pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, fresh: bool) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
         let f = claude_file();
@@ -432,7 +582,10 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         }
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {
-                true => usage::own(&fetched(s), s, os::util::now()),
+                true => {
+                    let (text, at) = fetched(s, fresh);
+                    usage::own(&text, s, at)
+                }
                 false => std::fs::read_to_string(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
             };
             found.own.push(own.len());
@@ -449,20 +602,32 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
             link.send(Msg::Limits(all, found));
+        } else {
+            link.send(Msg::LimitsDone);
         }
     });
 }
-/// A page, asked for at most every five minutes.
-fn fetched(url: &str) -> String {
-    static KEPT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(vec![]);
+/// A page, asked for at most every five minutes, with the time it was actually fetched.
+fn fetched(url: &str, force: bool) -> (String, i64) {
+    static KEPT: Mutex<Vec<(String, Instant, String, i64)>> = Mutex::new(vec![]);
     let mut kept = KEPT.lock().unwrap();
-    if let Some(k) = kept.iter().find(|k| k.0 == url && k.1.elapsed().as_secs() < 290) {
-        return k.2.clone();
+    let cached = kept.iter().find(|k| k.0 == url).cloned();
+    if let Some(k) = &cached {
+        if !force && k.1.elapsed().as_secs() < 290 {
+            return (k.2.clone(), k.3);
+        }
     }
     let text = os::web::get(url).unwrap_or_default();
+    if text.is_empty() {
+        // A failed request keeps the last good reading rather than making the account vanish.
+        if let Some(k) = cached {
+            return (k.2, k.3);
+        }
+    }
+    let at = os::util::now();
     kept.retain(|k| k.0 != url);
-    kept.push((url.into(), Instant::now(), text.clone()));
-    text
+    kept.push((url.into(), Instant::now(), text.clone(), at));
+    (text, at)
 }
 type Dated = (std::time::SystemTime, PathBuf);
 /// In the folder of the Claude app: there is one for each edition of it.

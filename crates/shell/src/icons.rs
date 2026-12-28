@@ -11,9 +11,33 @@ pub const FACE: &str = "face:";
 
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
+/// A themed glyph icon, such as ChatGPT's knot in black or white.
+pub const TONE: &str = "tone:";
+
+/// The key under which an icon is kept. Some icons follow the theme: ChatGPT's knot is black on
+/// light glass and white on dark glass.
+pub fn themed(key: &str, dark: bool) -> String {
+    if key.starts_with(TONE) {
+        return key.to_string();
+    }
+    if apps::is_chatgpt(key) {
+        return format!("{TONE}{}:{key}", if dark { "white" } else { "black" });
+    }
+    key.to_string()
+}
 
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
+    if let Some(rest) = key.strip_prefix(TONE) {
+        if let Some((tone, app)) = rest.split_once(':') {
+            let px = SIZE.load(Relaxed);
+            if let Some(p) = apps::chatgpt_glyph(app, tone == "white", px) {
+                return Some(p);
+            }
+            return apps::icon(app, px).or_else(|| apps::sender_icon(app));
+        }
+        return None;
+    }
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);
     }
