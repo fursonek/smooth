@@ -12,6 +12,8 @@ use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -341,9 +343,15 @@ impl App {
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
-            Act::Wallpaper(p) => util::thread("set wallpaper", move || {
-                wallpaper::set(&p);
-            }),
+            Act::Wallpaper(p) => {
+                let link = self.link.clone();
+                let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
+                let turn = WALL_SELECT.fetch_add(1, SeqCst) + 1;
+                jobs::invalidate_wallpaper_refresh();
+                util::thread("set wallpaper", move || {
+                    apply_wallpaper(&link, &WALL_SET_LOCK, || WALL_SELECT.load(SeqCst) == turn, || wallpaper::set(&p), || wallpaper::current(main.0, main.1), std::thread::sleep, &p);
+                });
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
@@ -647,5 +655,178 @@ impl App {
         self.st.todos.retain(|t| !(t.done && t.day < today));
         let old = self.st.now - 90 * 86400;
         self.st.own.retain(|e| e.start > old);
+    }
+}
+
+static WALL_SELECT: AtomicU64 = AtomicU64::new(0);
+static WALL_SET_LOCK: Mutex<()> = Mutex::new(());
+const WALLPAPER_POLL_ATTEMPTS: usize = 20;
+const WALLPAPER_POLL_DELAY: Duration = Duration::from_millis(50);
+
+fn same_wallpaper(pic: &wallpaper::Picture, expected: &str) -> bool {
+    let wallpaper::Picture::File(cur) = pic else { return false };
+    let norm = |s: &str| s.trim_start_matches(r"\\?\").replace('/', "\\");
+    let (a, b) = (norm(cur), norm(expected));
+    if a.eq_ignore_ascii_case(&b) {
+        return true;
+    }
+    match (std::fs::canonicalize(cur), std::fs::canonicalize(expected)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+fn apply_wallpaper(
+    link: &jobs::Link,
+    lock: &Mutex<()>,
+    is_current: impl Fn() -> bool,
+    set: impl FnOnce() -> bool,
+    mut current: impl FnMut() -> wallpaper::Picture,
+    mut wait: impl FnMut(Duration),
+    expected: &str,
+) {
+    let ok = {
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !is_current() {
+            return;
+        }
+        set()
+    };
+    if !ok {
+        return;
+    }
+    for attempt in 0..WALLPAPER_POLL_ATTEMPTS {
+        if !is_current() {
+            return;
+        }
+        if same_wallpaper(&current(), expected) {
+            if is_current() {
+                link.send(jobs::Msg::WallpaperChanged);
+            }
+            return;
+        }
+        if attempt + 1 < WALLPAPER_POLL_ATTEMPTS {
+            wait(WALLPAPER_POLL_DELAY);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    #[test]
+    fn wallpaper_change_notifies_only_when_new_path_is_observed() {
+        let (link, rx) = jobs::Link::new(0);
+        let lock = Mutex::new(());
+        let calls = Cell::new(0);
+        let waits = Cell::new(0);
+        apply_wallpaper(
+            &link,
+            &lock,
+            || true,
+            || true,
+            || {
+                let n = calls.get();
+                calls.set(n + 1);
+                if n < 2 {
+                    wallpaper::Picture::File(r"C:\Walls\old.jpg".into())
+                } else {
+                    wallpaper::Picture::File(r"c:/walls/NEW.jpg".into())
+                }
+            },
+            |_| waits.set(waits.get() + 1),
+            r"C:\Walls\new.jpg",
+        );
+        assert_eq!((calls.get(), waits.get()), (3, 2));
+        assert!(matches!(rx.try_recv(), Ok(jobs::Msg::WallpaperChanged)));
+    }
+
+    #[test]
+    fn wallpaper_change_does_not_notify_on_failure_or_timeout() {
+        let (link, rx) = jobs::Link::new(0);
+        let lock = Mutex::new(());
+        apply_wallpaper(&link, &lock, || true, || false, || wallpaper::Picture::File(r"C:\Walls\new.jpg".into()), |_| {}, r"C:\Walls\new.jpg");
+        assert!(rx.try_recv().is_err());
+
+        let calls = Cell::new(0);
+        let waits = Cell::new(0);
+        apply_wallpaper(
+            &link,
+            &lock,
+            || true,
+            || true,
+            || {
+                calls.set(calls.get() + 1);
+                wallpaper::Picture::File(r"C:\Walls\old.jpg".into())
+            },
+            |_| waits.set(waits.get() + 1),
+            r"C:\Walls\new.jpg",
+        );
+        assert_eq!((calls.get(), waits.get()), (WALLPAPER_POLL_ATTEMPTS, WALLPAPER_POLL_ATTEMPTS - 1));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn wallpaper_change_aborts_when_superseded() {
+        let (link, rx) = jobs::Link::new(0);
+        let lock = Mutex::new(());
+        let latest = Cell::new(1);
+        let calls = Cell::new(0);
+        apply_wallpaper(
+            &link,
+            &lock,
+            || latest.get() == 1,
+            || true,
+            || {
+                calls.set(calls.get() + 1);
+                latest.set(2);
+                wallpaper::Picture::File(r"C:\Walls\a.jpg".into())
+            },
+            |_| {},
+            r"C:\Walls\a.jpg",
+        );
+        assert_eq!(calls.get(), 1);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn superseded_operation_skips_set_after_waiting_for_lock() {
+        let (link, rx) = jobs::Link::new(0);
+        let lock = Arc::new(Mutex::new(()));
+        let latest = Arc::new(AtomicU64::new(1));
+        let set_called = Arc::new(AtomicBool::new(false));
+        let started = Arc::new(AtomicBool::new(false));
+
+        let guard = lock.lock().unwrap();
+        let (l, lk, lat, sc, st) = (link.clone(), Arc::clone(&lock), Arc::clone(&latest), Arc::clone(&set_called), Arc::clone(&started));
+        let handle = std::thread::spawn(move || {
+            st.store(true, SeqCst);
+            apply_wallpaper(
+                &l,
+                &lk,
+                || lat.load(SeqCst) == 1,
+                || {
+                    sc.store(true, SeqCst);
+                    true
+                },
+                || wallpaper::Picture::File(r"C:\Walls\a.jpg".into()),
+                |_| {},
+                r"C:\Walls\a.jpg",
+            );
+        });
+
+        while !started.load(SeqCst) {
+            std::thread::yield_now();
+        }
+        latest.store(2, SeqCst);
+        drop(guard);
+        handle.join().unwrap();
+
+        assert!(!set_called.load(SeqCst));
+        assert!(rx.try_recv().is_err());
     }
 }

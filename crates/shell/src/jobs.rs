@@ -65,6 +65,7 @@ pub enum Msg {
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
+    WallpaperChanged,
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
@@ -510,11 +511,22 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     })
 }
 
+static WALL_REFRESH: AtomicU64 = AtomicU64::new(0);
+
+/// Cancels any in-flight wallpaper refresh so an older read cannot overwrite a newer selection.
+pub fn invalidate_wallpaper_refresh() {
+    WALL_REFRESH.fetch_add(1, SeqCst);
+}
+
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
 pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) {
     let link = link.clone();
+    let turn = WALL_REFRESH.fetch_add(1, SeqCst) + 1;
     thread("wallpaper", move || {
         let small = os::wallpaper::pixels(&os::wallpaper::current(main.0, main.1), 320, 180);
+        if WALL_REFRESH.load(SeqCst) != turn {
+            return;
+        }
         let accent = smooth_core::color::accent(&small.rgba());
         let blurred = screens
             .into_iter()
@@ -524,7 +536,9 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
                 (id, p)
             })
             .collect();
-        link.send(Msg::Wallpaper(small, accent, blurred));
+        if WALL_REFRESH.load(SeqCst) == turn {
+            link.send(Msg::Wallpaper(small, accent, blurred));
+        }
     });
 }
 

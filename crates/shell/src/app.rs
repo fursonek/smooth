@@ -1159,6 +1159,7 @@ impl App {
                 }
                 self.dirty |= topic::WALL;
             }
+            Msg::WallpaperChanged => self.wallpaper(),
             Msg::Wallpapers(v) => {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
