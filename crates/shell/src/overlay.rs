@@ -918,8 +918,11 @@ impl Overlay {
         self.hide_at = None;
         win::visible(self.show, true);
         win::raise(self.show);
+        if let Some(l) = &self.glass {
+            win::raise_below(l.hwnd(), self.show);
+        }
         win::raise(self.input);
-        if let Some(l) = &mut self.glass {
+        if let Some(l) = &self.glass {
             l.repaint();
         }
     }
@@ -1070,6 +1073,9 @@ impl Overlay {
     pub fn raise(&self) {
         if self.side != Side::Gone {
             win::raise(self.show);
+            if let Some(l) = &self.glass {
+                win::raise_below(l.hwnd(), self.show);
+            }
             win::raise(self.input);
             if let Some(l) = &self.glass {
                 l.repaint();

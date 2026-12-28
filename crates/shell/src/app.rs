@@ -1865,6 +1865,11 @@ impl App {
             }
         }
         self.before = 0;
+        // Keep the closing animation above the window that just took the foreground,
+        // including an administrator window or the Start menu of Windows.
+        for s in &self.screens {
+            s.raise();
+        }
         if self.game {
             if let Some(screen) = self.screen(p.monitor) {
                 screen.vanish(true);
