@@ -388,6 +388,7 @@ impl App {
     pub fn main_loop(&mut self) {
         while !self.quit {
             let next = self.settle();
+            let was_focus = self.st.focus_active();
             // The compositor sends what was changed from inside `GetMessageW`. Waiting in any
             // other way, however similar, leaves its changes lying around until something else happens.
             unsafe {
@@ -424,6 +425,7 @@ impl App {
                 self.cancel(t);
                 self.tick(t);
             }
+            self.sync_focus(was_focus);
         }
         self.leave();
     }
@@ -493,7 +495,7 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().filter(|i| self.st.shows_island(**i)).any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -564,7 +566,7 @@ impl App {
                     _ => None,
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-                let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let disk_bar = bar && self.st.shows_island(Island::Disk) && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -1195,7 +1197,7 @@ impl App {
                 MotionSpeed::Normal => Speed::Normal,
                 MotionSpeed::Snappy => Speed::Snappy,
             },
-            reduced: !sys.animations,
+            reduced: self.st.reduced_motion(),
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
     }
@@ -1836,7 +1838,20 @@ impl App {
         self.dirty |= topic::NOTES;
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+        self.st.cfg.alerts.do_not_disturb || self.st.focus_timer_running() || self.st.focus_active()
+    }
+    fn sync_focus(&mut self, was_active: bool) {
+        let active = self.st.focus_active();
+        if active && !was_active && self.st.toast.as_ref().is_some_and(|t| t.note.id != 0 || matches!(t.to, To::Thread(_) | To::Update)) {
+            self.st.toast = None;
+        }
+        let reduced = self.st.reduced_motion();
+        if reduced != self.motion.reduced {
+            self.motion.reduced = reduced;
+            self.restyle();
+        } else if active != was_active {
+            self.dirty |= topic::ALL;
+        }
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
@@ -1999,7 +2014,8 @@ impl App {
         let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
         let app = self.st.t3().map_or(String::new(), |a| a.id.clone());
         let looking = !app.is_empty() && self.st.owner.get(&self.st.active) == Some(&app);
-        if looking || self.quiet() {
+        let important = self.st.focus_active() && self.st.cfg.focus.important_agents && !self.st.cfg.alerts.do_not_disturb && (a.phase.waits() || a.phase == Phase::Failed);
+        if looking || self.quiet() && !important {
             return;
         }
         let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
@@ -2021,6 +2037,7 @@ impl App {
                 self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus });
             }
         }
+        self.sync_focus(false);
         let was = self.memory.clone();
         let own = Version::own();
         let news = self.memory.begin(own);
@@ -2093,6 +2110,7 @@ impl App {
 
     fn timer_done(&mut self) {
         let Some(t) = self.st.timer.take() else { return };
+        self.st.reset_timer_focus_choice();
         unsafe {
             let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
         }
@@ -2111,6 +2129,9 @@ impl App {
         let now = self.st.cfg.clone();
         if was == now {
             return;
+        }
+        if was.focus.with_timer != now.focus.with_timer {
+            self.st.reset_timer_focus_choice();
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);

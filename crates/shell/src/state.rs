@@ -79,6 +79,7 @@ pub enum Page {
     Look,
     Bar,
     Home,
+    Focus,
     Search,
     Alerts,
     Keys,
@@ -176,6 +177,7 @@ pub enum Act {
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
+    ToggleFocusMode,
     TimerPause,
     TimerStop,
     Tab(Tab),
@@ -413,6 +415,8 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    /// A manual choice takes precedence over a running focus timer.
+    focus_mode: Option<bool>,
 
     // The interface itself.
     pub tab: Tab,
@@ -498,6 +502,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            focus_mode: None,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
@@ -574,12 +579,38 @@ impl State {
         let b = &self.cfg.bar;
         b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
     }
+    pub fn focus_timer_running(&self) -> bool {
+        self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+    }
+    fn focus_from_timer(&self) -> bool {
+        self.cfg.focus.with_timer && self.focus_timer_running()
+    }
+    pub fn focus_active(&self) -> bool {
+        self.focus_mode == Some(true) || self.focus_mode.is_none() && self.focus_from_timer()
+    }
+    pub fn toggle_focus_mode(&mut self) {
+        let next = !self.focus_active();
+        self.focus_mode = (next != self.focus_from_timer()).then_some(next);
+    }
+    pub fn reset_timer_focus_choice(&mut self) {
+        if self.focus_mode == Some(false) {
+            self.focus_mode = None;
+        }
+    }
+    pub fn reduced_motion(&self) -> bool {
+        !self.look.animations || self.focus_active() && self.cfg.focus.reduced_motion
+    }
+    pub fn shows_island(&self, i: Island) -> bool {
+        !self.focus_active() || self.cfg.focus.shows_island(i)
+    }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
-        if !self.own_only(monitor) {
-            return self.tasks.clone();
+        let mut tasks =
+            if self.own_only(monitor) { smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor)) } else { self.tasks.clone() };
+        if self.focus_active() {
+            tasks.retain(|t| self.cfg.focus.shows_app(&t.id));
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+        tasks
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
@@ -606,6 +637,8 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
+        } else if self.focus_active() {
+            Pill::Idle
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
@@ -687,6 +720,40 @@ mod tests {
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
     }
+    #[test]
+    fn focus_mode_follows_the_timer_without_overwriting_bar_preferences() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.focus.with_timer = true;
+        st.cfg.focus.selected_apps_only = true;
+        st.cfg.focus.apps.push("Notes".into());
+        st.cfg.focus.hidden_islands.push(Island::Memory);
+        for id in ["Notes", "Mail"] {
+            st.tasks.push(Task { id: id.into(), windows: vec![], pinned: true });
+        }
+        st.timer = Some(Timer { total: 60, ends: Instant::now() + Duration::from_secs(60), paused: None, focus: true });
+        assert!(st.focus_active());
+        assert!(st.reduced_motion());
+        assert!(!st.shows_island(Island::Memory));
+        assert_eq!(st.tasks_on(1)[0].id, "Notes");
+        assert_eq!(st.tasks_on(1).len(), 1);
+        assert!(matches!(st.pill(), Pill::Timer));
+        st.toggle_focus_mode();
+        assert!(!st.focus_active(), "manual off overrides the current timer");
+        st.reset_timer_focus_choice();
+        assert!(st.focus_active());
+        st.timer.as_mut().unwrap().paused = Some(Duration::from_secs(30));
+        assert!(!st.focus_active());
+        assert_eq!(st.tasks_on(1).len(), 2);
+        st.toggle_focus_mode();
+        st.timer = None;
+        assert!(st.focus_active());
+        assert_eq!(st.tasks_on(1).len(), 1);
+        st.toggle_focus_mode();
+        assert!(!st.reduced_motion());
+        assert!(st.shows_island(Island::Memory));
+        assert_eq!(st.tasks_on(1).len(), 2);
+    }
+
     #[test]
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

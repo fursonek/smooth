@@ -23,6 +23,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
+        Page::Focus => (g::FOCUS, tr("Focus mode")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
@@ -45,7 +46,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     nav.cut_top(6.0);
     for x in Page::ALL {
         let r = nav.cut_top(40.0).inset(0.0, 1.5);
-        let on = x == p;
+        let on = x == p || x == Page::Home && p == Page::Focus;
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
@@ -63,6 +64,9 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    if p == Page::Focus {
+        ui.icon_button(head.cut_left(38.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Settings(Page::Home)));
+    }
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -295,7 +299,52 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
             l.section(tr("Focus"));
+            l.button(tr("Focus mode"), "", tr("Settings"), Act::Open(What::Settings(Page::Focus)));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
+        }
+        Page::Focus => {
+            let focus = &cfg.focus;
+            l.switch(tr("Focus mode"), "", st.focus_active(), Act::ToggleFocusMode);
+            l.toggle(tr("Follow the focus timer"), "", focus.with_timer, |c| c.focus.with_timer ^= true);
+            l.toggle(tr("Reduce motion"), "", focus.reduced_motion, |c| c.focus.reduced_motion ^= true);
+            l.toggle(tr("Allow urgent agent alerts"), "", focus.important_agents, |c| c.focus.important_agents ^= true);
+            l.section(tr("Hide during focus"));
+            for i in cfg.bar.order.iter().copied().filter(|i| !i.fixed()) {
+                l.switch(
+                    island_name(i),
+                    "",
+                    !focus.shows_island(i),
+                    Act::Set(Rc::new(move |c| {
+                        if c.focus.shows_island(i) {
+                            c.focus.hidden_islands.push(i);
+                        } else {
+                            c.focus.hidden_islands.retain(|j| *j != i);
+                        }
+                    })),
+                );
+            }
+            l.section(tr("Apps"));
+            l.toggle(tr("Show only selected apps"), "", focus.selected_apps_only, |c| c.focus.selected_apps_only ^= true);
+            if focus.selected_apps_only {
+                let ids: std::collections::BTreeSet<_> = st.tasks.iter().map(|t| &t.id).chain(focus.apps.iter()).collect();
+                let mut rows: Vec<_> = ids.into_iter().map(|id| (st.app_name(id), id)).collect();
+                rows.sort();
+                for (name, id) in rows {
+                    let id = id.clone();
+                    l.switch(
+                        &name,
+                        "",
+                        focus.shows_app(&id),
+                        Act::Set(Rc::new(move |c| {
+                            if c.focus.shows_app(&id) {
+                                c.focus.apps.retain(|app| app != &id);
+                            } else {
+                                c.focus.apps.push(id.clone());
+                            }
+                        })),
+                    );
+                }
+            }
         }
         Page::Search => {
             l.section(tr("Search"));

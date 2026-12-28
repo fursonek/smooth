@@ -88,6 +88,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-focus" => {
+            st.toggle_focus_mode();
+            st.cfg.focus.hidden_islands = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Ai, Island::Disk];
+            st.cfg.focus.selected_apps_only = true;
+            st.cfg.focus.apps = st.tasks.iter().take(3).map(|task| task.id.clone()).collect();
+            st.code = None;
+            st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true });
+            return Some(vec![]);
+        }
+        "settings-focus" => What::Settings(Page::Focus),
         "home" => What::Home,
         "month" => {
             st.month = true;

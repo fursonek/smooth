@@ -64,6 +64,12 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(12.0);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
+    let focus = head.cut_right(36.0).center(34.0, 34.0);
+    if st.focus_active() {
+        ui.p.fill(focus, 12.0, c.accent.alpha(0.18));
+    }
+    let toggle = ui.icon_button(focus, g::FOCUS, tr("Focus mode"), Act::ToggleFocusMode);
+    toggle.role = Role::Toggle(st.focus_active());
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);
         ui.p.fill(b, 15.0, c.accent.alpha(0.18));

@@ -151,6 +151,10 @@ impl App {
             }
             Act::Timer(s) => self.timer(s, false),
             Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
+            Act::ToggleFocusMode => {
+                self.st.toggle_focus_mode();
+                self.dirty |= topic::VIEW;
+            }
             Act::TimerPause => {
                 if let Some(t) = &mut self.st.timer {
                     match t.paused.take() {
@@ -162,6 +166,7 @@ impl App {
                 self.dirty |= topic::TIMER;
             }
             Act::TimerStop => {
+                self.st.reset_timer_focus_choice();
                 self.st.timer = None;
                 self.cancel(Tick::Second);
                 self.dirty |= topic::TIMER;
@@ -476,6 +481,7 @@ impl App {
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {
+        self.st.reset_timer_focus_choice();
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;

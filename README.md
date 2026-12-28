@@ -37,6 +37,11 @@ notification, a volume change, a microphone or camera in use, a login code to co
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
 - to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
 
+Right-click the bar and choose *Focus mode*, or use the focus button in the home panel. The pill keeps the timer and stays quiet
+during focus. Under *Settings > Home panel > Focus mode*, choose which islands and app buttons to show, whether to reduce
+motion, and whether an active focus timer should apply these choices automatically. Login codes and timer alerts can still
+appear. Urgent agent alerts can be allowed separately. The usual bar returns when focus mode ends.
+
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 

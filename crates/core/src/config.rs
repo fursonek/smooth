@@ -136,6 +136,7 @@ pub struct Config {
     pub look: Look,
     pub bar: Bar,
     pub home: Home,
+    pub focus: FocusMode,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
     pub alerts: Alerts,
@@ -237,6 +238,34 @@ pub struct Home {
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
+}
+
+/// Temporary bar preferences, applied only during focus mode.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FocusMode {
+    pub with_timer: bool,
+    pub reduced_motion: bool,
+    pub important_agents: bool,
+    pub hidden_islands: Vec<Island>,
+    pub selected_apps_only: bool,
+    pub apps: Vec<String>,
+}
+
+impl Default for FocusMode {
+    fn default() -> Self {
+        Self { with_timer: false, reduced_motion: true, important_agents: false, hidden_islands: vec![], selected_apps_only: false, apps: vec![] }
+    }
+}
+
+impl FocusMode {
+    pub fn shows_island(&self, island: Island) -> bool {
+        island.fixed() || !self.hidden_islands.contains(&island)
+    }
+
+    pub fn shows_app(&self, id: &str) -> bool {
+        !self.selected_apps_only || self.apps.iter().any(|app| app == id)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -429,6 +458,7 @@ impl Config {
             look: section(&t, "look"),
             bar: section(&t, "bar"),
             home: section(&t, "home"),
+            focus: section(&t, "focus"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
             alerts: section(&t, "alerts"),
@@ -462,6 +492,10 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        let mut seen = std::collections::HashSet::new();
+        self.focus.hidden_islands.retain(|i| !i.fixed() && seen.insert(*i));
+        let mut seen = std::collections::HashSet::new();
+        self.focus.apps.retain(|id| !id.is_empty() && seen.insert(id.clone()));
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -488,6 +522,22 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn focus_mode_is_optional_and_keeps_essential_islands() {
+        let old = Config::parse("[home]\nfocus_minutes = 45");
+        assert_eq!(old.focus, FocusMode::default());
+        assert!(!old.focus.with_timer);
+        let cfg = Config::parse("[focus]\nwith_timer = true\nselected_apps_only = true\napps = ['Mail', 'Mail', '']\nhidden_islands = ['pill', 'cpu', 'cpu']");
+        assert_eq!(cfg.focus.apps, ["Mail"]);
+        assert_eq!(cfg.focus.hidden_islands, [Island::Cpu]);
+        assert!(cfg.focus.with_timer);
+        assert!(cfg.focus.shows_app("Mail"));
+        assert!(!cfg.focus.shows_app("Browser"));
+        assert!(cfg.focus.shows_island(Island::Pill));
+        assert!(!cfg.focus.shows_island(Island::Cpu));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&cfg).unwrap()), cfg);
     }
 
     #[test]
