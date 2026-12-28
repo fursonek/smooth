@@ -100,31 +100,36 @@ pub fn draw(ui: &mut Ui) {
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
-        let mut list = a.cut_top(LIST);
+        list(ui, a.cut_top(LIST), on);
         a.cut_top(10.0);
-        if on == Tab::Todo {
-            ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
-            list.cut_bottom(6.0);
-        }
-        let rows = rows(st, on);
-        if rows == 0 {
-            match on {
-                Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
-                Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
-                Tab::Notes if st.notes_denied => {
-                    ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
-                    let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
-                    ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
-                }
-                Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
-            }
-        } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
-        }
     }
     if h.calendar {
         calendar(ui, a);
+    }
+}
+
+/// The list of one tab, with the field that adds to it.
+fn list(ui: &mut Ui, mut list: Rect, on: Tab) {
+    let st = ui.st;
+    if on == Tab::Todo {
+        ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
+        list.cut_bottom(6.0);
+    }
+    let rows = rows(st, on);
+    if rows == 0 {
+        match on {
+            Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
+            Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
+            Tab::Notes if st.notes_denied => {
+                ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
+                let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
+                ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
+            }
+            Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+        }
+    } else {
+        let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
+        ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
     }
 }
 
@@ -141,14 +146,17 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
-fn media(ui: &mut Ui, r: Rect) {
+/// The player. With room for it the cover and the title are larger.
+pub(super) fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
+    let large = r.h > 130.0;
+    let (size, line) = if large { (20.0, 28.0) } else { (14.5, 20.0) };
     let mut a = r.inset(12.0, 12.0);
-    let cover = a.cut_left(92.0);
+    let cover = a.cut_left(a.h);
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
         None => {
@@ -160,17 +168,20 @@ fn media(ui: &mut Ui, r: Rect) {
         let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
         s.detail = t.title.clone();
     }
-    a.cut_left(14.0);
-    let mut top = a.cut_top(40.0);
+    a.cut_left(if large { 20.0 } else { 14.0 });
+    if large {
+        a.cut_top(6.0);
+    }
+    let mut top = a.cut_top(line + 20.0);
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
     }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
-    ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
-    ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    ui.text(&t.title, rect(top.x, top.y, top.w, line + 1.0), size, 600, c.text);
+    ui.text(artist, rect(top.x, top.y + line, top.w, 18.0), 12.5, 400, c.dim);
     if let Some(act) = open {
-        let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
+        let tw = ui.p.measure(&t.title, size, 600).max(ui.p.measure(artist, 12.5, 400));
         let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);
         let s = ui.spot(hit, tr("Open"), 8.0, act);
         s.detail = t.title.clone();
@@ -178,7 +189,7 @@ fn media(ui: &mut Ui, r: Rect) {
     let mut keys = a.cut_bottom(32.0);
     let now = t.now();
     if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
+        let line = rect(a.x, if large { keys.y - 19.0 } else { a.y + 3.0 }, a.w, 14.0);
         let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
         let v = (now / t.duration) as f32;
         ui.p.fill(bar, 2.0, c.track);
@@ -261,7 +272,7 @@ fn rows(st: &State, t: Tab) -> usize {
         Tab::Notes => st.notes.len(),
     }
 }
-fn row_height(t: Tab) -> f32 {
+pub(super) fn row_height(t: Tab) -> f32 {
     match t {
         Tab::Stash => 46.0,
         Tab::Todo => 36.0,
@@ -279,9 +290,16 @@ pub fn ago(st: &State, utc: i64) -> String {
 }
 
 pub fn body(ui: &mut Ui) {
+    if let Some(t) = tab(ui.st) {
+        let rest = list_body(ui, ui.p.area(), t);
+        if t == Tab::Notes {
+            ui.button(rest.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+        }
+    }
+}
+/// Returns what is left below the rows.
+pub(super) fn list_body(ui: &mut Ui, mut a: Rect, t: Tab) -> Rect {
     let (st, c) = (ui.st, ui.c);
-    let Some(t) = tab(st) else { return };
-    let mut a = ui.p.area();
     let h = row_height(t);
     match t {
         Tab::Stash => {
@@ -309,7 +327,7 @@ pub fn body(ui: &mut Ui) {
                     ui.text(&sub, rect(r.x, r.y + 24.0, r.w, 16.0), 11.5, 400, c.dim);
                 }
             }
-            let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
+            let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return a };
             ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
             ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
@@ -346,9 +364,9 @@ pub fn body(ui: &mut Ui) {
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
     }
+    a
 }
 
 fn calendar(ui: &mut Ui, mut a: Rect) {
@@ -377,29 +395,42 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     for week in 0..weeks(st) {
         for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
-            let on = d == st.day;
-            let q = r.center(36.0, 36.0);
-            if on {
-                ui.p.fill(q, 12.0, c.accent);
-            } else if d == today {
-                ui.p.stroke(q, 12.0, 1.5, c.accent);
-            }
-            let col = if on {
-                c.on_accent
-            } else if st.month && d.m != st.day.m {
-                c.faint
-            } else {
-                c.text
-            };
-            ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
-            for k in 0..st.agenda(d).len().min(3) {
-                let n = st.agenda(d).len().min(3) as f32;
-                ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
-            }
-            ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
+            day(ui, r, d, st.month);
         }
     }
     a.cut_top(8.0);
+    agenda(ui, &mut a);
+    a.cut_top(8.0);
+    let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
+    ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+/// One day of a calendar. `whole`: among those of its month.
+pub(super) fn day(ui: &mut Ui, r: Rect, d: smooth_core::date::Date, whole: bool) {
+    let (st, c) = (ui.st, ui.c);
+    let on = d == st.day;
+    let q = r.center(36.0, 36.0);
+    if on {
+        ui.p.fill(q, 12.0, c.accent);
+    } else if d == st.today() {
+        ui.p.stroke(q, 12.0, 1.5, c.accent);
+    }
+    let col = if on {
+        c.on_accent
+    } else if whole && d.m != st.day.m {
+        c.faint
+    } else {
+        c.text
+    };
+    ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
+    for k in 0..st.agenda(d).len().min(3) {
+        let n = st.agenda(d).len().min(3) as f32;
+        ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+    }
+    ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
+}
+/// What the chosen day has in store.
+pub(super) fn agenda(ui: &mut Ui, a: &mut Rect) {
+    let (st, c, today) = (ui.st, ui.c, ui.st.today());
     let list = st.agenda(st.day);
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
@@ -425,7 +456,4 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             ui.text(place, rect(r.x + w + 10.0, r.y, r.w - w - 18.0, r.h), 12.0, 400, c.faint);
         }
     }
-    a.cut_top(8.0);
-    let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
-    ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
 }

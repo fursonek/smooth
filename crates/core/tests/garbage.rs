@@ -81,6 +81,20 @@ fn releases() {
 }
 
 #[test]
+fn bookmarks_of_browsers() {
+    feed(
+        &[
+            r#"{"checksum":"0","roots":{"bookmark_bar":{"children":[{"guid":"a","name":"Rust","type":"url","url":"https://www.rust-lang.org/"},{"children":[{"name":"ż","type":"url","url":"http://a.example:80/?q#x"}],"name":"More","type":"folder"}],"name":"Bar","type":"folder"},"other":{"children":[],"name":"Other","type":"folder"}},"version":1}"#,
+        ],
+        |t| {
+            for b in bookmarks::unique(bookmarks::chromium(t)) {
+                assert!(!b.title.is_empty() && b.url.to_lowercase().starts_with("http") && b.host().len() < b.url.len());
+            }
+        },
+    );
+}
+
+#[test]
 fn plan_limits() {
     let look = |p: usage::Plan| {
         for w in &p.windows {
@@ -119,8 +133,26 @@ fn typed_text() {
     });
     feed(&["2*(3+4)^2/sqrt(2)", "15% of 80", "-2^-3^2", "1,234.5+1,00,000"], |t| drop((calc::eval(t, false).map(calc::show), calc::eval(t, true))));
     feed(&["Your code is 482 913", "Kod: 4829-13, ważny 5 minut", "G-482913 is your verification code"], |t| drop(codes::find(t)));
+    feed(&["report ext:pdf,jpg size:>10.5mb dm:week", "size:1mb..5gb dm:2026-11-01..2026-11-30", "dm:>=2026-12 size:<500kb"], |t| {
+        let q = query::parse(t, today);
+        assert!(q.exts.iter().all(|e| !e.is_empty() && e.chars().all(char::is_alphanumeric)) && [q.size.0, q.size.1].iter().flatten().all(|n| i64::try_from(*n).is_ok()));
+    });
     feed(&["yt lo fi", "github.com/x?a=b", "wiki Łódź"], |t| {
         let _ = (search::score(t, "Visual Studio Code"), search::score("code", t), search::shortcut(t), search::as_url(t), search::encode(t));
+    });
+    feed(&["> ipconfig /all", ">echo \"a & b\"; dir C:\\"], |t| {
+        if let Some(c) = command::typed(t) {
+            command::Shell::ALL.iter().for_each(|s| drop(command::start(*s, c, "C:", "C:")));
+        }
+    });
+    feed(&["kill Źródło.exe", "KILL chrome"], |t| assert!(search::end(t).is_none_or(|n| !n.is_empty() && t.contains(n))));
+    feed(&[r#"{"opened":{"notepad":[2.5,1782280000],"C:\\a.txt":[1.0,1782290000]}}"#], |t| {
+        let Ok(mut h) = serde_json::from_str::<habit::Habits>(t) else { return };
+        assert!((0..=habit::MOST).contains(&h.boost("notepad", 1_782_290_000)));
+        h.used("notepad", 1_782_290_000);
+        assert!((1..=habit::MOST).contains(&h.boost("notepad", 1_782_290_000)));
+        // What is saved can be read again.
+        assert!(serde_json::from_str::<habit::Habits>(&serde_json::to_string(&h).unwrap()).is_ok());
     });
     let text = toml_of(&config::Config::default());
     feed(&[&text], |t| {

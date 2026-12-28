@@ -2,6 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
+use smooth_core::command::{self, Shell};
 use smooth_core::removal::{self, Entries, Entry, Remove};
 use smooth_core::tasks::Shortcut;
 use std::path::{Path, PathBuf};
@@ -165,7 +166,20 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
         Remove::Steam(n) => (format!("steam://uninstall/{n}"), String::new()),
         Remove::Entry(e) => removal::split(&e.command, |p| Path::new(p).is_file()),
     };
-    if crate::util::run(&program, &args, false) {
+    started(crate::util::run(&program, &args, false))
+}
+/// Run a command somebody typed, in their own folder. As administrator it starts in that of Windows: the shells go there
+/// anyway, and a program somebody left in one's own folder must not run with those rights. `Ok(false)`: they said no to the question for administrator rights.
+pub fn run(shell: Shell, command: &str, admin: bool) -> std::result::Result<bool, String> {
+    let aliases = std::env::var("LOCALAPPDATA").map_err(|e| e.to_string())? + r"\Microsoft\WindowsApps";
+    let system = crate::util::system_dir();
+    let (program, args) = command::start(shell, command, &system, &aliases).ok_or_else(String::new)?;
+    let dir = if admin { system } else { crate::files::home().unwrap_or_default() };
+    started(crate::util::run_in(&program, &args, &dir, admin))
+}
+/// Why Windows did not start something. A question that was answered with no is not a mistake.
+fn started(ok: bool) -> std::result::Result<bool, String> {
+    if ok {
         return Ok(true);
     }
     let e = Error::from_thread();

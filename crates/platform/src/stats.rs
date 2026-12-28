@@ -1,5 +1,8 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
-use std::collections::HashMap;
+use crate::util::{file_stem, image_path, process_path};
+use crate::wins::{describe, is_shell};
+use smooth_core::search::part_of_windows;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -8,6 +11,7 @@ use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Ioctl::*;
 use windows::Win32::System::ProcessStatus::*;
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::IO::DeviceIoControl;
@@ -37,6 +41,13 @@ pub struct Process {
     pub exe: String,
     pub cpu: f32,
     pub memory: u64,
+}
+/// A running program that can be ended.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Program {
+    pub exe: String,
+    /// Its processes: the number, which Windows gives away again, and when each was created.
+    pub ids: Vec<(u32, u64)>,
 }
 
 #[derive(Default)]
@@ -120,33 +131,20 @@ impl Sampler {
         let mut seen = HashMap::with_capacity(self.per_process.len());
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
-        let mut buf = [0u16; 1024];
-        unsafe {
-            let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return vec![] };
-            let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-            let mut more = Process32FirstW(s, &mut e).is_ok();
-            while more {
-                let pid = e.th32ProcessID;
-                if let Some(p) = (pid > 4).then(|| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()).flatten() {
-                    let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
-                    let _ = GetProcessMemoryInfo(p, &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
-                    let (mut a, mut b, mut k, mut u) = Default::default();
-                    let _ = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u);
-                    let mut len = buf.len() as u32;
-                    let exe = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).map(|_| String::from_utf16_lossy(&buf[..len as usize])).unwrap_or_default();
-                    let _ = CloseHandle(p);
-                    let (created, used) = (ft(a), ft(k) + ft(u));
-                    let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
-                    seen.insert(pid, (created, used));
-                    if !exe.is_empty() {
-                        let entry = by_exe.entry(exe).or_insert((0.0, 0));
-                        entry.0 += cpu;
-                        entry.1 += c.PrivateUsage as u64;
-                    }
-                }
-                more = Process32NextW(s, &mut e).is_ok();
+        let walked = walk(|pid, p| {
+            let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
+            let _ = unsafe { GetProcessMemoryInfo(p, &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32) };
+            let (created, used) = times(p);
+            let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
+            seen.insert(pid, (created, used));
+            if let Some(exe) = image_path(p) {
+                let entry = by_exe.entry(exe).or_insert((0.0, 0));
+                entry.0 += cpu;
+                entry.1 += c.PrivateUsage as u64;
             }
-            let _ = CloseHandle(s);
+        });
+        if !walked {
+            return vec![];
         }
         self.per_process = seen;
         self.process_total = total;
@@ -159,6 +157,99 @@ impl Sampler {
         }
         out.truncate(n);
         out
+    }
+}
+
+/// Go through all processes that can be opened; `false` when Windows does not list them.
+fn walk(mut f: impl FnMut(u32, HANDLE)) -> bool {
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            let pid = e.th32ProcessID;
+            if let Some(p) = (pid > 4).then(|| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()).flatten() {
+                f(pid, p);
+                let _ = CloseHandle(p);
+            }
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    true
+}
+/// When a process was created, and how long it has kept the processor busy.
+fn times(p: HANDLE) -> (u64, u64) {
+    let (mut a, mut b, mut k, mut u) = Default::default();
+    let _ = unsafe { GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u) };
+    (ft(a), ft(k) + ft(u))
+}
+/// Windows stops with a blue screen when one of these ends. If it does not say, better not try.
+fn critical(p: HANDLE) -> bool {
+    let mut yes = BOOL::default();
+    unsafe { IsProcessCritical(p, &mut yes) }.is_err() || yes.as_bool()
+}
+
+/// Whose process it is, as the bytes of a SID.
+fn owner(p: HANDLE) -> Option<Vec<u8>> {
+    use windows::Win32::Security::*;
+    unsafe {
+        let mut t = HANDLE::default();
+        OpenProcessToken(p, TOKEN_QUERY, &mut t).ok()?;
+        // Room for the largest one there is, aligned for the pointer in front of it.
+        let (mut b, mut n) = ([0u64; 16], 0);
+        let ok = GetTokenInformation(t, TokenUser, Some(b.as_mut_ptr() as _), size_of_val(&b) as u32, &mut n).is_ok();
+        let _ = CloseHandle(t);
+        let sid = ok.then(|| (*(b.as_ptr() as *const TOKEN_USER)).User.Sid)?;
+        Some(std::slice::from_raw_parts(sid.0 as *const u8, GetLengthSid(sid) as usize).to_vec())
+    }
+}
+
+/// The user's own programs in this session that may be ended, sorted by path. Not among them is the desktop, and no copy of
+/// Smooth, wherever it is and whatever its file is called: one of its processes is the guard, which brings the taskbar back.
+pub fn programs() -> Vec<Program> {
+    let session = |pid| {
+        let mut s = 0;
+        unsafe { ProcessIdToSessionId(pid, &mut s) }.is_ok().then_some(s)
+    };
+    let me = std::process::id();
+    let (Some(own), Some(here), Some(user)) = (process_path(me), session(me), owner(unsafe { GetCurrentProcess() })) else { return vec![] };
+    let mut spared = vec![own.to_lowercase()];
+    let mut found: BTreeMap<String, Program> = BTreeMap::new();
+    walk(|pid, p| {
+        let Some(exe) = image_path(p).filter(|exe| session(pid) == Some(here) && !part_of_windows(&file_stem(exe))) else { return };
+        let key = exe.to_lowercase();
+        if is_shell(pid) {
+            spared.push(key);
+        } else if !critical(p) && owner(p).as_ref() == Some(&user) {
+            found.entry(key).or_insert(Program { exe, ids: vec![] }).ids.push((pid, times(p).0));
+        }
+    });
+    found.retain(|key, p| !spared.contains(key) && !describe(&p.exe).eq_ignore_ascii_case(smooth_core::APP));
+    found.into_values().collect()
+}
+/// End all processes of a program. What is gone already is fine, and so is what has been started again since: that is not what
+/// was asked about. `false` when Windows refused one.
+pub fn end(p: &Program) -> bool {
+    // Every one gets its turn, whatever happened to those before it.
+    p.ids.iter().filter(|(pid, created)| !end_one(*pid, *created)).count() == 0
+}
+fn end_one(pid: u32, created: u64) -> bool {
+    unsafe {
+        let p = match OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(p) => p,
+            // Nobody has this number any more.
+            Err(e) => return e.code() == ERROR_INVALID_PARAMETER.to_hresult(),
+        };
+        // One that has ended stays around for as long as anybody holds on to it, and cannot be ended again.
+        let gone = || {
+            let mut code = 0;
+            GetExitCodeProcess(p, &mut code).is_ok() && code != STILL_ACTIVE.0 as u32
+        };
+        // Asked of the handle, not of the number, which may belong to somebody else by now.
+        let done = times(p).0 != created || gone() || !is_shell(pid) && !critical(p) && (TerminateProcess(p, 1).is_ok() || gone());
+        let _ = CloseHandle(p);
+        done
     }
 }
 
@@ -235,6 +326,46 @@ pub fn disks() -> Vec<Disk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Waits for half a minute, without a window.
+    fn child() -> std::process::Child {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let (none, no_window) = (Stdio::null, CREATE_NO_WINDOW.0);
+        Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdin(none()).stdout(none()).stderr(none()).creation_flags(no_window).spawn().unwrap()
+    }
+    #[test]
+    fn neither_smooth_nor_the_desktop_can_be_ended() {
+        let v = programs();
+        let own = process_path(std::process::id()).unwrap();
+        assert!(!v.is_empty() && !v.iter().any(|p| p.exe.eq_ignore_ascii_case(&own)));
+        assert!(!v.iter().flat_map(|p| &p.ids).any(|(pid, _)| *pid == std::process::id() || is_shell(*pid)));
+    }
+    #[test]
+    fn another_user_and_parts_of_windows_are_left_alone() {
+        let me = owner(unsafe { GetCurrentProcess() }).unwrap();
+        // Revision 1, and as long as the number of its parts says.
+        assert_eq!((me[0], me.len()), (1, 8 + 4 * me[1] as usize));
+        assert!(!programs().iter().any(|p| part_of_windows(&file_stem(&p.exe)) || describe(&p.exe) == smooth_core::APP));
+    }
+    #[test]
+    fn a_program_ends_only_if_it_is_still_the_same_one() {
+        let mut c = child();
+        let v = programs();
+        let found = v.iter().find_map(|p| Some((&p.exe, *p.ids.iter().find(|i| i.0 == c.id())?)));
+        // Others may be running this program too, so only the one started here is named.
+        let one = found.map(|(exe, id)| Program { exe: exe.clone(), ids: vec![id] });
+        let another = one.clone().map(|p| Program { ids: vec![(c.id(), p.ids[0].1 + 1)], ..p });
+        let spared = another.as_ref().is_some_and(end) && c.try_wait().unwrap().is_none();
+        let ended = one.as_ref().is_some_and(end);
+        let again = one.as_ref().is_some_and(end);
+        // Whatever failed, it does not stay behind. If it was ended here, that would hide a claim that is not true.
+        if !ended {
+            let _ = c.kill();
+        }
+        assert_eq!(c.wait().unwrap().code(), Some(1));
+        assert!(spared && ended && again, "{spared} {ended} {again}");
+        assert!(one.unwrap().exe.to_lowercase().ends_with("ping.exe"));
+    }
     #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);

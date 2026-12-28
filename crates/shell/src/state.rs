@@ -1,13 +1,17 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::bookmarks::Bookmark;
 use smooth_core::color::{Color, Palette};
+use smooth_core::command::Shell;
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::habit::Habits;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
+use smooth_core::slash::Word;
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -26,6 +30,8 @@ pub enum What {
     Island(Island),
     Home,
     Start,
+    /// Only the search, in the middle of the screen.
+    Launcher,
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -45,6 +51,24 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+    /// One part of Home on its own, as a card in the search.
+    Part(Part),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Music,
+    Timer,
+    Calendar,
+    Todo,
+    Notes,
+}
+
+impl What {
+    /// Typing in it finds things.
+    pub fn searches(&self) -> bool {
+        matches!(self, What::Start | What::Launcher)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +87,8 @@ pub enum Menu {
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
+    /// Asks first: what is not saved is lost.
+    End(os::stats::Program),
     File(String),
     Bar,
     Power,
@@ -80,6 +106,10 @@ pub enum Page {
     Bar,
     Home,
     Search,
+    /// The other parts of `Search`, which are not in the list at the side.
+    Results,
+    Commands,
+    Start,
     Alerts,
     Keys,
     Ai,
@@ -89,6 +119,15 @@ pub enum Page {
 }
 impl Page {
     pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const SEARCH: [Page; 4] = [Page::Search, Page::Results, Page::Commands, Page::Start];
+    /// The one in the list at the side that it belongs to.
+    pub fn listed(self) -> Page {
+        if Page::SEARCH.contains(&self) {
+            Page::Search
+        } else {
+            self
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -159,6 +198,8 @@ pub enum Act {
     Windows(String),
     Launch(String),
     Admin(String),
+    /// A command typed into search, in this shell; `true` as administrator.
+    Run(Shell, String, bool),
     NewWindow(String),
     Pin(String),
     Unpin(String),
@@ -170,6 +211,8 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    /// Every process of a program found by `kill`, if they are still the same ones.
+    EndProgram(os::stats::Program),
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),
@@ -185,6 +228,7 @@ pub enum Act {
     StashPin(u64),
     StashDelete(u64),
     StashClear,
+    ForgetHabits,
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
@@ -203,6 +247,14 @@ pub enum Act {
     Submit(Field),
     Slide(Slide),
     Result(usize),
+    /// Put this in the search field, as if it had been typed.
+    Fill(String),
+    /// A slider set from the search.
+    Level(Slide, f32),
+    /// A to-do or an appointment typed in the search.
+    Jot(Field, String),
+    /// Something chosen for a word after a slash. Afterwards the search goes back to that word, or closes without one.
+    Slash(Box<Act>, Option<Word>),
     Session(Session),
     Wifi(bool),
     RefreshWifi,
@@ -387,6 +439,8 @@ pub struct State {
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
+    /// What `kill` can end; only filled while that is typed.
+    pub programs: Vec<os::stats::Program>,
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
@@ -412,6 +466,12 @@ pub struct State {
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    /// What is opened from search, and how often.
+    pub habits: Habits,
+    /// Only filled while Start is open.
+    pub bookmarks: Vec<Bookmark>,
+    /// How many files are in the list of all of them, and whether it is still being made.
+    pub indexed: (usize, bool),
     pub timer: Option<Timer>,
 
     // The interface itself.
@@ -421,6 +481,8 @@ pub struct State {
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
+    /// What the search in the middle of the screen shows below its field.
+    pub card: Option<What>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
@@ -476,6 +538,7 @@ impl State {
             cpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
+            programs: vec![],
             notes: vec![],
             notes_denied: false,
             toast: None,
@@ -497,6 +560,9 @@ impl State {
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
+            habits: Default::default(),
+            bookmarks: vec![],
+            indexed: (0, false),
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),
@@ -504,6 +570,7 @@ impl State {
             drafts: Default::default(),
             field: None,
             results: vec![],
+            card: None,
             clips: vec![],
             sort: Sort::All,
             selected: 0,

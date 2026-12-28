@@ -1,7 +1,9 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
+pub mod cards;
 pub mod clips;
 pub mod home;
+pub mod launcher;
 pub mod menu;
 pub mod quick;
 pub mod settings;
@@ -51,6 +53,7 @@ pub fn title(st: &State, w: &What) -> String {
     match w {
         What::Home => tr("Home").into(),
         What::Start => tr("Start").into(),
+        What::Launcher => tr("Search").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
@@ -61,12 +64,23 @@ pub fn title(st: &State, w: &What) -> String {
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
+        What::Part(Part::Music) => tr("Music").into(),
+        What::Part(Part::Timer) => tr("Timer").into(),
+        What::Part(Part::Calendar) => tr("Calendar").into(),
+        What::Part(Part::Todo) => tr("To do").into(),
+        What::Part(Part::Notes) => tr("Notifications").into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
+        What::Menu(Menu::End(p)) => menu::ending(st, p),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
+}
+
+/// The parts of the state a surface shows; the search also those of its card.
+pub fn shown_topics(st: &State, w: &What) -> u32 {
+    topics(w) | st.card.as_ref().filter(|_| *w == What::Launcher).map_or(0, topics)
 }
 
 pub fn topics(w: &What) -> u32 {
@@ -86,7 +100,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
-        What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Start | What::Launcher => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
@@ -99,6 +113,11 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
+        What::Part(Part::Music) => MEDIA | ICONS | VIEW,
+        What::Part(Part::Timer) => TIMER | EDIT | VIEW,
+        What::Part(Part::Calendar) => AGENDA | CLOCK | EDIT | VIEW,
+        What::Part(Part::Todo) => LISTS | EDIT | VIEW,
+        What::Part(Part::Notes) => NOTES | ICONS | CLOCK | LISTS | VIEW,
     }
 }
 
@@ -149,6 +168,14 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        // Another card is another page; within one, its list changes as it would in its panel.
+        What::Launcher => match &st.card {
+            Some(card) => {
+                let k = key(st, card);
+                (format!("launcher {card:?} {}", k.shell), k.content)
+            }
+            None => ("launcher".into(), String::new()),
+        },
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -160,6 +187,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
+        What::Launcher => launcher::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
@@ -172,6 +200,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
+        // Only ever a card in the search.
+        What::Part(_) => (0.0, 0.0),
     }
 }
 
@@ -201,6 +231,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
+        What::Launcher => launcher::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
@@ -219,6 +250,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
+        What::Part(_) => {}
     }
 }
 
@@ -227,6 +259,7 @@ pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),
         What::Start => start::body(ui),
+        What::Launcher => launcher::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),

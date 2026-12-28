@@ -157,6 +157,8 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Alt+Space opens Start. Off at first: it is the key for the menu of a window, and other launchers use it.
+    pub alt_space: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -251,7 +253,13 @@ pub struct WeatherCfg {
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
+    /// Look for them in a list of our own, which has every folder of every disk, and not only what Windows indexes.
+    pub whole_disks: bool,
+    /// What browsers keep; nobody reads it unless this is on.
+    pub bookmarks: bool,
     pub recent: bool,
+    /// Count what is opened from search, and show it sooner the next time.
+    pub learn: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
 }
@@ -313,6 +321,7 @@ impl Default for General {
             alt_tab: true,
             media_keys: true,
             clips_key: true,
+            alt_space: false,
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
@@ -371,7 +380,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, whole_disks: true, bookmarks: false, recent: true, learn: true, all_apps: true }
     }
 }
 impl Default for Alerts {

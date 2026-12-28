@@ -11,7 +11,7 @@ const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
 
-fn tray(st: &State) -> Vec<usize> {
+pub(super) fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
 }
 
@@ -35,7 +35,7 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     s.tip = Some(tip);
     ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
 }
-fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
+pub(super) fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
 }
 
@@ -143,26 +143,32 @@ pub fn mode_name(m: Mode) -> &'static str {
     }
 }
 
-fn main(ui: &mut Ui, mut a: Rect) {
-    let (st, c) = (ui.st, ui.c);
+/// One of the four large tiles: what it says, what it does, and where it leads.
+pub(super) struct Switch {
+    pub glyph: char,
+    pub title: &'static str,
+    pub sub: String,
+    pub on: bool,
+    pub act: Act,
+    pub more: Option<Act>,
+}
+pub(super) fn switches(st: &State) -> [Switch; 4] {
     let n = &st.net;
-    let row = a.cut_top(62.0).columns(2, 8.0);
+    let page = |q| Act::Open(What::Quick(q));
     let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
-    match n.wifi {
+    let net = match n.wifi {
         Some(on) if n.wireless || n.name.is_empty() => {
-            wide(ui, row[0], if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
+            Switch { glyph: if on { net_glyph(st) } else { g::WIFI[0] }, title: "Wi-Fi", sub: if on { name } else { tr("Off") }.into(), on, act: Act::Wifi(!on), more: Some(page(Quick::Wifi)) }
         }
-        w => wide(
-            ui,
-            row[0],
-            net_glyph(st),
-            tr("Network"),
-            name,
-            n.online,
-            if w.is_some() { Act::Open(What::Quick(Quick::Wifi)) } else { Act::Url("ms-settings:network".into()) },
-            w.map(|_| Act::Open(What::Quick(Quick::Wifi))),
-        ),
-    }
+        w => Switch {
+            glyph: net_glyph(st),
+            title: tr("Network"),
+            sub: name.into(),
+            on: n.online,
+            act: if w.is_some() { page(Quick::Wifi) } else { Act::Url("ms-settings:network".into()) },
+            more: w.map(|_| page(Quick::Wifi)),
+        },
+    };
     let bt = n.bluetooth.unwrap_or(false);
     let sub = match n.devices.iter().find(|d| d.connected) {
         _ if n.bluetooth.is_none() => tr("Not available"),
@@ -170,24 +176,33 @@ fn main(ui: &mut Ui, mut a: Rect) {
         Some(d) => &d.name,
         None => tr("On"),
     };
-    wide(ui, row[1], g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
-    a.cut_top(8.0);
-    let row = a.cut_top(62.0).columns(2, 8.0);
+    let bluetooth = Switch { glyph: g::BLUETOOTH, title: "Bluetooth", sub: sub.into(), on: bt, act: Act::Bluetooth(!bt), more: n.bluetooth.map(|_| page(Quick::Bluetooth)) };
     let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
-    wide(
-        ui,
-        row[0],
-        if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER },
-        tr("Sound"),
-        out.map_or(tr("No output"), |d| &d.name),
-        !st.sound.muted && out.is_some(),
-        Act::Mute,
-        Some(Act::Open(What::Quick(Quick::Sound))),
-    );
+    let sound = Switch {
+        glyph: if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER },
+        title: tr("Sound"),
+        sub: out.map_or(tr("No output"), |d| &d.name).into(),
+        on: !st.sound.muted && out.is_some(),
+        act: Act::Mute,
+        more: Some(page(Quick::Sound)),
+    };
     let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
     let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
-    wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
-    a.cut_top(12.0);
+    let power = Switch { glyph: if saver { g::LEAF } else { g::SPEED }, title: tr("Power"), sub: plan.into(), on: saver, act: page(Quick::Power), more: Some(page(Quick::Power)) };
+    [net, bluetooth, sound, power]
+}
+
+fn main(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut four = switches(st).into_iter();
+    for gap in [8.0, 12.0] {
+        for r in a.cut_top(62.0).columns(2, 8.0) {
+            if let Some(s) = four.next() {
+                wide(ui, r, s.glyph, s.title, &s.sub, s.on, s.act, s.more);
+            }
+        }
+        a.cut_top(gap);
+    }
     if let Some(s) = brightness(st, ui.ctx) {
         ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
         a.cut_top(10.0);
@@ -226,7 +241,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
         }
         a.cut_top(8.0);
     }
-    let mut foot = a.cut_top(36.0);
+    foot(ui, a.cut_top(36.0));
+}
+/// The battery, and the ways out.
+pub(super) fn foot(ui: &mut Ui, mut foot: Rect) {
+    let (st, c) = (ui.st, ui.c);
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
@@ -242,10 +261,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-fn shortcuts(ui: &mut Ui, mut a: Rect) {
+pub(super) type Shortcut = (char, &'static str, Option<bool>, Act);
+pub(super) fn tiles(ui: &Ui) -> [Shortcut; 8] {
     let (st, c) = (ui.st, ui.c);
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
-    let tiles: [(char, &str, Option<bool>, Act); 8] = [
+    [
         (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
         (g::BRUSH, if c.dark { tr("Dark") } else { tr("Light") }, Some(c.dark), {
@@ -257,8 +277,10 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
-    ];
-    let mut it = tiles.into_iter();
+    ]
+}
+fn shortcuts(ui: &mut Ui, mut a: Rect) {
+    let mut it = tiles(ui).into_iter();
     for _ in 0..2 {
         for r in a.cut_top(66.0).columns(4, 8.0) {
             if let Some((gl, l, on, act)) = it.next() {
@@ -327,14 +349,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
         ui.p.ring(ring.cx(), ring.cy(), 18.0, 4.5, b.percent as f32 / 100.0, col, c.track);
         r.cut_left(12.0);
         ui.text(&smooth_core::i18n::percent(b.percent), rect(r.x, r.cy() - 21.0, r.w, 22.0), 17.0, 600, c.text);
-        let sub = if b.charging {
-            tr("Charging").to_string()
-        } else if b.plugged {
-            tr("Plugged in").to_string()
-        } else {
-            b.minutes.map_or(tr("On battery").to_string(), |m| tr("{} left").replace("{}", &smooth_core::i18n::span(m as i64 * 60)))
-        };
-        ui.text(&sub, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
+        ui.text(&supply(b), rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
     }
     if let Some(m) = st.mode {
         ui.text(tr("Mode"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
@@ -351,7 +366,16 @@ fn power(ui: &mut Ui, mut a: Rect) {
     ui.button(a.cut_top(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
 }
 
-fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
+pub(super) fn supply(b: &smooth_platform::power::Battery) -> String {
+    if b.charging {
+        tr("Charging").to_string()
+    } else if b.plugged {
+        tr("Plugged in").to_string()
+    } else {
+        b.minutes.map_or(tr("On battery").to_string(), |m| tr("{} left").replace("{}", &smooth_core::i18n::span(m as i64 * 60)))
+    }
+}
+pub(super) fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     let c = ui.c;
     ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
     let mut a = r.inset(14.0, 0.0);
@@ -368,57 +392,20 @@ pub fn body(ui: &mut Ui, q: Quick) {
     match q {
         Quick::Tray => {
             for i in tray(st) {
-                let r = a.cut_top(46.0).inset(0.0, 2.0);
-                let key = st.tray[i].pin_key.clone();
-                let label = tray_label(st, i);
-                let on = st.cfg.bar.tray_pins.contains(&key);
-                ui.p.fill(r, 13.0, c.card);
-                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
-                let mut row = r.inset(12.0, 0.0);
-                ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
-                row.cut_left(10.0);
-                row.cut_right(54.0);
-                ui.text(&label, row, 13.0, 500, c.text);
+                pin(ui, a.cut_top(46.0).inset(0.0, 2.0), i);
             }
         }
         Quick::Wifi => {
             for w in &st.net.networks {
-                let r = a.cut_top(48.0).inset(0.0, 2.0);
-                let ask = w.secure && !w.known;
-                ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect } else { Act::Connect(w.ssid.clone(), ask) }).role = Role::Radio(w.connected);
-                let mut r = r.inset(12.0, 0.0);
-                ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
-                r.cut_left(12.0);
-                if w.secure {
-                    ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);
-                }
-                if w.connected {
-                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                    ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
-                } else if st.net.failed.as_deref() == Some(&w.ssid) {
-                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 400, c.text);
-                    ui.text(tr("Could not connect"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.warn);
-                } else {
-                    ui.text(&w.ssid, r, 13.0, 400, c.text);
-                }
+                network(ui, a.cut_top(48.0).inset(0.0, 2.0), w);
                 if st.wifi_ask.as_deref() == Some(&w.ssid) {
-                    let mut f = a.cut_top(46.0).inset(0.0, 4.0);
-                    ui.button(f.cut_right(90.0), None, tr("Connect"), Kind::Primary, Act::Submit(Field::WifiPassword));
-                    f.cut_right(8.0);
-                    ui.field(f, Field::WifiPassword, tr("Password"), Some(g::KEY), 13.0);
+                    password(ui, a.cut_top(46.0).inset(0.0, 4.0));
                 }
             }
         }
         Quick::Bluetooth => {
             for d in &st.net.devices {
-                let mut r = a.cut_top(48.0).inset(12.0, 2.0);
-                ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
-                r.cut_left(12.0);
-                if let Some(b) = d.battery {
-                    ui.right(&smooth_core::i18n::percent(b), r.cut_right(44.0), 12.5, 600, c.dim);
-                }
-                ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                device(ui, a.cut_top(48.0).inset(0.0, 2.0), d);
             }
         }
         Quick::Sound => {
@@ -437,11 +424,62 @@ pub fn body(ui: &mut Ui, q: Quick) {
     }
 }
 
-fn session_height(st: &State) -> f32 {
+/// Whether an icon is on the bar.
+pub(super) fn pin(ui: &mut Ui, r: Rect, i: usize) {
+    let (st, c) = (ui.st, ui.c);
+    let key = st.tray[i].pin_key.clone();
+    let label = tray_label(st, i);
+    let on = st.cfg.bar.tray_pins.contains(&key);
+    ui.p.fill(r, 13.0, c.card);
+    ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
+    let mut row = r.inset(12.0, 0.0);
+    ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
+    row.cut_left(10.0);
+    row.cut_right(54.0);
+    ui.text(&label, row, 13.0, 500, c.text);
+}
+pub(super) fn network(ui: &mut Ui, r: Rect, w: &smooth_platform::net::Wifi) {
+    let (st, c) = (ui.st, ui.c);
+    let ask = w.secure && !w.known;
+    ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect } else { Act::Connect(w.ssid.clone(), ask) }).role = Role::Radio(w.connected);
+    let mut r = r.inset(12.0, 0.0);
+    ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
+    r.cut_left(12.0);
+    if w.secure {
+        ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);
+    }
+    if w.connected {
+        ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
+        ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+    } else if st.net.failed.as_deref() == Some(&w.ssid) {
+        ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 400, c.text);
+        ui.text(tr("Could not connect"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.warn);
+    } else {
+        ui.text(&w.ssid, r, 13.0, 400, c.text);
+    }
+}
+pub(super) fn password(ui: &mut Ui, mut f: Rect) {
+    ui.button(f.cut_right(90.0), None, tr("Connect"), Kind::Primary, Act::Submit(Field::WifiPassword));
+    f.cut_right(8.0);
+    ui.field(f, Field::WifiPassword, tr("Password"), Some(g::KEY), 13.0);
+}
+pub(super) fn device(ui: &mut Ui, r: Rect, d: &smooth_platform::net::Bluetooth) {
+    let c = ui.c;
+    let mut r = r.inset(12.0, 0.0);
+    ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
+    r.cut_left(12.0);
+    if let Some(b) = d.battery {
+        ui.right(&smooth_core::i18n::percent(b), r.cut_right(44.0), 12.5, 600, c.dim);
+    }
+    ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
+    ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+}
+
+pub(super) fn session_height(st: &State) -> f32 {
     st.sound.sessions.len().max(1) as f32 * 56.0
 }
 
-fn sessions(ui: &mut Ui, mut a: Rect) {
+pub(super) fn sessions(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     if st.sound.sessions.is_empty() {
         ui.text(tr("Nothing is playing"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.faint);

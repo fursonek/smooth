@@ -29,9 +29,14 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
+pub fn ending(st: &State, p: &smooth_platform::stats::Program) -> String {
+    tr("End {}?").replace("{}", &search::program_name(st, p))
+}
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    // The question comes first, right under the pointer, so a second click hits nothing.
+    let ask = |question, yes| vec![Some(Item { glyph: QUESTION, label: question, act: Act::None, bad: false }), None, yes, i(g::CLOSE, tr("Cancel"), Act::None)];
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -78,11 +83,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
-        Menu::Uninstall(id) => {
-            // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
-            vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
-        }
+        Menu::Uninstall(id) => ask(question(st, id), bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone()))),
+        Menu::End(p) => ask(ending(st, p), bad(g::STOP, tr("End task"), Act::EndProgram(p.clone()))),
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }

@@ -292,14 +292,18 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.value = v;
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
-        self.p.fill(r, 12.0, self.c.well);
+        self.segments_in(r, items, 12.0, 9.5);
+    }
+    /// With corners of its own: `radius` around all of them, `inner` around each.
+    pub fn segments_in(&mut self, r: Rect, items: &[(String, bool, Act)], radius: f32, inner: f32) {
+        self.p.fill(r, radius, self.c.well);
         let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
-                self.p.fill(cell, 9.5, self.c.raised);
+                self.p.fill(cell, inner, self.c.raised);
             }
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
-            let s = self.spot(cell, label, 9.5, act.clone());
+            let s = self.spot(cell, label, inner, act.clone());
             s.role = Role::Radio(*on);
         }
     }

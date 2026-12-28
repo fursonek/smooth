@@ -8,7 +8,7 @@ const PAD: f32 = 18.0;
 const COLS: usize = 6;
 const TILE: f32 = 92.0;
 pub const ROWS: usize = 7;
-const ROW: f32 = 50.0;
+pub const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
@@ -102,6 +102,9 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    if searching(st) {
+        return rows(ui, a);
+    }
     ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     let pins = pinned(st);
     if pins.is_empty() {
@@ -136,10 +139,10 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
-fn results(ui: &mut Ui, mut a: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    let mut foot = a.cut_bottom(20.0);
-    for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
+/// Keys and what they do, in one line.
+pub fn hints(ui: &mut Ui, mut foot: Rect, keys: &[(&str, &str)]) {
+    let c = ui.c;
+    for (key, what) in keys {
         let w = ui.p.measure(key, 11.0, 600) + 12.0;
         let k = foot.cut_left(w);
         ui.p.fill(k, 6.0, c.track);
@@ -148,20 +151,39 @@ fn results(ui: &mut Ui, mut a: Rect) {
         let w = ui.p.measure(what, 11.5, 400) + 18.0;
         ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
     }
-    a.cut_bottom(12.0);
-    let mut side = a.cut_right(a.w * 0.4);
-    a.cut_right(14.0);
-    if st.results.is_empty() {
-        ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
+}
+/// How many results can be chosen. Whoever has gone through so many of them does better to type another word.
+pub fn shown(st: &State) -> usize {
+    st.results.len().min(60)
+}
+/// The results, one below the other, or a word that there are none.
+pub fn list(ui: &mut Ui, a: Rect) {
+    let st = ui.st;
+    if smooth_core::command::typed(st.draft(Field::Search)) == Some("") {
+        ui.empty(a, g::CODE, tr("Start with “>” to run a command in a terminal."), "");
         return;
     }
-    for (i, h) in st.results.iter().take(ROWS).enumerate() {
+    if st.results.is_empty() {
+        use smooth_core::slash::{typed, Typed, Word};
+        let nobody = matches!(typed(st.draft(Field::Search)), Some(Typed::Word(Word::Agents, "")));
+        ui.empty(a, g::SEARCH, if nobody { tr("No agents at work") } else { tr("Nothing found") }, st.draft(Field::Search));
+        return;
+    }
+    if shown(st) > ROWS {
+        ui.out.body = Some((a, shown(st) as f32 * ROW));
+    } else {
+        rows(ui, a);
+    }
+}
+pub fn rows(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    for (i, h) in st.results.iter().take(shown(st)).enumerate() {
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
         if i == st.selected {
             ui.out.ring = Some((q, 13.0));
         }
-        let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(i));
+        let s = ui.spot(q, &format!("{}. {}", h.title, crate::search::spoken(h)), 13.0, Act::Result(i));
         s.role = Role::Radio(i == st.selected);
         s.alt = match (&h.act, &h.icon) {
             (Act::Launch(id), _) => Act::Open(What::Menu(Menu::StartApp(id.clone()))),
@@ -181,6 +203,16 @@ fn results(ui: &mut Ui, mut a: Rect) {
             ui.text(&h.sub, rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim);
         }
     }
+}
+
+fn results(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let foot = a.cut_bottom(20.0);
+    hints(ui, foot, &[("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))]);
+    a.cut_bottom(12.0);
+    let mut side = a.cut_right(a.w * 0.4);
+    a.cut_right(14.0);
+    list(ui, a);
     let Some(h) = st.results.get(st.selected) else { return };
     ui.card(side);
     side = side.inset(14.0, 16.0);
@@ -194,7 +226,8 @@ fn results(ui: &mut Ui, mut a: Rect) {
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);
-    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
+    let verb = if matches!(h.act, Act::Open(What::Menu(Menu::End(_)))) { tr("End task") } else { tr("Open") };
+    ui.button(side.cut_top(36.0), None, verb, Kind::Primary, Act::Result(st.selected));
     for (gl, l, act) in &h.more {
         if side.h < LINE {
             break;

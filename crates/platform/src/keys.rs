@@ -20,6 +20,8 @@ pub enum Key {
     Notifications,
     Tray,
     Search,
+    /// Alt+Space: search in the middle of the screen.
+    Launcher,
     /// Win+V: what was copied.
     Clips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
@@ -44,6 +46,7 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+pub static ALT_SPACE: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -114,6 +117,7 @@ struct On {
     volume: bool,
     clips: bool,
     notes: bool,
+    alt_space: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -264,6 +268,12 @@ impl Machine {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
         }
+        // Not with Ctrl: AltGr is Ctrl and Alt together, and with Space it types a character on some keyboards.
+        if on.alt_space && v == VK_SPACE && down && self.alt && !self.win && !self.shift && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
+            self.alt_kept = true;
+            // At once too: Alt may be up again before the search has the keyboard, and on its own it opens the menu of the program in front.
+            return Verdict { swallow: true, mask: !was, key: (!was).then_some(Key::Launcher) };
+        }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
@@ -352,6 +362,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    alt_space: ALT_SPACE.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
@@ -436,13 +447,14 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, alt_space: true, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
     const LWIN: u16 = VK_LWIN.0;
     const ALT: u16 = VK_LMENU.0;
     const TAB: u16 = VK_TAB.0;
+    const SPACE: u16 = VK_SPACE.0;
 
     #[test]
     fn win_alone_opens_start_and_hides_it_from_windows() {
@@ -459,7 +471,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, alt_space: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -508,7 +520,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, alt_space: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -732,9 +744,74 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
     #[test]
+    fn alt_space_opens_search() {
+        const PRESSED: Verdict = Verdict { swallow: true, mask: true, key: Some(Key::Launcher) };
+        const KEPT: Verdict = Verdict { swallow: true, mask: false, key: None };
+        const MASKED: Verdict = Verdict { swallow: false, mask: true, key: None };
+        // With either Alt, and whichever of the two is let go first.
+        for alt in [ALT, VK_RMENU.0] {
+            let mut m = Machine::default();
+            let v = run(&mut m, &ALL, &[(alt, true), (SPACE, true), (SPACE, true), (SPACE, false), (alt, false)]);
+            assert_eq!(v, [Verdict::default(), PRESSED, KEPT, KEPT, MASKED]);
+            let v = run(&mut m, &ALL, &[(alt, true), (SPACE, true), (alt, false), (SPACE, false)]);
+            assert_eq!(v, [Verdict::default(), PRESSED, MASKED, KEPT]);
+            // Alt alone opens menus again, and Space is typed.
+            assert!(run(&mut m, &ALL, &[(alt, true), (alt, false), (SPACE, true), (SPACE, false)]).iter().all(|v| *v == Verdict::default()));
+        }
+        // Twice while Alt is held: open and closed again.
+        let v = run(&mut Machine::default(), &ALL, &[(ALT, true), (SPACE, true), (SPACE, false), (SPACE, true), (SPACE, false), (ALT, false)]);
+        assert_eq!((&v[1], &v[3], &v[5]), (&PRESSED, &PRESSED, &MASKED));
+        // Sent by a program it counts the same.
+        let mut m = Machine::default();
+        let v = [(ALT, true), (SPACE, true), (SPACE, false), (ALT, false)].map(|k| m.step(k.0, k.1, &ALL, 0, true));
+        assert_eq!(v, [Verdict::default(), PRESSED, KEPT, MASKED]);
+    }
+    #[test]
+    fn alt_space_with_another_key_is_left_alone() {
+        // The second one is AltGr. The order does not matter.
+        for others in [[VK_LCONTROL.0, ALT], [VK_LCONTROL.0, VK_RMENU.0], [VK_RCONTROL.0, ALT], [VK_LSHIFT.0, ALT], [VK_RSHIFT.0, ALT], [LWIN, ALT]] {
+            for [a, b] in [others, [others[1], others[0]]] {
+                let v = run(&mut Machine::default(), &ALL, &[(a, true), (b, true), (SPACE, true), (SPACE, true), (SPACE, false), (a, false), (b, false)]);
+                assert!(v.iter().all(|v| *v == Verdict::default()), "{a:#x} {b:#x}");
+            }
+        }
+        let off = On { alt_space: false, ..ALL };
+        let v = run(&mut Machine::default(), &off, &[(ALT, true), (SPACE, true), (SPACE, true), (SPACE, false), (ALT, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        // Space was typed and is still on its way up when Alt goes down for a menu.
+        let v = run(&mut Machine::default(), &ALL, &[(SPACE, true), (ALT, true), (SPACE, false), (ALT, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        // Held for longer, Windows saw it go down and has to see it go up.
+        let v = run(&mut Machine::default(), &ALL, &[(SPACE, true), (ALT, true), (SPACE, true), (SPACE, false), (ALT, false)]);
+        assert_eq!((&v[2], &v[3]), (&Verdict { swallow: true, ..Default::default() }, &Verdict::default()));
+    }
+    #[test]
+    fn alt_space_and_the_switcher() {
+        // While it is open, Space goes on being typed there.
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(ALT, true), (TAB, true)]);
+        let on = On { switching: true, ..ALL };
+        let v = run(&mut m, &on, &[(TAB, false), (SPACE, true), (SPACE, false), (ALT, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(SPACE)) });
+        assert_eq!((v[2].swallow, v[2].key), (true, None));
+        assert_eq!(v[3], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+        // And it opens right after Alt+Space, with Alt let go in between or not.
+        for again in [&[(ALT, false), (ALT, true)][..], &[]] {
+            let mut m = Machine::default();
+            run(&mut m, &ALL, &[(ALT, true), (SPACE, true), (SPACE, false)]);
+            run(&mut m, &ALL, again);
+            assert_eq!(run(&mut m, &ALL, &[(TAB, true)])[0], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
+            assert_eq!(run(&mut m, &on, &[(TAB, false), (ALT, false)])[1], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+        }
+    }
+    #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, ..ALL };
-        let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
+        let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, alt_space: false, ..ALL };
+        let v = run(
+            &mut Machine::default(),
+            &off,
+            &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (SPACE, true), (SPACE, false), (ALT, false), (VK_VOLUME_UP.0, true)],
+        );
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
 }

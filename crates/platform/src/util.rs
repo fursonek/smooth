@@ -60,6 +60,12 @@ pub fn to_local(utc: i64) -> i64 {
         ((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
     }
 }
+/// The other way round.
+pub fn to_utc(local: i64) -> i64 {
+    // The first guess may be on the wrong side of a change of the clocks, the second is not.
+    let guess = local - (to_local(local) - local);
+    local - (to_local(guess) - guess)
+}
 pub fn local_now() -> i64 {
     to_local(now())
 }
@@ -248,10 +254,20 @@ pub fn open(target: &str) -> bool {
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    run_in(target, args, &dir, admin)
+}
+/// The same, started in another folder than its own.
+pub fn run_in(target: &str, args: &str, dir: &str, admin: bool) -> bool {
     unsafe {
         let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
         r.0 as isize > 32
     }
+}
+/// `C:\Windows\System32`, wherever Windows is.
+pub fn system_dir() -> String {
+    let mut b = [0u16; 260];
+    unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut b)) };
+    text(&b)
 }
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
@@ -289,12 +305,15 @@ pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
 pub fn process_path(pid: u32) -> Option<String> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let (mut b, mut n) = ([0u16; 1024], 1024u32);
-        let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
+        let path = image_path(p);
         let _ = CloseHandle(p);
-        r.ok()?;
-        Some(String::from_utf16_lossy(&b[..n as usize]))
+        path
     }
+}
+pub(crate) fn image_path(p: HANDLE) -> Option<String> {
+    let (mut b, mut n) = ([0u16; 1024], 1024u32);
+    unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n) }.ok()?;
+    Some(String::from_utf16_lossy(&b[..n as usize]))
 }
 /// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
 pub fn sha256(b: &[u8]) -> String {

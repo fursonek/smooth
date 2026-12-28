@@ -11,7 +11,7 @@ use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
-const TOP: usize = 6;
+pub(super) const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
@@ -91,41 +91,17 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Network => {
             title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
-            let r = a.cut_top(138.0);
+            traffic(ui, a.cut_top(138.0));
             a.cut_top(12.0);
-            ui.card(r);
-            let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
-            for (k, col) in [(0, c.accent), (1, c.good)] {
-                let mut h: Vec<f32> = st.traffic.iter().map(|t| if k == 0 { t.0 } else { t.1 } / peak).collect();
-                while h.len() < 60 {
-                    h.insert(0, 0.0);
-                }
-                ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
-            }
-            ui.right(&speed(peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
-            for (r, (l, v, col)) in a.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
-                ui.card(r);
-                ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
-                ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
-                ui.text(&speed(v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
+            for (r, down) in a.columns(2, 10.0).into_iter().zip([true, false]) {
+                flow(ui, r, down);
             }
         }
         Island::Disk => {
             title(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
             for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
-                ui.card(r);
-                let mut q = r.inset(14.0, 11.0);
-                let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
-                let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
-                ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
-                let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
-                ui.p.fill(b, 3.5, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+                disk(ui, a.cut_top(72.0).inset(0.0, 4.0), d);
             }
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
@@ -161,6 +137,44 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
+/// What came and went lately.
+pub(super) fn traffic(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    ui.card(r);
+    let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
+    for (k, col) in [(0, c.accent), (1, c.good)] {
+        let mut h: Vec<f32> = st.traffic.iter().map(|t| if k == 0 { t.0 } else { t.1 } / peak).collect();
+        while h.len() < 60 {
+            h.insert(0, 0.0);
+        }
+        ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
+    }
+    ui.right(&speed(peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
+}
+/// How fast it comes or goes now.
+pub(super) fn flow(ui: &mut Ui, r: Rect, down: bool) {
+    let (st, c) = (ui.st, ui.c);
+    let (l, v, col) = if down { (tr("Download"), st.stats.down, c.accent) } else { (tr("Upload"), st.stats.up, c.good) };
+    ui.card(r);
+    ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
+    ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
+    ui.text(&speed(v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
+}
+pub(super) fn disk(ui: &mut Ui, r: Rect, d: &smooth_platform::stats::Disk) {
+    let c = ui.c;
+    ui.card(r);
+    let mut q = r.inset(14.0, 11.0);
+    let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
+    let mut t = q.cut_top(20.0);
+    ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
+    ui.text(&name, t, 13.0, 600, c.text);
+    let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
+    let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
+    ui.p.fill(b, 3.5, c.track);
+    ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
+    ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+}
+
 fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
     let c = ui.c;
     let r = a.cut_top(80.0);
@@ -175,7 +189,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 }
 
 /// Small loads with a digit after the point, or everything would be 0%.
-fn share(v: f32) -> String {
+pub(super) fn share(v: f32) -> String {
     let p = v * 100.0;
     let s = if p < 9.95 { format!("{p:.1}") } else { format!("{p:.0}") };
     smooth_core::i18n::percent(if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
@@ -236,7 +250,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         ui.p.fill_gradient(rect(b.x + b.w * (l - lo) / k, b.y, (b.w * (h - l) / k).max(5.0), 5.0), 2.5, &[(0.0, c.accent), (1.0, c.warn)], true);
     }
 }
-fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
+pub(super) fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
     use smooth_core::feeds::Sky::*;
     match s {
         Clear => tr("Clear"),
@@ -261,7 +275,7 @@ pub fn window_name(w: &Window) -> String {
     .to_string()
 }
 /// The accounts of the panel.
-fn plans(st: &State) -> impl Iterator<Item = &Plan> {
+pub(super) fn plans(st: &State) -> impl Iterator<Item = &Plan> {
     st.accounts.iter().zip(seats(&st.cfg.ai, &st.accounts)).filter(|x| x.1 != Seat::Hidden).map(|x| x.0)
 }
 const HEAD: f32 = 30.0;
@@ -272,7 +286,7 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {}", window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
-fn plan_height(p: &Plan, now: i64) -> f32 {
+pub(super) fn plan_height(p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
     26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
 }
@@ -297,7 +311,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     }
     ui.out.body = Some((a, plans_height(st)));
 }
-fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
+pub(super) fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     ui.card(r);
     let mut q = r.inset(15.0, 13.0);
@@ -386,7 +400,7 @@ fn github(ui: &mut Ui, mut a: Rect) {
     let area = rect(a.x, a.y, a.w, 7.0 * cell);
     ui.spot(area, tr("Open profile"), 6.0, Act::Url(format!("https://github.com/{user}"))).glow = None;
 }
-fn streak(st: &State, today: Date) -> u64 {
+pub(super) fn streak(st: &State, today: Date) -> u64 {
     let n = |d: Date| st.github.iter().find(|x| x.0 == d).map_or(0, |x| x.2);
     // Today does not break the streak until it is over.
     let start = if n(today) > 0 { 0 } else { 1 };
@@ -411,11 +425,16 @@ fn screen(ui: &mut Ui, mut a: Rect) {
         _ => smooth_core::i18n::long_date(day),
     };
     ui.text(tr("Screen time"), h, 15.0, 600, c.text);
-    let mut t = a.cut_top(60.0);
+    let t = a.cut_top(60.0);
     ui.text(&span(st.screen.total(day)), rect(t.x, t.y, t.w, 34.0), 28.0, 600, c.text);
     ui.text(&name, rect(t.x, t.y + 35.0, t.w, 18.0), 12.5, 400, c.dim);
-    t = a.cut_top(118.0);
+    week(ui, a.cut_top(118.0), day);
     a.cut_top(8.0);
+    used(ui, a, day);
+}
+/// The days of the week as columns.
+pub(super) fn week(ui: &mut Ui, t: Rect, day: Date) {
+    let (st, c, today) = (ui.st, ui.c, ui.st.today());
     let first = day.week_start(st.cfg.general.week_starts_monday);
     let week: Vec<_> = (0..7).map(|i| first.add(i)).collect();
     let max = week.iter().map(|d| st.screen.total(*d)).max().unwrap_or(0).max(3600) as f32;
@@ -438,6 +457,10 @@ fn screen(ui: &mut Ui, mut a: Rect) {
             ui.spot(r, &format!("{}: {}", weekday(d.weekday()), span(st.screen.total(d))), 9.0, Act::ScreenDay(d.days() - today.days())).role = Role::Radio(d == day);
         }
     }
+}
+/// What was used the longest that day.
+pub(super) fn used(ui: &mut Ui, mut a: Rect, day: Date) {
+    let (st, c) = (ui.st, ui.c);
     let top = st.screen.top(day, 6);
     if top.is_empty() {
         ui.text(tr("Nothing recorded that day"), a.cut_top(38.0), 13.0, 400, c.faint);

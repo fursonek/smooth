@@ -84,7 +84,7 @@ pub fn run(args: &[String]) -> Result<()> {
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
-    let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
+    let page = |s: &str| Page::ALL.into_iter().chain(Page::SEARCH).find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
@@ -99,12 +99,65 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
-        "search" => {
-            st.drafts.insert(Field::Search, TextBox::new("no"));
+        "launcher" => {
             st.field = Some(Field::Search);
-            st.results = crate::search::results(st, "no");
-            What::Start
+            What::Launcher
         }
+        _ if ["search", "launcher-search"].contains(&name) || name.starts_with("search:") || name.starts_with("launcher") => {
+            let typed = name.split_once(':').map(|n| n.1);
+            let q = typed.unwrap_or("no");
+            st.drafts.insert(Field::Search, TextBox::new(q));
+            st.field = Some(Field::Search);
+            st.monitor = 1;
+            // What the program has at hand when a card or a list is typed.
+            if name.starts_with("launcher") {
+                st.card = views::launcher::card(q);
+                match name.split(':').next() {
+                    // On the first day, with nothing set up.
+                    Some("launcher-bare") => bare(st),
+                    Some("launcher-busy") => {
+                        st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true });
+                        trays(st);
+                    }
+                    _ => {}
+                }
+                st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question), agent("Release notes", Phase::Working)]);
+                if st.card == Some(What::Clips) {
+                    copy(st);
+                    let words = q.split_once(' ').map_or("", |w| w.1);
+                    st.drafts.insert(Field::Clips, TextBox::new(words));
+                    st.clips = st.stash.find(words, st.sort);
+                    st.selected = st.newest();
+                }
+            }
+            st.results = crate::search::results(st, q);
+            // Nothing on this computer is shown.
+            if q.contains("report") {
+                let names = [
+                    "Report.docx",
+                    "Report 2026.pdf",
+                    "Report draft.docx",
+                    "Annual report.pdf",
+                    "Expense report.xlsx",
+                    "Lab report 14.pdf",
+                    "Weekly report.md",
+                    "Bug report template.md",
+                    "Report cover.png",
+                ];
+                let files = names.map(|n| os::files::Hit { name: n.into(), path: format!(r"C:\Users\ada\Documents\{n}"), folder: false });
+                st.results.extend(files.iter().map(|f| crate::search::file_hit(st, f)).collect::<Vec<_>>());
+                crate::search::sort(&mut st.results);
+            }
+            if st.card != Some(What::Clips) {
+                st.selected = typed.map_or(st.selected, |_| 0);
+            }
+            if name.starts_with("search") {
+                What::Start
+            } else {
+                What::Launcher
+            }
+        }
+        "menu-end" => What::Menu(Menu::End(st.programs[0].clone())),
         "code" => What::Code,
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
@@ -158,26 +211,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
         "tray-quick" | "tray-pins" | "tray-bar" => {
-            for (id, label) in [
-                ("Microsoft.Windows.Explorer", "Explorer"),
-                (r"C:\Windows\System32\notepad.exe", "Notepad"),
-                (r"C:\Windows\System32\Taskmgr.exe", "Task Manager"),
-                ("MSEdge", "Microsoft Edge"),
-                (r"C:\Windows\System32\SnippingTool.exe", "Snipping Tool"),
-                (r"C:\Windows\System32\mstsc.exe", "Remote Desktop"),
-            ] {
-                let Some(p) = crate::icons::load(id, None) else { continue };
-                let i = st.tray.len();
-                st.icons.borrow_mut().insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
-                let mut icon = os::tray::Icon::default();
-                icon.tip = label.into();
-                icon.pin_key = id.into();
-                icon.image = Some(Arc::new(p));
-                st.tray.push(icon);
-                if matches!(i, 0 | 2 | 3) {
-                    st.cfg.bar.toggle_tray_pin(id);
-                }
-            }
+            trays(st);
             match name {
                 "tray-bar" => {
                     st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Ai));
@@ -241,6 +275,40 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+/// Programs in the background, with the icons of some that are on every computer.
+pub(crate) fn trays(st: &mut State) {
+    for (id, label) in [
+        ("Microsoft.Windows.Explorer", "Explorer"),
+        (r"C:\Windows\System32\notepad.exe", "Notepad"),
+        (r"C:\Windows\System32\Taskmgr.exe", "Task Manager"),
+        ("MSEdge", "Microsoft Edge"),
+        (r"C:\Windows\System32\SnippingTool.exe", "Snipping Tool"),
+        (r"C:\Windows\System32\mstsc.exe", "Remote Desktop"),
+    ] {
+        let Some(p) = crate::icons::load(id, None) else { continue };
+        let i = st.tray.len();
+        st.icons.borrow_mut().insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
+        let mut icon = os::tray::Icon::default();
+        icon.tip = label.into();
+        icon.pin_key = id.into();
+        icon.image = Some(Arc::new(p));
+        st.tray.push(icon);
+        if matches!(i, 0 | 2 | 3) {
+            st.cfg.bar.toggle_tray_pin(id);
+        }
+    }
+}
+pub(crate) fn bare(st: &mut State) {
+    (st.track, st.weather, st.timer, st.battery, st.mode) = (None, None, None, None, None);
+    (st.todos, st.notes, st.accounts, st.github, st.events, st.own) = Default::default();
+    (st.sound.sessions, st.net.networks, st.net.devices, st.plans) = Default::default();
+    st.wifi_ask = None;
+    st.screen = Default::default();
+    st.stash = Default::default();
+    st.cfg.weather.town = None;
+    st.cfg.feeds.github.clear();
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.
@@ -486,7 +554,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 }
 
 /// A made-up day, so that every view has something to show.
-fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
+pub(crate) fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
@@ -533,6 +601,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let notes = &mut st.apps[6];
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
     let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
+    st.habits.used(&ids[3], st.now);
     st.taskbar_pins = ids[..5].to_vec();
     st.tasks = ids
         .iter()
@@ -620,6 +689,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         .iter()
         .map(|p| os::stats::Process { exe: format!(r"C:\Windows\{}.exe", p.0), cpu: p.1, memory: p.2 << 20 })
         .collect();
+    st.programs = vec![os::stats::Program { exe: r"C:\Program Files\Google\Chrome\Application\chrome.exe".into(), ids: vec![(0, 0); 12] }];
     let utc = os::util::now();
     let note = |id, app: &str, aumid: &str, title: &str, body: &str, ago| os::notify::Note {
         id,
@@ -635,6 +705,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),
         note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room", 3000),
     ];
+    st.indexed = (1_284_930, false);
     st.code = Some(Code { digits: "482913".into(), from: "Messages".into(), copied: false, until: Instant::now() + Duration::from_secs(60) });
     for (t, k) in [
         (500, StashKind::Text("https://www.rust-lang.org/learn".into())),
@@ -666,7 +737,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, ..Default::default() };
-    st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
+    st.github = (0..366).map(|i| (day.add(i - 365), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);

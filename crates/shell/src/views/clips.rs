@@ -28,17 +28,26 @@ fn grid(st: &State) -> bool {
 }
 
 pub fn draw(ui: &mut Ui) {
+    inside(ui, ui.p.area().inset(PAD, PAD), true);
+}
+/// `field`: with one of its own. In the search the words are in its field already.
+pub(super) fn inside(ui: &mut Ui, mut a: Rect, field: bool) {
     let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
-    let mut top = a.cut_top(TOP);
+    let mut top = a.cut_top(if field { TOP } else { 38.0 });
     let sorts: Vec<_> = Sort::ALL.iter().map(|s| (sort_name(*s).to_string(), *s == st.sort, Act::Sort(*s))).collect();
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
-    ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
-    top.cut_right(10.0);
+    if field {
+        ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
+        top.cut_right(10.0);
+    }
     // What is kept for good stays, so there has to be something else to clear.
     if st.clips.iter().any(|id| st.stash.get(*id).is_some_and(|i| !i.pinned)) {
-        let b = top.cut_left(TOP);
-        top.cut_left(10.0);
+        let b = if field { top.cut_left(TOP) } else { top.cut_right(44.0) };
+        if field {
+            top.cut_left(10.0);
+        } else {
+            top.cut_right(8.0);
+        }
         // The shape of the field it stands next to.
         ui.p.fill(b, 14.0, c.well);
         ui.p.icon(g::DELETE, b, 16.0, c.dim);
@@ -46,7 +55,11 @@ pub fn draw(ui: &mut Ui) {
         // Without words on it, it says them when pointed at.
         ui.spot(b, clear, 14.0, Act::StashClear).tip = Some(clear.to_string());
     }
-    ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
+    if field {
+        ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
+    } else {
+        ui.segments_in(top, &sorts, 14.0, 11.0);
+    }
     a.cut_top(12.0);
 
     let mut foot = a.cut_bottom(20.0);

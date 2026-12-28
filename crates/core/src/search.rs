@@ -1,6 +1,9 @@
 //! Ranking for Start and Alt+Tab: accent-blind, forgiving, and fast enough to run on every key.
 
 pub fn fold(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
     match c.to_lowercase().next().unwrap_or(c) {
         'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ă' => 'a',
         'ć' | 'ç' | 'č' => 'c',
@@ -22,6 +25,14 @@ pub fn fold(c: char) -> char {
 
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
+    // Whatever matches has the letters of each word in this order. Most names do not, and are done with here.
+    let has = |word: &str| {
+        let mut rest = name.chars().map(fold);
+        word.chars().map(fold).all(|c| rest.any(|x| x == c))
+    };
+    if !query.split_whitespace().all(has) {
+        return None;
+    }
     let name: Vec<char> = name.chars().collect();
     let low: Vec<char> = name.iter().map(|&c| fold(c)).collect();
     let start = |i: usize| i == 0 || !low[i - 1].is_alphanumeric() || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit());
@@ -42,7 +53,7 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
     }
     let mut best: Option<i32> = None;
     for i in 0..=low.len() - n {
-        if low[i..i + n] == *q {
+        if low[i] == q[0] && low[i..i + n] == *q {
             let s = if i == 0 && n == low.len() {
                 1000
             } else if i == 0 {
@@ -98,6 +109,20 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
         _ => return None,
     };
     Some((name, format!("{base}{}", encode(rest))))
+}
+
+/// `kill chrome`: the name of what should end, without the `.exe` some are used to typing.
+pub fn end(query: &str) -> Option<&str> {
+    let (key, name) = query.trim().split_once(char::is_whitespace)?;
+    let name = name.trim();
+    let bare = name.len().checked_sub(4).filter(|&i| name.get(i..).is_some_and(|e| e.eq_ignore_ascii_case(".exe"))).map_or(name, |i| &name[..i]);
+    (key.eq_ignore_ascii_case("kill") && !bare.is_empty()).then_some(bare)
+}
+
+/// Parts of Windows that run as the user. Without them there is no typing, no desktop or no console, and nobody means
+/// them with a word like "host".
+pub fn part_of_windows(stem: &str) -> bool {
+    ["conhost", "ctfmon", "dwm", "fontdrvhost", "shellhost", "sihost", "svchost", "taskhostw", "winlogon"].iter().any(|n| stem.eq_ignore_ascii_case(n))
 }
 
 pub fn encode(s: &str) -> String {
@@ -162,5 +187,16 @@ mod tests {
         }
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
         assert_eq!(encode("zażółć"), "za%C5%BC%C3%B3%C5%82%C4%87");
+    }
+    #[test]
+    fn only_kill_and_a_name_ends_something() {
+        for (q, name) in
+            [("kill chrome", "chrome"), ("  KILL   visual studio ", "visual studio"), ("kill Źródło", "Źródło"), ("Kill メモ帳", "メモ帳"), ("kill notepad.EXE", "notepad"), ("kill a", "a")]
+        {
+            assert_eq!(end(q), Some(name), "{q}");
+        }
+        for q in ["", "kill", "kill  ", "killer", "killer app", "skill x", "kill.exe", "kill .exe", "how to kill time"] {
+            assert_eq!(end(q), None, "{q}");
+        }
     }
 }

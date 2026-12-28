@@ -7,6 +7,7 @@ use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::Version;
+use smooth_core::slash::{self, Group};
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -17,13 +18,13 @@ const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
-fn page(p: Page) -> (char, &'static str) {
+pub fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
-        Page::Search => (g::SEARCH, tr("Start and search")),
+        Page::Search | Page::Results | Page::Commands | Page::Start => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
@@ -45,7 +46,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     nav.cut_top(6.0);
     for x in Page::ALL {
         let r = nav.cut_top(40.0).inset(0.0, 1.5);
-        let on = x == p;
+        let on = x == p.listed();
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
@@ -65,6 +66,18 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
+    if p.listed() == Page::Search {
+        // They stay where they are while the page below them scrolls.
+        let part = |x: Page| match x {
+            Page::Results => tr("Results"),
+            Page::Commands => tr("Commands"),
+            Page::Start => tr("Start"),
+            _ => tr("Search"),
+        };
+        // The corners of the cards below, and of the gap of 3 inside them.
+        ui.segments_in(a.cut_top(38.0), &Page::SEARCH.map(|x| (part(x).to_string(), x == p, Act::Open(What::Settings(x)))), ROW_RADIUS, ROW_RADIUS - 3.0);
+        a.cut_top(8.0);
+    }
     // Measure the page by laying it out without painting.
     let h = {
         let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true };
@@ -77,6 +90,13 @@ pub fn draw(ui: &mut Ui, p: Page) {
 pub fn body(ui: &mut Ui, p: Page) {
     let a = ui.p.area();
     rows(&mut List { ui, a, dry: false }, p);
+}
+
+/// A long number in groups of three, with a space that is right in every language.
+fn grouped(n: usize) -> String {
+    let s = n.to_string();
+    let groups: Vec<&str> = s.as_bytes().rchunks(3).rev().filter_map(|g| std::str::from_utf8(g).ok()).collect();
+    groups.join("\u{202f}")
 }
 
 struct List<'u, 'a, 'p> {
@@ -159,6 +179,68 @@ impl List<'_, '_, '_> {
             if let Some(s) = self.ui.out.spots.last_mut() {
                 s.detail = title.into();
             }
+        }
+    }
+    /// Lines that only say something, in one card: a name, and what to press or to type.
+    fn table(&mut self, lines: &[(&str, &[&str])]) {
+        const LINE: f32 = 38.0;
+        let r = self.a.cut_top(lines.len() as f32 * LINE + 6.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let c = self.ui.c;
+        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        let mut rest = r.inset(ROW_PAD, 0.0);
+        for (n, (name, keys)) in lines.iter().enumerate() {
+            let mut q = rest.cut_top(LINE);
+            if n > 0 {
+                self.ui.p.fill(rect(q.x, q.y, q.w, 1.0), 0.0, c.line);
+            }
+            for key in keys.iter().rev() {
+                let w = self.ui.p.measure(key, 12.0, 600) + 16.0;
+                let k = q.cut_right(w).center(w, 24.0);
+                q.cut_right(6.0);
+                self.ui.p.fill(k, 7.0, c.track);
+                self.ui.center(key, k, 12.0, 600, c.dim);
+            }
+            self.ui.text(name, q, 13.0, 400, c.text);
+        }
+    }
+    /// What the search looks like, with a few things to type. A click opens it.
+    fn example(&mut self) {
+        let r = self.a.cut_top(142.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let c = self.ui.c;
+        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        let mut q = r.inset(ROW_PAD, 14.0);
+        self.ui.text(tr("Everything Smooth can do, from one box"), q.cut_top(18.0), 13.5, 600, c.text);
+        q.cut_top(10.0);
+        let field = q.cut_top(42.0);
+        self.ui.p.fill(field, 14.0, c.well);
+        let mut f = field.inset(14.0, 0.0);
+        self.ui.p.icon(g::SEARCH, f.cut_left(18.0), 15.0, c.dim);
+        f.cut_left(10.0);
+        for key in ["Space", "Alt"] {
+            let w = self.ui.p.measure(key, 11.5, 600) + 14.0;
+            let k = f.cut_right(w).center(w, 22.0);
+            f.cut_right(5.0);
+            self.ui.p.fill(k, 6.5, c.track);
+            self.ui.center(key, k, 11.5, 600, c.dim);
+        }
+        self.ui.text(tr("Search, or type / for everything"), f, 14.5, 400, c.faint);
+        self.ui.spot(field, tr("Open"), 14.0, Act::Open(What::Launcher)).detail = tr("Search").into();
+        q.cut_top(10.0);
+        for text in ["/music", "/weather", "/limits", "/vol 40", "/todo", "> ipconfig", "ext:pdf", "12*7"] {
+            let w = self.ui.p.measure(text, 12.0, 400) + 18.0;
+            if q.w < w {
+                break;
+            }
+            let k = q.cut_left(w).center(w, 24.0);
+            q.cut_left(7.0);
+            self.ui.p.fill(k, 12.0, c.track);
+            self.ui.center(text, k, 12.0, 400, c.dim);
         }
     }
     fn note(&mut self, s: &str) {
@@ -298,18 +380,54 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
         Page::Search => {
+            l.example();
+            l.toggle("Alt+Space", tr("Search in the middle of the screen. The menu of a window is then no longer on these keys"), cfg.general.alt_space, |c| c.general.alt_space ^= true);
+            l.section(tr("Shortcuts"));
+            l.table(&[(tr("Open"), &["Enter"]), (tr("Open a result as administrator"), &["Ctrl", "Enter"]), (tr("Menu"), &["Shift", "Enter"]), (tr("Choose"), &["↑", "↓"]), (tr("Close"), &["Esc"])]);
+        }
+        Page::Results => {
             l.section(tr("Search"));
+            l.toggle(tr("Find files"), if cfg.search.whole_disks { "" } else { tr("Uses the index Windows already keeps") }, cfg.search.files, |c| c.search.files ^= true);
+            if cfg.search.files {
+                let sub = match st.indexed {
+                    (n, true) => tr("Reading the disks: {} so far").replace("{}", &grouped(n)),
+                    (n, false) if n > 0 && cfg.search.whole_disks => tr("{} files and folders, listed on this PC only").replace("{}", &grouped(n)),
+                    _ => tr("Keeps a list of all names, so that nothing is missed").into(),
+                };
+                l.toggle(tr("On whole disks"), &sub, cfg.search.whole_disks, |c| c.search.whole_disks ^= true);
+            }
+            l.toggle(tr("Find bookmarks"), tr("From Chrome, Edge, Brave and Firefox, read only while Start is open"), cfg.search.bookmarks, |c| c.search.bookmarks ^= true);
             l.pick(
                 tr("Search the web with"),
                 "",
                 picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
             );
-            l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
+            l.toggle(tr("Learn what I open"), tr("What you open often comes first. This stays on this PC"), cfg.search.learn, |c| c.search.learn ^= true);
+            if !st.habits.is_empty() {
+                l.button(tr("What was learned"), "", tr("Forget"), Act::ForgetHabits);
+            }
+            l.section(tr("Good to know"));
+            l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
+            l.note(tr("Add “ext:pdf”, “size:>10mb” or “dm:week” to a search to find only such files."));
+        }
+        Page::Commands => {
+            l.note(tr("Type / in the search and one of these words, or its short form"));
+            for group in Group::ALL {
+                l.section(tr(group.name()));
+                let entries = || slash::ALL.iter().filter(|e| e.group == group);
+                let words: Vec<Vec<String>> =
+                    entries().map(|e| [format!("/{} {}", e.word, e.example), format!("/{}", e.short)].iter().map(|w| w.trim().to_string()).filter(|w| w.len() > 1).collect()).collect();
+                let keys: Vec<Vec<&str>> = words.iter().map(|w| w.iter().map(String::as_str).collect()).collect();
+                l.table(&entries().zip(&keys).map(|(e, k)| (tr(e.name), &k[..])).collect::<Vec<_>>());
+            }
+            l.section(tr("Good to know"));
+            l.note(tr("Start with “>” to run a command in a terminal."));
+            l.note(tr("Type “kill” and a name to end a program."));
+        }
+        Page::Start => {
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
-            l.section(tr("Good to know"));
-            l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
         Page::Alerts => {
             l.section(tr("Notifications"));
@@ -345,6 +463,7 @@ fn rows(l: &mut List, p: Page) {
                 cfg.general.clips_key,
                 |c| c.general.clips_key ^= true,
             );
+            l.toggle("Alt+Space", tr("Search in the middle of the screen. The menu of a window is then no longer on these keys"), cfg.general.alt_space, |c| c.general.alt_space ^= true);
             l.section(tr("All shortcuts"));
             for (k, t) in [
                 ("Win", tr("Start and search")),
@@ -526,4 +645,21 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_word_after_a_slash_has_a_translation() {
+        // These two are called the same everywhere.
+        let names = slash::ALL.iter().map(|e| e.name).filter(|n| !["GitHub", "Bluetooth"].contains(n)).chain(Group::ALL.map(Group::name));
+        let missing: Vec<_> = names.filter(|n| !smooth_core::i18n::known(n)).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+    #[test]
+    fn the_parts_of_the_search_belong_to_one_entry() {
+        assert!(Page::SEARCH.iter().all(|p| p.listed() == Page::Search && page(*p).1 == page(Page::Search).1));
+        assert!(Page::ALL.iter().all(|p| p.listed() == *p));
+    }
 }

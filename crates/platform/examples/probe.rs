@@ -7,6 +7,17 @@ fn show<T: std::fmt::Debug>(what: &'static str) -> Post<T> {
 fn wait(ms: u64) {
     std::thread::sleep(std::time::Duration::from_millis(ms));
 }
+/// Whether a file is what the filters ask for, by its metadata.
+fn fits(q: &smooth_core::query::Query, path: &str) -> bool {
+    let Ok(m) = std::fs::metadata(path) else { return false };
+    let day = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t| smooth_core::date::Date::of(util::to_local(t.as_secs() as i64)));
+    let ext = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase());
+    (q.exts.is_empty() || ext.is_some_and(|e| q.exts.contains(&e)))
+        && q.size.0.is_none_or(|n| m.len() >= n)
+        && q.size.1.is_none_or(|n| m.len() <= n)
+        && q.changed.0.is_none_or(|d| day >= Some(d))
+        && q.changed.1.is_none_or(|d| day <= Some(d))
+}
 fn main() {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
@@ -86,6 +97,8 @@ fn main() {
                 let t = Instant::now();
                 println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
             }
+            // What is in there is nobody's business.
+            "bookmarks" => println!("{} in {:?}", bookmarks::read().len(), t.elapsed()),
             "clip" => println!(
                 "{}",
                 match clipboard::read(0) {
@@ -103,7 +116,37 @@ fn main() {
                 }));
                 wait(2500);
             }
+            // With `SMOOTH_HOME` somewhere else, so that it does not get into the way of a Smooth that is running.
+            "index" => {
+                println!("changed: {} in {:?}, {:?}", index::update(), t.elapsed(), index::state());
+                for round in ["first", "again"] {
+                    for q in ["smooth", "invoice", "launcher.rs", "cargo.toml", "pdf", "slash", "ext:rs", "size:>1gb", "dm:today", "e"] {
+                        let t = Instant::now();
+                        let hits = index::search(q, 40, &|| true).unwrap_or_default();
+                        println!("{round} {q}: {} in {:?}", hits.len(), t.elapsed());
+                    }
+                }
+                let t = Instant::now();
+                println!("changed: {} in {:?}", index::update(), t.elapsed());
+                let t = Instant::now();
+                index::save();
+                println!("saved in {:?}", t.elapsed());
+            }
             "files" => {
+                // What follows is searched for, and what is found is compared with what the disk says. No names are shown.
+                let asked: Vec<String> = std::env::args().skip_while(|a| a != "files").skip(1).collect();
+                for q in &asked {
+                    let t = Instant::now();
+                    let eight = files::search(q, 8).map(|v| v.len());
+                    let took = t.elapsed();
+                    let hits = files::search(q, 400);
+                    let parsed = smooth_core::query::parse(q, smooth_core::date::Date::of(util::local_now()));
+                    let fit = hits.iter().flatten().filter(|h| fits(&parsed, &h.path)).count();
+                    println!("{q}: {:?} found, {fit} fit, the first eight: {eight:?} in {took:?}", hits.as_ref().map(|v| v.len()));
+                }
+                if !asked.is_empty() {
+                    return;
+                }
                 for q in ["smooth", "zdj", "pdf"] {
                     let t = Instant::now();
                     let r = files::search(q, 8);

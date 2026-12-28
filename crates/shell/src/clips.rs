@@ -116,7 +116,7 @@ impl App {
         if self.st.shot.is_some_and(|s| self.st.stash.get(s.id).is_none()) {
             self.drop_shot();
         }
-        if self.panel() == Some(&What::Clips) {
+        if self.viewing() == Some(&What::Clips) {
             self.list_clips();
         }
         self.unsaved.stash = true;
@@ -126,7 +126,7 @@ impl App {
     /// Large pictures come in one by one while somebody goes through the list.
     pub fn thin_out(&mut self) {
         let shot = self.st.shot.and_then(|s| Some(format!("{BIG}{}", self.st.stash.get(s.id)?.face()?)));
-        let open = matches!(self.panel(), Some(What::Clips | What::Shot));
+        let open = matches!(self.viewing(), Some(What::Clips | What::Shot));
         let mut icons = self.st.icons.borrow_mut();
         let n = icons.keys().filter(|k| k.starts_with(BIG)).count();
         if !open && n > 0 || n > LARGE {
@@ -165,7 +165,7 @@ impl App {
     }
     /// The pointer has moved: what it is on is selected.
     pub fn point_clip(&mut self) {
-        if self.panel() != Some(&What::Clips) || self.shown.menu.is_some() {
+        if self.viewing() != Some(&What::Clips) || self.shown.menu.is_some() {
             return;
         }
         let Some((h, slot, Some(place @ Place::Body(_)))) = self.hover else { return };
@@ -177,7 +177,7 @@ impl App {
     }
     /// The keyboard in the list; `false` when the key means nothing there.
     pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
-        if self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
+        if self.viewing() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
             return false;
         }
         let (n, at) = (self.st.clips.len(), self.st.selected);
@@ -203,7 +203,8 @@ impl App {
             }
             _ => {
                 let Some(id) = on else { return false };
-                let text = self.st.drafts.get(&Field::Clips);
+                // In the search in the middle of the screen the words are typed into its field, not into that of the list.
+                let text = self.st.drafts.get(&self.st.field.unwrap_or(Field::Clips));
                 let act = match k {
                     VK_RETURN if ctrl => Act::StashCopy(id),
                     VK_RETURN => Act::Paste(id),

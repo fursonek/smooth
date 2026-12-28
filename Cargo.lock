@@ -129,6 +129,7 @@ dependencies = [
 name = "smooth-core"
 version = "0.6.0"
 dependencies = [
+ "memchr",
  "serde",
  "serde_json",
  "smooth-shapes",

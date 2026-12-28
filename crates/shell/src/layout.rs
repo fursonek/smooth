@@ -1,7 +1,7 @@
 //! Where the islands of one screen go.
 use crate::state::State;
 use crate::ui::Ctx;
-use crate::views::bar;
+use crate::views::{bar, launcher as search};
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
 use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
@@ -107,13 +107,50 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
 
+/// The search in the middle of the screen: with all its results it would be in the middle, and the field is there from the start.
+pub fn launcher(ctx: Ctx, s: (f32, f32)) -> Rect {
+    let full = middle(ctx, (s.0, search::FULL));
+    rect(full.x, full.y, s.0, s.1.min((ctx.h - full.y - MARGIN).max(1.0)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::*;
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+    }
+    #[test]
+    fn the_field_stays_where_it_is_while_results_come() {
+        for (w, h) in [(1920.0, 1080.0), (1536.0, 960.0), (1097.0, 617.0), (3440.0, 1440.0), (500.0, 300.0)] {
+            let (ctx, mut st) = screen(w, h);
+            let empty = launcher(ctx, search::size(&st, ctx));
+            assert!((empty.cx() - w / 2.0).abs() <= 1.0);
+            st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("a"));
+            for n in 0..12 {
+                st.results = (0..n).map(|i| Hit { title: i.to_string(), sub: String::new(), icon: IconRef::Glyph('a'), act: Act::None, kind: "", more: vec![], score: 0 }).collect();
+                let r = launcher(ctx, search::size(&st, ctx));
+                assert_eq!((r.x, r.y, r.w), (empty.x, empty.y, empty.w), "{n} on {w}x{h}");
+                assert!(r.h > empty.h && r.bottom() <= h, "{n} on {w}x{h}");
+            }
+        }
+    }
+    #[test]
+    fn the_field_stays_where_it_is_under_every_card() {
+        for (w, h) in [(1920.0, 1080.0), (1536.0, 960.0), (1097.0, 617.0), (3440.0, 1440.0), (500.0, 300.0)] {
+            let (ctx, mut st) = screen(w, h);
+            let empty = launcher(ctx, search::size(&st, ctx));
+            for e in smooth_core::slash::ALL {
+                let typed = format!("/{}", e.word);
+                st.card = search::card(&typed);
+                st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new(&typed));
+                let r = launcher(ctx, search::size(&st, ctx));
+                assert_eq!((r.x, r.y, r.w), (empty.x, empty.y, empty.w), "{typed} on {w}x{h}");
+                assert!(r.h >= empty.h && r.bottom() <= h, "{typed} on {w}x{h}");
+            }
+        }
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()

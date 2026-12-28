@@ -16,6 +16,7 @@ extern "system" {
     fn sqlite3_finalize(st: *mut c_void) -> c_int;
 }
 const READONLY: c_int = 1;
+const URI: c_int = 0x40;
 const ROW: c_int = 100;
 const DONE: c_int = 101;
 
@@ -24,10 +25,19 @@ pub struct Db(*mut c_void);
 
 impl Db {
     pub fn open(path: &Path) -> Option<Db> {
-        let path = CString::new(path.to_string_lossy().as_bytes()).ok()?;
+        Db::with(&path.to_string_lossy(), READONLY)
+    }
+    /// For a program that keeps its file to itself while it runs. Nothing is locked and no file appears next to it, so
+    /// that program never notices. What it has not moved from its write-ahead log to the file yet is missing, and what
+    /// it writes at this very moment may make the question fail.
+    pub fn open_as_is(path: &Path) -> Option<Db> {
+        Db::with(&format!("file:{}?immutable=1", smooth_core::search::encode(&path.to_string_lossy())), READONLY | URI)
+    }
+    fn with(name: &str, flags: c_int) -> Option<Db> {
+        let name = CString::new(name).ok()?;
         // It has to be closed even when opening it failed.
         let mut db = Db(null_mut());
-        let ok = unsafe { sqlite3_open_v2(path.as_ptr(), &mut db.0, READONLY, null()) } == 0;
+        let ok = unsafe { sqlite3_open_v2(name.as_ptr(), &mut db.0, flags, null()) } == 0;
         ok.then_some(db)
     }
     /// Every value as text, nothing as an empty one. `arg` stands for `?1`. `None` when the
@@ -64,6 +74,17 @@ unsafe fn text(st: *mut c_void, i: c_int) -> String {
         return String::new();
     }
     String::from_utf8_lossy(std::slice::from_raw_parts(p, n as usize)).into_owned()
+}
+
+#[cfg(test)]
+impl Db {
+    /// A database to try things with, filled by `sql`, one statement each.
+    pub fn made(path: &Path, sql: &[&CStr]) -> Db {
+        const READWRITE_CREATE: c_int = 6;
+        let db = Db::with(&path.to_string_lossy(), READWRITE_CREATE).unwrap();
+        assert!(sql.iter().all(|s| db.rows(s, 0).is_some()));
+        db
+    }
 }
 
 #[cfg(test)]

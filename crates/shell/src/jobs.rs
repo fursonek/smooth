@@ -43,6 +43,8 @@ pub enum Msg {
     Icon(String, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
+    /// Windows did not start a command, and why.
+    NotRun(String),
     Apps(Vec<os::apps::App>),
     /// Installed apps changed on this computer.
     AppsChanged,
@@ -50,7 +52,11 @@ pub enum Msg {
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
+    Bookmarks(Vec<smooth_core::bookmarks::Bookmark>),
     Files(String, Vec<os::files::Hit>),
+    /// The list of all files is up to date, and whether it was not before.
+    Indexed(bool),
+    Programs(Vec<os::stats::Program>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
@@ -289,19 +295,44 @@ pub fn recent(link: &Link) {
     let link = link.clone();
     thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
 }
+pub fn bookmarks(link: &Link) {
+    let link = link.clone();
+    thread("bookmarks", move || link.send(Msg::Bookmarks(os::bookmarks::read())));
+}
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
 }
 
+pub fn programs(link: &Link) {
+    let link = link.clone();
+    thread("programs", move || link.send(Msg::Programs(os::stats::programs())));
+}
+
 static QUERY: AtomicU64 = AtomicU64::new(0);
-pub fn files(link: &Link, query: String) {
+pub fn index(link: &Link) {
+    let link = link.clone();
+    thread("index", move || {
+        link.send(Msg::Indexed(os::index::update()));
+    });
+}
+pub fn forget_index() {
+    thread("index", os::index::off);
+}
+/// `all`: in our own list, if there is one yet.
+pub fn files(link: &Link, query: String, all: bool) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
         const MAX: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
+        if let Some(hits) = all.then(|| os::index::search(&query, 30, &current)).flatten() {
+            if current() {
+                link.send(Msg::Files(query, hits));
+            }
+            return;
+        }
         let mut hits = os::files::search(&query, MAX).unwrap_or_default();
         if current() {
             link.send(Msg::Files(query.clone(), hits.clone()));

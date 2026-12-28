@@ -110,13 +110,13 @@ impl TextBox {
         self.anchor = self.caret;
         self.preedit = None;
     }
+    /// Nothing that is typed here is longer; a whole log pasted by mistake is.
+    pub const MOST: usize = 2000;
     pub fn insert(&mut self, s: &str) {
         // One line only: pasted line breaks become spaces.
         let clean = Self::clean_line(s);
         let (a, b) = self.selection();
-        // Nothing that is typed here is longer; a whole log pasted by mistake is.
-        const MOST: usize = 2000;
-        let clean: String = clean.chars().take(MOST.saturating_sub(self.len() - (b - a))).collect();
+        let clean: String = clean.chars().take(Self::MOST.saturating_sub(self.len() - (b - a))).collect();
         self.replace(a, b, &clean);
     }
     fn to(&self, m: Move) -> usize {

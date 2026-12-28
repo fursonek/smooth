@@ -6,7 +6,7 @@ use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
-use crate::views::topic;
+use crate::views::{launcher, topic};
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
@@ -15,11 +15,12 @@ use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, 
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
+use smooth_core::slash;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
 use smooth_core::usage::{self, Turn};
-use smooth_core::{rect, Rect};
+use smooth_core::{command, rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
@@ -64,6 +65,10 @@ pub enum Tick {
     Switcher,
     Apps,
     Files,
+    /// See what has changed on the disks, before their journals run over.
+    Index,
+    /// How far the list of files has come, for whoever is looking.
+    Indexing,
     Towns,
     Rescan,
     Weather,
@@ -107,6 +112,7 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    pub habits: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -260,6 +266,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.habits = store::load(&file("habits.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -351,6 +358,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
+        a.after(Tick::Index, 5000);
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
@@ -430,6 +438,10 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        // Start goes in several ways, and the answer may come after it. Bookmarks do not stay in any of them.
+        if !self.st.bookmarks.is_empty() && !(self.st.cfg.search.bookmarks && self.panel().is_some_and(What::searches)) {
+            (self.st.bookmarks, self.st.results) = (Vec::new(), Vec::new());
+        }
         if self.dirty != 0 {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
@@ -488,7 +500,7 @@ impl App {
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-        let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
+        let widget = match self.viewing() {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
@@ -510,7 +522,7 @@ impl App {
             self.cancel(Tick::Stats);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let home = self.music_in_view();
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -556,10 +568,10 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.music_in_view() { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
-                let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
+                let widget = match self.viewing() {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
@@ -634,8 +646,26 @@ impl App {
             }
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q);
+                if smooth_core::search::end(&q).is_some() {
+                    jobs::programs(&self.link);
+                } else {
+                    self.st.programs.clear();
+                }
+                if self.st.cfg.search.files && q.chars().count() >= 2 && command::typed(&q).is_none() && slash::typed(&q).is_none() {
+                    jobs::files(&self.link, q, self.st.cfg.search.whole_disks);
+                }
+            }
+            Tick::Index => {
+                if self.whole_disks() {
+                    jobs::index(&self.link);
+                    self.later(Tick::Index, 10 * 60_000);
+                }
+            }
+            Tick::Indexing => {
+                self.st.indexed = smooth_platform::index::state();
+                self.dirty |= topic::VIEW;
+                if self.st.indexed.1 && matches!(self.panel(), Some(What::Settings(_))) {
+                    self.after(Tick::Indexing, 1000);
                 }
             }
             Tick::Towns => {
@@ -645,7 +675,7 @@ impl App {
                 }
             }
             Tick::Rescan => {
-                let cmd = match self.panel() {
+                let cmd = match self.viewing() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
                     Some(What::Quick(Quick::Bluetooth)) => net::Cmd::Devices,
                     _ => return,
@@ -704,12 +734,13 @@ impl App {
                     self.thin_out();
                     self.gfx.trim();
                     util::give_back();
+                    smooth_platform::index::rest();
                 }
             }
             Tick::TrayClick => {
                 self.tray_click = None;
                 let ours = self.screens.iter().any(|s| s.input == wins::foreground());
-                if !ours && !self.soft && self.tray_menu.is_none() && self.panel().is_some_and(|p| matches!(p, What::Quick(_))) {
+                if !ours && !self.soft && self.tray_menu.is_none() && self.viewing().is_some_and(|p| matches!(p, What::Quick(_))) {
                     self.close(false);
                 }
             }
@@ -736,8 +767,8 @@ impl App {
                 }
                 // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
-                // What is in the middle of the screen is a window of its own, and stays next to the others.
-                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
+                // What is in the middle of the screen is a window of its own, and stays next to the others. A search is over then.
+                if !on && !self.soft && here(&self.shown.panel) && self.panel().is_none_or(|w| w.searches() || !in_the_middle(w)) {
                     self.close(false);
                 } else if !on {
                     if here(&self.shown.menu) {
@@ -809,6 +840,9 @@ impl App {
             Ev::Ending => {
                 self.screen_time();
                 self.save();
+                if self.whole_disks() {
+                    smooth_platform::index::save();
+                }
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
@@ -1048,6 +1082,7 @@ impl App {
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }
+            Msg::NotRun(e) => self.say(tr("That did not work"), &e),
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
@@ -1083,11 +1118,33 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
+            Msg::Bookmarks(v) => {
+                st.bookmarks = v;
+                self.refresh_search();
+                self.dirty |= topic::SEARCH;
+            }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
+                    let files: Vec<_> = v.iter().map(|f| crate::search::file_hit(st, f)).collect();
+                    st.results.extend(files);
                     crate::search::sort(&mut st.results);
+                    self.dirty |= topic::SEARCH;
+                }
+            }
+            Msg::Indexed(new) => {
+                st.indexed = smooth_platform::index::state();
+                self.dirty |= topic::VIEW;
+                // What was typed before that may have missed the newest files.
+                if new && self.panel().is_some_and(What::searches) && !self.st.draft(Field::Search).trim().is_empty() {
+                    self.later(Tick::Files, 0);
+                }
+            }
+            Msg::Programs(v) => {
+                // Start may be closed by now, or something else be typed.
+                if self.panel().is_some_and(What::searches) && smooth_core::search::end(self.st.draft(Field::Search)).is_some() {
+                    self.st.programs = v;
+                    self.refresh_search();
                     self.dirty |= topic::SEARCH;
                 }
             }
@@ -1319,7 +1376,8 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        keys::ALT_SPACE.store(on && g.alt_space, Relaxed);
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || g.alt_space) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1367,7 +1425,7 @@ impl App {
         self.later(Tick::Apps, ms);
     }
     fn refresh_search(&mut self) {
-        if self.panel() != Some(&What::Start) {
+        if !self.panel().is_some_and(What::searches) {
             return;
         }
         let q = self.st.draft(Field::Search).to_string();
@@ -1375,7 +1433,10 @@ impl App {
             return;
         }
         self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
-        self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+        // With the list of what was copied, the selection is one of that list.
+        if self.st.card != Some(What::Clips) {
+            self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+        }
     }
 
     /// Exchange pins that cannot be started for the apps they stand for.
@@ -1602,6 +1663,48 @@ impl App {
     pub fn panel(&self) -> Option<&What> {
         self.shown.panel.as_ref().map(|p| &p.what)
     }
+    /// What is being looked at: the card in the search, or else the panel. Whatever costs something while a panel
+    /// is open asks this, so that a card is as live as its panel, and no longer.
+    pub fn viewing(&self) -> Option<&What> {
+        launcher::viewing(&self.st, self.panel())
+    }
+    fn whole_disks(&self) -> bool {
+        self.st.cfg.search.files && self.st.cfg.search.whole_disks
+    }
+    fn music_in_view(&self) -> bool {
+        matches!(self.viewing(), Some(What::Home | What::Part(Part::Music)))
+    }
+    /// The card in the search follows what is typed. What the card before it had started stops.
+    pub fn follow_card(&mut self) {
+        if self.panel() != Some(&What::Launcher) {
+            return;
+        }
+        let typed = self.st.draft(Field::Search);
+        let card = launcher::card(typed);
+        let words = match slash::typed(typed) {
+            Some(slash::Typed::Word(_, arg)) => arg.to_string(),
+            _ => String::new(),
+        };
+        if card != self.st.card {
+            self.show_focus(None);
+            self.st.mixer = false;
+            self.forget_password();
+            self.cancel(Tick::Rescan);
+            let _ = self.to.audio.send(audio::Cmd::Watch(false));
+            self.st.card = card.clone();
+            if let Some(w) = &card {
+                self.prepare(w);
+                // The list of what was copied takes the keyboard when it is a panel; here the search keeps it.
+                self.set_field(Some(Field::Search));
+            }
+            self.thin_out();
+            self.dirty |= topic::VIEW;
+        }
+        if card == Some(What::Clips) && self.st.draft(Field::Clips) != words {
+            self.st.drafts.insert(Field::Clips, TextBox::new(&words));
+            self.first_clip();
+        }
+    }
     /// The screen to open something on when nobody said which.
     pub fn here(&self) -> isize {
         let (x, y) = util::cursor();
@@ -1644,7 +1747,7 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
-        if self.game && matches!(what, What::Start | What::Switcher) {
+        if self.game && (what.searches() || what == What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
                 screen.vanish(false);
             }
@@ -1659,6 +1762,10 @@ impl App {
         self.set_field(None);
         if fresh {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
+        }
+        // A card belongs to the search it was typed in.
+        if fresh || what != What::Launcher {
+            self.st.card = None;
         }
         if fresh || was {
             self.prepare(&what);
@@ -1692,10 +1799,11 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
+        self.st.programs.clear();
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
-            What::Start => {
+            What::Start | What::Launcher => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
@@ -1703,9 +1811,13 @@ impl App {
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
                 }
+                if self.st.cfg.search.bookmarks {
+                    jobs::bookmarks(&self.link);
+                }
+                self.later(Tick::Index, 0);
             }
             What::Clips => self.open_clips(),
-            What::Home => {
+            What::Home | What::Part(Part::Calendar) => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
@@ -1735,6 +1847,7 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
+                self.later(Tick::Indexing, 0);
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
@@ -1757,6 +1870,8 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.forget_password();
+        self.st.programs.clear();
+        self.st.card = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
@@ -1876,7 +1991,7 @@ impl App {
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {
-        self.panel() == Some(&What::Quick(Quick::Main))
+        matches!(self.viewing(), Some(What::Quick(Quick::Main))) || self.viewing() == Some(&What::Quick(Quick::Tray)) && self.panel() == Some(&What::Launcher)
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
@@ -1993,6 +2108,10 @@ impl App {
     fn agents(&mut self, now: Option<Vec<Agent>>) {
         let was = std::mem::replace(&mut self.st.agents, now);
         self.dirty |= topic::APPS | topic::PILL;
+        if matches!(slash::typed(self.st.draft(Field::Search)), Some(slash::Typed::Word(slash::Word::Agents, _))) {
+            self.refresh_search();
+            self.dirty |= topic::SEARCH;
+        }
         let (Some(was), Some(now)) = (was, &self.st.agents) else { return };
         let mut news = smooth_core::agents::news(&was, now);
         news.retain(|a| a.phase.wanted(self.st.cfg.alerts.agents));
@@ -2134,11 +2253,21 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.alt_space, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
+        }
+        let whole = |c: &Config| c.search.files && c.search.whole_disks;
+        if whole(&was) != whole(&now) {
+            if whole(&now) {
+                self.later(Tick::Index, 0);
+                self.later(Tick::Indexing, 300);
+            } else {
+                self.cancel(Tick::Index);
+                jobs::forget_index();
+            }
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
@@ -2204,6 +2333,9 @@ impl App {
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();
         }
+        if u.habits {
+            ok &= store::save(&file("habits.json"), &st.habits).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -2217,6 +2349,9 @@ impl App {
     fn leave(&mut self) {
         self.screen_time();
         self.save();
+        if self.whole_disks() {
+            smooth_platform::index::save();
+        }
         audio::stop_listening();
         keys::stop();
         tray::stop();

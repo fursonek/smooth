@@ -645,7 +645,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start => Some(Field::Search),
+            What::Start | What::Launcher => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             _ => None,
         }
@@ -772,8 +772,22 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
-                (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
-                self.later(Tick::Files, 120);
+                self.follow_card();
+                // Down a long list of words, the new first one must be in view.
+                self.reveal = true;
+                self.st.results = crate::search::results(&self.st, self.st.draft(f));
+                // The list of what was copied has chosen one by itself.
+                if self.st.card != Some(What::Clips) {
+                    self.st.selected = 0;
+                }
+                // Our own list answers at once; the index of Windows should not be asked with every key.
+                self.later(Tick::Files, if self.st.indexed.0 > 0 && !self.st.indexed.1 { 20 } else { 120 });
+                // Something may have been saved since the search was opened.
+                self.later(Tick::Index, 300);
+                // At once the first time, so that a quick Enter is less likely to find only the web.
+                if self.st.programs.is_empty() && smooth_core::search::end(self.st.draft(f)).is_some() {
+                    crate::jobs::programs(&self.link);
+                }
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => self.later(Tick::Towns, 350),
@@ -796,7 +810,8 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        // A card has fields of its own, and Enter there is not for the results.
+        let searching = self.panel().is_some_and(What::searches) && !self.st.draft(Field::Search).trim().is_empty() && matches!(self.st.field, None | Some(Field::Search));
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
@@ -818,21 +833,31 @@ impl App {
             _ if self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
+            VK_DOWN if searching && self.focus.is_none() && self.st.card.is_some() => return self.step(1),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
+                let n = crate::views::start::shown(&self.st);
                 if n > 0 {
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
+                    self.reveal = true;
                     self.dirty |= topic::SEARCH;
                 }
                 return;
             }
             VK_RETURN if self.focus.is_none() => {
-                if searching {
-                    let hit = self.st.results.get(self.st.selected).cloned();
-                    if let Some(h) = hit {
-                        let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_))).map(|m| m.2.clone());
-                        self.act(admin.unwrap_or(h.act), self.keyboard());
+                // With a card and nothing to run, Enter is for the card.
+                if searching && self.st.card.is_some() && self.st.results.is_empty() {
+                    if self.st.card == Some(What::Part(Part::Music)) && self.st.track.is_some() {
+                        self.act(Act::Media(smooth_platform::media::Cmd::Toggle), self.keyboard());
+                    } else {
+                        self.step(1);
                     }
+                } else if searching && shift {
+                    self.result_menu();
+                } else if searching {
+                    // A question about the result belongs next to it, not at the bar.
+                    let asks = self.st.results.get(self.st.selected).is_some_and(|h| matches!(h.act, Act::Open(What::Menu(_))));
+                    let at = self.chosen().filter(|_| asks).map_or_else(|| self.keyboard(), |c| c.1);
+                    self.open_result(self.st.selected, ctrl, at);
                 } else if let Some(f) = self.st.field {
                     self.submit(f);
                 } else if let Some(What::Welcome(n)) = self.panel() {
@@ -954,6 +979,21 @@ impl App {
         }
         crate::uia::focused(self);
     }
+    /// What else can be done with the chosen result, for those who have no card next to it.
+    fn result_menu(&mut self) {
+        if let Some((menu, at)) = self.chosen() {
+            self.act(menu, at);
+        }
+    }
+    /// The menu of the chosen result, and where that is.
+    fn chosen(&self) -> Option<(Act, At)> {
+        let (n, slot) = self.front()?;
+        let chosen = |s: &crate::ui::Spot| matches!(s.act, Act::Result(i) if i == self.st.selected);
+        let surface = self.screens[n].surface(slot)?;
+        let place = surface.page.order().into_iter().find(|p| surface.page.spot(*p).is_some_and(chosen))?;
+        let (s, r) = self.screens[n].spot(slot, place)?;
+        Some((s.alt.clone(), At { monitor: self.screens[n].m.id, slot, from: r, x: r.x, y: r.bottom() }))
+    }
     fn press_focus(&mut self, menu: bool) {
         let Some((w, slot, p)) = self.focus else { return };
         let Some(n) = self.index(w) else { return };
@@ -1043,6 +1083,7 @@ impl App {
         match k {
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
+            Key::Launcher => toggle(self, What::Launcher, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
