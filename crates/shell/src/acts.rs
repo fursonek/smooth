@@ -129,6 +129,15 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::SnapGroup(group) => {
+                self.close(false);
+                for h in group.into_iter().rev() {
+                    if wins::exists(h) {
+                        wins::activate(h);
+                    }
+                }
+                self.after(Tick::Windows, 200);
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);

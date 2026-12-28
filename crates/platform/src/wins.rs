@@ -201,6 +201,18 @@ pub fn pid(h: HWND) -> u32 {
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
+pub fn snapped(h: isize) -> Option<Rect> {
+    unsafe {
+        let w = hwnd(h);
+        if !IsWindowArranged(w).as_bool() {
+            return None;
+        }
+        let mut r = RECT::default();
+        DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+        (r.right > r.left && r.bottom > r.top).then(|| rect(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32))
+    }
+}
+
 pub fn activate(h: isize) {
     unsafe {
         let w = hwnd(h);

@@ -1426,9 +1426,21 @@ impl App {
             // Its picture was looked for while there was no window to ask.
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
         }
-        if tasks != st.tasks || list != st.wins {
+        let mut snapped = HashMap::new();
+        for w in &list {
+            let bounds = if w.minimized {
+                st.wins.iter().find(|old| old.hwnd == w.hwnd && old.pid == w.pid && old.monitor == w.monitor).and_then(|_| st.snapped.get(&w.hwnd).copied())
+            } else {
+                wins::snapped(w.hwnd)
+            };
+            if let Some(r) = bounds {
+                snapped.insert(w.hwnd, r);
+            }
+        }
+        if tasks != st.tasks || list != st.wins || snapped != st.snapped {
             self.dirty |= topic::APPS;
         }
+        st.snapped = snapped;
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
@@ -1684,6 +1696,9 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        if matches!(what, What::Windows(_)) {
+            self.windows();
+        }
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -1704,6 +1719,7 @@ impl App {
                     jobs::recent(&self.link);
                 }
             }
+            What::Windows(_) => self.windows(),
             What::Clips => self.open_clips(),
             What::Home => {
                 self.st.day = self.st.today();

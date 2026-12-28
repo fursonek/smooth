@@ -21,7 +21,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
-            let n = st.windows_on(id, ctx.monitor).len().max(1);
+            let list = st.windows_on(id, ctx.monitor);
+            let n = (list.len() + snap_groups(st, &list).len()).max(1);
             let cols = n.min(4) as f32;
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
@@ -462,6 +463,60 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
     (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next)).then_some(p)
 }
 
+fn snap_groups<'a>(st: &'a State, list: &[&Win]) -> Vec<Vec<(&'a Win, Rect)>> {
+    let snapped: Vec<_> = st.wins.iter().filter(|w| !st.owner.get(&w.hwnd).is_some_and(|id| st.cfg.bar.hidden_apps.contains(id))).filter_map(|w| Some((w, *st.snapped.get(&w.hwnd)?))).collect();
+    let frames: Vec<_> = snapped.iter().map(|(w, r)| (w.monitor, *r)).collect();
+    smooth_core::snap::groups(&frames)
+        .into_iter()
+        .filter_map(|indices| {
+            let mut group: Vec<_> = indices.iter().map(|&i| snapped[i]).collect();
+            let first = group.iter().position(|(w, _)| list.iter().any(|app| app.hwnd == w.hwnd))?;
+            group.swap(0, first);
+            Some(group)
+        })
+        .collect()
+}
+fn group_preview(ui: &mut Ui, group: &[(&Win, Rect)], r: Rect) {
+    let c = ui.c;
+    let label = tr("Snap group");
+    let names = group.iter().map(|(w, _)| w.title.as_str()).collect::<Vec<_>>().join(" · ");
+    let act = Act::SnapGroup(group.iter().map(|(w, _)| w.hwnd).collect());
+    ui.spot(r, &format!("{label} · {names}"), 15.0, act);
+    let mut head = rect(r.x + 10.0, r.y + 4.0, r.w - 20.0, 28.0);
+    for (win, _) in group.iter().take(5).rev() {
+        if let Some(id) = ui.st.owner.get(&win.hwnd) {
+            ui.picture(&IconRef::App(id.clone()), head.cut_right(21.0).center(16.0, 16.0));
+        }
+    }
+    ui.text(label, head, 12.0, 600, c.text);
+    let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
+    if shot.h <= 0.0 {
+        return;
+    }
+    ui.p.fill(shot, 9.0, c.card);
+    let mut bounds = group[0].1;
+    for (_, b) in &group[1..] {
+        let x = bounds.x.min(b.x);
+        let y = bounds.y.min(b.y);
+        bounds = rect(x, y, bounds.right().max(b.right()) - x, bounds.bottom().max(b.bottom()) - y);
+    }
+    let k = (shot.w / bounds.w).min(shot.h / bounds.h);
+    let area = shot.center(bounds.w * k, bounds.h * k);
+    for (win, b) in group {
+        let cell = rect(area.x + (b.x - bounds.x) * k, area.y + (b.y - bounds.y) * k, b.w * k, b.h * k).inset(1.5, 1.5);
+        if cell.w <= 0.0 || cell.h <= 0.0 {
+            continue;
+        }
+        if !win.minimized {
+            ui.out.thumbs.push((win.hwnd, cell));
+        } else if let Some(id) = ui.st.owner.get(&win.hwnd) {
+            ui.p.fill(cell, 6.0, c.track);
+            let size = 28.0f32.min(cell.w).min(cell.h);
+            ui.picture(&IconRef::App(id.clone()), cell.center(size, size));
+        }
+    }
+}
+
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
@@ -474,16 +529,21 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
-    let rows = list.len().div_ceil(4).max(1);
+    let groups = snap_groups(st, &list);
+    let rows = (list.len() + groups.len()).div_ceil(4).max(1);
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
+    let card = |n: usize| rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
+        let r = card(n);
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
         }
         ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
         preview(ui, w, r, true, player);
+    }
+    for (n, group) in groups.iter().enumerate() {
+        group_preview(ui, group, card(list.len() + n));
     }
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.
@@ -557,6 +617,18 @@ mod tests {
     }
 
     #[test]
+    fn hidden_neighbors_do_not_appear_in_snap_previews() {
+        let mut st = example();
+        st.owner.insert(2, "Work".into());
+        st.wins.push(Win { hwnd: 2, ..st.wins[0].clone() });
+        st.snapped.insert(1, rect(0.0, 0.0, 900.0, 1080.0));
+        st.snapped.insert(2, rect(900.0, 0.0, 1020.0, 1080.0));
+        assert_eq!(snap_groups(&st, &[&st.wins[0]]).len(), 1);
+        st.cfg.bar.hidden_apps.push("Work".into());
+        assert!(snap_groups(&st, &[&st.wins[0]]).is_empty());
+    }
+
+    #[test]
     fn shared_executable_does_not_target_another_profile() {
         let mut st = example();
         st.owner.insert(2, "Work".into());
@@ -594,6 +666,32 @@ mod tests {
         assert!(preview_player(&st, "Player").is_none());
         st.players[0].can_next = true;
         assert!(preview_player(&st, "Player").is_some());
+    }
+
+    #[test]
+    fn group_cards_follow_snap_geometry_and_keep_individual_windows() {
+        let mut st = example();
+        for h in 2..=6 {
+            st.wins.push(Win { hwnd: h, monitor: if h == 6 { 2 } else { 1 }, minimized: h == 2, ..st.wins[0].clone() });
+            st.owner.insert(h, if h == 4 { "Player" } else { "Other" }.into());
+        }
+        let left = rect(-1920.0, 0.0, 960.0, 1080.0);
+        let right = rect(-960.0, 0.0, 960.0, 1080.0);
+        st.snapped.insert(1, left);
+        st.snapped.insert(6, right);
+        let groups = |st: &State, id: &str| snap_groups(st, &st.windows_on(id, 1)).into_iter().map(|g| g.iter().map(|(w, _)| w.hwnd).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert!(groups(&st, "Player").is_empty());
+        st.snapped.insert(2, right);
+        assert_eq!(groups(&st, "Player"), vec![vec![1, 2]]);
+        assert_eq!(groups(&st, "Other"), vec![vec![2, 1]]);
+        st.snapped.insert(2, rect(-960.0, 0.0, 960.0, 540.0));
+        st.snapped.insert(4, rect(-960.0, 540.0, 960.0, 540.0));
+        st.snapped.insert(5, right);
+        assert_eq!(groups(&st, "Player"), vec![vec![1, 2, 4]]);
+        assert_eq!(st.windows_on("Player", 1).len(), 2);
+        st.snapped.remove(&1);
+        st.snapped.remove(&4);
+        assert!(groups(&st, "Player").is_empty());
     }
 
     #[test]

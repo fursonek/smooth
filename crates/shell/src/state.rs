@@ -172,6 +172,7 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    SnapGroup(Vec<isize>),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -357,6 +358,7 @@ pub struct State {
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
+    pub snapped: HashMap<isize, smooth_core::Rect>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     pub names: HashMap<String, String>,
@@ -449,6 +451,7 @@ impl State {
             user: String::new(),
             apps: vec![],
             wins: vec![],
+            snapped: HashMap::new(),
             owner: Default::default(),
             names: Default::default(),
             active: 0,
