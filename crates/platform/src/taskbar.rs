@@ -43,6 +43,16 @@ pub fn explorer_bars() -> Vec<HWND> {
 const RUN: usize = 401;
 const SHOW_DESKTOP: usize = 407;
 
+const SC_TASKLIST: usize = 0xF130;
+
+/// Close Windows Start if it is open. Posting SC_TASKLIST to Explorer's taskbar toggles it.
+pub fn close_windows_start() -> bool {
+    if !crate::wins::start_open_any() {
+        return false;
+    }
+    explorer_bars().first().is_some_and(|bar| unsafe { PostMessageW(Some(*bar), WM_SYSCOMMAND, WPARAM(SC_TASKLIST), LPARAM(0)).is_ok() })
+}
+
 fn command(bar: HWND, id: usize) -> bool {
     unsafe { PostMessageW(Some(bar), WM_COMMAND, WPARAM(id), LPARAM(0)).is_ok() }
 }

@@ -262,15 +262,38 @@ pub fn reveal(path: &str) {
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
 
+/// Grant this process the right to bring a window to the foreground.
+/// When an elevated application or game is in the background, Windows refuses `SetForegroundWindow`.
+/// Registering an unassigned hotkey and simulating its press via `SendInput` causes Windows to transfer
+/// foreground permission to our thread.
+pub fn allow_foreground() {
+    const UNASSIGNED: VIRTUAL_KEY = VIRTUAL_KEY(0x97);
+    const HOTKEY_ID: i32 = 0x534d; // "SM"
+    unsafe {
+        if RegisterHotKey(None, HOTKEY_ID, MOD_NOREPEAT, UNASSIGNED.0 as u32).is_ok() {
+            let inputs = [
+                INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: UNASSIGNED, dwFlags: Default::default(), dwExtraInfo: crate::keys::OURS, ..Default::default() } } },
+                INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: UNASSIGNED, dwFlags: KEYEVENTF_KEYUP, dwExtraInfo: crate::keys::OURS, ..Default::default() } } },
+            ];
+            SendInput(&inputs, size_of::<INPUT>() as i32);
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, WM_HOTKEY, WM_HOTKEY, PM_REMOVE).as_bool() {}
+            let _ = UnregisterHotKey(None, HOTKEY_ID);
+        }
+    }
+}
+
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
     unsafe {
         // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
         // programs; then only the way Alt+Tab goes is open.
         let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
-        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
-            let _ = SetForegroundWindow(w);
-        } else {
+        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 && SetForegroundWindow(w).as_bool() {
+            return;
+        }
+        allow_foreground();
+        if !SetForegroundWindow(w).as_bool() {
             SwitchToThisWindow(w, true);
         }
     }

@@ -118,6 +118,7 @@ struct On {
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
     deaf: bool,
+    fullscreen: bool,
 }
 
 /// The modifiers as Windows sees them.
@@ -198,7 +199,7 @@ impl Machine {
                     if !was && !self.win {
                         let with = self.alt || self.shift || self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
                         (self.win, self.win_async, self.used, self.with, self.kept, self.win_at) = (true, false, false, with, false, now);
-                        self.hidden = on.deaf && (on.win || on.win_only);
+                        self.hidden = (on.deaf || on.fullscreen) && (on.win || on.win_only);
                     }
                     if self.hidden {
                         self.win_at = now;
@@ -209,7 +210,7 @@ impl Machine {
                     let active = std::mem::replace(&mut self.win, false);
                     if active && !self.used && (on.win || on.win_only || self.kept) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
-                        out.mask = true;
+                        out.mask = !self.hidden;
                         if !self.kept && !self.with {
                             out.key = Some(Key::Win);
                         }
@@ -257,7 +258,7 @@ impl Machine {
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
         }
         // Ctrl+Esc is the standard Windows fallback for Start; Ctrl+Shift+Esc stays Task Manager.
-        if on.win && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
+        if (on.win || on.win_only) && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
             return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Win) };
         }
         if on.switching && self.alt {
@@ -268,7 +269,7 @@ impl Machine {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
                 self.kept = true;
-                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
+                return Verdict { swallow: true, mask: down && !was && !self.hidden, key: (down && !was).then_some(Key::Sound) };
             }
             if !self.alt && !ctrl {
                 let k = match vk {
@@ -285,7 +286,7 @@ impl Machine {
                 if let Some(k) = k {
                     self.kept = true;
                     // At once: under load the release of Win may get to Windows without us.
-                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
+                    return Verdict { swallow: true, mask: down && !was && !self.hidden, key: (down && !was).then_some(k) };
                 }
             }
             if down {
@@ -316,7 +317,7 @@ thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
 }
 
-const OURS: usize = 0x534d_4f4f;
+pub const OURS: usize = 0x534d_4f4f;
 
 /// False if Windows did not take it.
 fn mask_key() -> bool {
@@ -345,6 +346,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
+                let win_key = down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN);
+                let fullscreen = win_key && crate::wins::fullscreen(crate::wins::foreground()).is_some();
                 let on = On {
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),
@@ -354,7 +357,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
-                    deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
+                    deaf: win_key && !fullscreen && !mask_key(),
+                    fullscreen,
                 };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
@@ -374,6 +378,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if v.key == Some(Key::Native(VK_S.0, true)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
+                    if v.mask {
+                        mask_key();
+                    }
                     if let (Some(key), Some(p)) = (v.key, post.as_ref()) {
                         // Before the shell gets to it, so the next key already goes to the switcher.
                         if matches!(key, Key::Switch(_)) {
@@ -383,9 +390,6 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     v
                 });
-                if v.mask {
-                    mask_key();
-                }
                 if v.swallow {
                     return LRESULT(1);
                 }
@@ -436,7 +440,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false, fullscreen: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -459,7 +463,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false, fullscreen: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -470,6 +474,25 @@ mod tests {
         }
         let keys = [(ALT, true), (TAB, true), (TAB, false), (ALT, false), (VK_VOLUME_UP.0, true), (VK_VOLUME_UP.0, false)];
         assert!(run(&mut Machine::default(), &on, &keys).iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn fullscreen_keeps_win_from_windows() {
+        for on in [On { fullscreen: true, ..ALL }, On { fullscreen: true, win_only: true, win: false, clips: false, notes: false, ..ALL }] {
+            let v = run(&mut Machine::default(), &on, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
+            assert!(v.iter().all(|v| v.swallow));
+            assert_eq!((v[0].key, v[1].key, v[2].key), (None, None, Some(Key::Win)));
+            assert!(v.iter().all(|v| !v.mask));
+            let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_E.0, true), (VK_E.0, false), (LWIN, false)]);
+            assert_eq!((v[1].key.as_ref(), v[1].swallow, v[2].swallow), (Some(&Key::Native(VK_E.0, false)), true, true));
+            assert_eq!(v[3], Verdict { swallow: true, mask: false, key: None });
+        }
+        // A shortcut the shell keeps: swallowed and handled, with no mask key sent into the fullscreen app.
+        let v = run(&mut Machine::default(), &On { fullscreen: true, ..ALL }, &[(LWIN, true), (0x33, true), (0x33, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
+        assert_eq!(v[3], Verdict { swallow: true, mask: false, key: None });
+        // Without Win handling enabled, fullscreen changes nothing: Windows still owns the key.
+        let v = run(&mut Machine::default(), &On { fullscreen: true, win: false, ..ALL }, &[(LWIN, true), (LWIN, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
     }
     #[test]
     fn when_windows_takes_no_keys_from_us() {
@@ -508,7 +531,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false, fullscreen: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -727,6 +750,13 @@ mod tests {
         assert!(v[3].swallow && !v[4].swallow);
         // Ctrl+Shift+Esc stays Task Manager, and handing Win back to Windows leaves Ctrl+Esc alone.
         let v = run(&mut Machine::default(), &ALL, &[(CTRL, true), (VK_LSHIFT.0, true), (ESC, true), (ESC, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        // During a game too, where only Win alone is ours.
+        let game = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false, fullscreen: false };
+        let v = run(&mut Machine::default(), &game, &[(CTRL, true), (ESC, true), (ESC, false), (CTRL, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::Win) });
+        assert!(v[2].swallow && !v[3].swallow);
+        let v = run(&mut Machine::default(), &game, &[(CTRL, true), (VK_LSHIFT.0, true), (ESC, true), (ESC, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(CTRL, true), (ESC, true), (ESC, false), (CTRL, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));

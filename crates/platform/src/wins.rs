@@ -5,7 +5,7 @@ use crate::Post;
 use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
@@ -396,6 +397,44 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
 }
 
+/// Explorer's Show desktop can raise its desktop window over an application without
+/// minimizing it. Keep those windows in the task list, but don't treat them as visible
+/// obstructions on monitors completely covered by the desktop.
+pub struct DesktopOcclusion {
+    bounds: RECT,
+    behind: HashSet<isize>,
+}
+
+impl DesktopOcclusion {
+    pub fn hides(&self, h: isize, m: &crate::util::Monitor) -> bool {
+        self.hides_rect(h, RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h })
+    }
+
+    fn hides_rect(&self, h: isize, r: RECT) -> bool {
+        self.behind.contains(&h) && self.bounds.left <= r.left && self.bounds.top <= r.top && self.bounds.right >= r.right && self.bounds.bottom >= r.bottom
+    }
+}
+
+pub fn desktop_occlusion() -> Option<DesktopOcclusion> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    unsafe {
+        let desktop = GetShellWindow();
+        if desktop.is_invalid() || !IsWindowVisible(desktop).as_bool() || IsIconic(desktop).as_bool() || cloaked(desktop) {
+            return None;
+        }
+        let mut bounds = RECT::default();
+        GetWindowRect(desktop, &mut bounds).ok()?;
+        let mut all: Vec<HWND> = Vec::with_capacity(256);
+        EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize)).ok()?;
+        let at = all.iter().position(|&h| h == desktop)?;
+        let behind = all.into_iter().skip(at + 1).map(id).collect();
+        Some(DesktopOcclusion { bounds, behind })
+    }
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
@@ -472,6 +511,46 @@ pub fn shell_overlay(h: isize) -> bool {
         let exe = process_path(p).unwrap_or_default();
         is_shell_overlay(&c, &exe)
     }
+}
+
+/// The taskbar of Explorer, which is in front for a moment when something opens from it.
+pub fn is_taskbar(h: isize) -> bool {
+    matches!(class(hwnd(h)).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+fn is_start_host(exe: &str) -> bool {
+    ["StartMenuExperienceHost", "SearchHost", "SearchApp", "SearchUI"].iter().any(|n| file_stem(exe).eq_ignore_ascii_case(n))
+}
+/// Does this window belong to the Start menu of Windows, or to its search? While Start is open, the search has the keyboard.
+pub fn start_host(h: isize) -> bool {
+    h != 0 && process_path(pid(hwnd(h))).is_some_and(|p| is_start_host(&p))
+}
+/// Can Windows Start be seen?
+pub fn start_open_any() -> bool {
+    use windows::Win32::UI::Shell::{AppVisibility, IAppVisibility};
+    unsafe {
+        let told = CoCreateInstance::<_, IAppVisibility>(&AppVisibility, None, CLSCTX_ALL).and_then(|v| v.IsLauncherVisible());
+        if told.is_ok_and(|v| v.as_bool()) {
+            return true;
+        }
+        let seen = |w: HWND| IsWindowVisible(w).as_bool() && !cloaked(w);
+        let mut after = None;
+        while let Ok(w) = FindWindowExW(None, after, w!("Windows.UI.Core.CoreWindow"), None) {
+            if seen(w) && start_host(id(w)) {
+                return true;
+            }
+            after = Some(w);
+        }
+        false
+    }
+}
+
+/// Can one of them be seen? `h` is the one in front. It may be there without a trace, when nobody else wants the keyboard.
+pub fn start_open(h: isize) -> bool {
+    let seen = |w: HWND| unsafe { IsWindowVisible(w).as_bool() && !cloaked(w) };
+    if h != 0 && seen(hwnd(h)) {
+        return true;
+    }
+    start_open_any()
 }
 
 /// Windows itself says a full-screen game is running.
@@ -718,6 +797,25 @@ mod tests {
         assert!(overlay_style(WS_EX_NOACTIVATE));
         assert!(!overlay_style(WS_EX_TOOLWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
+    }
+    #[test]
+    fn raised_desktop_only_occludes_windows_behind_it_on_covered_monitors() {
+        let primary = RECT { left: 0, top: 0, right: 3200, bottom: 2000 };
+        let other = RECT { left: 3200, top: 0, right: 5120, bottom: 1080 };
+        let desktop = DesktopOcclusion { bounds: primary, behind: [42].into_iter().collect() };
+        assert!(desktop.hides_rect(42, primary), "Win+D raised the desktop without minimizing the game");
+        assert!(!desktop.hides_rect(43, primary), "window above desktop is still visible");
+        assert!(!desktop.hides_rect(42, other), "different monitor is not fully covered");
+        let desktop = DesktopOcclusion { bounds: primary, behind: Default::default() };
+        assert!(!desktop.hides_rect(42, primary), "second Win+D brings the game back");
+    }
+    #[test]
+    fn only_start_and_its_search_are_replaced() {
+        assert!(is_start_host(r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"));
+        assert!(is_start_host(r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\searchhost.exe"));
+        // Notifications, Task View, folders.
+        assert!(!is_start_host(r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe"));
+        assert!(!is_start_host(r"C:\Windows\explorer.exe") && !is_start_host(""));
     }
     #[test]
     fn shell_overlay_identifies_windows_start_and_excludes_desktop_and_apps() {

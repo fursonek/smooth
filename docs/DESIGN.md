@@ -120,8 +120,13 @@ goes where its press went: if Windows saw Ctrl go down and not come up, it would
 
 Windows opens its own Start when Win is released and no other key came in between, so a key without a meaning is slipped in. While some games
 run, even minimised, Windows takes no keys from other programs. That is tried out at every press of Win. If it fails, Windows never hears
-that Win is down, and what it would have done with Win+E and the like is done by the shell (`Key::Native`). In a game only Win on its own and Alt+Tab
-are taken, everything else stays with Windows.
+that Win is down, and what it would have done with Win+E and the like is done by the shell (`Key::Native`). In a fullscreen game, Win is hidden
+from Windows right in the hook so Explorer does not see a bare Win release, and Ctrl+Esc opens Smooth's Start too.
+
+When a game or tool runs as administrator, Windows isolates its input from standard programs: the hook cannot swallow the key before Windows sees it.
+Windows will open its own Start window (`StartMenuExperienceHost.exe`) and bring the Explorer taskbar forward. When that appears, Smooth notices the
+foreign Start window, asks Explorer to dismiss it (`SC_TASKLIST`), re-covers the native taskbar, borrows foreground activation via an unassigned hotkey,
+and opens Smooth's Start in its place.
 
 Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
