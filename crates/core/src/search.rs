@@ -88,16 +88,22 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     if rest.is_empty() {
         return None;
     }
+    let wiki = wikipedia(crate::i18n::language_code());
     let (name, base) = match key.to_lowercase().as_str() {
         "yt" => ("YouTube", "https://www.youtube.com/results?search_query="),
         "gh" => ("GitHub", "https://github.com/search?q="),
-        "wiki" | "w" => ("Wikipedia", "https://en.wikipedia.org/w/index.php?search="),
+        "wiki" | "w" => ("Wikipedia", wiki.as_str()),
         "maps" => ("Google Maps", "https://www.google.com/maps/search/"),
         "so" => ("Stack Overflow", "https://stackoverflow.com/search?q="),
         "crates" => ("crates.io", "https://crates.io/search?q="),
         _ => return None,
     };
     Some((name, format!("{base}{}", encode(rest))))
+}
+
+/// The Wikipedia in the language of the interface. All forms of Chinese share one.
+fn wikipedia(language: &str) -> String {
+    format!("https://{}.wikipedia.org/w/index.php?search=", language.split('-').next().unwrap_or("en"))
 }
 
 pub fn encode(s: &str) -> String {
@@ -116,7 +122,11 @@ pub fn as_url(q: &str) -> Option<String> {
     let host = q.split(['/', '?', '#']).next()?;
     let (host, port) = host.split_once(':').unwrap_or((host, "443"));
     let tld = host.rsplit('.').next()?.to_ascii_lowercase();
-    let known = ["com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
+    // Besides these the countries that speak a language of the interface, but not `py` and `do`: those are files.
+    let known = [
+        "com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs", "ar", "at", "bo", "br", "by", "ch", "cl", "cn", "cr", "cu", "cz",
+        "ec", "es", "fr", "gt", "hk", "hn", "hu", "it", "jp", "kr", "kz", "mx", "ni", "pa", "pe", "pt", "ru", "sv", "tr", "tw", "uy", "ve", "vn",
+    ];
     (host.contains('.') && !host.starts_with('.') && !host.contains('@') && port.parse::<u16>().is_ok() && known.contains(&tld.as_str())).then(|| format!("https://{q}"))
 }
 
@@ -149,6 +159,12 @@ mod tests {
         }
     }
     #[test]
+    fn wikipedia_speaks_the_language_of_the_interface() {
+        assert_eq!(wikipedia("es"), "https://es.wikipedia.org/w/index.php?search=");
+        assert_eq!(wikipedia("zh-tw"), wikipedia("zh-cn"));
+        assert!(shortcut("wiki rust").unwrap().1.ends_with(".wikipedia.org/w/index.php?search=rust"));
+    }
+    #[test]
     fn urls_and_shortcuts() {
         assert_eq!(as_url("github.com/x").as_deref(), Some("https://github.com/x"));
         assert_eq!(as_url("notes.txt"), None);
@@ -158,6 +174,12 @@ mod tests {
         }
         assert_eq!(as_url("HTTPS://Example.com").as_deref(), Some("HTTPS://Example.com"));
         for q in ["ola@example.com", "example.com:x", "example.com:", "example.com:99999", "notes.txt?a.com", ".com:80", "https://"] {
+            assert_eq!(as_url(q), None, "{q}");
+        }
+        for q in ["sat.gob.mx", "mercadolibre.com.mx/ofertas", "rae.es", "allegro.cz", "www.gov.br"] {
+            assert_eq!(as_url(q), Some(format!("https://{q}")));
+        }
+        for q in ["main.py", "run.sh", "README.md", "a.mxl"] {
             assert_eq!(as_url(q), None, "{q}");
         }
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
