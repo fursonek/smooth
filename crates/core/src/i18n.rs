@@ -73,6 +73,17 @@ pub struct Words {
     pub joiners: Phrases,
     /// Those of them that only stand before a time.
     pub at: Phrases,
+    /// An hour that needs no more to be one, with `#` for the number: "a las #".
+    pub at_hour: Phrases,
+    /// What may follow such an hour, and nothing that is counted: "a las 9 con Ana", but "a las 3 amigas".
+    pub after_hour: Phrases,
+    /// What ties more to it, which is not understood: "a las 9 y media".
+    pub hour_more: Phrases,
+    /// Parts of the day that are only sure to be one after such an hour: "en la noche".
+    pub hour_am: Phrases,
+    pub hour_pm: Phrases,
+    /// Those of these hours that are in the afternoon when nothing else is said. A habit, not a rule of the language.
+    pub afternoon: Phrases,
     pub am: Phrases,
     pub pm: Phrases,
     /// Between the hour and the minutes, or after the hour, such as `h` in `15h30`.
@@ -97,6 +108,12 @@ impl Words {
             "short" => &mut self.short,
             "joiners" => &mut self.joiners,
             "at" => &mut self.at,
+            "at_hour" => &mut self.at_hour,
+            "after_hour" => &mut self.after_hour,
+            "hour_more" => &mut self.hour_more,
+            "hour_am" => &mut self.hour_am,
+            "hour_pm" => &mut self.hour_pm,
+            "afternoon" => &mut self.afternoon,
             "am" => &mut self.am,
             "pm" => &mut self.pm,
             "clock" => &mut self.clock,

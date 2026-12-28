@@ -44,6 +44,18 @@ everything the others have. At the top of a file:
 - `@long_date`, `@month_year`, `@months` (as in a date), `@months_nominative` (on their own), `@days`, `@days_short`, `@units`.
 - `@add_…`: words that are understood when somebody adds an appointment or starts a timer, with commas between them. `@add_short` are those names of days
   that are also ordinary words, `@add_joiners` the words in front of a day or a time ("on", "at"), `@add_at` those of them that only stand before a time.
+- Only for languages in which an hour needs neither minutes nor a word for it: `@add_at_hour`, with `#` for the number ("a las #"). Then
+  `@add_after_hour` has the words that may follow such an hour ("a las 9 con Ana"), `@add_hour_more` those that tie something to it that is not understood
+  ("a las 9 y media"), `@add_hour_am` and `@add_hour_pm` further names for the part of the day, and `@add_afternoon` the hours that are in the afternoon
+  when nothing else is said. That is a habit and not a rule of the language; without `@add_afternoon` they are taken as they are. In Spanish:
+
+  | | |
+  |---|---|
+  | `@add_at_hour = a las #` | "Dentista a las 9" → 9:00, but "Invitar a las 3 amigas" has no time |
+  | `@add_after_hour = con` | "Junta a las 9 con Ana" → 9:00 |
+  | `@add_hour_more = y` | "Junta a las 9 y media" has no time, instead of a wrong one |
+  | `@add_hour_pm = en la noche` | "Cena a las 9 en la noche" → 21:00 |
+  | `@add_afternoon = 3` | "Junta a las 3" → 15:00, and "a las 3 hrs" stays 3:00 |
 
 Look at the result with `smooth --render settings-general out.png de`, and at narrow places such as `quick`, `home`, `settings-bar` and `settings-ai`.
 The command names the texts that were cut.
