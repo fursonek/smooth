@@ -152,6 +152,56 @@ impl List<'_, '_, '_> {
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
     }
+    fn icon_pack(&mut self) {
+        let row = self.a.cut_top(110.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let ui = &mut self.ui;
+        let st = ui.st;
+        let saved = st.cfg.bar.icon_pack.as_ref();
+        let path = st.draft(Field::Pack).trim();
+        let changed = !path.is_empty() && saved.is_none_or(|p| p.folder != path);
+        ui.p.fill(row, ROW_RADIUS, ui.c.card);
+        let mut body = row.inset(ROW_PAD, 8.0);
+        let mut head = body.cut_top(44.0);
+        let title = tr("Icon pack");
+        let mut label = title.to_string();
+        let mut sub = tr("Choose a folder with icons named after apps").to_owned();
+        if let Some(pack) = saved {
+            if let Some(name) = std::path::Path::new(&pack.folder).file_name() {
+                label.push_str(&format!("  ·  {}", name.to_string_lossy()));
+            }
+            sub = if st.pack.is_empty() { tr("Could not read the icon pack").to_owned() } else { tr("Matched apps · {}").replace("{}", &format!("{} / {}", st.pack_matches, st.apps.len())) };
+            let reset = tr("Restore previous icons");
+            ui.icon_button(head.cut_right(36.0).center(32.0, 32.0), g::CLOSE, reset, Act::RemovePack).tip = Some(reset.into());
+            if !changed && !path.is_empty() {
+                let refresh = tr("Refresh");
+                ui.icon_button(head.cut_right(36.0).center(32.0, 32.0), g::REFRESH, refresh, Act::Submit(Field::Pack)).tip = Some(refresh.into());
+            }
+            head.cut_right(8.0);
+            for path in st.pack_preview.iter().rev() {
+                let r = head.cut_right(36.0).center(30.0, 30.0);
+                if let Some(icon) = st.icon(path) {
+                    ui.p.image_fit(&icon, r, 1.0);
+                }
+            }
+        }
+        ui.text(&label, head.cut_top(23.0), 13.5, 600, ui.c.text);
+        ui.text(&sub, head, 12.0, 400, ui.c.dim);
+        body.cut_top(7.0);
+        if changed {
+            let apply = tr("Apply");
+            let w = ui.p.measure(apply, 13.0, 600) + 30.0;
+            ui.button(body.cut_right(w), None, apply, Kind::Primary, Act::Submit(Field::Pack)).detail = title.into();
+            body.cut_right(8.0);
+        }
+        let choose = tr("Choose");
+        let w = ui.p.measure(choose, 13.0, 600) + 52.0;
+        ui.button(body.cut_right(w), Some(g::FOLDER), choose, Kind::Normal, Act::ChoosePack).detail = title.into();
+        body.cut_right(8.0);
+        ui.field(body, Field::Pack, tr("Paste a folder path"), None, 13.0);
+    }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
@@ -215,6 +265,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
+            l.icon_pack();
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(

@@ -41,6 +41,12 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
+        if let Some(path) = val("pack") {
+            st.pack = smooth_core::icon_pack::Pack::read(std::path::Path::new(path)).map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
+            st.measure_pack();
+            st.drafts.insert(Field::Pack, TextBox::new(path));
+            st.cfg.bar.icon_pack = Some(smooth_core::config::IconPack { folder: path.to_owned(), ..Default::default() });
+        }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();

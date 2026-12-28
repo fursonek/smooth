@@ -98,12 +98,24 @@ impl App {
                 }
             }
             Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::ChoosePack => {
+                self.close(false);
+                self.st.pack_request += 1;
+                jobs::icon_pack(&self.link, None, self.st.pack_request);
+            }
+            Act::RemovePack => {
+                self.st.pack_request += 1;
+                self.st.drafts.remove(&Field::Pack);
+                self.st.pack = Default::default();
+                self.st.measure_pack();
+                self.set(|c| c.bar.icon_pack = None);
+            }
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
             }
             Act::ResetIcon(id) => self.set(|c| {
-                c.bar.icons.remove(&id);
+                c.bar.chosen_icons_mut().remove(&id);
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
@@ -533,6 +545,13 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Pack => {
+                if !text.trim_matches('"').is_empty() {
+                    self.st.pack_request += 1;
+                    jobs::icon_pack(&self.link, Some(text), self.st.pack_request);
+                    self.set_field(None);
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

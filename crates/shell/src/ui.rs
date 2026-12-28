@@ -364,12 +364,14 @@ impl<'a, 'p> Ui<'a, 'p> {
         if !self.p.sees(r) {
             return;
         }
-        match i {
-            IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
-            IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
-                Some(b) => self.p.image_fit(&b, r, 1.0),
-                None => letter(self.p, &self.c, &self.st.app_name(k), r),
-            },
+        let (key, picture) = match i {
+            IconRef::Glyph(gl) => return self.p.icon(*gl, r, r.h * 0.56, self.c.text),
+            IconRef::App(id) => (id, self.st.app_icon(id)),
+            IconRef::File(path) => (path, self.st.icon(path)),
+        };
+        match picture {
+            Some(b) => self.p.image_fit(&b, r, 1.0),
+            None => letter(self.p, &self.c, &self.st.app_name(key), r),
         }
     }
     /// Who a notification is from: their picture with the app in the corner, or just the app.

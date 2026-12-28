@@ -348,6 +348,9 @@ impl App {
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
+        if let Some(pack) = &a.st.cfg.bar.icon_pack {
+            jobs::icon_pack(&a.link, Some(pack.folder.clone()), 0);
+        }
         a.wallpaper();
         a.power();
         let now = Instant::now();
@@ -1040,6 +1043,7 @@ impl App {
                     self.dirty |= topic::ICONS;
                 }
                 st.apps = v;
+                st.measure_pack();
                 self.mend_pins();
                 self.windows();
                 self.refresh_search();
@@ -1164,8 +1168,36 @@ impl App {
                 self.dirty |= topic::WALL;
             }
             Msg::ChosenIcon(id, path) => self.set(move |c| {
-                c.bar.icons.insert(id.clone(), path.clone());
+                c.bar.chosen_icons_mut().insert(id, path);
             }),
+            Msg::IconPack { folder, pack, request } => {
+                let same = st.cfg.bar.icon_pack.as_ref().is_some_and(|p| p.folder.trim_end_matches(['/', '\\']).eq_ignore_ascii_case(folder.trim_end_matches(['/', '\\'])));
+                let startup = request == 0;
+                // A slow read cannot undo a more recent choice. A cancelled dialog still allows startup.
+                if request != st.pack_request && !(startup && same && st.pack.is_empty()) {
+                    return;
+                }
+                let pack = match pack {
+                    Ok(p) if !p.is_empty() => p,
+                    result => {
+                        if !startup {
+                            let reason = if result.is_err() { tr("Could not read the icon pack") } else { tr("No supported icons in this folder") };
+                            self.say(tr("Icon pack"), reason);
+                        }
+                        return;
+                    }
+                };
+                st.pack = pack;
+                st.measure_pack();
+                if !startup {
+                    st.drafts.insert(Field::Pack, TextBox::new(&folder));
+                    st.icons.borrow_mut().retain(|key, _| !std::path::Path::new(key).starts_with(&folder));
+                }
+                if !same {
+                    self.set(|c| c.bar.icon_pack = Some(smooth_core::config::IconPack { folder, ..Default::default() }));
+                }
+                self.dirty |= topic::ICONS | topic::APPS | topic::SEARCH | topic::EDIT;
+            }
             Msg::Picked(p) => self.picked(p),
         }
     }
@@ -1736,6 +1768,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
+                self.st.drafts.insert(Field::Pack, TextBox::new(c.bar.icon_pack.as_ref().map_or("", |p| &p.folder)));
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
@@ -2179,7 +2212,7 @@ impl App {
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons || was.bar.icon_pack != now.bar.icon_pack || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;

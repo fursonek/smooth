@@ -8,6 +8,7 @@ pub mod date;
 pub mod edit;
 pub mod feeds;
 pub mod i18n;
+pub mod icon_pack;
 pub mod ics;
 pub mod layout;
 pub mod looks;

@@ -107,6 +107,7 @@ pub enum Field {
     Timer,
     WifiPassword,
     Town,
+    Pack,
     Github,
     Calendar,
     /// A file or address with limits.
@@ -166,6 +167,8 @@ pub enum Act {
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
+    ChoosePack,
+    RemovePack,
     ResetIcon(String),
     CloseApp(String),
     EndTask(String),
@@ -355,6 +358,11 @@ pub struct State {
     pub now: i64,
     pub user: String,
 
+    pub pack: smooth_core::icon_pack::Pack,
+    pub pack_request: u64,
+    pub pack_matches: usize,
+    pub pack_preview: Vec<String>,
+
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
     /// Window → app id.
@@ -447,6 +455,10 @@ impl State {
             accent,
             now,
             user: String::new(),
+            pack: Default::default(),
+            pack_request: 0,
+            pack_matches: 0,
+            pack_preview: Vec::new(),
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
@@ -557,6 +569,37 @@ impl State {
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
+    /// Recount only after an app list or folder changes, never on the paint path.
+    pub fn measure_pack(&mut self) {
+        let mut preview = Vec::new();
+        self.pack_matches = self
+            .apps
+            .iter()
+            .filter_map(|a| self.pack.find(&a.id, &a.name, &a.target))
+            .inspect(|path| {
+                if preview.len() < 3 && !preview.iter().any(|p| p == path) {
+                    preview.push((*path).to_owned());
+                }
+            })
+            .count();
+        self.pack_preview = preview;
+    }
+
+    /// A bad or missing custom picture must not erase a working app icon.
+    pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
+        let bar = &self.cfg.bar;
+        if let Some(pack) = &bar.icon_pack {
+            if let Some(icon) = pack.overrides.get(id).and_then(|path| self.icon(path)) {
+                return Some(icon);
+            }
+            let (name, target) = self.app(id).map_or_else(|| (self.names.get(id).map_or("", String::as_str), ""), |a| (a.name.as_str(), a.target.as_str()));
+            if let Some(icon) = self.pack.find(id, name, target).and_then(|path| self.icon(path)) {
+                return Some(icon);
+            }
+        }
+        bar.icons.get(id).and_then(|path| self.icon(path)).or_else(|| self.icon(id))
+    }
+
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
             return a.name.clone();
@@ -664,6 +707,23 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn icon_choices_are_reversible_and_missing_pictures_have_fallbacks() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let old = Bitmap::new(1, 1, vec![0, 0, 255, 255]);
+        let new = Bitmap::new(1, 1, vec![0, 255, 0, 255]);
+        st.icons.borrow_mut().insert("old.png".into(), Some(old.clone()));
+        st.icons.borrow_mut().insert("new.png".into(), Some(new.clone()));
+        st.cfg.bar.icons.insert("Notes".into(), "old.png".into());
+        st.cfg.bar.icon_pack = Some(Default::default());
+        st.cfg.bar.chosen_icons_mut().insert("Notes".into(), "missing.png".into());
+        assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &old));
+        st.cfg.bar.chosen_icons_mut().insert("Notes".into(), "new.png".into());
+        assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &new));
+        st.cfg.bar.icon_pack = None;
+        assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &old));
+    }
+
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

@@ -196,6 +196,7 @@ pub struct Bar {
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    pub icon_pack: Option<IconPack>,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -208,7 +209,23 @@ pub struct Bar {
     pub tray_pins: Vec<String>,
 }
 
+/// A folder is an overlay. Changes made while trying it stay separate from the original icons.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IconPack {
+    pub folder: String,
+    pub overrides: BTreeMap<String, String>,
+}
+
 impl Bar {
+    pub fn chosen_icons(&self) -> &BTreeMap<String, String> {
+        self.icon_pack.as_ref().map_or(&self.icons, |p| &p.overrides)
+    }
+
+    pub fn chosen_icons_mut(&mut self) -> &mut BTreeMap<String, String> {
+        self.icon_pack.as_mut().map_or(&mut self.icons, |p| &mut p.overrides)
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -348,6 +365,7 @@ impl Default for Bar {
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
+            icon_pack: None,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
@@ -488,6 +506,20 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn icon_packs_can_be_undone() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.icon_pack.is_none());
+        c.bar.icons.insert("editor".into(), "original.png".into());
+        c.bar.icon_pack = Some(IconPack { folder: "Pastel".into(), ..Default::default() });
+        c.bar.chosen_icons_mut().insert("editor".into(), "temporary.ico".into());
+        let mut loaded = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(loaded, c);
+        assert_eq!(loaded.bar.chosen_icons()["editor"], "temporary.ico");
+        loaded.bar.icon_pack = None;
+        assert_eq!(loaded.bar.chosen_icons()["editor"], "original.png");
     }
 
     #[test]

@@ -45,6 +45,26 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
 
+**Icon packs** live in *Settings → Appearance*. Choose a folder or paste its path and press Enter.
+Smooth reads PNG, ICO, WebP, JPEG and BMP files in that folder and its immediate subfolders. For example,
+`Calculator.png` matches Calculator and `visual-studio-code.png` matches Visual Studio Code.
+The app ID, display name and program filename without its extension take precedence over looser matches.
+The count shows how many listed apps match a filename or alias. Missing or unreadable pictures fall back to
+your existing choices and then to Windows.
+
+A pack can include an optional `icons.toml` in its root to map additional names or Windows app IDs to pictures
+inside it. Multiple names can share one picture.
+
+```toml
+[icons]
+"Microsoft.VisualStudioCode" = "Apps/editor.png"
+"Code" = "Apps/editor.png"
+```
+
+New apps use the current pack automatically. After editing the folder, use the refresh arrow to reread it.
+Changes made with *Change icon* take priority for the current pack. The × restores your previous choices.
+Switching or removing a pack clears its temporary overrides and leaves the original files intact.
+
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it.
