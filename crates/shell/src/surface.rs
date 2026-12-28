@@ -699,11 +699,12 @@ impl Page {
             }
             None => {}
         }
+        let hold = if done[0] || done[1] { Duration::ZERO } else { time.mul_f32(0.5) };
         if let Some(f) = self.hover.as_ref().filter(|_| !done[0]) {
-            f.hide(time)?;
+            f.hide_after(time, hold)?;
         }
         if let Some(b) = self.body.as_ref().filter(|_| !done[1]) {
-            b.hover.hide(time)?;
+            b.hover.hide_after(time, hold)?;
         }
         Ok(())
     }

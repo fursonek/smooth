@@ -8,7 +8,7 @@ use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
@@ -36,13 +36,66 @@ pub fn glide(v: &impl Interface, x: f32, y: f32, on: Option<Spring>) -> Result<(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Move {
+    Stay,
+    Reveal,
+    Glide { fade_in: bool },
+    Appear,
+}
+
+/// Remembers where a `Frame` stands until its fade-out finishes, so crossing a narrow gap glides instead of snapping.
+#[derive(Clone, Copy, Debug, Default)]
+struct Track {
+    at: Option<Rect>,
+    gone: Option<Instant>,
+}
+
+impl Track {
+    fn shown(&self) -> Option<Rect> {
+        self.at.filter(|_| self.gone.is_none())
+    }
+    fn visible(&self, now: Instant) -> Option<Rect> {
+        self.at.filter(|_| self.gone.is_none_or(|t| now < t))
+    }
+    fn go(&mut self, r: Rect, now: Instant) -> Move {
+        let hiding = self.gone.take();
+        let was = self.at.replace(r);
+        let seen = was.is_some() && hiding.is_none_or(|t| now < t);
+        match (was, seen, hiding.is_some()) {
+            (Some(prev), _, false) if prev == r => Move::Stay,
+            (Some(prev), true, true) if prev == r => Move::Reveal,
+            (Some(_), true, was_hiding) => Move::Glide { fade_in: was_hiding },
+            _ => Move::Appear,
+        }
+    }
+    fn hide(&mut self, delay: Duration, time: Duration, now: Instant) -> bool {
+        if self.at.is_none() || self.gone.is_some_and(|t| t <= now) {
+            self.at = None;
+            self.gone = None;
+            return false;
+        }
+        if delay.is_zero() && time.is_zero() {
+            self.at = None;
+            self.gone = None;
+            return true;
+        }
+        let end = now + delay + time;
+        if self.gone.is_some_and(|t| t <= end) {
+            return false;
+        }
+        self.gone = Some(end);
+        true
+    }
+}
+
 /// A rounded outline or highlight that glides from place to place.
 pub struct Frame {
     pub visual: ShapeVisual,
     geo: CompositionRoundedRectangleGeometry,
     shape: CompositionSpriteShape,
     line: f32,
-    at: Cell<Option<Rect>>,
+    track: Cell<Track>,
 }
 
 impl Frame {
@@ -58,7 +111,7 @@ impl Frame {
             shape.SetStrokeThickness(line)?;
         }
         visual.Shapes()?.Append(&shape)?;
-        let f = Frame { visual, geo, shape, line, at: Cell::new(None) };
+        let f = Frame { visual, geo, shape, line, track: Cell::new(Track::default()) };
         f.color(gfx, col)?;
         Ok(f)
     }
@@ -71,19 +124,24 @@ impl Frame {
         }
     }
     pub fn at(&self) -> Option<Rect> {
-        self.at.get()
+        self.track.get().visible(Instant::now())
     }
     /// Glides when it is already showing, otherwise appears in place.
     pub fn go(&self, r: Rect, radius: f32, on: Option<Spring>, time: Duration) -> Result<()> {
-        let was = self.at.replace(Some(r));
-        if was == Some(r) {
+        let mut track = self.track.get();
+        let step = track.go(r, Instant::now());
+        self.track.set(track);
+        if step == Move::Stay {
             return Ok(());
+        }
+        if step == Move::Reveal {
+            return fade(&self.visual, None, 1.0, time, Duration::ZERO);
         }
         let i = self.line / 2.0;
         let a = r.inset(i, i);
         let q = (radius - i).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
         self.geo.SetCornerRadius(v2(q, q))?;
-        match on.filter(|_| was.is_some()) {
+        match on.filter(|_| matches!(step, Move::Glide { .. })) {
             Some(k) => self.shape_to(a, k)?,
             None => {
                 self.geo.SetOffset(v2(a.x, a.y))?;
@@ -91,7 +149,7 @@ impl Frame {
                 Self::parts(a).into_iter().try_for_each(|(n, v)| put(&self.geo, n, v))?;
             }
         }
-        if was.is_none() {
+        if matches!(step, Move::Appear | Move::Glide { fade_in: true }) {
             fade(&self.visual, None, 1.0, time, Duration::ZERO)?;
         }
         Ok(())
@@ -105,14 +163,21 @@ impl Frame {
     /// Draw in by `by` under a finger, and out again with 0.
     pub fn squeeze(&self, by: f32, on: Option<Spring>) -> Result<()> {
         let i = self.line / 2.0 + by;
-        match (self.at.get(), on) {
+        match (self.track.get().shown(), on) {
             (Some(r), Some(s)) => self.shape_to(r.inset(i, i), s),
             _ => Ok(()),
         }
     }
     pub fn hide(&self, time: Duration) -> Result<()> {
-        if self.at.take().is_some() {
-            fade(&self.visual, None, 0.0, time, Duration::ZERO)?;
+        self.hide_after(time, Duration::ZERO)
+    }
+    /// Fade out after a brief hold, so crossing a gap between items neither blinks nor loses position.
+    pub fn hide_after(&self, time: Duration, delay: Duration) -> Result<()> {
+        let mut track = self.track.get();
+        let changed = track.hide(delay, time, Instant::now());
+        self.track.set(track);
+        if changed {
+            fade(&self.visual, None, 0.0, time, delay)?;
         }
         Ok(())
     }
@@ -305,5 +370,67 @@ impl Lens {
         a.InsertKeyFrame(1.0, k)?;
         a.SetDuration(span(time.max(Duration::from_millis(1))))?;
         self.props.StartAnimation(h!("k"), &a)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crossing_a_gap_glides_instead_of_snapping() {
+        let t0 = Instant::now();
+        let a = rect(12.0, 60.0, 192.0, 37.0);
+        let b = rect(12.0, 100.0, 192.0, 37.0);
+        let (delay, fade) = (Duration::from_millis(45), Duration::from_millis(90));
+        let mut t = Track::default();
+        assert_eq!(t.go(a, t0), Move::Appear);
+        assert!(t.hide(delay, fade, t0 + Duration::from_millis(10)));
+        // Repeated empty moves inside the gap do not restart the fade-out.
+        assert!(!t.hide(delay, fade, t0 + Duration::from_millis(20)));
+        let cross = t0 + Duration::from_millis(35);
+        assert_eq!(t.visible(cross), Some(a));
+        assert_eq!(t.shown(), None);
+        assert_eq!(t.go(b, cross), Move::Glide { fade_in: true });
+        assert_eq!(t.visible(cross), Some(b));
+    }
+
+    #[test]
+    fn returning_to_the_same_spot_during_fade_reveals_without_moving() {
+        let t0 = Instant::now();
+        let a = rect(12.0, 60.0, 192.0, 37.0);
+        let mut t = Track::default();
+        assert_eq!(t.go(a, t0), Move::Appear);
+        assert_eq!(t.go(a, t0 + Duration::from_millis(5)), Move::Stay);
+        assert!(t.hide(Duration::from_millis(45), Duration::from_millis(90), t0 + Duration::from_millis(10)));
+        assert_eq!(t.go(a, t0 + Duration::from_millis(30)), Move::Reveal);
+        assert_eq!(t.shown(), Some(a));
+    }
+
+    #[test]
+    fn after_the_fade_finishes_the_next_spot_appears_in_place() {
+        let t0 = Instant::now();
+        let a = rect(12.0, 60.0, 192.0, 37.0);
+        let b = rect(12.0, 100.0, 192.0, 37.0);
+        let mut t = Track::default();
+        assert_eq!(t.go(a, t0), Move::Appear);
+        assert!(t.hide(Duration::from_millis(45), Duration::from_millis(90), t0));
+        let later = t0 + Duration::from_millis(200);
+        assert_eq!(t.visible(later), None);
+        assert_eq!(t.go(b, later), Move::Appear);
+    }
+
+    #[test]
+    fn immediate_or_shorter_hide_overrides_a_delayed_one() {
+        let t0 = Instant::now();
+        let a = rect(12.0, 60.0, 192.0, 37.0);
+        let mut t = Track::default();
+        assert_eq!(t.go(a, t0), Move::Appear);
+        assert!(t.hide(Duration::from_millis(45), Duration::from_millis(90), t0));
+        // Switching to another surface region drops the hold delay immediately.
+        assert!(t.hide(Duration::ZERO, Duration::from_millis(90), t0 + Duration::from_millis(10)));
+        assert!(t.hide(Duration::ZERO, Duration::ZERO, t0 + Duration::from_millis(15)));
+        assert_eq!(t.visible(t0 + Duration::from_millis(15)), None);
+        assert!(!t.hide(Duration::ZERO, Duration::ZERO, t0 + Duration::from_millis(20)));
     }
 }
