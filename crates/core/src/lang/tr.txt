@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Notification badges = Bildirim rozetleri
+Show unread counts and alerts on app icons = Uygulama simgelerinde okunmamış sayısını ve uyarıları göster
+Center apps on the bar = Uygulamaları çubukta ortala
+Keep the app icons in the middle of the screen = Uygulama simgelerini ekranın ortasında tut

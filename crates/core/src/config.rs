@@ -198,6 +198,8 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    pub badges: bool,
+    pub center_apps: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -350,6 +352,8 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            badges: true,
+            center_apps: false,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -441,7 +445,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.bar.badges
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
@@ -498,6 +502,8 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        assert!(!Config::parse("[bar]\nall_screens = false").bar.center_apps);
+        c.bar.center_apps = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);

@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Notification badges = 通知角标
+Show unread counts and alerts on app icons = 在应用图标上显示未读数量和提醒
+Center apps on the bar = 在栏上居中显示应用
+Keep the app icons in the middle of the screen = 将应用图标保持在屏幕正中央

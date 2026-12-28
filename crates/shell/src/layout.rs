@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, row, row_anchored, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -17,7 +17,8 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let order = &st.cfg.bar.order;
-    let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
+    let anchor = if st.cfg.bar.center_apps { Island::Apps } else { Island::Pill };
+    let mid = order.iter().position(|i| *i == anchor).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
@@ -40,12 +41,19 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
     let corner = items.pop_if(|i| i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
-    let mut placed = row(&items, ctx.w, GAP);
+    let place_row = |items: &[Item<Island>]| {
+        if st.cfg.bar.center_apps {
+            row_anchored(items, Island::Apps, ctx.w, GAP, MARGIN)
+        } else {
+            row(items, ctx.w, GAP)
+        }
+    };
+    let mut placed = place_row(&items);
     let corner = corner.filter(|c| {
         let room = placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x);
         if !room {
             items.push(Item { kind: c.kind, w: c.w });
-            placed = row(&items, ctx.w, GAP);
+            placed = place_row(&items);
         }
         room
     });
@@ -247,6 +255,23 @@ mod tests {
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.y >= MARGIN && r.bottom() < 720.0);
             let r = at(&st, ctx, x, 767.0, (200.0, 300.0));
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.bottom() <= ctx.h);
+        }
+    }
+    #[test]
+    fn centered_apps_stays_in_the_middle_of_the_screen() {
+        let sh = shared();
+        for w in [2180.0, 1920.0, 1536.0, 1366.0, 1080.0] {
+            let (mut ctx, mut st) = screen(w, 1080.0);
+            st.cfg.bar.center_apps = true;
+            st.cfg.bar.order = vec![Island::Disk, Island::Memory, Island::Cpu, Island::Apps, Island::Pill, Island::Status, Island::Ai, Island::ShowDesktop];
+            let v = islands(&st, &sh, &mut ctx, None);
+            for (i, r) in &v {
+                assert!(r.x >= 0.0 && r.right() <= w && r.y >= 0.0 && r.bottom() <= ctx.h, "{i:?} {r:?} on {w}");
+            }
+            if w >= 1920.0 {
+                let apps = v.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;
+                assert!((apps.cx() - w / 2.0).abs() <= 1.0, "apps not centred on {w}: {apps:?}");
+            }
         }
     }
 }

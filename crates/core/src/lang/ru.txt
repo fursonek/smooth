@@ -551,3 +551,7 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Notification badges = Значки уведомлений
+Show unread counts and alerts on app icons = Показывать счётчик непрочитанных и оповещения на значках
+Center apps on the bar = Приложения по центру панели
+Keep the app icons in the middle of the screen = Держать значки приложений посередине экрана

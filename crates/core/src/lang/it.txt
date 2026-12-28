@@ -551,3 +551,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Notification badges = Badge di notifica
+Show unread counts and alerts on app icons = Mostra conteggi non letti e avvisi sulle icone delle app
+Center apps on the bar = Centra le app sulla barra
+Keep the app icons in the middle of the screen = Mantieni le icone delle app al centro dello schermo

@@ -553,3 +553,7 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Notification badges = 알림 배지
+Show unread counts and alerts on app icons = 앱 아이콘에 읽지 않은 수와 알림 표시
+Center apps on the bar = 바에서 앱 가운데 정렬
+Keep the app icons in the middle of the screen = 앱 아이콘을 화면 가운데에 유지합니다

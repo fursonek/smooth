@@ -555,3 +555,7 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Notification badges = Chấm báo thông báo
+Show unread counts and alerts on app icons = Hiện số chưa đọc và cảnh báo trên biểu tượng ứng dụng
+Center apps on the bar = Căn giữa thanh ứng dụng
+Keep the app icons in the middle of the screen = Giữ hàng biểu tượng ứng dụng luôn ở chính giữa màn hình

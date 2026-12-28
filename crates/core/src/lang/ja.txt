@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Notification badges = 通知バッジ
+Show unread counts and alerts on app icons = アプリアイコンに未読件数と通知を表示
+Center apps on the bar = バーのアプリを中央に配置
+Keep the app icons in the middle of the screen = アプリアイコンを画面の中央に保ちます

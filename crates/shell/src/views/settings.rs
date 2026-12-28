@@ -281,6 +281,8 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
+            l.toggle(tr("Notification badges"), tr("Show unread counts and alerts on app icons"), cfg.bar.badges, |c| c.bar.badges ^= true);
+            l.toggle(tr("Center apps on the bar"), tr("Keep the app icons in the middle of the screen"), cfg.bar.center_apps, |c| c.bar.center_apps ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));

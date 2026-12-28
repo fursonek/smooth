@@ -552,3 +552,7 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Notification badges = Értesítési jelvények
+Show unread counts and alerts on app icons = Olvasatlan szám és jelzések megjelenítése az ikonokon
+Center apps on the bar = Alkalmazások középre igazítása a sávon
+Keep the app icons in the middle of the screen = Az alkalmazásikonok a képernyő közepén maradnak

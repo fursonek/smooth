@@ -636,6 +636,29 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
+    /// Notification badge for an app on the bar, combining Windows notifications, window title
+    /// unread counts, and flashing attention state.
+    pub fn badge(&self, t: &Task) -> Option<smooth_core::tasks::Badge> {
+        if !self.cfg.bar.badges {
+            return None;
+        }
+        let name = self.app_name(&t.id);
+        let toasts = self
+            .notes
+            .iter()
+            .filter(|n| !self.cfg.alerts.muted.contains(&n.aumid))
+            .filter(|n| self.sender(n) == t.id || !n.aumid.is_empty() && n.aumid.eq_ignore_ascii_case(&t.id) || !n.app.is_empty() && n.app.eq_ignore_ascii_case(&name))
+            .count() as u32;
+        let from_titles = t.windows.iter().filter_map(|h| self.wins.iter().find(|w| w.hwnd == *h)).filter_map(|w| smooth_core::tasks::title_unread(&w.title, &name)).max().unwrap_or(0);
+        let count = toasts.max(from_titles);
+        if count > 0 {
+            Some(smooth_core::tasks::Badge::Count(count))
+        } else if self.alert(t) {
+            Some(smooth_core::tasks::Badge::Dot)
+        } else {
+            None
+        }
+    }
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {
         let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
@@ -712,5 +735,35 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+    #[test]
+    fn app_badges_combine_notifications_titles_and_attention() {
+        use smooth_core::tasks::Badge;
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let chat = Task { id: r"C:\Apps\Zalo\Zalo.exe".into(), windows: vec![10], pinned: true };
+        st.wins.push(os::wins::Win { hwnd: 10, title: "Zalo".into(), aumid: String::new(), exe: chat.id.clone(), pid: 1, minimized: false, monitor: 1 });
+        assert_eq!(st.badge(&chat), None);
+
+        // Flashing window with no count falls back to a dot.
+        st.attention.insert(10);
+        assert_eq!(st.badge(&chat), Some(Badge::Dot));
+
+        // Unread Windows notifications matched by app name produce a count.
+        let note = |id| os::notify::Note { id, app: "Zalo".into(), aumid: "com.zalo.desktop".into(), title: "Hi".into(), body: "Msg".into(), at: 0, face: None, link: None };
+        st.notes = vec![note(1), note(2)];
+        assert_eq!(st.badge(&chat), Some(Badge::Count(2)));
+
+        // Window title count uses max (no double counting).
+        st.wins[0].title = "(5) Zalo".into();
+        assert_eq!(st.badge(&chat), Some(Badge::Count(5)));
+
+        // Muted app ignores toasts, still reflects title count.
+        st.cfg.alerts.muted.push("com.zalo.desktop".into());
+        st.wins[0].title = "Zalo".into();
+        assert_eq!(st.badge(&chat), Some(Badge::Dot));
+
+        // Disabling badges in settings hides everything.
+        st.cfg.bar.badges = false;
+        assert_eq!(st.badge(&chat), None);
     }
 }

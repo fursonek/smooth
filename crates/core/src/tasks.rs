@@ -10,6 +10,58 @@ pub struct Task {
     pub pinned: bool,
 }
 
+/// Notification badge shown on an app icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    /// The app wants attention without a specific unread count.
+    Dot,
+    /// Number of unread items (`>= 1`).
+    Count(u32),
+}
+
+/// Extracts an unread count (`1..=999`) from a window title when an app puts it there:
+/// `(3) Telegram`, `(99+) Messenger`, `[4] Chat`, `• (2) Slack`, or `Zalo (5)`.
+pub fn title_unread(title: &str, app_name: &str) -> Option<u32> {
+    fn parse_num(raw: &str) -> Option<u32> {
+        let s = raw.trim().strip_suffix('+').unwrap_or(raw.trim());
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n: u32 = s.parse().ok()?;
+        (1..=999).contains(&n).then_some(n)
+    }
+    let t = title.trim();
+    if t.is_empty() {
+        return None;
+    }
+    // Strip optional leading notification bullet such as `• (3) Slack` or `* (2) Chat`.
+    let lead = t.trim_start_matches(['•', '●', '·', '*', ' ']);
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        if let Some(rest) = lead.strip_prefix(open) {
+            if let Some((num, after)) = rest.split_once(close) {
+                if after.is_empty() || after.starts_with(char::is_whitespace) {
+                    if let Some(n) = parse_num(num) {
+                        return Some(n);
+                    }
+                }
+            }
+        }
+    }
+    // Trailing `AppName (3)` only when the prefix matches the app's own name (avoids `file (2) - Editor`).
+    if !app_name.is_empty() {
+        if let Some(body) = t.strip_suffix(')') {
+            if let Some((prefix, num)) = body.rsplit_once('(') {
+                if prefix.trim().eq_ignore_ascii_case(app_name.trim()) {
+                    if let Some(n) = parse_num(num) {
+                        return Some(n);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// `order` is the user's arrangement and survives between calls; new apps go to its end.
 /// `windows` are `(window, app id)`, front to back.
 pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
@@ -297,5 +349,20 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+
+    #[test]
+    fn title_unread_parses_common_patterns_without_false_positives() {
+        assert_eq!(title_unread("(3) Telegram", "Telegram"), Some(3));
+        assert_eq!(title_unread("(99+) Messenger", "Messenger"), Some(99));
+        assert_eq!(title_unread("[12] Chat", "Chat"), Some(12));
+        assert_eq!(title_unread("• (2) Slack - General", "Slack"), Some(2));
+        assert_eq!(title_unread("Zalo (5)", "Zalo"), Some(5));
+        assert_eq!(title_unread("Telegram (1)", "Telegram"), Some(1));
+        // Must ignore zero, years, and copied filenames.
+        assert_eq!(title_unread("(0) Mail", "Mail"), None);
+        assert_eq!(title_unread("(2026) Annual Report", "Word"), None);
+        assert_eq!(title_unread("report (2) - Visual Studio Code", "Visual Studio Code"), None);
+        assert_eq!(title_unread("report (2)", "Visual Studio Code"), None);
     }
 }

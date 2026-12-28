@@ -552,3 +552,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Notification badges = Odznaky oznámení
+Show unread counts and alerts on app icons = Zobrazit počet nepřečtených a upozornění na ikonách aplikací
+Center apps on the bar = Vycentrovat aplikace na liště
+Keep the app icons in the middle of the screen = Udržet ikony aplikací uprostřed obrazovky

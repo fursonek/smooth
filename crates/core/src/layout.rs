@@ -27,6 +27,32 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// A row of islands where `anchor` stays centred on the screen while there is room.
+/// If either side would cross `margin`, the whole row shifts just enough to stay inside.
+pub fn row_anchored<K: Copy + PartialEq>(items: &[Item<K>], anchor: K, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(at) = items.iter().position(|i| i.kind == anchor) else {
+        return row(items, width, gap);
+    };
+    let left: f32 = items[..at].iter().map(|i| i.w + gap).sum();
+    let right: f32 = items[at + 1..].iter().map(|i| i.w + gap).sum();
+    let aw = items[at].w;
+    let min_x = margin + left;
+    let max_x = width - margin - right - aw;
+    let anchor_x = if min_x <= max_x {
+        ((width - aw) / 2.0).round().clamp(min_x, max_x)
+    } else {
+        let total = left + aw + right;
+        ((width - total) / 2.0).round() + left
+    };
+    let mut x = anchor_x - left;
+    let mut out = Vec::with_capacity(items.len());
+    for i in items {
+        out.push(Placed { kind: i.kind, x, w: i.w });
+        x += i.w + gap;
+    }
+    out
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -137,6 +163,20 @@ mod tests {
             assert!(even(&p) && p.len() == items.len(), "{p:?}");
             assert!((p[0].x - (1920.0 - last.x - last.w)).abs() <= 1.0, "{p:?}");
         }
+    }
+    #[test]
+    fn anchored_row_keeps_anchor_in_the_middle_until_a_side_reaches_the_edge() {
+        let items = [it('d', 100.0), it('m', 100.0), it('a', 400.0), it('p', 260.0), it('s', 240.0), it('i', 48.0)];
+        let p = row_anchored(&items, 'a', 1920.0, 8.0, 8.0);
+        assert!(even(&p) && p.len() == items.len(), "{p:?}");
+        let anchor = p.iter().find(|x| x.kind == 'a').unwrap();
+        assert!(((anchor.x + anchor.w / 2.0) - 960.0).abs() <= 1.0, "{anchor:?}");
+        assert!(p[0].x >= 8.0 && p.last().unwrap().x + p.last().unwrap().w <= 1912.0);
+        // Tighter screen where the wider right side meets the edge: shifts just enough to stay inside.
+        let p = row_anchored(&items, 'a', 1300.0, 8.0, 8.0);
+        assert!(even(&p) && p[0].x >= 8.0 && (p.last().unwrap().x + p.last().unwrap().w - 1292.0).abs() <= 1.0, "{p:?}");
+        // Missing anchor falls back to standard row centering.
+        assert_eq!(row_anchored(&items, 'z', 1920.0, 8.0, 8.0), row(&items, 1920.0, 8.0));
     }
     #[test]
     fn neighbours_step_back_from_the_one_that_grows() {
