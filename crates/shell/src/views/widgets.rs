@@ -22,6 +22,7 @@ const BUTTON: f32 = 40.0;
 const FACE: f32 = 70.0;
 const TABS: f32 = 46.0;
 const FOOT: f32 = 44.0;
+const FIELD: f32 = 46.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -186,6 +187,14 @@ pub fn draw(ui: &mut Ui, w: &What) {
                     let r = a.cut_bottom(FOOT - 10.0);
                     a.cut_bottom(10.0);
                     ui.button(r, None, &f.button.text, Kind::Normal, Act::Plugin(id, f.button.id.clone()));
+                }
+                if !f.field.id.is_empty() {
+                    let mut r = a.cut_bottom(FIELD - 10.0);
+                    a.cut_bottom(10.0);
+                    let send = r.cut_right(36.0);
+                    r.cut_right(6.0);
+                    ui.field(r, Field::Plugin(id), &f.field.text, None, 13.0);
+                    ui.button(send, Some(g::CHECK), "", Kind::Normal, Act::Submit(Field::Plugin(id))).label = tr("Send").into();
                 }
             }
             match st.faces.get(&id) {
@@ -667,7 +676,7 @@ fn text_height(ui: &Ui, r: &Row, w: f32) -> f32 {
 fn around(f: &Face) -> f32 {
     let part = |there: bool, h: f32| if there { h } else { 0.0 };
     let head = if f.head.title.is_empty() { 30.0 } else { FACE };
-    head + part(!f.tabs.is_empty(), TABS) + part(!f.button.text.is_empty(), FOOT)
+    head + part(!f.tabs.is_empty(), TABS) + part(!f.button.text.is_empty(), FOOT) + part(!f.field.id.is_empty(), FIELD)
 }
 
 pub fn body(ui: &mut Ui, w: &What) {

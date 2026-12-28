@@ -1,7 +1,7 @@
 //! What is on the island and in its panel. The hook in `hook` writes a small file for each session; this only reads them, and answers.
 use crate::art::{clawd, Mood};
 use crate::connect::{self, Other, Place};
-use crate::{now, wt, Voice};
+use crate::{listen, now, wt, Voice, Word};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -155,6 +155,26 @@ impl Limit {
             "5h"
         }
     }
+}
+impl Limit {
+    /// When it will be used up, if it goes on like this, and if that is before it starts over. Not told while there is little to go by.
+    fn end(&self, now: i64) -> Option<i64> {
+        let gone = now - (self.resets_at - self.length);
+        if self.used < 5.0 || self.used >= 100.0 || gone < self.length / 20 || self.resets_at <= now {
+            return None;
+        }
+        let at = now + ((100.0 - self.used) * gone as f64 / self.used) as i64;
+        (at < self.resets_at).then_some(at)
+    }
+}
+/// The time on the clock so many seconds from now, or how long it is until then.
+fn clock(secs: i64) -> String {
+    if secs > 18 * 3600 {
+        return format!("in {}", span(secs));
+    }
+    let n = unsafe { GetLocalTime() };
+    let m = (n.wHour as i64 * 60 + n.wMinute as i64 + secs / 60) % 1440;
+    format!("at {:02}:{:02}", m / 60, m % 60)
 }
 /// The desktop app keeps a history of the limits for itself, in one folder for each edition of it.
 fn desktop(now: i64) -> Option<Account> {
@@ -353,6 +373,25 @@ impl Asks {
                 json!({ "answers": self.answers[&a.id] })
             }
         };
+        self.answer(id, &said);
+    }
+    /// Words instead of a button: an answer of one's own, or a no that says what to do.
+    fn write(&mut self, id: &str, text: &str) {
+        let Some(a) = self.open.iter().find(|a| a.id == id).cloned() else { return };
+        let said = match self.next(&a) {
+            Some((_, (question, _))) => {
+                self.answers.entry(a.id.clone()).or_default().insert(question, json!(text));
+                if self.next(&a).is_some() {
+                    self.first.insert(a.id.clone(), Instant::now());
+                    return;
+                }
+                json!({ "answers": self.answers[&a.id] })
+            }
+            None => json!({ "behavior": "deny", "message": text }),
+        };
+        self.answer(id, &said);
+    }
+    fn answer(&mut self, id: &str, said: &Value) {
         let to = self.dir.join(format!("{id}.answer"));
         let new = to.with_extension("new");
         if std::fs::write(&new, said.to_string()).and_then(|_| std::fs::rename(&new, &to)).is_ok() {
@@ -475,7 +514,10 @@ fn face(v: &View) -> (Value, Mood) {
     for l in chosen.iter().flat_map(|a| &a.limits) {
         let sub = match l.resets_at {
             0 => String::new(),
-            at if at > now => format!("{} {}", "starts over in", span(at - now)),
+            at if at > now => {
+                let end = l.end(now).map(|e| format!(" · at this pace used up {}", clock(e - now)));
+                format!("starts over in {}{}", span(at - now), end.unwrap_or_default())
+            }
             _ => "has started over".into(),
         };
         rows.push(json!({ "title": format!("{} · {:.0}%", l.name(), l.used), "sub": sub, "chart": [l.used / 100.0] }));
@@ -529,6 +571,10 @@ fn face(v: &View) -> (Value, Mood) {
     group("Tasks", &mut all.iter().filter(|s| s.state(now) != State::Closed && !s.hidden));
     group("Recent", &mut all.iter().filter(|s| v.recent && s.state(now) == State::Closed && !s.hidden).take(CLOSED));
 
+    let field = v.asks.open.first().map_or(json!({}), |a| {
+        let hint = if a.tool == "AskUserQuestion" { "Or answer in your own words" } else { "Or say what to do instead" };
+        json!({ "text": hint, "id": format!("ask:{}:{}", a.id, v.asks.next(a).map_or(0, |n| n.0)) })
+    });
     let tab = |a: &Account| json!({ "text": a.name, "id": format!("account:{}", a.id), "on": a.id == v.chosen });
     let face = json!({
         "sprite": picture,
@@ -537,6 +583,7 @@ fn face(v: &View) -> (Value, Mood) {
         "head": { "sprite": picture, "title": title, "sub": day, "settings": "settings" },
         "tabs": if v.accounts.len() > 1 { v.accounts.iter().map(tab).collect() } else { vec![] },
         "button": { "text": format!("{}, {}", "New session", chosen.map_or("Claude", |a| &a.name)), "id": "new" },
+        "field": field,
         "panel": rows,
     });
     (face, mood)
@@ -690,8 +737,7 @@ pub fn run(data: &Path, dir: &Path) {
     let (tx, clicks) = channel();
     std::thread::spawn(move || {
         for l in std::io::stdin().lines().map_while(Result::ok) {
-            let what = serde_json::from_str::<Value>(&l).ok().and_then(|v| Some(v.get("click")?.as_str()?.to_string()));
-            if what.is_some_and(|w| tx.send(w).is_err()) {
+            if listen(&l).is_some_and(|w| tx.send(w).is_err()) {
                 break;
             }
         }
@@ -729,7 +775,13 @@ pub fn run(data: &Path, dir: &Path) {
         };
         voice.say(&said);
         let w = match clicks.recv_timeout(Duration::from_millis(mood.pace())) {
-            Ok(w) => w,
+            Ok(Word::Click(w)) => w,
+            Ok(Word::Text(to, text)) => {
+                if let Some((id, _)) = to.strip_prefix("ask:").and_then(|r| r.split_once(':')) {
+                    asks.write(id, &text);
+                }
+                continue;
+            }
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
@@ -874,6 +926,34 @@ mod tests {
         assert_eq!((all.next(&a).unwrap().0, &all.answers["a"]["первый?"]), (1, &json!("нет")));
         let many = ask("AskUserQuestion", json!({ "questions": [{ "question": "?", "options": [{ "label": "a" }], "multiSelect": true }] }));
         assert!(many.questions().is_none());
+    }
+    #[test]
+    fn a_limit_that_will_not_last_is_told() {
+        let l = |used, resets_at| Limit { length: FIVE, used, resets_at };
+        // Two of five hours are gone.
+        let now = 1_000_000;
+        let at = now + 3 * 3600;
+        assert_eq!(l(50.0, at).end(now), Some(now + 2 * 3600));
+        assert_eq!((l(40.0, at).end(now), l(100.0, at).end(now), l(2.0, at).end(now)), (None, None, None));
+        assert_eq!(l(50.0, now + FIVE - 60).end(now), None, "too early to say");
+        assert_eq!(clock(40 * 3600), "in 1 d 16 h");
+    }
+    #[test]
+    fn an_answer_in_words() {
+        let dir = std::env::temp_dir().join(format!("clawd-words-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let said = |a: Ask| {
+            let mut all = Asks { dir: dir.clone(), open: vec![a.clone()], ..Default::default() };
+            let f = show(&[], &all, &[], 1000);
+            assert!(f["field"]["id"].as_str().unwrap().starts_with("ask:a:"));
+            all.write("a", "use npm");
+            assert!(all.open.is_empty() && show(&[], &all, &[], 1000)["field"].get("id").is_none());
+            serde_json::from_slice::<Value>(&std::fs::read(dir.join("a.answer")).unwrap()).unwrap()
+        };
+        assert_eq!(said(ask("Bash", json!({ "command": "yarn" }))), json!({ "behavior": "deny", "message": "use npm" }));
+        let q = json!({ "questions": [{ "question": "which?", "options": [{ "label": "a" }] }] });
+        assert_eq!(said(ask("AskUserQuestion", q)), json!({ "answers": { "which?": "use npm" } }));
+        let _ = std::fs::remove_dir_all(dir);
     }
     #[test]
     fn what_was_sent_away_stays_away() {

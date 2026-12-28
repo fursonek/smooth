@@ -234,6 +234,7 @@ while ($true) {
 | `tabs` | up to five to choose from: `[{"text": "main", "id": "t1", "on": true}]`; a click sends the `id` |
 | `card`, `switch`, `side`, `icon` of a row | a card like in the settings, with an icon on the left. `"switch": true` puts a switch on the right, and a click sends the `id` of the row; `"side": {"text": "Look", "id": "l"}` puts a small button there |
 | `button` | below the rows: `{"text": "Build again", "id": "b"}` |
+| `field` | a field to write in, above that button: `{"text": "Your answer", "id": "f"}`. The plugin gets `{"text": "what was written", "id": "f"}` |
 | `panel` | rows of the panel a click opens, up to 50: `[{"title": "main", "sub": "Failed", "url": "https://…"}]` |
 
 Every line replaces the one before, and lines that are not such JSON are skipped. A row with a `url` opens that page; only `http://` and

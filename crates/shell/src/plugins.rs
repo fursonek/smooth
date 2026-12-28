@@ -1,6 +1,7 @@
 //! Plugins: which there are, which of them run, and what they say.
 use crate::app::{file, App};
 use crate::jobs::Msg;
+use crate::state::Field;
 use crate::views::topic;
 use smooth_core::config::{Config, Island};
 use smooth_core::i18n::tr;
@@ -83,6 +84,14 @@ impl App {
             }
         };
         if self.st.faces.get(&id) != Some(&face) {
+            // Words that were meant for one question must not answer the next.
+            let asks = |f: Option<&Result<plugins::Face, String>>| f.and_then(|f| f.as_ref().ok()).map(|f| f.field.id.clone());
+            if asks(self.st.faces.get(&id)) != asks(Some(&face)) {
+                if self.st.field == Some(Field::Plugin(id)) {
+                    self.set_field(None);
+                }
+                self.st.drafts.remove(&Field::Plugin(id));
+            }
             self.st.faces.insert(id, face);
             self.dirty |= topic::PLUGINS;
         }
@@ -90,6 +99,11 @@ impl App {
     pub fn click_plugin(&self, id: Id, what: &str) {
         if let Some(p) = self.running.get(&id) {
             p.1.send(plugins::click(what));
+        }
+    }
+    pub fn write_plugin(&self, id: Id, to: &str, text: &str) {
+        if let Some(p) = self.running.get(&id) {
+            p.1.send(plugins::written(to, text));
         }
     }
     pub fn restart_plugin(&mut self, id: Id) {

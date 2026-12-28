@@ -7,6 +7,19 @@ pub mod wt;
 use serde_json::{json, Value};
 use std::io::Write;
 
+/// What Smooth tells an island.
+pub enum Word {
+    /// The id of what was clicked, or nothing for the island itself.
+    Click(String),
+    /// What was written in the field with this id.
+    Text(String, String),
+}
+pub fn listen(line: &str) -> Option<Word> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    s("click").map(Word::Click).or_else(|| Some(Word::Text(s("id")?, s("text")?)))
+}
+
 /// Prints only what is new.
 #[derive(Default)]
 pub struct Voice(String);

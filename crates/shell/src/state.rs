@@ -117,6 +117,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The field in the panel of a plugin.
+    Plugin(Id),
 }
 
 #[derive(Clone, Debug, PartialEq)]

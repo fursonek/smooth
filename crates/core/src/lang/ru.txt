@@ -559,3 +559,4 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 What Claude Code is doing, and its limits = Чем занят Claude Code и сколько осталось лимитов
+Send = Отправить

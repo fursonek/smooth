@@ -610,6 +610,14 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
+            Field::Plugin(id) => {
+                let to = self.st.faces.get(&id).and_then(|f| f.as_ref().ok()).map(|f| f.field.id.clone()).unwrap_or_default();
+                if !text.is_empty() && !to.is_empty() {
+                    self.write_plugin(id, &to, &text);
+                    clear(self);
+                    self.set_field(None);
+                }
+            }
             Field::Name | Field::Font | Field::Github => self.set_field(None),
         }
     }

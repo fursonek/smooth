@@ -560,3 +560,4 @@ km/h = km/h
 20 s = 20 s
 Auto = Auto
 What Claude Code is doing, and its limits = Was Claude Code gerade macht, und seine Limits
+Send = Senden

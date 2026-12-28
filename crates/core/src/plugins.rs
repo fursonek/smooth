@@ -97,6 +97,8 @@ pub struct Face {
     pub tabs: Vec<Tab>,
     /// Below the rows.
     pub button: Tab,
+    /// Above that button: a field to write in. Its text says what for, and the plugin gets what was written together with the id.
+    pub field: Tab,
 }
 /// How much of something is used, from 0 to 1.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -205,7 +207,7 @@ pub fn face(line: &str) -> Option<Face> {
         m.value = m.value.clamp(0.0, 1.0);
     }
     f.tabs.truncate(TABS);
-    f.tabs.iter_mut().chain([&mut f.button]).for_each(|t| clean(&mut t.text, 40));
+    f.tabs.iter_mut().chain([&mut f.button, &mut f.field]).for_each(|t| clean(&mut t.text, 40));
     f.rows.truncate(ROWS);
     for r in &mut f.rows {
         clean(&mut r.title, 160);
@@ -231,6 +233,11 @@ fn clean(s: &mut String, most: usize) {
 /// The line that tells a plugin what was clicked.
 pub fn click(id: &str) -> String {
     serde_json::json!({ "click": id }).to_string() + "\n"
+}
+
+/// The line that tells it what was written.
+pub fn written(id: &str, text: &str) -> String {
+    serde_json::json!({ "text": text, "id": id }).to_string() + "\n"
 }
 
 #[cfg(test)]
@@ -311,5 +318,6 @@ mod tests {
     #[test]
     fn a_click_is_one_line() {
         assert_eq!(click("a\"\nb"), "{\"click\":\"a\\\"\\nb\"}\n");
+        assert_eq!(written("r", "a\nb").lines().count(), 1);
     }
 }

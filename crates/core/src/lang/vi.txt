@@ -563,3 +563,4 @@ km/h = km/h
 20 s = 20 giây
 Auto = Tự động
 What Claude Code is doing, and its limits = Claude Code đang làm gì và giới hạn của nó
+Send = Gửi

@@ -264,7 +264,10 @@ fn decision(said: &Value, input: &Value) -> Option<Value> {
             json!({ "behavior": "allow", "updatedInput": input })
         }
         (_, "allow") => json!({ "behavior": "allow" }),
-        (_, "deny") => json!({ "behavior": "deny", "message": "The user said no to this from the bar." }),
+        (_, "deny") => json!({ "behavior": "deny", "message": match str(said, "message") {
+            "" => "The user said no to this from the bar.".into(),
+            m => format!("The user said no to this from the bar, and wrote: {m}"),
+        } }),
         _ => return None,
     };
     Some(json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": d } }))
@@ -339,6 +342,7 @@ mod tests {
         let of = |said: Value| decision(&said, &json!({ "questions": [1] })).map(|d| d["hookSpecificOutput"]["decision"].clone());
         assert_eq!(of(json!({ "behavior": "allow" })), Some(json!({ "behavior": "allow" })));
         assert_eq!(of(json!({ "behavior": "deny" })).unwrap()["behavior"], "deny");
+        assert!(of(json!({ "behavior": "deny", "message": "use npm" })).unwrap()["message"].as_str().unwrap().ends_with("use npm"));
         assert_eq!(of(json!({ "answers": { "?": "a" } })).unwrap()["updatedInput"], json!({ "questions": [1], "answers": { "?": "a" } }));
         assert_eq!(of(json!({ "behavior": "always" })), None);
     }
