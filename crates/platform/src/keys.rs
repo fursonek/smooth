@@ -333,6 +333,33 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
+/// Do not turn a held modifier or the Space that invoked the button into a second shortcut.
+pub fn switch_busy() -> bool {
+    busy() || unsafe { GetAsyncKeyState(VK_SPACE.0 as i32) < 0 }
+}
+
+/// Ask Windows to cycle its installed input methods, including IMEs sharing one language.
+pub fn next_input_method(target: isize) -> bool {
+    let keys = [press(VK_LWIN, false), press(VK_SPACE, false), press(VK_SPACE, true), press(VK_LWIN, true)];
+    unsafe {
+        if crate::wins::foreground() != target {
+            return false;
+        }
+        let sent = SendInput(&keys, size_of::<INPUT>() as i32);
+        // A partial send must not leave a modifier down.
+        match sent {
+            1 | 3 => {
+                SendInput(&keys[3..], size_of::<INPUT>() as i32);
+            }
+            2 => {
+                SendInput(&keys[2..], size_of::<INPUT>() as i32);
+            }
+            _ => {}
+        }
+        sent == keys.len() as u32
+    }
+}
+
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
@@ -518,6 +545,12 @@ mod tests {
             assert_eq!(next[2].key, Some(Key::Switch(true)));
             assert_eq!(next[5].key, Some(Key::SwitchDone));
         }
+    }
+    #[test]
+    fn win_space_neither_opens_start_nor_consumes_the_input_switch() {
+        let space = VK_SPACE.0;
+        let chord = [(LWIN, true), (space, true), (space, false), (LWIN, false)];
+        assert!(run(&mut Machine::default(), &ALL, &chord).iter().all(|v| *v == Verdict::default()));
     }
     #[test]
     fn numbered_apps() {

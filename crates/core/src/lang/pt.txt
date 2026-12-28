@@ -555,3 +555,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Switch input method = Alternar método de entrada
+Win + Space = Win + Espaço
+Press Win + Space in the window you want to type in. = Pressione Win + Espaço na janela em que deseja digitar.

@@ -555,3 +555,6 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Switch input method = Chuyển phương thức nhập
+Win + Space = Win + Dấu cách
+Press Win + Space in the window you want to type in. = Nhấn Win + Dấu cách trong cửa sổ bạn muốn nhập văn bản.

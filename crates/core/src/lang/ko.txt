@@ -553,3 +553,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Switch input method = 입력 방식 전환
+Win + Space = Win + 스페이스바
+Press Win + Space in the window you want to type in. = 입력할 창에서 Win + 스페이스바를 누르세요.

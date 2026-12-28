@@ -52,6 +52,8 @@ pub enum Tick {
     Passing,
     /// Put what was chosen where the user was writing.
     Paste,
+    /// Wait for the original window before asking Windows to cycle its input method.
+    SwitchInput,
     /// The picture of a screenshot reaches the pill.
     Land,
     /// What is being dragged hangs straight again.
@@ -216,6 +218,7 @@ pub struct App {
     pub switch_all: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
+    input_switch: Option<(isize, Instant)>,
     pub flight: Option<crate::clips::Flight>,
     pub shots: smooth_core::stash::ShotOffers,
     /// What Windows shows the volume in, and whether the pill does it instead.
@@ -320,6 +323,7 @@ impl App {
             starting: vec![],
             switch_all: vec![],
             pasting: None,
+            input_switch: None,
             flight: None,
             shots: Default::default(),
             bubble: Default::default(),
@@ -591,6 +595,7 @@ impl App {
                 self.dirty |= topic::PILL | topic::NOTES;
             }
             Tick::Paste => self.go_on_pasting(),
+            Tick::SwitchInput => self.finish_input_switch(),
             Tick::Land => self.land(),
             Tick::Level => self.level(),
             Tick::Windows => {
@@ -1745,6 +1750,41 @@ impl App {
             _ => {}
         }
     }
+    pub fn switch_input(&mut self) {
+        if self.run.hands_off || self.panel() != Some(&What::Quick(Quick::Main)) {
+            return;
+        }
+        let target = self.before;
+        self.close(true);
+        if target == 0 || !wins::exists(target) {
+            self.say(tr("Switch input method"), tr("Press Win + Space in the window you want to type in."));
+            return;
+        }
+        self.input_switch = Some((target, Instant::now()));
+        self.later(Tick::SwitchInput, 40);
+    }
+    fn finish_input_switch(&mut self) {
+        let Some((target, since)) = self.input_switch.take() else { return };
+        if self.panel().is_some() || self.shown.menu.is_some() || !wins::exists(target) {
+            return;
+        }
+        let front = wins::foreground();
+        // Never send a shortcut to a different app if the user moved on.
+        if front != target && front != 0 && !self.screens.iter().any(|s| s.input == front) {
+            return;
+        }
+        if since.elapsed() < Duration::from_millis(500) {
+            if front != target || keys::switch_busy() {
+                self.input_switch = Some((target, since));
+                return self.after(Tick::SwitchInput, 16);
+            }
+            if keys::next_input_method(target) {
+                return;
+            }
+        }
+        self.say(tr("Switch input method"), tr("Press Win + Space in the window you want to type in."));
+    }
+
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.clear_tray_menu();

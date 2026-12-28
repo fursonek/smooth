@@ -552,3 +552,6 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Switch input method = Beviteli mód váltása
+Win + Space = Win + Szóköz
+Press Win + Space in the window you want to type in. = A kívánt ablakban nyomd meg a Win + Szóköz billentyűket.

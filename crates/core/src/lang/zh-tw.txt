@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Switch input method = 切換輸入法
+Win + Space = Win + 空白鍵
+Press Win + Space in the window you want to type in. = 請回到輸入視窗，按 Win + 空白鍵切換輸入法。

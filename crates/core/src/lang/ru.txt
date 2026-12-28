@@ -551,3 +551,6 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Switch input method = Переключить метод ввода
+Win + Space = Win + Пробел
+Press Win + Space in the window you want to type in. = Нажмите Win + Пробел в окне, в котором хотите ввести текст.

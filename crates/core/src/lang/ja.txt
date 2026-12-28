@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Switch input method = 入力方式を切り替える
+Win + Space = Win + スペース
+Press Win + Space in the window you want to type in. = 入力するウィンドウで Win + スペースを押してください。
