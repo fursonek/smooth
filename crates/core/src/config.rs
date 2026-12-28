@@ -174,6 +174,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub reminders: crate::reminders::Reminders,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -339,6 +340,7 @@ impl Bar {
 pub struct Home {
     pub media: bool,
     pub timer: bool,
+    pub reminders: bool,
     pub stash: bool,
     pub todo: bool,
     pub notifications: bool,
@@ -480,7 +482,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, reminders: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -554,6 +556,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            reminders: section(&t, "reminders"),
         };
         c.repair();
         c
@@ -583,6 +586,7 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.reminders.repair();
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };

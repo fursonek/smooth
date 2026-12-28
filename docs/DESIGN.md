@@ -175,10 +175,12 @@ copies Explorer's updated rectangle back, so in-process, elevated, and third-par
 
 ## Hiding
 
-What a screen shows of the bar is one of four things (`Side` in `shell/overlay.rs`): all of it, only the pill, only a panel in the middle
-of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
+What a screen shows of the bar is one of five things (`Side` in `shell/overlay.rs`): all of it, only the pill, everything but the pill, only a
+panel in the middle of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
+- With the pill at the top each edge answers for itself: a window can reach one of them and not the other, and the pointer calls only what is at
+  the edge it touches. The pill is called from its own place, not from the whole edge, where other windows have their tabs and buttons.
 - A pill at the top can be out of sight, or a thin line. Then it is not in the region of the input window, so clicks and moves go to what is
   behind it, and nobody tells Smooth that the pointer is there. This is the one thing that is asked for over and over while the bar rests: where the
   pointer is, every 100 ms, and every 40 ms near the upper edge. It happens only with that shape and opening by pointing.
@@ -205,6 +207,12 @@ corrected for the scale of the other screen, and its invisible edges do not coun
 Windows keeps it on its screen otherwise. Everything is posted, never sent, so a program that hangs cannot take the bar with it.
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
+
+## Reminders
+
+`core/reminders.rs` knows how often each one comes (`[reminders]` in the settings, in minutes, 0 is off) and when it is due next. There is one timer,
+for the soonest, and none while all are off. While it is quiet, in a game or with the screen off a due one waits, is looked at again every 30 s, and
+then comes once, however many times it was missed. After a restart the time begins anew.
 
 ## Notification-area icons
 
@@ -287,8 +295,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `bar-notch`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `bar-notch`, `home`, `top-home`,
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-reminder`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

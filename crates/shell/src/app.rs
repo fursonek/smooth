@@ -38,6 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Tick {
     Minute,
     Second,
+    /// A reminder is due.
+    Remind,
     Stats,
     /// Something the pill shows has run out.
     Pill,
@@ -204,9 +206,9 @@ pub struct App {
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
-    reached: Vec<isize>,
+    reached: Vec<(isize, Edge)>,
     /// The screen where the pointer called the bar back.
-    pub revealed: Option<isize>,
+    pub revealed: Option<(isize, Edge)>,
     pub game: bool,
     visible: bool,
     /// The player whose sound moves the bars.
@@ -362,6 +364,7 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
+        a.plan_reminders();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
@@ -494,7 +497,7 @@ impl App {
 
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side.row());
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -570,7 +573,7 @@ impl App {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+                let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side.row());
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
@@ -597,6 +600,7 @@ impl App {
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
             }
+            Tick::Remind => self.remind(),
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
             Tick::Level => self.level(),
@@ -633,8 +637,9 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
-                    self.revealed = Some(s.m.id);
+                let called = self.screens.iter().filter(|s| !self.covered.contains(&s.m.id)).find_map(|s| Some((s, self.at_edge(s)?)));
+                if let Some((s, e)) = called.filter(|(s, e)| s.absent(&self.st, *e)) {
+                    self.revealed = Some((s.m.id, e));
                     self.look_around();
                 }
             }
@@ -883,7 +888,7 @@ impl App {
     }
     /// Let the icon of an app feel something, wherever it can be seen.
     pub fn poke(&mut self, id: &str, p: Poke) {
-        for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
+        for s in self.screens.iter_mut().filter(|s| s.side.row()) {
             let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
         }
     }
@@ -1467,10 +1472,12 @@ impl App {
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
-            let areas = s.areas(&self.st);
-            let reaches = |w: &wins::Win| !w.minimized && areas.iter().any(|a| wins::reaches(w.hwnd, s.m.id, *a));
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
-                self.reached.push(s.m.id);
+            if self.st.cfg.bar.hide == Hide::Covered {
+                for (e, a) in s.areas(&self.st) {
+                    if self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, a)) {
+                        self.reached.push((s.m.id, e));
+                    }
+                }
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
@@ -1498,9 +1505,9 @@ impl App {
             }
             self.dirty |= topic::CLOCK;
         }
-        if let Some(m) = self.revealed {
+        if let Some((m, e)) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
+            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s, e));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
             if !near && !busy {
                 self.revealed = None;
@@ -1522,24 +1529,33 @@ impl App {
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let apart = self.st.cfg.bar.pill_apart();
+            let own = self.st.cfg.bar.edge;
+            let away = |e: Edge| full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&(id, e));
+            let (row_away, pill_away) = (away(own), away(Edge::Top));
             // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
-                self.revealed = Some(id);
+            let under = self.st.cfg.bar.edges().find(|e| away(*e) && !full && !s.absent(&self.st, *e) && self.near(s, *e));
+            if let (Some(e), None) = (under, self.revealed) {
+                self.revealed = Some((id, e));
                 self.after(Tick::Look, 400);
             }
             let s = &self.screens[n];
+            // What is open belongs to the edge it came from.
+            let at_pill = |p: &Panel| apart && crate::layout::edge_at(&self.st, s.ctx, p.from.cy()) == Edge::Top;
+            let (panel_there, menu_there) = (self.shown.panel.as_ref().is_some_and(at_pill), self.shown.menu.as_ref().is_some_and(at_pill));
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
-            let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            let pointed = (s.side == Side::Pill || apart && s.side.shows(Island::Pill)) && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            let used = |there: bool| panel == Some(false) && !shot && panel_there == there || panel.is_none() && menu && menu_there == there;
             let side = Side::of(Scene {
-                away,
-                revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
+                away: row_away,
+                revealed: self.revealed == Some((id, own)),
+                used: used(false),
+                pill: apart.then(|| !pill_away || self.revealed == Some((id, Edge::Top)) || used(true)),
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
@@ -1561,7 +1577,7 @@ impl App {
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
         if !st.cfg.bar.tells() {
-            return false;
+            return !full && st.toast.as_ref().is_some_and(|t| t.asked_for() && t.until > now);
         }
         st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
@@ -1573,21 +1589,25 @@ impl App {
             util::cursor()
         }
     }
-    /// How far the pointer is from the nearest edge with something of the bar, if it is on that screen.
-    pub fn depth(&self, s: &Overlay) -> Option<i32> {
+    /// How far the pointer is from an edge, if it is on that screen and not further than `aside` from what the edge calls.
+    fn depth(&self, s: &Overlay, e: Edge, aside: f32) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| self.st.cfg.bar.edges().map(|e| if e == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y }).min()).flatten()
+        let (from, to) = s.calls(&self.st, e);
+        let along = s.desktop_point(x, y).0;
+        let there = util::monitor_at(x, y) == s.m.id && (from - aside..=to + aside).contains(&along);
+        there.then_some(if e == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
         (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
     }
-    pub fn at_edge(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
+    /// The edge the pointer touches, if there is something of the bar to call.
+    pub fn at_edge(&self, s: &Overlay) -> Option<Edge> {
+        self.st.cfg.bar.edges().find(|e| self.depth(s, *e, 0.0).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)))
     }
-    fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
+    fn near(&self, s: &Overlay, e: Edge) -> bool {
+        self.depth(s, e, 80.0).is_some_and(|d| (d as f32) < 80.0 * s.scale)
     }
 
     fn power(&mut self) -> bool {
@@ -2137,6 +2157,40 @@ impl App {
         self.dirty |= topic::TIMER;
     }
 
+    // Reminders.
+
+    /// Wake up for the next one, and only for that.
+    pub fn plan_reminders(&mut self) {
+        self.st.reminders.follow(&self.st.cfg.reminders, Instant::now());
+        self.cancel(Tick::Remind);
+        if let Some(t) = self.st.reminders.next() {
+            self.at(Tick::Remind, t);
+        }
+        self.dirty |= topic::TIMER;
+    }
+    fn remind(&mut self) {
+        let now = Instant::now();
+        // Nobody would see it, or nobody wants to: it waits, and comes once.
+        if self.quiet() || self.game || !self.visible {
+            return self.after(Tick::Remind, 30_000);
+        }
+        // Whatever the pill is saying comes first, another reminder too.
+        if let Some(t) = self.st.toast.as_ref().map(|t| t.until).filter(|t| *t > now) {
+            return self.at(Tick::Remind, t + Duration::from_millis(600));
+        }
+        if let Some(k) = self.st.reminders.take(now) {
+            unsafe {
+                let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
+            }
+            let again = format!("{} {}", self.st.cfg.reminders.of(k), tr("min"));
+            self.say(crate::views::home::reminder(k).1, &tr("Again in {}").replace("{}", &again));
+            if let Some(t) = &mut self.st.toast {
+                (t.to, t.until) = (To::Reminder(k), t.until.max(now + Duration::from_secs(10)));
+            }
+        }
+        self.plan_reminders();
+    }
+
     // Settings and files.
 
     /// Change the settings and do whatever follows from the change.
@@ -2192,6 +2246,9 @@ impl App {
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
             self.st.notes_denied = false;
+        }
+        if was.reminders != now.reminders {
+            self.plan_reminders();
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);

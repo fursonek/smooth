@@ -13,6 +13,7 @@ pub mod layout;
 pub mod looks;
 pub mod quickadd;
 pub mod release;
+pub mod reminders;
 pub mod removal;
 pub mod search;
 pub mod stash;

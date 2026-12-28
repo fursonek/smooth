@@ -77,6 +77,8 @@ pub enum Side {
     Here,
     /// Only the pill, because it has something to say.
     Pill,
+    /// Everything but the pill, which is at an edge of its own.
+    Row,
     /// Nothing of it, but there is a panel in the middle of the screen.
     Panel,
     /// Nothing at all, and the window is gone too.
@@ -94,20 +96,35 @@ pub struct Scene {
     pub used: bool,
     pub middle: bool,
     pub news: bool,
+    /// Only for a pill at an edge of its own: whether it is wanted there, apart from the news.
+    pub pill: Option<bool>,
 }
 impl Side {
     pub fn of(s: Scene) -> Side {
-        match s {
-            _ if !s.away || s.revealed || s.used => Side::Here,
-            _ if s.news => Side::Pill,
+        let row = !s.away || s.revealed || s.used;
+        match s.pill {
+            None if row => Side::Here,
+            Some(pill) if row => {
+                if pill || s.news {
+                    Side::Here
+                } else {
+                    Side::Row
+                }
+            }
+            _ if s.news || s.pill == Some(true) => Side::Pill,
             _ if s.middle => Side::Panel,
             _ => Side::Gone,
         }
+    }
+    /// The bar is there, with or without the pill.
+    pub fn row(self) -> bool {
+        matches!(self, Side::Here | Side::Row)
     }
     pub fn shows(self, i: Island) -> bool {
         match self {
             Side::Here => true,
             Side::Pill => i == Island::Pill,
+            Side::Row => i != Island::Pill,
             Side::Panel | Side::Gone => false,
         }
     }
@@ -323,14 +340,30 @@ impl Overlay {
         }
     }
     /// The parts of the monitor the bar and a pill on its own need, down to the edge: `left, top, right, bottom`.
-    pub fn areas(&self, st: &State) -> Vec<(i32, i32, i32, i32)> {
+    pub fn areas(&self, st: &State) -> Vec<(Edge, (i32, i32, i32, i32))> {
         let (m, h) = (&self.m, ((layout::STRIP + 4.0 - layout::MARGIN) * self.scale).round() as i32);
         let bar = match st.cfg.bar.edge {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
         };
         let pill = self.island(Island::Pill).filter(|_| st.cfg.bar.pill_apart()).map(|r| px(r, self.scale));
-        [bar].into_iter().chain(pill.map(|r| (m.x + r.x as i32, m.y, m.x + r.right() as i32, m.y + h))).collect()
+        [(st.cfg.bar.edge, bar)].into_iter().chain(pill.map(|r| (Edge::Top, (m.x + r.x as i32, m.y, m.x + r.right() as i32, m.y + h)))).collect()
+    }
+    /// What belongs to this edge is out of sight.
+    pub fn absent(&self, st: &State, e: Edge) -> bool {
+        if st.cfg.bar.edge_of(Island::Pill) == e && st.cfg.bar.pill_apart() {
+            !self.side.shows(Island::Pill)
+        } else {
+            !self.side.row()
+        }
+    }
+    /// The part of an edge that calls what belongs to it, from left to right. A pill on its own has only its place.
+    pub fn calls(&self, st: &State, e: Edge) -> (f32, f32) {
+        if !st.cfg.bar.pill_apart() || e == st.cfg.bar.edge {
+            return (0.0, self.ctx.w);
+        }
+        let half = self.island(Island::Pill).map_or(0.0, |r| r.w / 2.0).max(st.cfg.bar.reach().0);
+        (self.ctx.w / 2.0 - half, self.ctx.w / 2.0 + half)
     }
     pub fn forget_strip(&mut self) {
         self.strips.clear();
@@ -622,12 +655,13 @@ impl Overlay {
     fn mask(&mut self, st: &State) {
         let k = self.scale;
         let mut v: Vec<_> = vec![];
-        if self.side != Side::Here && !self.kept_off {
+        if !self.kept_off {
             // A thread at the edge brings the bar back.
             let strip = (2.0 * k).round().max(2.0) as i32;
-            for e in st.cfg.bar.edges().filter(|e| *e == st.cfg.bar.edge || !st.cfg.bar.lets_through()) {
+            for e in st.cfg.bar.edges().filter(|e| self.absent(st, *e) && (*e == st.cfg.bar.edge || !st.cfg.bar.lets_through())) {
                 let y = if e == Edge::Bottom { self.m.h - strip } else { 0 };
-                v.push((0, y, self.m.w, y + strip, 0));
+                let (from, to) = self.calls(st, e);
+                v.push(((from * k).floor() as i32, y, ((to * k).ceil() as i32).min(self.m.w), y + strip, 0));
             }
         }
         // A pill that is as good as not there leaves its place to what is behind it.
@@ -761,15 +795,16 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
         // The pill alone comes out from below itself.
-        let far = |r: Rect| if self.alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
+        let alone = |i: Island| self.alone || i == Island::Pill && st.cfg.bar.pill_apart();
+        let far = |i: Island, r: Rect| if alone(i) { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
-        let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
+        let (first, last) = list.iter().map(|l| far(l.0, l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
         for (i, s, c, on) in list {
             let dy = if st.cfg.bar.edge_of(i) == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
-            let f = far(s.rect);
+            let f = far(i, s.rect);
             // Gathered under the pointer, from where they spread out.
-            let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
+            let pull = if alone(i) { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
             let _ = if on {
                 let after = motion.wave(f - first);
                 if i == Island::Apps {
@@ -795,7 +830,7 @@ impl Overlay {
             return;
         }
         if side.shows(Island::Pill) {
-            let alone = side == Side::Pill;
+            let alone = side == Side::Pill && !st.cfg.bar.pill_apart();
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
@@ -824,9 +859,9 @@ impl Overlay {
         }
     }
     /// The pointer touches the edge where the bar is hidden: answer at once.
-    pub fn touched(&mut self, motion: Motion, (x, y): (f32, f32)) {
+    pub fn touched(&mut self, st: &State, motion: Motion, (x, y): (f32, f32)) {
         let time = motion.bloom();
-        if time.is_zero() || self.side == Side::Here {
+        if time.is_zero() || !self.absent(st, layout::edge_at(st, self.ctx, y)) {
             return;
         }
         if self.side == Side::Gone {
@@ -1069,5 +1104,18 @@ mod tests {
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
+    }
+    #[test]
+    fn each_edge_calls_only_what_is_there() {
+        let away = Scene { away: true, pill: Some(false), ..Default::default() };
+        assert_eq!(Side::of(away), Side::Gone);
+        assert_eq!(Side::of(Scene { revealed: true, ..away }), Side::Row);
+        assert_eq!(Side::of(Scene { pill: Some(true), ..away }), Side::Pill);
+        assert_eq!(Side::of(Scene { revealed: true, pill: Some(true), ..away }), Side::Here);
+        assert_eq!(Side::of(Scene { revealed: true, news: true, ..away }), Side::Here);
+        // A window that reaches only one of the two.
+        assert_eq!(Side::of(Scene { away: false, ..away }), Side::Row);
+        assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
+        assert!(Side::Row.shows(Island::Apps) && !Side::Row.shows(Island::Pill) && Side::Row.row() && !Side::Pill.row());
     }
 }

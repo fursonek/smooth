@@ -182,6 +182,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Reminder(_) => Act::NoteDismiss(t.note.id),
                     },
                 )
             }
@@ -717,9 +718,11 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(8.0);
         }
         Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
+            let Some(Toast { note: n, to, .. }) = &st.toast else { return };
+            let reminder = if let To::Reminder(k) = to { Some(*k) } else { None };
             f.gap(16.0);
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+                _ if reminder.is_some() => reminder.into_iter().for_each(|k| ui.p.icon(super::home::reminder(k).0, r, 21.0, c.accent)),
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
                 Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
                 None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
@@ -733,8 +736,15 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });
             f.gap(8.0);
+            if let Some(k) = reminder {
+                f.add(30.0, |ui, r| {
+                    let name = tr("Later: in {}").replace("{}", &format!("{} {}", smooth_core::reminders::LATER, tr("min")));
+                    ui.icon_button(r.center(28.0, 28.0), g::CLOCK, &name, Act::PutOff(k)).tip = Some(name.clone());
+                });
+                f.gap(4.0);
+            }
             f.add(30.0, |ui, r| {
-                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+                ui.icon_button(r.center(28.0, 28.0), if reminder.is_some() { g::CHECK } else { g::CLOSE }, tr("Dismiss"), Act::NoteDismiss(n.id));
             });
             f.gap(12.0);
         }

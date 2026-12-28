@@ -89,6 +89,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "top-home" | "top-notes" | "top-calendar" | "top-month" => {
+            (st.cfg.bar.pill, st.cfg.bar.pill_shape, st.cfg.bar.pill_join) = (PillAt::Top, PillShape::Notch, true);
+            st.month = name == "top-month";
+            st.tab = match name {
+                "top-home" => Tab::Stash,
+                "top-notes" => Tab::Notes,
+                _ => Tab::Calendar,
+            };
+            What::Home
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
@@ -238,6 +248,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                    "reminder" => {
+                        let note = smooth_platform::notify::Note { title: tr("Drink water").into(), body: tr("Again in {}").replace("{}", &format!("30 {}", tr("min"))), ..st.notes.first()?.clone() };
+                        st.toast = Some(Toast { note: smooth_platform::notify::Note { aumid: String::new(), face: None, ..note }, until: soon, to: To::Reminder(Default::default()) });
+                    }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}

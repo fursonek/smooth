@@ -50,6 +50,12 @@ pub mod g {
     pub const MIC: char = '\u{E720}';
     pub const SUN: char = '\u{E706}';
     pub const NIGHT: char = '\u{F08C}';
+    pub const DROP: char = '\u{EB42}';
+    pub const WALK: char = '\u{E805}';
+    pub const MAIL: char = '\u{E715}';
+    pub const EYE: char = '\u{E7B3}';
+    pub const CUP: char = '\u{EC32}';
+    pub const HEALTH: char = '\u{E95E}';
     pub const TIMER: char = '\u{E916}';
     pub const CLOCK: char = '\u{E823}';
     pub const CPU: char = '\u{E950}';

@@ -166,6 +166,15 @@ impl App {
                 self.cancel(Tick::Second);
                 self.dirty |= topic::TIMER;
             }
+            Act::Reminder(k) => {
+                self.st.reminder = k;
+                self.dirty |= topic::VIEW;
+            }
+            Act::PutOff(k) => {
+                self.st.reminders.put_off(k, Instant::now());
+                self.plan_reminders();
+                self.dismiss(0);
+            }
             Act::TimerStop => {
                 self.st.timer = None;
                 self.cancel(Tick::Second);

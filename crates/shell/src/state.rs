@@ -8,6 +8,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
+use smooth_core::reminders::{Kind as Reminder, Schedule};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -97,6 +98,8 @@ pub enum Tab {
     Stash,
     Todo,
     Notes,
+    /// Only where the panel is wide; elsewhere the calendar is below the others.
+    Calendar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -180,6 +183,10 @@ pub enum Act {
     Focus,
     TimerPause,
     TimerStop,
+    /// Show the lengths of this reminder.
+    Reminder(Reminder),
+    /// It comes again a little later.
+    PutOff(Reminder),
     Tab(Tab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
@@ -276,6 +283,12 @@ pub struct Toast {
     /// Where a click leads.
     pub to: To,
 }
+impl Toast {
+    /// The user has set it up to come, so it does, also from a pill that keeps the news to itself.
+    pub fn asked_for(&self) -> bool {
+        matches!(self.to, To::Reminder(_))
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
     /// Whoever sent it.
@@ -283,6 +296,8 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    /// Nowhere: it only reminds of something.
+    Reminder(Reminder),
 }
 
 /// What is known about new versions.
@@ -415,9 +430,12 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    pub reminders: Schedule,
 
     // The interface itself.
     pub tab: Tab,
+    /// The one whose lengths are on show.
+    pub reminder: Reminder,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -500,7 +518,9 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            reminders: Default::default(),
             tab: Tab::Stash,
+            reminder: Default::default(),
             day: Date::of(now),
             month: false,
             drafts: Default::default(),
@@ -596,7 +616,7 @@ impl State {
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let tells = self.cfg.bar.tells();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| tells && *t > now);
+        let toast = self.toast.as_ref().filter(|t| tells || t.asked_for()).map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| tells && *t > now);
         if tells && self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
@@ -667,6 +687,19 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_reminder_comes_out_of_a_silent_pill() {
+        use smooth_core::config::{PillAt, PillShape};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        (st.cfg.bar.pill, st.cfg.bar.pill_shape, st.cfg.bar.pill_news) = (PillAt::Top, PillShape::Hidden, false);
+        let note = os::notify::Note { id: 0, app: String::new(), aumid: String::new(), title: "a".into(), body: String::new(), at: 0, face: None, link: None };
+        let toast = |to| Some(Toast { note: note.clone(), until: Instant::now() + Duration::from_secs(60), to });
+        st.toast = toast(To::Sender);
+        assert_eq!(st.pill(), Pill::Idle);
+        st.toast = toast(To::Reminder(Reminder::Water));
+        assert_eq!(st.pill(), Pill::Toast);
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
