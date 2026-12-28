@@ -37,7 +37,7 @@ pub enum Grab {
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
     /// An app being moved along the bar.
-    App(String, isize),
+    App(String, isize, bool),
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -131,12 +131,18 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    (Slot::Pop, Some(key)) if far > APP_DRAG && matches!(self.panel(), Some(What::Widget(Island::Apps))) => {
+                        self.hide_tip();
+                        // Список остаётся открытым, пока указатель не попадёт на панель.
+                        self.grab = Grab::App(key, h, true);
+                        self.drag_app(n, x, y);
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
-                        self.grab = Grab::App(key, h);
-                        self.drag_app(n, x);
+                        self.grab = Grab::App(key, h, false);
+                        self.drag_app(n, x, y);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
@@ -171,7 +177,7 @@ impl App {
                 let (f, slot) = (*f, *slot);
                 self.place_caret(n, slot, f, x, true);
             }
-            Grab::App(..) => self.drag_app(n, x),
+            Grab::App(..) => self.drag_app(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -474,7 +480,8 @@ impl App {
                 self.feel(n, slot, place, None);
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
-            Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::App(_, _, true) => {}
+            Grab::App(id, _, false) => self.drop_app(n, &id),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -498,7 +505,8 @@ impl App {
                 }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
-            Grab::App(id, win) => {
+            Grab::App(_, _, true) => {}
+            Grab::App(id, win, false) => {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
                 }
@@ -560,9 +568,18 @@ impl App {
         }
     }
 
-    fn drag_app(&mut self, n: usize, x: f32) {
-        let Grab::App(id, _) = &self.grab else { return };
-        let id = id.clone();
+    fn drag_app(&mut self, n: usize, x: f32, y: f32) {
+        let Grab::App(id, win, pending) = &self.grab else { return };
+        let (id, win, pending) = (id.clone(), *win, *pending);
+        if pending {
+            let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
+            if !s.rect.contains(x, y) {
+                return;
+            }
+            // Отпускание в списке ничего не закрепляет и не меняет порядок.
+            self.close(false);
+            self.grab = Grab::App(id.clone(), win, false);
+        }
         let scale = self.screens[n].scale;
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
             s.page.held = Some(id.clone());
@@ -571,7 +588,18 @@ impl App {
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
-        let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
+        let Some(from) = centres.iter().position(|c| c.0 == id) else {
+            // В списке переполнения ещё нет спрайта на панели: вставляем перед ближайшим значком.
+            let target = centres.iter().find(|c| x < c.1).or_else(|| centres.last());
+            if let Some((target, _)) = target {
+                if let (Some(a), Some(b)) = (self.st.order.iter().position(|o| o == &id), self.st.order.iter().position(|o| o == target)) {
+                    move_item(&mut self.st.order, a, b);
+                    self.windows();
+                    self.dirty |= topic::APPS;
+                }
+            }
+            return;
+        };
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
         if to != from {
             let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
@@ -581,10 +609,11 @@ impl App {
             }
         }
     }
-    fn drop_app(&mut self, n: usize, _id: &str) {
+    fn drop_app(&mut self, n: usize, id: &str) {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
         self.dirty |= topic::APPS;
-        let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
+        // Перемещение означает приоритет: сохраняем и открытые незакреплённые приложения.
+        let pins: Vec<String> = smooth_core::tasks::priority_pins(&self.st.order, self.st.pins(), id);
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
         }

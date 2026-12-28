@@ -38,6 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Tick {
     Minute,
     Second,
+    Keyboard,
     Stats,
     /// Something the pill shows has run out.
     Pill,
@@ -351,7 +352,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Keyboard, Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -545,6 +546,14 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::Keyboard => {
+                let keyboard = os::keyboard::current();
+                if self.st.keyboard != keyboard {
+                    self.st.keyboard = keyboard;
+                    self.dirty |= topic::KEYBOARD;
+                }
+                // Обновление по событиям оболочки; постоянного опроса нет.
+            }
             Tick::Minute => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
@@ -822,6 +831,11 @@ impl App {
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
+        // HSHELL_LANGUAGE сообщает о смене языка через уже существующее окно оболочки.
+        if code == 8 {
+            self.after(Tick::Keyboard, 30);
+            return;
+        }
         if code == FLASH && self.pass_to(h) {
             return;
         }
@@ -901,6 +915,7 @@ impl App {
     }
     /// Another window came to the front.
     fn activated(&mut self) {
+        self.after(Tick::Keyboard, 30);
         let h = wins::root_owner(wins::foreground());
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;

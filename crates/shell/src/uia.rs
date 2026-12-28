@@ -324,6 +324,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
             UIA_ControlTypePropertyId => VARIANT::from(
                 match n.role {
                     None => UIA_GroupControlTypeId,
+                    Some(Role::Text) => UIA_TextControlTypeId,
                     Some(Role::Button) => UIA_ButtonControlTypeId,
                     Some(Role::Toggle(_)) => UIA_CheckBoxControlTypeId,
                     Some(Role::Radio(_)) => UIA_RadioButtonControlTypeId,
@@ -332,7 +333,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                 }
                 .0,
             ),
-            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(n.role.is_some()),
+            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(n.role.is_some() && n.role != Some(Role::Text)),
             UIA_HasKeyboardFocusPropertyId => VARIANT::from(focus),
             UIA_IsEnabledPropertyId | UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => VARIANT::from(true),
             UIA_IsOffscreenPropertyId => VARIANT::from(n.hidden),

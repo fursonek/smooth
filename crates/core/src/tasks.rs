@@ -299,3 +299,31 @@ mod tests {
         assert_eq!(match_app("", "", &[("a", "")]), None);
     }
 }
+
+/// Сохраняет порядок закреплённых программ, добавляя только явно перемещённую.
+pub fn priority_pins(order: &[String], pins: &[String], moved: &str) -> Vec<String> {
+    order.iter().filter(|id| id.as_str() == moved || pins.contains(id)).cloned().collect()
+}
+
+#[cfg(test)]
+mod priority_tests {
+    use super::*;
+    fn list(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|s| (*s).into()).collect()
+    }
+    #[test]
+    fn a_new_first_pin_keeps_previous_pins_after_restart() {
+        let order = list(&["telegram", "chrome", "terminal", "explorer"]);
+        let pins = priority_pins(&order, &list(&["chrome", "explorer"]), "telegram");
+        assert_eq!(pins, list(&["telegram", "chrome", "explorer"]));
+        let mut restarted = Vec::new();
+        let tasks = arrange(&mut restarted, &pins, &[], &[]);
+        assert_eq!(tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>(), pins);
+        assert!(tasks.iter().all(|t| t.pinned));
+    }
+    #[test]
+    fn moving_an_existing_pin_does_not_duplicate_or_pin_other_open_apps() {
+        let order = list(&["chrome", "explorer", "telegram", "terminal"]);
+        assert_eq!(priority_pins(&order, &list(&["telegram", "chrome", "explorer"]), "chrome"), list(&["chrome", "explorer", "telegram"]));
+    }
+}

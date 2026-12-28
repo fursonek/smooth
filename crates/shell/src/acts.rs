@@ -67,6 +67,18 @@ impl App {
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
+            Act::PrioritizeApp(id) => {
+                // Явно выбранная важная программа закрепляется и занимает первое место.
+                self.st.order.retain(|p| p != &id);
+                self.st.order.insert(0, id.clone());
+                let mut pins = self.st.pins().to_vec();
+                pins.retain(|p| p != &id);
+                pins.insert(0, id);
+                self.set(|c| c.bar.pins = Some(pins));
+                self.windows();
+                self.dirty |= topic::APPS;
+                self.close(false);
+            }
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {

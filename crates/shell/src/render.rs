@@ -40,6 +40,14 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if let Some(layout) = val("layout") {
+            st.keyboard = os::keyboard::from_language_id(match layout {
+                "ru" => 0x0419,
+                "en" => 0x0409,
+                "gb" => 0x0809,
+                _ => 0,
+            });
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));

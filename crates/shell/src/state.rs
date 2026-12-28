@@ -161,6 +161,7 @@ pub enum Act {
     Admin(String),
     NewWindow(String),
     Pin(String),
+    PrioritizeApp(String),
     Unpin(String),
     StartPin(String, bool),
     Uninstall(String),
@@ -354,6 +355,7 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    pub keyboard: os::keyboard::Layout,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -447,6 +449,7 @@ impl State {
             accent,
             now,
             user: String::new(),
+            keyboard: os::keyboard::current(),
             apps: vec![],
             wins: vec![],
             owner: Default::default(),

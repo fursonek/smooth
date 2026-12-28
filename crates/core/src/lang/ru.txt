@@ -551,3 +551,6 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Show first on the bar = Показывать первым на панели
+Drag onto the bar or right-click to show first = Перетащите на панель или нажмите правой кнопкой для выбора приоритета
+Keyboard layout: {} ({}) = Раскладка: {} ({})

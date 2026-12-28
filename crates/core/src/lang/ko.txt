@@ -553,3 +553,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Show first on the bar = Show first on the bar
+Drag onto the bar or right-click to show first = Drag onto the bar or right-click to show first
+Keyboard layout: {} ({}) = Keyboard layout: {} ({})
