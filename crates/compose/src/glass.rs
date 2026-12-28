@@ -11,8 +11,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
-use windows::Foundation::{IReference, PropertyValue, TimeSpan};
+use windows::Foundation::{DateTime, IPropertyValue, IPropertyValue_Impl, IReference, IReference_Impl, Point, PropertyType, PropertyValue, Rect as WinRect, Size, TimeSpan};
 use windows::Graphics::Effects::IGraphicsEffectSource;
+use windows::Win32::Foundation::TYPE_E_TYPEMISMATCH;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
 
@@ -25,6 +26,149 @@ pub fn single(v: f32) -> Result<IReference<f32>> {
 }
 pub fn span(d: Duration) -> TimeSpan {
     TimeSpan { Duration: (d.as_nanos() / 100) as i64 }
+}
+
+macro_rules! box_ref {
+    ($name:ident, $impl_ty:ident, $inner:ty) => {
+        #[implement(IReference<$inner>, IPropertyValue)]
+        struct $name($inner);
+
+        impl IReference_Impl<$inner> for $impl_ty {
+            fn Value(&self) -> Result<$inner> {
+                Ok(self.0)
+            }
+        }
+
+        impl IPropertyValue_Impl for $impl_ty {
+            fn Type(&self) -> Result<PropertyType> {
+                Ok(PropertyType::OtherType)
+            }
+            fn IsNumericScalar(&self) -> Result<bool> {
+                Ok(false)
+            }
+            fn GetUInt8(&self) -> Result<u8> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetInt16(&self) -> Result<i16> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetUInt16(&self) -> Result<u16> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetInt32(&self) -> Result<i32> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetUInt32(&self) -> Result<u32> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetInt64(&self) -> Result<i64> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetUInt64(&self) -> Result<u64> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetSingle(&self) -> Result<f32> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetDouble(&self) -> Result<f64> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetChar16(&self) -> Result<u16> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetBoolean(&self) -> Result<bool> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetString(&self) -> Result<HSTRING> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetGuid(&self) -> Result<GUID> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetDateTime(&self) -> Result<DateTime> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetTimeSpan(&self) -> Result<TimeSpan> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetPoint(&self) -> Result<Point> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetSize(&self) -> Result<Size> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetRect(&self) -> Result<WinRect> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetUInt8Array(&self, _: &mut Array<u8>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetInt16Array(&self, _: &mut Array<i16>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetUInt16Array(&self, _: &mut Array<u16>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetInt32Array(&self, _: &mut Array<i32>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetUInt32Array(&self, _: &mut Array<u32>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetInt64Array(&self, _: &mut Array<i64>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetUInt64Array(&self, _: &mut Array<u64>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetSingleArray(&self, _: &mut Array<f32>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetDoubleArray(&self, _: &mut Array<f64>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetChar16Array(&self, _: &mut Array<u16>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetBooleanArray(&self, _: &mut Array<bool>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetStringArray(&self, _: &mut Array<HSTRING>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetInspectableArray(&self, _: &mut Array<IInspectable>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetGuidArray(&self, _: &mut Array<GUID>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetDateTimeArray(&self, _: &mut Array<DateTime>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetTimeSpanArray(&self, _: &mut Array<TimeSpan>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetPointArray(&self, _: &mut Array<Point>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetSizeArray(&self, _: &mut Array<Size>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+            fn GetRectArray(&self, _: &mut Array<WinRect>) -> Result<()> {
+                Err(TYPE_E_TYPEMISMATCH.into())
+            }
+        }
+    };
+}
+
+box_ref!(Ref2, Ref2_Impl, Vector2);
+box_ref!(Ref3, Ref3_Impl, Vector3);
+
+pub fn vec2(v: Vector2) -> IReference<Vector2> {
+    Ref2(v).into()
+}
+pub fn vec3(v: Vector3) -> IReference<Vector3> {
+    Ref3(v).into()
 }
 
 /// How the glass is made; shared by all pieces on one screen.
@@ -355,7 +499,7 @@ impl Glass {
         if self.lifted.replace(dy) == dy {
             return Ok(());
         }
-        go(&self.root, h!("Offset.Y"), None, dy, on, Duration::ZERO)
+        go_v3(&self.root, h!("Offset"), None, Vector3 { X: 0.0, Y: dy, Z: 0.0 }, on, Duration::ZERO)
     }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {
@@ -439,19 +583,20 @@ pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, dela
     v.StartAnimation(h!("Opacity"), &a)
 }
 
-/// Both sides of a visual's size, each animated on its own: other movements touch only one of them.
-const SIDES: [&HSTRING; 2] = [h!("Scale.X"), h!("Scale.Y")];
+fn scale3(s: f32) -> Vector3 {
+    Vector3 { X: s, Y: s, Z: 1.0 }
+}
 
 pub fn zoom(v: &impl Interface, from: Option<f32>, to: f32, time: Duration) -> Result<()> {
     let v: Visual = v.cast()?;
     let c = v.Compositor()?;
-    let a = c.CreateScalarKeyFrameAnimation()?;
+    let a = c.CreateVector3KeyFrameAnimation()?;
     if let Some(f) = from {
-        a.InsertKeyFrame(0.0, f)?;
+        a.InsertKeyFrame(0.0, scale3(f))?;
     }
-    a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(&c)?)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, scale3(to), &ease(&c)?)?;
     a.SetDuration(span(time.max(Duration::from_millis(1))))?;
-    SIDES.iter().try_for_each(|n| v.StartAnimation(n, &a))
+    v.StartAnimation(h!("Scale"), &a)
 }
 
 /// Set one number of something that may be moving, at once. An animation surely takes the place of
@@ -460,6 +605,26 @@ pub fn zoom(v: &impl Interface, from: Option<f32>, to: f32, time: Duration) -> R
 pub fn put(o: &impl Interface, name: &HSTRING, v: f32) -> Result<()> {
     let o: CompositionObject = o.cast()?;
     let a = o.Compositor()?.CreateScalarKeyFrameAnimation()?;
+    a.InsertKeyFrame(0.0, v)?;
+    a.InsertKeyFrame(1.0, v)?;
+    a.SetDuration(span(Duration::from_millis(1)))?;
+    o.StartAnimation(name, &a)
+}
+
+/// Set a 2D vector property immediately via a 1 ms keyframe animation so it cleanly supersedes any running spring.
+pub fn put_v2(o: &impl Interface, name: &HSTRING, v: Vector2) -> Result<()> {
+    let o: CompositionObject = o.cast()?;
+    let a = o.Compositor()?.CreateVector2KeyFrameAnimation()?;
+    a.InsertKeyFrame(0.0, v)?;
+    a.InsertKeyFrame(1.0, v)?;
+    a.SetDuration(span(Duration::from_millis(1)))?;
+    o.StartAnimation(name, &a)
+}
+
+/// Set a 3D vector property immediately via a 1 ms keyframe animation so it cleanly supersedes any running spring.
+pub fn put_v3(o: &impl Interface, name: &HSTRING, v: Vector3) -> Result<()> {
+    let o: CompositionObject = o.cast()?;
+    let a = o.Compositor()?.CreateVector3KeyFrameAnimation()?;
     a.InsertKeyFrame(0.0, v)?;
     a.InsertKeyFrame(1.0, v)?;
     a.SetDuration(span(Duration::from_millis(1)))?;
@@ -488,11 +653,85 @@ pub fn go(o: &impl Interface, name: &HSTRING, from: Option<f32>, to: f32, on: Op
     }
     o.StartAnimation(name, &a)
 }
+
+/// Animate a 2D vector property atomically so its `.X` and `.Y` channels never stall each other.
+pub fn go_v2(o: &impl Interface, name: &HSTRING, from: Option<Vector2>, to: Vector2, on: Option<Spring>, after: Duration) -> Result<()> {
+    let o: CompositionObject = o.cast()?;
+    let c = o.Compositor()?;
+    let Some(s) = on.filter(|_| from != Some(to)) else {
+        return put_v2(&o, name, to);
+    };
+    let a = c.CreateSpringVector2Animation()?;
+    a.SetDampingRatio(s.zeta)?;
+    a.SetPeriod(span(s.period()))?;
+    a.SetFinalValue(&vec2(to))?;
+    if let Some(f) = from {
+        a.SetInitialValue(&vec2(f))?;
+    }
+    if !after.is_zero() {
+        a.SetDelayTime(span(after))?;
+        a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+    }
+    o.StartAnimation(name, &a)
+}
+
+/// Animate a 3D vector property atomically so its `.X` and `.Y` channels never stall each other.
+pub fn go_v3(o: &impl Interface, name: &HSTRING, from: Option<Vector3>, to: Vector3, on: Option<Spring>, after: Duration) -> Result<()> {
+    let o: CompositionObject = o.cast()?;
+    let c = o.Compositor()?;
+    let Some(s) = on.filter(|_| from != Some(to)) else {
+        return put_v3(&o, name, to);
+    };
+    let a = c.CreateSpringVector3Animation()?;
+    a.SetDampingRatio(s.zeta)?;
+    a.SetPeriod(span(s.period()))?;
+    a.SetFinalValue(&vec3(to))?;
+    if let Some(f) = from {
+        a.SetInitialValue(&vec3(f))?;
+    }
+    if !after.is_zero() {
+        a.SetDelayTime(span(after))?;
+        a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+    }
+    o.StartAnimation(name, &a)
+}
+
 pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>, after: Duration) -> Result<()> {
-    SIDES.iter().try_for_each(|n| go(v, n, from, to, on, after))
+    go_v3(v, h!("Scale"), from.map(scale3), scale3(to), on, after)
 }
 
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT};
+
+    #[test]
+    fn boxed_vector_references_and_springs_work() {
+        let r2 = vec2(Vector2 { X: 12.5, Y: -3.0 });
+        assert_eq!(r2.Value().unwrap(), Vector2 { X: 12.5, Y: -3.0 });
+        assert_eq!(r2.Type().unwrap(), PropertyType::OtherType);
+        assert!(!r2.IsNumericScalar().unwrap());
+
+        let r3 = vec3(Vector3 { X: 1.0, Y: 2.0, Z: 3.0 });
+        assert_eq!(r3.Value().unwrap(), Vector3 { X: 1.0, Y: 2.0, Z: 3.0 });
+        assert_eq!(r3.Type().unwrap(), PropertyType::OtherType);
+
+        // Verify Windows Composition accepts our IReference<Vector2>/<Vector3> on real animations.
+        let opts = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _dq = unsafe { CreateDispatcherQueueController(opts) };
+        let Ok(c) = Compositor::new() else { return };
+        let v = c.CreateContainerVisual().unwrap();
+        let geo = c.CreateRoundedRectangleGeometry().unwrap();
+        let spring = Some(Spring::new(25.0, 0.78));
+        go_v3(&v, h!("Offset"), Some(Vector3 { X: -100.0, Y: 76.0, Z: 0.0 }), Vector3::default(), spring, Duration::from_millis(20)).unwrap();
+        scale(&v, Some(0.3), 1.0, spring, Duration::from_millis(20)).unwrap();
+        zoom(&v, Some(0.93), 1.0, Duration::from_millis(100)).unwrap();
+        go_v2(&geo, h!("Offset"), None, Vector2 { X: 10.0, Y: 20.0 }, spring, Duration::ZERO).unwrap();
+        go_v2(&geo, h!("Size"), None, Vector2 { X: 80.0, Y: 40.0 }, spring, Duration::ZERO).unwrap();
+    }
 }
