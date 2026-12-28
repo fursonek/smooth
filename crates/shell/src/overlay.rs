@@ -711,6 +711,13 @@ impl Overlay {
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
+    /// Where the pill stands when the whole bar is shown: the dragged Peek capsule returns there,
+    /// and a panel opened from it belongs there too.
+    pub fn pill_home(&self, st: &State) -> Option<Rect> {
+        let sh = self.gfx.shared.clone();
+        let mut ctx = self.ctx;
+        layout::islands(st, &sh, &mut ctx, None).into_iter().find(|p| p.0 == Island::Pill).map(|p| p.1)
+    }
     /// Where the cell of an app stands on this screen right now, in units of the interface: the centre
     /// of its icon on the apps island. `None` when the bar is not on this screen, the app has no cell
     /// here (hidden, more apps, another screen's own apps) or the bar is away. The flight of a

@@ -528,10 +528,17 @@ impl App {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
-                let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
+                let Some((spot, mut from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
                 if hit != Some((slot, Some(place))) || spot.label != label {
                     return;
+                }
+                // A dragged Peek capsule goes back to its own place, so what opens from it is anchored
+                // there and not where the capsule was left.
+                if slot == Slot::Bar(Island::Pill) && self.screens[n].side == Side::Pill {
+                    if let (Some(now), Some(home)) = (self.screens[n].surface(Slot::Bar(Island::Pill)).map(|s| s.rect), self.screens[n].pill_home(&self.st)) {
+                        from = from.offset(home.x - now.x, home.y - now.y);
+                    }
                 }
                 let at = At { monitor, slot, from, x, y };
                 match button {
@@ -974,7 +981,7 @@ impl App {
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
         let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
-        let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Pill)).unwrap_or_default();
+        let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| if s.side == Side::Pill { s.pill_home(&self.st) } else { s.island(Island::Pill) }).unwrap_or_default();
         At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
     }
     /// The surface that has the keyboard.
@@ -1296,7 +1303,11 @@ impl App {
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
-                    if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
+                    // The capsule goes home when the panel opens, so the panel belongs there.
+                    let s = &self.screens[n];
+                    let place = s.island(Island::Pill);
+                    let place = if s.side == Side::Pill { s.pill_home(&self.st).or(place) } else { place };
+                    if let (m, Some(r)) = (self.screens[n].m.id, place) {
                         self.open_soft(What::Home, m, r);
                     }
                 }

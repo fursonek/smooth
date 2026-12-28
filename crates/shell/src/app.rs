@@ -1758,6 +1758,12 @@ impl App {
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
             let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
             let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
+            // A dragged Peek capsule goes back to its own place, so the panel opens from there.
+            if island == Island::Pill && s.side == Side::Pill {
+                if let Some(home) = s.pill_home(&self.st) {
+                    return Some(home);
+                }
+            }
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
