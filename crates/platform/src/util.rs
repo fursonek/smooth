@@ -1,10 +1,15 @@
 //! Small helpers shared by the other modules.
+use std::ffi::c_void;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Time::*;
@@ -100,9 +105,89 @@ pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
     let b = reg_bytes(root, path, name)?;
     Some(text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()))
 }
-/// Live host backdrop blur requires Windows 11 (build 22000+).
+const WIN10_HOST_BACKDROP_MIN_BUILD: u32 = 18362;
+const WCA_ACCENT_POLICY: u32 = 19;
+const ACCENT_ENABLE_HOSTBACKDROP: i32 = 5;
+
+const WIN10_BACKDROP_UNKNOWN: u8 = 0;
+const WIN10_BACKDROP_SUPPORTED: u8 = 1;
+const WIN10_BACKDROP_FAILED: u8 = 2;
+static WIN10_BACKDROP_STATE: AtomicU8 = AtomicU8::new(WIN10_BACKDROP_UNKNOWN);
+
+#[repr(C)]
+struct AccentPolicy {
+    state: i32,
+    flags: u32,
+    gradient_color: u32,
+    animation_id: i32,
+}
+
+#[repr(C)]
+struct WindowCompositionAttribData {
+    attrib: u32,
+    data: *mut c_void,
+    size: usize,
+}
+
+type SetWindowCompositionAttributeFn = unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> BOOL;
+
+fn set_window_composition_attribute() -> Option<SetWindowCompositionAttributeFn> {
+    static FN: OnceLock<Option<SetWindowCompositionAttributeFn>> = OnceLock::new();
+    *FN.get_or_init(|| unsafe {
+        let m = GetModuleHandleW(w!("user32.dll")).ok()?;
+        let f = GetProcAddress(m, s!("SetWindowCompositionAttribute"))?;
+        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, SetWindowCompositionAttributeFn>(f))
+    })
+}
+
+fn windows_build() -> Option<u32> {
+    static BUILD: OnceLock<Option<u32>> = OnceLock::new();
+    *BUILD.get_or_init(|| reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|s| s.parse::<u32>().ok()))
+}
+
+/// Whether this machine runs Windows 11 (build 22000+).
 pub fn win11() -> bool {
-    reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|s| s.parse::<u32>().ok()).is_some_and(|b| b >= 22000)
+    windows_build().is_some_and(|b| b >= 22000)
+}
+
+fn host_backdrop_supported_for(build: Option<u32>, has_wca: bool, win10_failed: bool) -> bool {
+    match build {
+        Some(22000..) => true,
+        Some(b) => b >= WIN10_HOST_BACKDROP_MIN_BUILD && has_wca && !win10_failed,
+        None => false,
+    }
+}
+
+/// Whether live host backdrop blur is supported (DWM on Windows 11, or
+/// `SetWindowCompositionAttribute` on Windows 10 1903+ unless a call failed).
+pub fn host_backdrop_supported() -> bool {
+    host_backdrop_supported_for(windows_build(), set_window_composition_attribute().is_some(), WIN10_BACKDROP_STATE.load(Ordering::Relaxed) == WIN10_BACKDROP_FAILED)
+}
+
+/// Enable host backdrop sampling for a top-level visual window.
+///
+/// On Windows 10 (1903+), this uses `SetWindowCompositionAttribute` and must only
+/// be called once on a newly created visual HWND before `CreateDesktopWindowTarget`,
+/// never repeatedly on a live composition HWND.
+pub fn enable_host_backdrop(h: isize) -> bool {
+    if h == 0 {
+        return false;
+    }
+    if win11() {
+        let on = BOOL(1);
+        return unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, size_of::<BOOL>() as u32) }.is_ok();
+    }
+    if !host_backdrop_supported() {
+        return false;
+    }
+    let Some(func) = set_window_composition_attribute() else {
+        return false;
+    };
+    let mut accent = AccentPolicy { state: ACCENT_ENABLE_HOSTBACKDROP, flags: 0, gradient_color: 0, animation_id: 0 };
+    let mut data = WindowCompositionAttribData { attrib: WCA_ACCENT_POLICY, data: (&mut accent as *mut AccentPolicy).cast(), size: size_of::<AccentPolicy>() };
+    let ok = unsafe { func(hwnd(h), &mut data) }.as_bool();
+    WIN10_BACKDROP_STATE.store(if ok { WIN10_BACKDROP_SUPPORTED } else { WIN10_BACKDROP_FAILED }, Ordering::Relaxed);
+    ok
 }
 pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<()> {
     let v: Vec<u16> = value.encode_utf16().chain([0]).collect();
@@ -396,5 +481,20 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn host_backdrop_support_follows_windows_build_and_swca_state() {
+        assert!(super::host_backdrop_supported_for(Some(22000), false, true));
+        assert!(super::host_backdrop_supported_for(Some(26300), false, true));
+        assert!(super::host_backdrop_supported_for(Some(18362), true, false));
+        assert!(super::host_backdrop_supported_for(Some(19045), true, false));
+        assert!(!super::host_backdrop_supported_for(Some(19045), false, false));
+        assert!(!super::host_backdrop_supported_for(Some(19045), true, true));
+        assert!(!super::host_backdrop_supported_for(Some(17763), true, false));
+        assert!(!super::host_backdrop_supported_for(None, true, false));
+    }
+    #[test]
+    fn enable_host_backdrop_rejects_null_hwnd() {
+        assert!(!super::enable_host_backdrop(0));
     }
 }
