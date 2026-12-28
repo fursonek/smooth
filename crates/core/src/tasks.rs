@@ -130,6 +130,38 @@ pub struct Shortcut {
     pub file: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum StartPin {
+    Packaged(String),
+    Link(String),
+    Desktop(String),
+}
+
+pub fn parse_start_layout(json: &str) -> Vec<StartPin> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        return vec![];
+    };
+    let Some(list) = v.get("pinnedList").and_then(|x| x.as_array()) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for item in list {
+        let entry = if let Some(s) = item.get("packagedAppId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+            Some(StartPin::Packaged(s.to_string()))
+        } else if let Some(s) = item.get("desktopAppLink").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+            Some(StartPin::Link(s.to_string()))
+        } else {
+            item.get("desktopAppId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(|s| StartPin::Desktop(s.to_string()))
+        };
+        if let Some(pin) = entry {
+            if !out.contains(&pin) {
+                out.push(pin);
+            }
+        }
+    }
+    out
+}
+
 /// The pins, with those that cannot be started exchanged for the app they stand for. That is a helper pinned
 /// from its window, or a name that only the shortcut on the taskbar uses. If the program is in no list of apps, it
 /// goes by its path, and if there is more to it than the program, by the shortcut. A pin that nobody recognises
@@ -297,5 +329,29 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+
+    #[test]
+    fn parses_windows_start_layout_json() {
+        let json = r#"{
+            "pinnedList": [
+                {"desktopAppLink": "%ALLUSERSPROFILE%\\Microsoft\\Windows\\Start Menu\\Programs\\Microsoft Edge.lnk"},
+                {"packagedAppId": "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"},
+                {"desktopAppId": "MSEdge"},
+                {"packagedAppId": "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"},
+                {"unknown": "ignored"},
+                {"packagedAppId": ""}
+            ]
+        }"#;
+        assert_eq!(
+            parse_start_layout(json),
+            vec![
+                StartPin::Link(r"%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk".into()),
+                StartPin::Packaged("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into()),
+                StartPin::Desktop("MSEdge".into()),
+            ]
+        );
+        assert_eq!(parse_start_layout("not json"), vec![]);
+        assert_eq!(parse_start_layout("{}"), vec![]);
     }
 }

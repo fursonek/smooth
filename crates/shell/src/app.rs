@@ -628,6 +628,12 @@ impl App {
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
+                if self.st.cfg.search.sync_start_pins {
+                    let stamp = os::apps::start_pins_stamp();
+                    if self.st.windows_start_pins.is_empty() || (stamp.is_some() && stamp != self.st.start_pins_stamp) {
+                        jobs::start_pins(&self.link);
+                    }
+                }
                 if let Some(ms) = self.apps_again.pop() {
                     self.after(Tick::Apps, ms);
                 }
@@ -1075,6 +1081,13 @@ impl App {
                 self.mend_pins();
                 self.windows();
             }
+            Msg::StartPins(v) => {
+                st.windows_start_pins = v.iter().map(|p| p.id.clone()).collect();
+                st.start_shortcuts = v;
+                st.start_pins_stamp = os::apps::start_pins_stamp();
+                self.mend_pins();
+                self.dirty |= topic::APPS | topic::SEARCH;
+            }
             Msg::Name(exe, name) => {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
@@ -1357,6 +1370,9 @@ impl App {
         if self.apps_at.is_none_or(|t| t.elapsed().as_secs() > 600) {
             self.apps_at = Some(Instant::now());
             jobs::apps(&self.link);
+            if self.st.cfg.search.sync_start_pins {
+                jobs::start_pins(&self.link);
+            }
         }
     }
     /// Look at the apps again in `ms`, and twice more: Windows takes some seconds to put a new shortcut into its own
@@ -1382,9 +1398,10 @@ impl App {
     fn mend_pins(&mut self) {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
-        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
-        st.taskbar_pins = mend(&st.taskbar_pins);
+        let mend_with = |v: &[String], sc: &[smooth_core::tasks::Shortcut]| smooth_core::tasks::mend(v, sc, &apps);
+        let (bar, start) = (st.cfg.bar.pins.as_deref().map(|v| mend_with(v, &st.shortcuts)), st.cfg.bar.start_pins.as_deref().map(|v| mend_with(v, &st.shortcuts)));
+        st.taskbar_pins = mend_with(&st.taskbar_pins, &st.shortcuts);
+        st.windows_start_pins = mend_with(&st.windows_start_pins, &st.start_shortcuts);
         self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
     }
 
@@ -1700,6 +1717,12 @@ impl App {
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
+                if self.st.cfg.search.sync_start_pins {
+                    let stamp = os::apps::start_pins_stamp();
+                    if self.st.windows_start_pins.is_empty() || (stamp.is_some() && stamp != self.st.start_pins_stamp) {
+                        jobs::start_pins(&self.link);
+                    }
+                }
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
                 }
@@ -2173,8 +2196,14 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();
         }
-        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
+        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins || was.search.sync_start_pins != now.search.sync_start_pins {
             crate::search::pins_changed(&mut self.st);
+        }
+        if now.search.sync_start_pins && !was.search.sync_start_pins {
+            let stamp = os::apps::start_pins_stamp();
+            if self.st.windows_start_pins.is_empty() || (stamp.is_some() && stamp != self.st.start_pins_stamp) {
+                jobs::start_pins(&self.link);
+            }
         }
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);

@@ -85,7 +85,10 @@ impl App {
                 if on {
                     v.push(id);
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
+                self.set(|c| {
+                    c.bar.start_pins = Some(v);
+                    c.search.sync_start_pins = false;
+                });
             }
             Act::Uninstall(id) => {
                 self.expect();

@@ -206,6 +206,7 @@ mod tests {
         st.results = results(&st, "notep");
         let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
         assert!(can(&st, true) && !can(&st, false));
+        st.cfg.search.sync_start_pins = false;
         st.cfg.bar.start_pins = Some(vec!["notepad".into()]);
         pins_changed(&mut st);
         assert!(can(&st, false) && !can(&st, true));

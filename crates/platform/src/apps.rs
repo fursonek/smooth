@@ -3,7 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
-use smooth_core::tasks::Shortcut;
+use smooth_core::tasks::{parse_start_layout, Shortcut, StartPin};
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -14,7 +14,7 @@ use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOr
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_NAME};
-use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
+use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, CREATE_NO_WINDOW, INFINITE};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 
@@ -399,18 +399,75 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
     }
     unsafe {
         let i: IShellItem2 = SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST).ok()?;
-        let target = prop(&i, &PKEY_Link_TargetParsingPath);
-        let mut id = prop(&i, &PKEY_AppUserModel_ID);
-        if id.is_empty() {
-            id = target.clone();
-        }
-        let file = i.GetDisplayName(SIGDN_FILESYSPATH).map(take).unwrap_or_default();
-        if id.is_empty() {
-            id = file.clone();
-        }
-        let plain = prop(&i, &PKEY_Link_Arguments).is_empty();
-        (!id.is_empty()).then_some(Shortcut { id, program: if plain { target } else { String::new() }, file })
+        shortcut_from_item(&i)
     }
+}
+
+fn shortcut_from_item(i: &IShellItem2) -> Option<Shortcut> {
+    let target = prop(i, &PKEY_Link_TargetParsingPath);
+    let mut id = prop(i, &PKEY_AppUserModel_ID);
+    if id.is_empty() {
+        id = target.clone();
+    }
+    let file = unsafe { i.GetDisplayName(SIGDN_FILESYSPATH).map(take).unwrap_or_default() };
+    if id.is_empty() {
+        id = file.clone();
+    }
+    let plain = prop(i, &PKEY_Link_Arguments).is_empty();
+    (!id.is_empty()).then_some(Shortcut { id, program: if plain { target } else { String::new() }, file })
+}
+
+fn shortcut_from_file(path: &str) -> Option<Shortcut> {
+    unsafe {
+        let i: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
+        shortcut_from_item(&i)
+    }
+}
+
+fn expand_env(s: &str) -> String {
+    let mut buf = vec![0u16; 32_768];
+    let n = unsafe { ExpandEnvironmentStringsW(&HSTRING::from(s), Some(&mut buf)) } as usize;
+    if n == 0 || n > buf.len() {
+        return s.to_string();
+    }
+    crate::util::text(&buf)
+}
+
+pub fn start_pins_stamp() -> Option<std::time::SystemTime> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    let path = PathBuf::from(local).join(r"Packages\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\LocalState\start2.bin");
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+pub fn start_pins() -> Vec<Shortcut> {
+    use std::os::windows::process::CommandExt;
+    let tmp = std::env::temp_dir().join(format!("smooth-start-{}.json", std::process::id()));
+    let escaped = tmp.to_string_lossy().replace('\'', "''");
+    let cmd = format!("Export-StartLayout -Path '{escaped}'");
+    let ok = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &cmd])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .status()
+        .is_ok_and(|s| s.success());
+    let json = if ok { std::fs::read_to_string(&tmp).unwrap_or_default() } else { String::new() };
+    let _ = std::fs::remove_file(&tmp);
+    let mut out: Vec<Shortcut> = vec![];
+    for entry in parse_start_layout(&json) {
+        let s = match entry {
+            StartPin::Packaged(id) | StartPin::Desktop(id) => Shortcut { id, program: String::new(), file: String::new() },
+            StartPin::Link(raw) => {
+                let expanded = expand_env(&raw);
+                shortcut_from_file(&expanded).unwrap_or_else(|| Shortcut { id: expanded.clone(), program: String::new(), file: expanded })
+            }
+        };
+        if !s.id.is_empty() && !out.iter().any(|o| o.id == s.id) {
+            out.push(s);
+        }
+    }
+    out
 }
 
 /// Recently used documents, newest first: name and full path.

@@ -48,6 +48,7 @@ pub enum Msg {
     AppsChanged,
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
+    StartPins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
@@ -247,6 +248,18 @@ pub fn apps(link: &Link) {
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
             link.send(Msg::Apps(v));
+        }
+    });
+}
+
+static START_PINS: AtomicU64 = AtomicU64::new(0);
+pub fn start_pins(link: &Link) {
+    let link = link.clone();
+    let turn = START_PINS.fetch_add(1, SeqCst) + 1;
+    thread("start-pins", move || {
+        let v = os::apps::start_pins();
+        if START_PINS.load(SeqCst) == turn {
+            link.send(Msg::StartPins(v));
         }
     });
 }

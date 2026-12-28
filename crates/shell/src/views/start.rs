@@ -15,6 +15,12 @@ const LINE: f32 = 34.0;
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
+    if st.cfg.search.sync_start_pins {
+        if !st.windows_start_pins.is_empty() {
+            return st.windows_start_pins.clone();
+        }
+        return st.pins().to_vec();
+    }
     match &st.cfg.bar.start_pins {
         Some(p) => p.clone(),
         None => st.pins().to_vec(),

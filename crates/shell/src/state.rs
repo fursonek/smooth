@@ -367,6 +367,9 @@ pub struct State {
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
+    pub windows_start_pins: Vec<String>,
+    pub start_shortcuts: Vec<smooth_core::tasks::Shortcut>,
+    pub start_pins_stamp: Option<std::time::SystemTime>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
@@ -458,6 +461,9 @@ impl State {
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
+            windows_start_pins: vec![],
+            start_shortcuts: vec![],
+            start_pins_stamp: None,
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
