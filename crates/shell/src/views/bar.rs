@@ -1,14 +1,16 @@
 //! The bar: the islands and the pill at rest.
+use super::widgets::window_name;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::usage::{Plan, Window};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -97,7 +99,14 @@ fn detail(st: &State, i: Island) -> String {
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
+            let share = |w: &Window| percent(st.cfg.ai.shown(w.used / 100.0));
+            let all: Vec<_> = on_bar(st)
+                .map(|(p, all)| match &all[..] {
+                    [w] => format!("{} {}", p.name, share(w)),
+                    // Two numbers have to say which is which.
+                    _ => format!("{}: {}", p.name, all.iter().map(|w| format!("{} {}", window_name(w), share(w))).collect::<Vec<_>>().join(" · ")),
+                })
+                .collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
@@ -144,10 +153,31 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     }
 }
 
-/// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
+/// The AI accounts on the bar, each with the limits that stand for it: at least one.
+fn on_bar(st: &State) -> impl Iterator<Item = (&Plan, Vec<Window>)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+    let seated = st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar);
+    seated.map(|(p, _)| (p, p.shown(&st.cfg.ai, utc(st)))).filter(|x| !x.1.is_empty())
+}
+/// The ring of a limit, in `col` until it is nearly used up.
+fn limit_ring(ui: &Ui, r: Rect, radius: f32, width: f32, w: &Window, col: Color) {
+    let (c, v) = (&ui.c, w.used / 100.0);
+    ui.p.ring(r.cx(), r.cy(), radius, width, ui.st.cfg.ai.shown(v), if v > 0.8 { load_color(c, v) } else { col }, load_track(c, v));
+}
+/// The session outside and the week, a little fainter, inside. An account with one limit has one ring.
+fn limit_rings(ui: &Ui, r: Rect, all: &[Window], width: f32, col: Color) {
+    let outer = (r.h.min(r.w) - width) / 2.0;
+    for (i, w) in all.iter().enumerate() {
+        limit_ring(ui, r, outer - (width + 1.4) * i as f32, width, w, if i > 0 { col.alpha(col.a * 0.7) } else { col });
+    }
+}
+/// The colour a service is known by. For the others there is the one of the wallpaper.
+fn maker_color(c: &Palette, maker: &str) -> Color {
+    match maker {
+        "Claude" => rgb(0xD97757),
+        "Codex" => rgb(0x19B28E),
+        _ => c.accent,
+    }
 }
 
 pub fn percent(v: f32) -> String {
@@ -375,30 +405,46 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Ai => {
             let mut any = false;
             let cfg = &st.cfg.ai;
+            let color = |p: &Plan, plain| if cfg.colours { maker_color(&c, &p.maker) } else { plain };
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
-                f.x = (f.h - 24.0) / 2.0;
-                f.add(24.0, |ui, r| {
-                    for (i, (_, w)) in on_bar(st).take(3).enumerate() {
-                        let v = w.used / 100.0;
-                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
+                let size = if cfg.both { 28.0 } else { 24.0 };
+                f.x = (f.h - size) / 2.0;
+                if cfg.both {
+                    for (i, (p, all)) in on_bar(st).enumerate() {
+                        f.gap(if i > 0 { 8.0 } else { 0.0 });
+                        f.add(size, |ui, r| limit_rings(ui, r.center(size, size), &all, 3.0, color(p, c.dim)));
                     }
-                });
-                f.x += (f.h - 24.0) / 2.0;
+                } else {
+                    f.add(size, |ui, r| {
+                        for (i, (p, all)) in on_bar(st).take(3).enumerate() {
+                            limit_ring(ui, r, 10.6 - 3.7 * i as f32, 2.3, &all[0], color(p, c.dim));
+                        }
+                    });
+                }
+                f.x += (f.h - size) / 2.0;
                 return;
             }
-            for (p, w) in on_bar(st) {
-                let v = w.used / 100.0;
-                let shown = cfg.shown(v);
+            for (p, all) in on_bar(st) {
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                match &all[..] {
+                    [w] => f.add(20.0, |ui, r| limit_ring(ui, r, 8.5, 3.0, w, color(p, c.accent))),
+                    _ => f.add(24.0, |ui, r| limit_rings(ui, r.center(24.0, 24.0), &all, 2.6, color(p, c.accent))),
+                }
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                for (i, w) in all.iter().enumerate() {
+                    if i > 0 {
+                        f.gap(5.0);
+                        f.text("·", 13.0, 600, c.dim);
+                        f.gap(5.0);
+                    }
+                    f.sized(&percent(cfg.shown(w.used / 100.0)), "88%", 13.0, 600, c.text);
+                }
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);

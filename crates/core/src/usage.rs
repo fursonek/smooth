@@ -71,12 +71,25 @@ impl Window {
 }
 
 impl Plan {
+    /// Limits on everything. They say more than one on a single model, which only counts when there is nothing else.
+    fn whole(&self, now: i64) -> impl Iterator<Item = Window> + '_ {
+        let any = self.windows.iter().any(|w| w.label.is_empty());
+        self.windows.iter().filter(move |w| !any || w.label.is_empty()).map(move |w| w.current(now))
+    }
+    /// What stands for the whole plan: one limit, or the session and then the week.
+    pub fn shown(&self, cfg: &Ai, now: i64) -> Vec<Window> {
+        if !cfg.both {
+            return self.main(cfg.number, now).into_iter().collect();
+        }
+        let short = self.main(Number::Session, now);
+        // Without a week, the longest there is.
+        let long = self.main(Number::Week, now).filter(|w| Some(w) != short.as_ref()).or_else(|| self.whole(now).max_by_key(|w| w.length));
+        let long = long.filter(|w| Some(w) != short.as_ref());
+        short.into_iter().chain(long).collect()
+    }
     /// The one number that stands for the whole plan.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
-        // A limit on everything says more than one on a single model.
-        let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
-        let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
-        let from = from.into_iter().map(|w| w.current(now));
+        let from = self.whole(now);
         match which {
             Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
             Number::Session => from.min_by_key(|w| w.length),
@@ -414,6 +427,19 @@ mod tests {
         let p = |id: &str, seen| Plan { id: id.into(), seen, ..Default::default() };
         let m = merge(vec![p("a", 1), p("b", 5), p("a", 3), p("b", 2)]);
         assert_eq!(m.iter().map(|p| (p.id.as_str(), p.seen)).collect::<Vec<_>>(), [("a", 3), ("b", 5)]);
+    }
+    #[test]
+    fn session_and_week_are_shown_together() {
+        let cfg = |both| Ai { both, ..Default::default() };
+        let used = |windows: Vec<Window>, both| Plan { windows, ..Default::default() }.shown(&cfg(both), 0).iter().map(|w| w.used).collect::<Vec<_>>();
+        let (day, week, month) = (win(10.0, 9, 5 * 3600), win(20.0, 9, 7 * DAY), win(30.0, 9, 30 * DAY));
+        let model = Window { label: "Opus".into(), ..win(99.0, 9, 7 * DAY) };
+        assert_eq!(used(vec![week.clone(), model.clone(), day.clone()], true), [10.0, 20.0], "the short one first, and nothing about one model");
+        assert_eq!(used(vec![day.clone(), week.clone()], false), [20.0]);
+        assert_eq!(used(vec![day.clone(), month], true), [10.0, 30.0]);
+        assert_eq!(used(vec![week], true), [20.0], "one limit is not shown twice");
+        assert_eq!(used(vec![model], true), [99.0]);
+        assert!(used(vec![], true).is_empty());
     }
     #[test]
     fn one_account_of_each_service_is_on_the_bar() {

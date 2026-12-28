@@ -295,8 +295,12 @@ pub struct Ai {
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
+    /// The session and the week together, whatever `number` says.
+    pub both: bool,
     pub count: Count,
     pub detail: Detail,
+    /// Each service in a colour of its own, until a limit is nearly used up.
+    pub colours: bool,
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
@@ -392,7 +396,19 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            claude: true,
+            codex: true,
+            sources: vec![],
+            number: Number::Fullest,
+            both: false,
+            count: Count::Left,
+            detail: Detail::Rings,
+            colours: false,
+            warn: true,
+            accounts: BTreeMap::new(),
+        }
     }
 }
 impl Ai {

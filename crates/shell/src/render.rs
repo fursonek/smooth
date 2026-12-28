@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Detail, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -88,6 +88,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-limits" | "bar-limits-numbers" | "bar-limits-names" => {
+            (st.cfg.ai.both, st.cfg.ai.colours) = (true, true);
+            st.cfg.ai.detail = match name {
+                "bar-limits" => Detail::Rings,
+                "bar-limits-numbers" => Detail::Numbers,
+                _ => Detail::Names,
+            };
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
