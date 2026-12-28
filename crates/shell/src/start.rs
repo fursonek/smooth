@@ -114,8 +114,11 @@ impl App {
         if !wins::start_host(h) {
             if !wins::shell_overlay(h) && !wins::is_taskbar(h) {
                 self.theirs.front = h;
+                return;
             }
-            return;
+            if !wins::start_open_any() {
+                return;
+            }
         }
         if self.theirs.tries >= TRIES {
             return;

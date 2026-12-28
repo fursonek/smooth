@@ -522,7 +522,23 @@ fn is_start_host(exe: &str) -> bool {
 }
 /// Does this window belong to the Start menu of Windows, or to its search? While Start is open, the search has the keyboard.
 pub fn start_host(h: isize) -> bool {
-    h != 0 && process_path(pid(hwnd(h))).is_some_and(|p| is_start_host(&p))
+    if h == 0 {
+        return false;
+    }
+    unsafe {
+        let w = hwnd(h);
+        let mut p = 0;
+        GetWindowThreadProcessId(w, Some(&mut p));
+        if p == 0 || p == GetCurrentProcessId() {
+            return false;
+        }
+        if class(w) == "ApplicationFrameWindow" {
+            if let Ok(inner) = FindWindowExW(Some(w), None, w!("Windows.UI.Core.CoreWindow"), None) {
+                GetWindowThreadProcessId(inner, Some(&mut p));
+            }
+        }
+        process_path(p).is_some_and(|exe| is_start_host(&exe))
+    }
 }
 /// Can Windows Start be seen?
 pub fn start_open_any() -> bool {
@@ -663,6 +679,7 @@ pub fn watch(post: Post<Change>) {
                 SHOWN.set(Some(now));
                 Change::Taskbar
             }
+            EVENT_OBJECT_UNCLOAKED if start_host(id(h)) => Change::Foreground,
             _ => Change::List,
         };
         tell(what);

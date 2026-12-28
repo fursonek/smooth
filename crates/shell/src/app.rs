@@ -1022,6 +1022,9 @@ impl App {
                 if !self.run.trial {
                     taskbar::cover();
                     self.after(Tick::Cover, 300);
+                    if wins::start_open_any() {
+                        self.front_changed();
+                    }
                 }
             }
             Msg::Stats(s, top) => {

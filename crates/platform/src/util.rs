@@ -283,13 +283,40 @@ pub fn allow_foreground() {
     }
 }
 
+/// Take foreground rights by attaching our input queue to the current foreground thread.
+/// Unlike `SendInput`, this is not blocked by kernel anti-cheat drivers (e.g. HoYoKProtect, ACE)
+/// when a medium-integrity shell window such as Windows Start holds focus.
+unsafe fn attach_foreground(w: HWND) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg == w {
+            return true;
+        }
+        let fg_tid = GetWindowThreadProcessId(fg, None);
+        let our_tid = GetCurrentThreadId();
+        if fg_tid != 0 && fg_tid != our_tid {
+            let attached = AttachThreadInput(our_tid, fg_tid, true).as_bool();
+            let ok = SetForegroundWindow(w).as_bool();
+            let _ = BringWindowToTop(w);
+            if attached {
+                let _ = AttachThreadInput(our_tid, fg_tid, false);
+            }
+            return ok;
+        }
+        SetForegroundWindow(w).as_bool()
+    }
+}
+
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
     unsafe {
         // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
-        // programs; then only the way Alt+Tab goes is open.
+        // programs; then attaching to the foreground thread, a temporary hotkey, or Alt+Tab can still bring us forward.
         let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
         if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 && SetForegroundWindow(w).as_bool() {
+            return;
+        }
+        if attach_foreground(w) {
             return;
         }
         allow_foreground();
