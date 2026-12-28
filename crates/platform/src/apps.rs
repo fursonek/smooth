@@ -86,10 +86,11 @@ pub fn installed() -> Vec<App> {
         }
     };
     let mut v = own_targets(read().unwrap_or_default());
-    // Manuals and web links next to programs only get in the way.
+    // Manuals, folders and web links next to programs only get in the way.
     v.retain(|a| {
         let t = a.target.to_lowercase();
-        !(t.starts_with("http") || a.id.starts_with("http") || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"].iter().any(|e| t.ends_with(e)))
+        let is_dir = !a.target.is_empty() && Path::new(&a.target).is_dir();
+        !(is_dir || t.starts_with("http") || a.id.starts_with("http") || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"].iter().any(|e| t.ends_with(e)))
     });
     let entries = Entries::new(entries());
     let windows = std::env::var("SystemRoot").unwrap_or_default().to_lowercase() + "\\";

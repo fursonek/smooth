@@ -254,6 +254,14 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Hide system utilities, uninstallers and duplicate shortcuts in Start; search still finds them.
+    pub installed_only: bool,
+    /// Show the System tab next to search for Windows tools and built-in utilities.
+    pub system_apps: bool,
+    /// Show category filter pills and group apps by category in Start.
+    pub grouped: bool,
+    /// Apps the user hid from Start; search still finds them.
+    pub hidden_apps: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -371,7 +379,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: false, all_apps: true, installed_only: true, system_apps: true, grouped: true, hidden_apps: vec![] }
     }
 }
 impl Default for Alerts {

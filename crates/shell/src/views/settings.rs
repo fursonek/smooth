@@ -306,8 +306,17 @@ fn rows(l: &mut List, p: Page) {
             );
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
+            l.toggle(tr("Only installed apps"), tr("Hides system tools, uninstallers and duplicate shortcuts; search still finds them"), cfg.search.installed_only, |c| {
+                c.search.installed_only ^= true
+            });
+            l.toggle(tr("Show system apps"), tr("Adds a System tab next to search for Windows tools and utilities"), cfg.search.system_apps, |c| c.search.system_apps ^= true);
+            l.toggle(tr("Organise by category"), tr("Groups apps with category filters at the top of Start"), cfg.search.grouped, |c| c.search.grouped ^= true);
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            for id in &cfg.search.hidden_apps {
+                let k = id.clone();
+                l.button(&st.app_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden_apps.retain(|x| *x != k))));
+            }
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }

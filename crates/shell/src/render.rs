@@ -99,6 +99,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-pin" => {
+            st.start_pin_mode = true;
+            What::Start
+        }
+        "start-system" => {
+            st.start_system = true;
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -439,6 +447,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 let o = ui.out;
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
+                }
+                for s in &o.sprites {
+                    draw_sprite(p, &st.pal, &s.draw, s.r);
                 }
                 if let Some(c) = o.caret {
                     p.fill(c, 0.8, st.pal.accent);
