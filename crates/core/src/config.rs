@@ -300,6 +300,9 @@ pub struct Ai {
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
+    /// One paid term per account, independent of the usage limits.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub subscriptions: BTreeMap<String, crate::subscription::Subscription>,
 }
 
 impl Default for General {
@@ -392,7 +395,18 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            claude: true,
+            codex: true,
+            sources: vec![],
+            number: Number::Fullest,
+            count: Count::Left,
+            detail: Detail::Rings,
+            warn: true,
+            accounts: BTreeMap::new(),
+            subscriptions: BTreeMap::new(),
+        }
     }
 }
 impl Ai {

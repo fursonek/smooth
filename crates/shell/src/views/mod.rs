@@ -15,6 +15,16 @@ use crate::state::*;
 use crate::ui::{Ctx, Ui};
 use smooth_compose::painter::Shared;
 
+fn expiry_color(st: &State, end: smooth_core::subscription::Expiry) -> smooth_core::color::Color {
+    if end.expired(st.now) {
+        st.pal.warn
+    } else if end.days(st.now) <= 3 {
+        st.pal.accent
+    } else {
+        st.pal.dim
+    }
+}
+
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
     pub const CLOCK: u32 = 1;
@@ -63,6 +73,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
+        What::Menu(Menu::Subscription(..)) => tr("Calendar").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -96,8 +107,10 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
+        What::Menu(Menu::Subscription(..)) => VIEW | CLOCK,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        What::Settings(Page::Ai) => VIEW | EDIT | ICONS | UPDATE | LIMITS | CLOCK,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -148,6 +161,7 @@ pub fn key(st: &State, w: &What) -> Key {
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
+        What::Menu(Menu::Subscription(slot, _)) => (format!("subscription{slot}"), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
     };
@@ -178,6 +192,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
     matches!((a, b), (What::Tip(a), What::Tip(b)) if swatch(a).is_some() && swatch(b).is_some())
+        || matches!((a, b), (What::Menu(Menu::Subscription(a, _)), What::Menu(Menu::Subscription(b, _))) if a == b)
 }
 /// A tip that names a colour shows it too.
 fn swatch(t: &str) -> Option<smooth_core::color::Color> {
@@ -239,6 +254,15 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browsing_months_keeps_the_calendar_in_place() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let st = State::new(Default::default(), look);
+        let menu = |slot, offset| What::Menu(Menu::Subscription(slot, st.today().add_months(offset)));
+        assert_eq!(change(&key(&st, &menu(0, 0)), &key(&st, &menu(0, 1))), Change::InPlace);
+        assert!(flows(&menu(0, 0), &menu(0, 1)));
+        assert!(!flows(&menu(0, 0), &menu(1, 0)));
+    }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

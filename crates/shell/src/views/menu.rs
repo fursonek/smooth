@@ -33,6 +33,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::Subscription(..) => vec![],
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
@@ -160,13 +161,74 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
+    if matches!(m, Menu::Subscription(..)) {
+        return (336.0, 348.0);
+    }
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
 }
 
+fn subscription_calendar(ui: &mut Ui, slot: usize, month: smooth_core::date::Date) {
+    use smooth_core::date::Date;
+    use smooth_core::i18n::{long_date, month_year, weekday_short};
+    let (st, c) = (ui.st, ui.c);
+    let Some((id, _)) = st.subscriptions.get(slot) else { return };
+    let today = st.today();
+    let cycle = st.cfg.ai.cycle(id);
+    let selected = smooth_core::subscription::Expiry::parse(st.cfg.ai.subscription_input(id)).map(|e| e.day);
+    let mut a = ui.p.area().inset(14.0, 12.0);
+    let mut head = a.cut_top(36.0);
+    let title = month_year(month);
+    for (n, arrow, label) in [(1, g::RIGHT, tr("Later")), (-1, g::LEFT, tr("Earlier"))] {
+        let next = month.add_months(n);
+        let r = head.cut_right(32.0);
+        if (1000..=9999).contains(&next.y) {
+            ui.icon_button(r.center(30.0, 30.0), arrow, label, Act::SubscriptionMonth(next));
+        }
+    }
+    ui.text(&title, head.inset(5.0, 0.0), 15.0, 600, c.text);
+    let first = Date::new(month.y, month.m, 1).week_start(st.cfg.general.week_starts_monday);
+    for (i, r) in a.cut_top(26.0).columns(7, 0.0).into_iter().enumerate() {
+        ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.dim);
+    }
+    for row in 0..6 {
+        for (i, cell) in a.cut_top(37.0).columns(7, 0.0).into_iter().enumerate() {
+            let d = first.add((row * 7 + i) as i64);
+            let r = cell.center(34.0, 34.0);
+            let on = selected == Some(d);
+            let valid = cycle.end(d).is_some();
+            if on {
+                ui.p.fill(r, 12.0, c.accent);
+            } else if d == today {
+                ui.p.stroke(r, 12.0, 1.5, c.accent);
+            }
+            let col = if on {
+                c.on_accent
+            } else if !valid || d.m != month.m {
+                c.faint
+            } else {
+                c.text
+            };
+            ui.center(&d.d.to_string(), r, 13.5, 600, col);
+            if valid {
+                ui.spot(r, &long_date(d), 12.0, Act::SubscriptionDay(slot, Some(d))).role = Role::Radio(on);
+            }
+        }
+    }
+    a.cut_top(8.0);
+    let mut foot = a.cut_top(32.0);
+    if selected.is_some() {
+        ui.button(foot.cut_left(150.0), None, tr("Clear date"), Kind::Quiet, Act::SubscriptionDay(slot, None));
+    }
+    ui.button(foot.cut_right(136.0), None, tr("Today"), Kind::Normal, Act::SubscriptionDay(slot, Some(today)));
+}
+
 pub fn draw(ui: &mut Ui, m: &Menu) {
+    if let Menu::Subscription(slot, date) = m {
+        return subscription_calendar(ui, *slot, *date);
+    }
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
     for i in items(ui.st, ui.ctx.monitor, m) {

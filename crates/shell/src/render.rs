@@ -207,6 +207,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
+        "settings-subscriptions" | "menu-subscription" | "widget-subscriptions" => {
+            use smooth_core::subscription::{Cycle, Expiry};
+            let start = st.today().add(-7);
+            st.cfg.ai.subscriptions.entry("claude".into()).or_default().pick(Some(start));
+            let term = st.cfg.ai.subscriptions.entry("codex".into()).or_default();
+            term.cycle = Cycle::Manual;
+            term.save(Expiry::parse("2026-05-15 18:30"));
+            st.sync_subscriptions(true);
+            match name {
+                "menu-subscription" => What::Menu(Menu::Subscription(0, start)),
+                "widget-subscriptions" => What::Widget(Island::Ai),
+                _ => What::Settings(Page::Ai),
+            }
+        }
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
@@ -433,7 +447,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
-            p.inner(rect(r.x, r.y, r.w, h), |p| {
+            // Subscription dates are at the end of the AI settings.
+            let scroll = if *w == What::Settings(Page::Ai) && !st.cfg.ai.subscriptions.is_empty() { (h - r.h).max(0.0) } else { 0.0 };
+            p.inner(rect(r.x, r.y - scroll, r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;

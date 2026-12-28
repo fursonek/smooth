@@ -1118,6 +1118,9 @@ impl App {
                 }
                 if st.accounts != accounts || st.found != found {
                     (st.accounts, st.found) = (accounts, found);
+                    if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Settings(Page::Ai))) {
+                        st.sync_subscriptions(false);
+                    }
                     self.dirty |= topic::LIMITS;
                 }
                 self.limits();
@@ -1734,7 +1737,10 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
-            What::Settings(_) => {
+            What::Settings(page) => {
+                if *page == Page::Ai {
+                    self.st.sync_subscriptions(true);
+                }
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
@@ -2160,7 +2166,8 @@ impl App {
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
         }
-        if was.ai != now.ai {
+        // Local dates have no bearing on readings, including those from a remote source.
+        if was.ai != now.ai && was.ai.subscriptions == now.ai.subscriptions {
             self.after(Tick::Limits, 0);
         }
         if now.general.updates && !was.general.updates {

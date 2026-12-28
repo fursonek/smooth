@@ -806,6 +806,10 @@ impl App {
                         self.dirty |= topic::EDIT;
                         self.edited(f);
                     }
+                    Some(Field::Subscription(slot)) => {
+                        self.st.restore_subscription(slot);
+                        self.set_field(None);
+                    }
                     Some(Field::WifiPassword) => {
                         self.set_field(None);
                         self.forget_password();
@@ -817,7 +821,10 @@ impl App {
             }
             _ if self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
-            VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
+            // Calendar arrows move through the grid, not the one-dimensional menu order.
+            VK_UP | VK_DOWN if menu && !matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(Menu::Subscription(..)))) => {
+                return self.step(if k == VK_UP { -1 } else { 1 });
+            }
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
                 let n = self.st.results.len().min(crate::views::start::ROWS);
                 if n > 0 {

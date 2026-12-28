@@ -272,12 +272,13 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {}", window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
-fn plan_height(p: &Plan, now: i64) -> f32 {
-    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
+fn plan_height(p: &Plan, st: &State) -> f32 {
+    let expiry = st.cfg.ai.expiry(&p.id);
+    let lines = trouble(p, utc(st)).is_some() as u8 + (p.spare > 0) as u8 + expiry.is_some() as u8;
     26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
 }
 fn plans_height(st: &State) -> f32 {
-    plans(st).map(|p| plan_height(p, utc(st))).sum()
+    plans(st).map(|p| plan_height(p, st)).sum()
 }
 
 fn limits(ui: &mut Ui, mut a: Rect) {
@@ -347,6 +348,13 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
             let x = bar.x + bar.w * st.cfg.ai.shown(g);
             ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, 11.0), 1.0, c.text.alpha(0.55));
         }
+    }
+    if let Some(end) = st.cfg.ai.expiry(&p.id) {
+        let color = super::expiry_color(st, end);
+        let mut line = q.cut_top(LINE);
+        ui.p.icon(g::CALENDAR, line.cut_left(16.0), 12.0, color);
+        line.cut_left(5.0);
+        ui.text(&end.label(st.now), line, 12.0, 400, color);
     }
     if let Some(t) = trouble(p, now) {
         ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);
@@ -521,7 +529,7 @@ pub fn body(ui: &mut Ui, w: &What) {
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
-            let r = a.cut_top(plan_height(p, utc(st)));
+            let r = a.cut_top(plan_height(p, st));
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
         }
         return;

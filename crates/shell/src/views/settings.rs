@@ -161,6 +161,46 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    fn subscription(&mut self, slot: usize, id: &str, title: &str) {
+        use smooth_core::subscription::{Cycle, Expiry};
+        let row = self.a.cut_top(88.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let (st, c) = (self.ui.st, self.ui.c);
+        let cycle = st.cfg.ai.cycle(id);
+        let field = Field::Subscription(slot);
+        let input = st.draft(field).trim();
+        self.ui.p.fill(row, ROW_RADIUS, c.card);
+        let mut q = row.inset(ROW_PAD, 9.0);
+        let mut head = q.cut_top(22.0);
+        if let Some(end) = cycle.expiry(input) {
+            let color = super::expiry_color(st, end);
+            let label = if cycle == Cycle::Manual { end.status(st.now) } else { end.label(st.now) };
+            let w = self.ui.p.measure(&label, 12.0, 400) + 8.0;
+            self.ui.right(&label, head.cut_right(w), 12.0, 400, color);
+        } else if !input.is_empty() || st.field == Some(field) {
+            let hint = tr("Use YYYY-MM-DD or YYYY-MM-DD HH:MM");
+            let w = self.ui.p.measure(hint, 12.0, 400) + 8.0;
+            self.ui.right(hint, head.cut_right(w), 12.0, 400, if input.len() >= 10 { c.warn } else { c.dim });
+        }
+        self.ui.text(title, head, 13.5, 400, c.text);
+        q.cut_top(8.0);
+        let calendar = q.cut_right(34.0);
+        q.cut_right(4.0);
+        let date = q.cut_right(170.0);
+        q.cut_right(14.0);
+        let choices = [(Cycle::Monthly, tr("Monthly")), (Cycle::Yearly, tr("Yearly")), (Cycle::Manual, tr("End date"))];
+        let from = self.ui.out.spots.len();
+        self.ui.segments(q, &choices.map(|(value, label)| (label.to_string(), cycle == value, Act::SubscriptionCycle(slot, value))));
+        let hint = if cycle == Cycle::Manual { tr("End date") } else { tr("Start date") };
+        self.ui.field(date, field, hint, None, 13.0);
+        let day = Expiry::parse(input).map_or_else(|| st.today(), |e| e.day);
+        self.ui.icon_button(calendar, g::CALENDAR, tr("Calendar"), Act::Open(What::Menu(Menu::Subscription(slot, day))));
+        for spot in &mut self.ui.out.spots[from..] {
+            spot.detail = title.into();
+        }
+    }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
@@ -427,6 +467,14 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
+            if !st.accounts.is_empty() || matches!(st.field, Some(Field::Subscription(_))) {
+                l.section(tr("Subscription dates"));
+                for (slot, (id, name)) in st.subscriptions.iter().enumerate() {
+                    if st.accounts.iter().any(|p| p.id == *id) || st.field == Some(Field::Subscription(slot)) {
+                        l.subscription(slot, id, name);
+                    }
+                }
+            }
         }
         Page::Feeds => {
             l.section(tr("Weather"));

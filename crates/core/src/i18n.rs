@@ -407,6 +407,8 @@ mod tests {
         );
         assert_eq!(plural(2, "agent at work", "agents at work"), "2 агента работают");
         assert_eq!(plural(5, "account with limits", "accounts with limits"), "5 аккаунтов с лимитами");
+        let left = |n| plural(n, "day left", "days left");
+        assert_eq!([left(21), left(22), left(25)], ["Остался 21 день", "Осталось 22 дня", "Осталось 25 дней"].map(String::from));
         assert_eq!(plural(3, "a thing", "things"), "3 things");
         assert_eq!((span(4 * 3600 + 13 * 60), exact(90)), ("4ч 13м".into(), "1м 30с".into()));
 

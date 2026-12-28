@@ -10,6 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::subscription::{Expiry, Subscription};
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -34,11 +35,15 @@ impl App {
     }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
-        if at.slot == Slot::Menu {
+        if at.slot == Slot::Menu && !matches!(a, Act::SubscriptionMonth(_)) {
             self.close_menu();
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::Open(What::Menu(m @ Menu::Subscription(..))) => {
+                self.set_field(None);
+                self.open_menu(What::Menu(m), at.monitor, at.from.x, at.from.bottom() + 4.0);
+            }
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -249,6 +254,17 @@ impl App {
                     self.st.own.remove(i);
                 }
                 self.events_changed();
+            }
+            Act::SubscriptionMonth(date) => {
+                if let Some(What::Menu(Menu::Subscription(_, month))) = self.shown.menu.as_mut().map(|p| &mut p.what) {
+                    *month = date;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::SubscriptionDay(slot, day) => self.change_subscription(slot, |s| s.pick(day)),
+            Act::SubscriptionCycle(slot, cycle) => {
+                self.set_field(None);
+                self.change_subscription(slot, |s| s.cycle = cycle);
             }
             Act::Field(f) => self.set_field(Some(f)),
             Act::Submit(f) => self.submit(f),
@@ -524,6 +540,19 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    fn change_subscription(&mut self, slot: usize, change: impl FnOnce(&mut Subscription)) {
+        let Some((id, _)) = self.st.subscriptions.get(slot) else { return };
+        let id = smooth_core::subscription::storage_key(id).into_owned();
+        self.set(|c| {
+            let sub = c.ai.subscriptions.entry(id.clone()).or_default();
+            change(sub);
+            if *sub == Subscription::default() {
+                c.ai.subscriptions.remove(&id);
+            }
+        });
+        self.st.restore_subscription(slot);
+    }
+
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -607,6 +636,15 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
+            Field::Subscription(slot) => {
+                let Some((id, _)) = self.st.subscriptions.get(slot) else { return };
+                let cycle = self.st.cfg.ai.cycle(id);
+                if text.is_empty() || cycle.expiry(&text).is_some() {
+                    self.set_field(None);
+                } else {
+                    self.say(tr("Use YYYY-MM-DD or YYYY-MM-DD HH:MM"), "");
+                }
+            }
             Field::Name | Field::Font | Field::Github => self.set_field(None),
         }
     }
@@ -615,6 +653,17 @@ impl App {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();
         match f {
+            Field::Subscription(slot) => {
+                let Some((id, _)) = self.st.subscriptions.get(slot) else { return };
+                if t == self.st.cfg.ai.subscription_input(id) {
+                    self.st.restore_subscription(slot);
+                } else if t.is_empty() || self.st.cfg.ai.cycle(id).expiry(&t).is_some() {
+                    self.change_subscription(slot, |s| s.save(Expiry::parse(&t)));
+                } else {
+                    self.st.restore_subscription(slot);
+                    self.say(tr("Use YYYY-MM-DD or YYYY-MM-DD HH:MM"), "");
+                }
+            }
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {

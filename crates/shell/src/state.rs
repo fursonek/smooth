@@ -69,6 +69,7 @@ pub enum Menu {
     /// The languages to choose from.
     Language,
     Stash(u64),
+    Subscription(usize, Date),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
 }
@@ -111,6 +112,7 @@ pub enum Field {
     Calendar,
     /// A file or address with limits.
     Limits,
+    Subscription(usize),
     Name,
     Font,
     Filter,
@@ -197,6 +199,9 @@ pub enum Act {
     NotesClear,
     CopyCode,
     Day(Date),
+    SubscriptionCycle(usize, smooth_core::subscription::Cycle),
+    SubscriptionMonth(Date),
+    SubscriptionDay(usize, Option<Date>),
     Month,
     EventDelete(usize),
     Field(Field),
@@ -406,6 +411,8 @@ pub struct State {
     pub stash: Stash,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
+    /// Field slots stay with the same account while the settings are open, even if a reading reorders accounts.
+    pub subscriptions: Vec<(String, String)>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
@@ -491,6 +498,7 @@ impl State {
             stash: Default::default(),
             screen: Default::default(),
             accounts: vec![],
+            subscriptions: vec![],
             found: Default::default(),
             github: vec![],
             update: Update::default(),
@@ -514,6 +522,28 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+        }
+    }
+    pub fn sync_subscriptions(&mut self, reset: bool) {
+        if reset {
+            self.subscriptions.clear();
+            self.drafts.retain(|f, _| !matches!(f, Field::Subscription(_)));
+        }
+        for p in &self.accounts {
+            if let Some((_, name)) = self.subscriptions.iter_mut().find(|(id, _)| *id == p.id) {
+                name.clone_from(&p.name);
+                continue;
+            }
+            let field = Field::Subscription(self.subscriptions.len());
+            let saved = self.cfg.ai.subscription_input(&p.id);
+            self.drafts.insert(field, TextBox::new(saved));
+            self.subscriptions.push((p.id.clone(), p.name.clone()));
+        }
+    }
+    pub fn restore_subscription(&mut self, slot: usize) {
+        if let Some((id, _)) = self.subscriptions.get(slot) {
+            let saved = self.cfg.ai.subscription_input(id);
+            self.drafts.insert(Field::Subscription(slot), TextBox::new(saved));
         }
     }
     pub fn today(&self) -> Date {
@@ -664,6 +694,24 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_account_refresh_does_not_redirect_a_date_edit() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let plan = |id: &str| Plan { id: id.into(), ..Default::default() };
+        st.accounts = vec![plan("one"), plan("two")];
+        st.sync_subscriptions(true);
+        let field = Field::Subscription(1);
+        st.drafts.insert(field, TextBox::new("2028-01"));
+        st.accounts = vec![plan("two"), plan("three")];
+        st.sync_subscriptions(false);
+        assert_eq!(st.subscriptions[1].0, "two");
+        assert_eq!(st.draft(field), "2028-01");
+        st.restore_subscription(1);
+        assert_eq!(st.draft(field), "");
+        st.sync_subscriptions(true);
+        assert_eq!(st.subscriptions.len(), 2);
+        assert_eq!(st.subscriptions[1].0, "three");
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
