@@ -24,7 +24,7 @@ Hiding the greeting releases its space, including the gap. A volume change, time
 | --- | --- | --- |
 | ![US flag](images/bar-flag-en.png) | ![English language code](images/bar-text-en.png) | ![The date follows the battery with no empty slot](images/bar-hidden-en.png) |
 
-The flag view draws RU, US and UK flags locally and uses ISO codes for other languages. Text mode always uses the language code. The tooltip and accessible label include the Windows language name. Updates use the existing shell language and foreground-window notifications without adding a timer, hook or dependency. Two input methods for the same language can share the same label.
+The flag view draws RU, US and UK flags locally and uses ISO codes for other languages. Text mode always uses the language code. The tooltip and accessible label include the Windows language name. Language and focus events trigger an immediate check. Windows can switch languages inside the same window without notifying Smooth. While the indicator is visible, the existing scheduler also checks the input thread’s language ID every 30 ms. Only a different, nonzero ID updates the label, flag and open tooltip. No new hooks or dependencies are required. Two input methods for the same language can share the same label.
 
 ![Light bar with the English language code](images/creative-relab-en-light.png)
 ![Dark bar with the Russian language flag](images/creative-relab-ru.png)
@@ -59,7 +59,7 @@ Older profiles load with defaults for the new settings. Back up the profile befo
 
 ## Verification
 
-Windows x64, Rust 1.95.0 GNU. Formatting and compilation passed. The workspace suite passed 287 tests with 3 ignored. Clippy completed with the two existing event-handler warnings (`nonminimal_bool` and `collapsible_match`). The installed build restarted with only the requested greeting and clipboard preferences changed. Tests exercise actual rendered controls, saved settings, narrow screens, top and bottom bars, and app priority.
+Windows x64, Rust 1.95.0 GNU. Formatting and compilation passed. The workspace suite passed 289 tests with 3 ignored. Clippy completed with the two existing event-handler warnings (`nonminimal_bool` and `collapsible_match`). The layout fix preserved the installed profile byte for byte. Tests exercise actual rendered controls, saved settings, narrow screens, top and bottom bars, and app priority.
 
 ```text
 cargo fmt --all -- --check
@@ -81,5 +81,9 @@ smooth --render apps-before overflow.png en scale=2
 smooth --render apps-after promoted.png en scale=2
 smooth --render apps-menu menu.png en scale=2
 ```
+
+A separate Windows test switched RU and EN 96 times on a single hidden window with the same input thread. The test routed the lookup to that window and checked the status surface, tooltip and rendered pixels in flag and text modes. All 48 changes with simulated notifications and all 48 without notifications were reflected. These results cover the test window, not physical key-to-screen latency.
+
+To check manually, keep a text editor focused, switch RU → EN → RU without changing windows and compare both the indicator and tooltip with Windows. Repeat in text mode. Hide the indicator, change languages, then show it again. It should immediately match the active layout.
 
 Hands-on checks remain for live pointer drags, foreground layout changes across apps, mixed-DPI displays, elevated windows, old consoles and TSF/IME profiles. Escape cancellation after dragging onto the bar is a follow-up.

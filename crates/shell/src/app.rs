@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, KeyboardIndicator, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -99,6 +99,8 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
+/// Смена языка в чужом окне не всегда сопровождается событием оболочки.
+const KEYBOARD_SYNC_MS: u64 = 30;
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -352,7 +354,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Keyboard, Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -486,8 +488,20 @@ impl App {
         crate::uia::publish(self);
     }
 
+    fn keyboard_visible(&self) -> bool {
+        self.visible
+            && !self.game
+            && self.st.cfg.bar.keyboard_indicator != KeyboardIndicator::Hidden
+            && self.screens.iter().any(|s| s.side.shows(Island::Status) && s.surface(Slot::Bar(Island::Status)).is_some_and(|bar| bar.what == What::Island(Island::Status)))
+    }
+
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
+        if !self.keyboard_visible() {
+            self.cancel(Tick::Keyboard);
+        } else if !self.waiting(Tick::Keyboard) {
+            self.after(Tick::Keyboard, 0);
+        }
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
@@ -547,12 +561,21 @@ impl App {
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::Keyboard => {
-                let keyboard = os::keyboard::current();
-                if self.st.keyboard != keyboard {
-                    self.st.keyboard = keyboard;
+                if !self.keyboard_visible() {
+                    return;
+                }
+                // Планируем следующую сверку даже без перерисовки и новых событий.
+                self.after(Tick::Keyboard, KEYBOARD_SYNC_MS);
+                if let Some(next) = self.st.keyboard.updated(os::keyboard::current_language_id()) {
+                    if let Some(Panel { what: What::Tip(text), .. }) = &mut self.shown.tip {
+                        if *text == crate::views::keyboard::label(&self.st.keyboard) {
+                            *text = crate::views::keyboard::label(&next);
+                            self.dirty |= topic::VIEW;
+                        }
+                    }
+                    self.st.keyboard = next;
                     self.dirty |= topic::KEYBOARD;
                 }
-                // Обновление по событиям оболочки; постоянного опроса нет.
             }
             Tick::Minute => {
                 self.st.now = util::local_now();
@@ -759,6 +782,7 @@ impl App {
                 }
             }
             Ev::Shell(code, h) => self.shell(code, h),
+            Ev::InputLanguage => self.after(Tick::Keyboard, 0),
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
                     let _ = self.to.clips.send(());
@@ -832,8 +856,8 @@ impl App {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
         // HSHELL_LANGUAGE сообщает о смене языка через уже существующее окно оболочки.
-        if code == 8 {
-            self.after(Tick::Keyboard, 30);
+        if code == HSHELL_LANGUAGE {
+            self.after(Tick::Keyboard, 0);
             return;
         }
         if code == FLASH && self.pass_to(h) {
@@ -915,7 +939,7 @@ impl App {
     }
     /// Another window came to the front.
     fn activated(&mut self) {
-        self.after(Tick::Keyboard, 30);
+        self.after(Tick::Keyboard, 0);
         let h = wins::root_owner(wins::foreground());
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
@@ -998,6 +1022,7 @@ impl App {
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
+                self.after(Tick::Keyboard, 0);
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);

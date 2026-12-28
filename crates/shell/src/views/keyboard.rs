@@ -9,6 +9,10 @@ use smooth_platform::keyboard::{Flag, Layout};
 
 pub const WIDTH: f32 = 36.0;
 
+pub fn label(layout: &Layout) -> String {
+    tr("Keyboard layout: {} ({})").replacen("{}", &layout.name, 1).replacen("{}", &layout.code, 1)
+}
+
 pub fn draw(ui: &mut Ui, r: Rect, layout: &Layout) {
     let a = rect(r.x + (r.w - 24.0) / 2.0, (r.h - 16.0) / 2.0, 24.0, 16.0);
     let white = rgb(0xffffff);
@@ -57,7 +61,7 @@ pub fn draw(ui: &mut Ui, r: Rect, layout: &Layout) {
     if flag != Flag::Other {
         ui.p.stroke(a, 1.0, 0.6, Color::WHITE.alpha(0.35));
     }
-    let label = tr("Keyboard layout: {} ({})").replacen("{}", &layout.name, 1).replacen("{}", &layout.code, 1);
+    let label = label(layout);
     let spot = ui.spot(rect(r.x, 4.0, r.w, r.h - 8.0), &label, 0.0, Act::None);
     spot.role = Role::Text;
     spot.glow = None;
@@ -75,6 +79,42 @@ mod tests {
     use smooth_core::config::{Config, Island};
     use smooth_platform::util::SystemLook;
     use windows::Win32::System::WinRT::*;
+
+    #[test]
+    fn layout_sync_redraws_flag_text_and_tooltip_in_place() {
+        use crate::state::What;
+        use crate::views::{topic, topics};
+        assert_ne!(topics(&What::Island(Island::Status)) & topic::KEYBOARD, 0);
+        assert_eq!(topics(&What::Island(Island::Apps)) & topic::KEYBOARD, 0);
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = Gfx::new().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let look = SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Config::default(), look);
+        let frame = |st: &State, code: &str| {
+            let (w, h) = bar::size(st, &gfx.shared, ctx, Island::Status);
+            gfx.offscreen(w as u32, h as u32, 1.0, |p| {
+                let mut ui = Ui::new(p, st, ctx);
+                bar::draw(&mut ui, Island::Status);
+                let spot = ui.out.spots.iter().find(|s| s.role == Role::Text).unwrap();
+                assert_eq!(spot.detail, code);
+                assert!(spot.label.contains(code));
+                assert_eq!(spot.tip.as_ref(), Some(&spot.label));
+            })
+            .unwrap()
+        };
+        // Не меняем фокус и не пересоздаём состояние панели между переключениями.
+        for mode in [KeyboardIndicator::Flag, KeyboardIndicator::Text] {
+            st.cfg.bar.keyboard_indicator = mode;
+            st.keyboard = smooth_platform::keyboard::from_language_id(0x0419);
+            let ru = frame(&st, "RU");
+            st.keyboard = st.keyboard.updated(0x0409).unwrap();
+            assert!(frame(&st, "EN") != ru);
+            st.keyboard = st.keyboard.updated(0x0419).unwrap();
+            assert!(frame(&st, "RU") == ru);
+        }
+    }
 
     // Создаём настоящие элементы меню и панели без перехвата рабочего стола Windows.
     #[test]

@@ -19,6 +19,12 @@ pub struct Layout {
     pub name: String,
     pub flag: Flag,
 }
+impl Layout {
+    /// При потере фокуса на мгновение оставляем последнее известное значение.
+    pub fn updated(&self, id: u16) -> Option<Self> {
+        (id != 0 && id != self.language_id).then(|| from_language_id(id))
+    }
+}
 impl Default for Layout {
     fn default() -> Self {
         Self { language_id: 0, code: "—".into(), name: "Раскладка недоступна".into(), flag: Flag::Other }
@@ -44,33 +50,52 @@ pub fn from_language_id(id: u16) -> Layout {
     Layout { language_id: id, code, name, flag }
 }
 pub fn current() -> Layout {
+    from_language_id(current_language_id())
+}
+
+/// Для обычной сверки достаточно идентификатора без выделения строк и чтения локали.
+pub fn current_language_id() -> u16 {
+    window_language_id(unsafe { GetForegroundWindow() })
+}
+
+fn window_language_id(foreground: windows::Win32::Foundation::HWND) -> u16 {
+    if foreground.is_invalid() {
+        return 0;
+    }
     unsafe {
-        let foreground = GetForegroundWindow();
-        if foreground.is_invalid() {
-            return Layout::default();
-        }
-        let mut thread = GetWindowThreadProcessId(foreground, None);
+        let thread = GetWindowThreadProcessId(foreground, None);
         if thread == 0 {
-            return Layout::default();
+            return 0;
         }
         // Встроенное поле другого потока может иметь собственную раскладку.
         let mut gui = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-        if GetGUIThreadInfo(thread, &mut gui).is_ok() && !gui.hwndFocus.is_invalid() {
+        if GetGUIThreadInfo(thread, &mut gui).is_ok() && !gui.hwndFocus.is_invalid() && gui.hwndFocus != foreground {
             let focused = GetWindowThreadProcessId(gui.hwndFocus, None);
-            if focused != 0 {
-                thread = focused;
+            if focused != 0 && focused != thread {
+                let id = GetKeyboardLayout(focused).0 as u16;
+                if id != 0 {
+                    return id;
+                }
             }
         }
-        let layout = GetKeyboardLayout(thread);
-        if layout.0.is_null() {
-            return Layout::default();
-        }
-        from_language_id((layout.0 as usize & 0xffff) as u16)
+        GetKeyboardLayout(thread).0 as u16
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn layout_sync_ignores_missing_focus_and_duplicate_notifications() {
+        let ru = from_language_id(0x0419);
+        assert!(ru.updated(window_language_id(Default::default())).is_none());
+        assert!(ru.updated(0x0419).is_none());
+        let us = ru.updated(0x0409).unwrap();
+        assert_eq!(us.flag, Flag::UnitedStates);
+        assert!(us.updated(0).is_none());
+        let uk = us.updated(0x0809).unwrap();
+        assert_eq!(uk.flag, Flag::UnitedKingdom);
+        assert_eq!(uk.updated(0x0419).unwrap(), ru);
+    }
     #[test]
     fn russian_and_english_are_distinct() {
         let ru = from_language_id(0x0419);
