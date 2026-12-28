@@ -363,7 +363,16 @@ impl App {
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);
-                util::thread("open", move || util::reveal(&p));
+                let program = self.st.cfg.tools.file_manager().to_owned();
+                util::thread("open", move || {
+                    if program.eq_ignore_ascii_case("explorer.exe") {
+                        util::reveal(&p);
+                    } else {
+                        // Other file managers are told the folder; none of them agree on a way to pick a file in it.
+                        let folder = std::path::Path::new(&p).parent().filter(|d| d.is_dir()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone());
+                        util::run(&program, &format!("\"{folder}\""), false);
+                    }
+                });
             }
             Act::Copy(t) => {
                 if self.copy(&t) {

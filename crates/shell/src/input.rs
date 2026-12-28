@@ -1100,14 +1100,14 @@ impl App {
     }
     /// What Windows does with Win and a letter. Only asked for when Windows did not get to see the keys.
     fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {
-        let program = match k {
+        let program: String = match k {
             VK_L => return util::session::lock(),
             VK_UP | VK_DOWN => return wins::resize(wins::foreground(), k == VK_UP),
-            VK_S if shift => "ms-screenclip:",
-            VK_G => "ms-gamebar:",
-            VK_I => "ms-settings:",
-            VK_P => "DisplaySwitch.exe",
-            VK_E => "explorer.exe",
+            VK_S if shift => "ms-screenclip:".into(),
+            VK_G => "ms-gamebar:".into(),
+            VK_I => "ms-settings:".into(),
+            VK_P => "DisplaySwitch.exe".into(),
+            VK_E => self.st.cfg.tools.file_manager().into(),
             VK_R => {
                 self.close(false);
                 return util::thread("run", || {
@@ -1119,7 +1119,7 @@ impl App {
         };
         self.close(false);
         util::thread("open", move || {
-            util::run(program, "", false);
+            util::run(&program, "", false);
         });
     }
     fn choose(&mut self, by: isize) {

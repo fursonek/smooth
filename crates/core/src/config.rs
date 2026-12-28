@@ -142,6 +142,33 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub tools: Tools,
+}
+
+/// Programs chosen instead of the Windows ones Smooth starts. Both empty by default: use Windows' own.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tools {
+    /// A replacement for `taskmgr.exe`, a path as Explorer copies it. Empty runs the Windows Task Manager.
+    pub task_manager: String,
+    /// A replacement for `explorer.exe` when a folder is to be opened (Win+E, "Show in folder"). Empty runs
+    /// the Windows File Explorer.
+    pub file_manager: String,
+}
+impl Tools {
+    /// What the Task Manager command starts: the chosen program, or `taskmgr.exe`.
+    pub fn task_manager(&self) -> &str {
+        chosen(&self.task_manager).unwrap_or("taskmgr.exe")
+    }
+    /// What opens a folder: the chosen file manager, or `explorer.exe`.
+    pub fn file_manager(&self) -> &str {
+        chosen(&self.file_manager).unwrap_or("explorer.exe")
+    }
+}
+/// The program chosen in the settings, without the spaces and the quotes "Copy as path" puts around a path.
+fn chosen(target: &str) -> Option<&str> {
+    let path = target.trim().trim_matches('"').trim();
+    (!path.is_empty()).then_some(path)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -435,6 +462,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            tools: section(&t, "tools"),
         };
         c.repair();
         c
@@ -557,5 +585,15 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn a_chosen_program_stands_in_for_the_windows_one() {
+        let c = Config::default();
+        assert_eq!((c.tools.task_manager(), c.tools.file_manager()), ("taskmgr.exe", "explorer.exe"));
+        let c = Config::parse("[tools]\ntask_manager = ' \"C:\\Tools\\Argus.exe\" '\nfile_manager = 'D:\\Arke\\arke.exe'\n");
+        assert_eq!((c.tools.task_manager(), c.tools.file_manager()), (r"C:\Tools\Argus.exe", r"D:\Arke\arke.exe"));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        assert_eq!(Config::parse("[tools]\ntask_manager = \"  \"\nfile_manager = '\"\"'\n").tools.task_manager(), "taskmgr.exe");
+        assert_eq!(Config::parse("[tools]\nfile_manager = '\"\"'\n").tools.file_manager(), "explorer.exe");
     }
 }
