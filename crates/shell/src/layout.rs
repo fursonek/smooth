@@ -111,6 +111,9 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
 mod tests {
     use super::*;
     use smooth_compose::Gfx;
+    use smooth_core::config::DiskShows;
+    use smooth_platform::power::Battery;
+    use smooth_platform::stats::{Disk, Stats};
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
@@ -248,5 +251,21 @@ mod tests {
             let r = at(&st, ctx, x, 767.0, (200.0, 300.0));
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.bottom() <= ctx.h);
         }
+    }
+    #[test]
+    fn a_full_load_moves_nothing() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.order = vec![Island::Memory, Island::Cpu, Island::Disk, Island::Status, Island::Pill];
+        st.cfg.bar.disk = DiskShows::Activity;
+        let mut row = |percent: u8| {
+            let v = percent as f32 / 100.0;
+            st.stats = Stats { cpu: v, mem_used: percent as u64, mem_total: 100, disks: vec![Disk { busy: v, ..Default::default() }], ..Default::default() };
+            st.battery = Some(Battery { percent, charging: false, plugged: true, saver: false, minutes: None });
+            islands(&st, &sh, &mut ctx, None)
+        };
+        let before = row(99);
+        assert_eq!(before.len(), 5);
+        assert_eq!(row(100), before);
     }
 }
