@@ -709,6 +709,13 @@ fn apply_wallpaper(
             wait(WALLPAPER_POLL_DELAY);
         }
     }
+    // Windows may report the new wallpaper slower than the poll window, or
+    // under a path that does not match the picked file. Refresh anyway so
+    // the pill reflects whatever Windows now reports instead of staying
+    // stale; worst case this is one extra refresh.
+    if is_current() {
+        link.send(jobs::Msg::WallpaperChanged);
+    }
 }
 
 #[cfg(test)]
@@ -719,7 +726,7 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn wallpaper_change_notifies_only_when_new_path_is_observed() {
+    fn wallpaper_change_notifies_when_new_path_is_observed() {
         let (link, rx) = jobs::Link::new(0);
         let lock = Mutex::new(());
         let calls = Cell::new(0);
@@ -746,7 +753,7 @@ mod tests {
     }
 
     #[test]
-    fn wallpaper_change_does_not_notify_on_failure_or_timeout() {
+    fn wallpaper_change_notifies_on_timeout_but_not_on_failure() {
         let (link, rx) = jobs::Link::new(0);
         let lock = Mutex::new(());
         apply_wallpaper(&link, &lock, || true, || false, || wallpaper::Picture::File(r"C:\Walls\new.jpg".into()), |_| {}, r"C:\Walls\new.jpg");
@@ -767,7 +774,9 @@ mod tests {
             r"C:\Walls\new.jpg",
         );
         assert_eq!((calls.get(), waits.get()), (WALLPAPER_POLL_ATTEMPTS, WALLPAPER_POLL_ATTEMPTS - 1));
-        assert!(rx.try_recv().is_err());
+        // Timed out without observing the new path: still refresh from
+        // whatever Windows reports rather than leaving the pill stale.
+        assert!(matches!(rx.try_recv(), Ok(jobs::Msg::WallpaperChanged)));
     }
 
     #[test]
