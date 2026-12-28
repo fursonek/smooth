@@ -1,25 +1,85 @@
-# Layout flags and overflow app priority
+# Bar controls and app priorities
 
-This experimental change adds fixed-width layout flags to the existing status island and makes app overflow items movable onto the bar. Other input languages keep their ISO code. The flag label includes the Windows language name for screen readers.
+## A quieter bar
 
-The app context menu offers Show first on the bar. It pins the chosen app and moves it before the existing pins, preserving them. Dragging a previously unpinned app onto the bar explicitly pins that app; unrelated running apps stay unpinned. Dropping inside the overflow list before entering the bar leaves ordering unchanged.
+The greeting and the clock both open Smooth’s Home panel. For people used to clicking the time to see the calendar in Windows, an always-visible greeting can be distracting. **Settings → Bar → Clock and status → Show greeting** hides just the idle greeting. It stays on by default.
 
-Keyboard updates use existing shell language and foreground-window notifications, without a periodic polling timer or new hooks. No new dependencies or configuration fields are introduced. New UI strings have Russian translations and English fallback entries in the other catalogs.
+![The clock and the greeting are separate ways to open Home](images/bar-before-en.png)
 
-## Checks on Windows x64
+**Clipboard** adds an independent, movable button. It opens the existing searchable clipboard history. The icon shows no copied text, image, code or count. The button is off by default. Enabling it leaves history collection and the Win + V preference unchanged. The four squares next to the apps still open Start.
 
-- cargo fmt --all: passed.
-- cargo test --workspace --locked --profile fast: 277 passed, 3 ignored.
-- cargo build -p smooth-shell --locked --profile fast: passed.
-- cargo clippy --workspace --all-targets --locked --profile fast: passed with two warnings in unchanged event-handler code.
-- git diff --check: passed.
-- Dark and light bar renders inspected. The modified EXE runs with the existing profile, whose settings file was byte-identical across the final restart.
+![The clipboard button now sits between the clock and Start at the same bar width](images/bar-after-en.png)
 
-![Russian layout in dark mode](images/creative-relab-ru.png)
-![English layout in light mode](images/creative-relab-en-light.png)
+| Bar settings | Clipboard with sample entries |
+| --- | --- |
+| ![Text layout, greeting off and Clipboard on](images/bar-settings-en.png) | ![The existing clipboard history with a search field and pinned items](images/bar-clips-en.png) |
 
-## Still needs hands-on validation
+Hiding the greeting releases its space, including the gap. A volume change, timer, media session, notification, screenshot or login code can still use the pill. The heading inside Home is unchanged.
 
-This should remain a draft until real pointer dragging and language switching have been tried. The UI automation tool could not bind to session windows. Multi-monitor mixed DPI, elevated windows, old consoles and TSF/IME profiles have not been verified. Flags represent the language region, not the physical key arrangement; variants of the same language need an optional text mode. Escape cancellation after entering the bar is a follow-up.
+![The volume indicator appears while the greeting is hidden](images/bar-volume-en.png)
 
-Related input-language proposals already exist: #1260, #1117 and #1046. The flag rendering is an alternative presentation; this change does not claim to replace their broader IME support. The overflow priority behavior is separate from Start-menu pin reordering requested in #687.
+## Keyboard layout
+
+| Flag | Text | Hide |
+| --- | --- | --- |
+| ![US flag](images/bar-flag-en.png) | ![English language code](images/bar-text-en.png) | ![The date follows the battery with no empty slot](images/bar-hidden-en.png) |
+
+The flag view draws RU, US and UK flags locally and uses ISO codes for other languages. Text mode always uses the language code. The tooltip and accessible label include the Windows language name. Updates use the existing shell language and foreground-window notifications without adding a timer, hook or dependency. Two input methods for the same language can share the same label.
+
+![Light bar with the English language code](images/creative-relab-en-light.png)
+![Dark bar with the Russian language flag](images/creative-relab-ru.png)
+
+## Getting an app out of overflow
+
+Right-click an app and choose **Show first on the bar**. This pins the chosen app and moves it to the front, keeping previous pins in their relative order. In the example, Terminal takes the first slot and Explorer moves one place to the right. Paint remains available in overflow.
+
+| Before | After |
+| --- | --- |
+| ![Terminal is in overflow](images/bar-apps-before-en.png) | ![Terminal is first after Start, ahead of Explorer](images/bar-apps-after-en.png) |
+
+You can also drag from overflow onto the bar. Releasing inside overflow before reaching the bar leaves the order alone. Dragging an unpinned app onto the bar pins only that app. Start menu pinning is unchanged.
+
+<details>
+<summary>App context menu</summary>
+
+<img src="images/bar-priority-en.png" width="270" alt="Show first on the bar in the app context menu">
+
+</details>
+
+## Preferences
+
+| Setting | Default and saved behavior |
+| --- | --- |
+| `bar.show_greeting` | Defaults to `true`. Only the idle bar greeting is affected. |
+| `bar.order` | The optional `"clipboard"` entry starts after `"pill"` when enabled. It can be moved. |
+| `bar.keyboard_indicator` | `flag` by default, with `text` and `hidden` available. |
+| `bar.pins` | Keeps the selected apps in order across restarts. |
+
+Older profiles load with defaults for the new settings. Back up the profile before downgrading to a build that does not recognize `"clipboard"` in the island list.
+
+## Verification
+
+Windows x64, Rust 1.95.0 GNU. Formatting and compilation passed. The workspace suite passed 287 tests with 3 ignored. Clippy completed with the two existing event-handler warnings (`nonminimal_bool` and `collapsible_match`). The installed build restarted with only the requested greeting and clipboard preferences changed. Tests exercise actual rendered controls, saved settings, narrow screens, top and bottom bars, and app priority.
+
+```text
+cargo fmt --all -- --check
+cargo test --workspace --locked --profile fast
+cargo build -p smooth-shell --locked --profile fast
+cargo clippy --workspace --all-targets --locked --profile fast
+```
+
+All screenshots use Smooth’s offscreen renderer and demo data. To reproduce them from a build directory, run the following commands.
+
+```text
+smooth --render bar-idle before.png en layout=en scale=2
+smooth --render bar-idle after.png en layout=en no-greeting clipboard scale=2
+smooth --render settings-bar settings.png light en layout=en indicator=text no-greeting clipboard scale=1.5
+smooth --render clips-demo clipboard.png en scale=1.5
+smooth --render bar-volume volume.png en layout=en no-greeting clipboard scale=2
+smooth --render status text.png en layout=en indicator=text scale=2
+smooth --render apps-before overflow.png en scale=2
+smooth --render apps-after promoted.png en scale=2
+smooth --render apps-menu menu.png en scale=2
+```
+
+Hands-on checks remain for live pointer drags, foreground layout changes across apps, mixed-DPI displays, elevated windows, old consoles and TSF/IME profiles. Escape cancellation after dragging onto the bar is a follow-up.
