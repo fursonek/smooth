@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
+use windows::Win32::System::SystemServices::{GUID_CONSOLE_DISPLAY_STATE, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -54,6 +55,8 @@ pub enum Ev {
     Resumed,
     /// The screen went on or off, or the session was locked or unlocked.
     Visible(bool),
+    /// The brightness of the internal display, 0–1. Emitted once at registration.
+    Light(f32),
     Power,
     Explorer,
     /// Explorer reported that appbar positions changed (`ABN_POSCHANGED`).
@@ -246,10 +249,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
-                PBT_POWERSETTINGCHANGE => {
+                PBT_POWERSETTINGCHANGE if l.0 != 0 => {
                     let s = &*(l.0 as *const POWERBROADCAST_SETTING);
-                    if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE {
-                        push(Ev::Visible(s.Data[0] != 0));
+                    let data = std::slice::from_raw_parts(s.Data.as_ptr(), s.DataLength as usize);
+                    if let Some(ev) = parse_power_setting(&s.PowerSetting, data) {
+                        push(ev);
                     }
                 }
                 _ => push(Ev::Power),
@@ -304,13 +308,31 @@ pub fn register() -> Result<()> {
 fn home() -> HSTRING {
     smooth_platform::util::data_dir().as_os_str().into()
 }
+static POWER: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+
+fn parse_power_setting(guid: &GUID, data: &[u8]) -> Option<Ev> {
+    let val = u32::from_le_bytes(data.get(..4)?.try_into().ok()?);
+    if *guid == GUID_CONSOLE_DISPLAY_STATE {
+        Some(Ev::Visible(val != 0))
+    } else if *guid == GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS {
+        Some(Ev::Light(val.min(100) as f32 / 100.0))
+    } else {
+        None
+    }
+}
+
 /// The window that hears about the system. Never shown.
 pub fn host() -> Result<isize> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
         let _ = RegisterShellHookWindow(h);
-        let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        let mut power = POWER.lock().unwrap_or_else(|e| e.into_inner());
+        for guid in [GUID_CONSOLE_DISPLAY_STATE, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS] {
+            if let Ok(n) = RegisterPowerSettingNotification(h.into(), &guid, DEVICE_NOTIFY_WINDOW_HANDLE) {
+                power.push(n.0);
+            }
+        }
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
@@ -373,6 +395,11 @@ pub fn raise(h: isize) {
     }
 }
 pub fn destroy(h: isize) {
+    for n in std::mem::take(&mut *POWER.lock().unwrap_or_else(|e| e.into_inner())) {
+        unsafe {
+            let _ = UnregisterPowerSettingNotification(HPOWERNOTIFY(n as _));
+        }
+    }
     unsafe {
         let _ = DestroyWindow(hwnd(h));
     }
@@ -500,6 +527,20 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn power_setting_parsing_checks_length_and_values() {
+        assert!(parse_power_setting(&GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, &[]).is_none());
+        assert!(parse_power_setting(&GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, &[50, 0, 0]).is_none());
+        assert!(matches!(parse_power_setting(&GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, &0u32.to_le_bytes()), Some(Ev::Light(v)) if v == 0.0));
+        assert!(matches!(parse_power_setting(&GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, &60u32.to_le_bytes()), Some(Ev::Light(v)) if (v - 0.6).abs() < f32::EPSILON));
+        assert!(matches!(parse_power_setting(&GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, &150u32.to_le_bytes()), Some(Ev::Light(v)) if v == 1.0));
+
+        assert!(parse_power_setting(&GUID_CONSOLE_DISPLAY_STATE, &[1, 0]).is_none());
+        assert!(matches!(parse_power_setting(&GUID_CONSOLE_DISPLAY_STATE, &0u32.to_le_bytes()), Some(Ev::Visible(false))));
+        assert!(matches!(parse_power_setting(&GUID_CONSOLE_DISPLAY_STATE, &1u32.to_le_bytes()), Some(Ev::Visible(true))));
+    }
+
     #[test]
     fn utf16_cursor_handles_cjk_and_surrogates() {
         assert_eq!(utf16_to_char_offset("hai'hao", 3), 3);

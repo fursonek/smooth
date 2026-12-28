@@ -1,6 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::bubble::Level;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
@@ -334,7 +335,7 @@ pub struct Shot {
 pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
-    Volume,
+    Level(Level),
     Toast,
     Shot,
     Code,
@@ -395,7 +396,9 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
-    pub volume_until: Option<Instant>,
+    pub level: Option<(Level, Instant)>,
+    /// The brightness of the internal display, 0–1.
+    pub light: f32,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -481,7 +484,8 @@ impl State {
             toast: None,
             code: None,
             shot: None,
-            volume_until: None,
+            level: None,
+            light: 0.0,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -595,8 +599,8 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
-            Pill::Volume
+        if let Some((what, _)) = self.level.filter(|l| l.1 > now) {
+            Pill::Level(what)
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
@@ -712,5 +716,25 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+    #[test]
+    fn level_pill_transitions_and_expires_to_idle() {
+        use crate::views::{change, key, Change};
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let target = What::Island(Island::Pill);
+
+        assert_eq!(st.pill(), Pill::Idle);
+        let idle_key = key(&st, &target);
+
+        st.level = Some((Level::Volume, Instant::now() + Duration::from_secs(5)));
+        assert_eq!(st.pill(), Pill::Level(Level::Volume));
+        let vol_key = key(&st, &target);
+        assert_eq!(change(&idle_key, &vol_key), Change::Page);
+
+        st.level = Some((Level::Volume, Instant::now() - Duration::from_millis(1)));
+        assert_eq!(st.pill(), Pill::Idle);
+        let expired_key = key(&st, &target);
+        assert_eq!(change(&vol_key, &expired_key), Change::Page);
+        assert_eq!(change(&idle_key, &expired_key), Change::InPlace);
     }
 }

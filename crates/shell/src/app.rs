@@ -10,6 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::bubble::{Bubble, Level};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
@@ -218,8 +219,11 @@ pub struct App {
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
     pub shots: smooth_core::stash::ShotOffers,
-    /// What Windows shows the volume in, and whether the pill does it instead.
-    bubble: (isize, smooth_core::bubble::Bubble),
+    /// What Windows shows the volume or brightness in, and whether the pill does it instead.
+    bubble: (isize, Bubble),
+    /// Last brightness reported by Windows (`None` until the initial notification) and last slider change.
+    bright: Option<f32>,
+    pub bright_at: Option<Instant>,
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
@@ -323,6 +327,8 @@ impl App {
             flight: None,
             shots: Default::default(),
             bubble: Default::default(),
+            bright: None,
+            bright_at: None,
             sketch: None,
             taking: None,
             reveal: false,
@@ -521,7 +527,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.level.map(|l| l.1), self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -770,6 +776,19 @@ impl App {
                 self.after(Tick::Display, 400);
             }
             Ev::Display => self.after(Tick::Display, 400),
+            Ev::Light(v) => {
+                self.st.light = v;
+                let sliding = matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..));
+                if !sliding {
+                    let _ = self.to.light.send(power::Cmd::Refresh);
+                }
+                let now = Instant::now();
+                if should_notify_light(&mut self.bright, v, sliding, self.bright_at, now) {
+                    if let Some(what) = self.bubble.1.changed(Level::Brightness, now) {
+                        self.instead_of_bubble(what);
+                    }
+                }
+            }
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
@@ -952,8 +971,8 @@ impl App {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     st.sound = s;
                     self.dirty |= topic::SOUND;
-                    if turned && self.bubble.1.volume(Instant::now()) {
-                        self.instead_of_bubble();
+                    if let Some(what) = turned.then(|| self.bubble.1.changed(Level::Volume, Instant::now())).flatten() {
+                        self.instead_of_bubble(what);
                     }
                 }
             }
@@ -991,8 +1010,8 @@ impl App {
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
-                if self.bubble.1.window(Instant::now()) {
-                    self.instead_of_bubble();
+                if let Some(what) = self.bubble.1.window(Instant::now()) {
+                    self.instead_of_bubble(what);
                 }
             }
             Msg::Windows(wins::Change::Taskbar) => {
@@ -1298,12 +1317,12 @@ impl App {
         self.look_around();
     }
 
-    /// Something other than the keys has changed the volume, and Windows is about to say so.
-    fn instead_of_bubble(&mut self) {
+    /// Something other than our keys has changed the volume or brightness, and Windows is about to say so.
+    fn instead_of_bubble(&mut self, what: Level) {
         // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
         if keys::VOLUME.load(Relaxed) && !self.game {
             wins::hide_bubble(self.bubble.0);
-            self.volume_shown();
+            self.level_shown(what);
         }
     }
     fn take_keys(&self) {
@@ -1536,14 +1555,14 @@ impl App {
             }
         }
     }
-    /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
+    /// Has the pill something to say that is worth coming out for? Over a video only the volume and brightness are.
     fn news(&self, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.level.is_some_and(|l| l.1 > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2261,6 +2280,11 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+fn should_notify_light(prev: &mut Option<f32>, v: f32, sliding: bool, slide_at: Option<Instant>, now: Instant) -> bool {
+    let changed = prev.replace(v).is_some_and(|was| (was - v).abs() > f32::EPSILON);
+    changed && !sliding && !slide_at.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(1500))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2318,5 +2342,23 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn light_notifications_ignore_initial_unchanged_and_own_slider() {
+        let t = Instant::now();
+        let mut prev = None;
+        // Initial registration notification is recorded without notifying Bubble.
+        assert!(!should_notify_light(&mut prev, 0.5, false, None, t));
+        assert_eq!(prev, Some(0.5));
+        // Repeated identical level is ignored.
+        assert!(!should_notify_light(&mut prev, 0.5, false, None, t + Duration::from_millis(100)));
+        // Real external change notifies.
+        assert!(should_notify_light(&mut prev, 0.6, false, None, t + Duration::from_millis(200)));
+        // Active slider drag or recent slider cooldown is filtered.
+        assert!(!should_notify_light(&mut prev, 0.7, true, None, t + Duration::from_millis(300)));
+        assert!(!should_notify_light(&mut prev, 0.8, false, Some(t + Duration::from_millis(300)), t + Duration::from_millis(1000)));
+        // After cooldown expires, changes notify again.
+        assert!(should_notify_light(&mut prev, 0.9, false, Some(t + Duration::from_millis(300)), t + Duration::from_millis(2000)));
     }
 }
