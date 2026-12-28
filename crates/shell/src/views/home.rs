@@ -144,7 +144,7 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
-    let tint = music_color(st);
+    let tint = music_color(st, c.accent);
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);

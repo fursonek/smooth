@@ -73,6 +73,8 @@ impl App {
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
+            // Our own Escape, meant for the menu of Windows.
+            Ev::Key(k) if k == VK_ESCAPE.0 && self.claiming.is_some() => {}
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
@@ -1082,6 +1084,7 @@ impl App {
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);
+                    self.reset_switch();
                     // A quick press switches at once, without showing anything.
                     self.after(Tick::Switcher, 90);
                 }
@@ -1123,11 +1126,7 @@ impl App {
         });
     }
     fn choose(&mut self, by: isize) {
-        let n = self.st.switch.len();
-        if n > 0 {
-            self.st.selected = (self.st.selected as isize + by).rem_euclid(n as isize) as usize;
-            self.dirty |= topic::VIEW;
-        }
+        self.choose_switch(by);
     }
     pub fn open_switcher(&mut self) {
         if keys::SWITCHING.load(Relaxed) && !self.switch_all.is_empty() {
@@ -1143,6 +1142,7 @@ impl App {
     }
     pub fn clear_switch(&mut self) {
         self.cancel(Tick::Switcher);
+        self.reset_switch();
         keys::SWITCHING.store(false, Relaxed);
         self.st.switch.clear();
         self.switch_all.clear();
@@ -1153,7 +1153,7 @@ impl App {
             VK_ESCAPE => return self.end_switch(true),
             VK_LEFT => return self.choose(-1),
             VK_RIGHT => return self.choose(1),
-            VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
+            VK_UP | VK_DOWN => return self.choose(if k == VK_UP { -1 } else { 1 }),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
                     wins::close(h);
@@ -1161,6 +1161,7 @@ impl App {
                     self.st.switch.retain(|x| *x != h);
                     self.switch_all.retain(|x| *x != h);
                     self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+                    self.snap_switch();
                     self.dirty |= topic::ALL;
                 }
                 return;
@@ -1183,20 +1184,6 @@ impl App {
         }
         self.filter_switcher();
     }
-    /// One row up or down.
-    fn go_switcher(&mut self, dy: f32) {
-        let Some((n, slot)) = self.front() else { return };
-        let Some(s) = self.screens[n].surface(slot) else { return };
-        let Some(here) = s.page.out.spots.get(self.st.selected).map(|s| s.r) else { return };
-        let best = s.page.out.spots.iter().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
-            let d = |r: &Rect| (r.y - here.y).abs() * 10.0 + (r.cx() - here.cx()).abs();
-            d(&a.1.r).total_cmp(&d(&b.1.r))
-        });
-        if let Some((i, _)) = best {
-            self.st.selected = i;
-            self.dirty |= topic::VIEW;
-        }
-    }
     fn filter_switcher(&mut self) {
         let q = self.st.draft(Field::Filter).trim().to_string();
         let st = &self.st;
@@ -1208,6 +1195,7 @@ impl App {
         let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
         self.st.switch = v;
         self.st.selected = 0;
+        self.reset_switch();
         self.dirty |= topic::VIEW | topic::EDIT;
         if self.waiting(Tick::Switcher) {
             self.later(Tick::Switcher, 0);

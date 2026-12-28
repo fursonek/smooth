@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Palette = 调色板
+Tinted = 着色
+Tinted follows the wallpaper; Glass is the neutral glass look = 着色跟随壁纸；玻璃是中性玻璃外观
+Glass uses the live background = 玻璃使用实时背景

@@ -10,7 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::Color;
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -44,6 +44,8 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    /// Draw the glass theme's material.
+    Glass,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -62,6 +64,8 @@ pub enum Tick {
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
+    /// One step of the window-switcher carousel animation.
+    SwitchMove,
     Apps,
     Files,
     Towns,
@@ -83,6 +87,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Has the Start menu of Windows made way for ours?
+    Claim,
 }
 
 struct TrayMenu {
@@ -90,6 +96,15 @@ struct TrayMenu {
     pid: u32,
     input: isize,
     focus: MenuFocus,
+}
+
+/// Motion of the Alt+Tab carousel between two selected windows.
+#[derive(Clone, Copy)]
+struct SwitchAnim {
+    from: f32,
+    to: f32,
+    start: Instant,
+    len: Duration,
 }
 
 /// After this many failures the taskbar comes back while we keep trying.
@@ -195,6 +210,9 @@ pub struct App {
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
+    /// While ours takes the place of the Start menu of Windows: how often the keyboard was asked for, and for how many
+    /// looks in a row it has been here.
+    pub claiming: Option<(u32, u32)>,
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
@@ -214,6 +232,9 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
+    /// Unwrapped target index of the window switcher, and its running motion.
+    switch_to: f32,
+    switch_anim: Option<SwitchAnim>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -305,6 +326,7 @@ impl App {
             soft: false,
             before: 0,
             passing: None,
+            claiming: None,
             active: false,
             tray_menu: None,
             covered: vec![],
@@ -319,6 +341,8 @@ impl App {
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
+            switch_to: 0.0,
+            switch_anim: None,
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -357,6 +381,9 @@ impl App {
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
+        }
+        if a.screens.iter().any(|s| s.has_lens()) {
+            a.after(Tick::Glass, 8);
         }
         Ok(a)
     }
@@ -606,6 +633,21 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::Glass => {
+                let now = Instant::now();
+                let mut any = false;
+                let mut changed = false;
+                for s in &mut self.screens {
+                    changed |= s.glass_tick(&self.st, now);
+                    any |= s.has_lens();
+                }
+                if changed {
+                    self.dirty |= topic::ALL;
+                }
+                if any {
+                    self.after(Tick::Glass, 8);
+                }
+            }
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
@@ -625,6 +667,7 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::SwitchMove => self.step_switch(),
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
@@ -714,6 +757,7 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::Claim => self.claim(),
         }
     }
 
@@ -729,6 +773,10 @@ impl App {
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
                     return;
+                }
+                if !on && self.claiming.is_some() {
+                    // That was the menu of Windows giving the keyboard back to the program before it.
+                    return self.after(Tick::Claim, 0);
                 }
                 // The first click on an icon may bring its program forward; the second one still needs the icon.
                 if !on && self.tray_click.is_some() {
@@ -815,7 +863,89 @@ impl App {
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
+            Ev::Outside(x, y) => self.outside(x, y),
             e => self.input(e),
+        }
+    }
+
+    /// A button went down at screen point (`x`, `y`). On our own glass the press itself
+    /// answers; anywhere else (another program, the desktop) what is open closes, the way
+    /// losing the keyboard used to do it — except the desktop never takes the keyboard.
+    fn outside(&mut self, x: i32, y: i32) {
+        if self.shown.panel.is_none() && self.shown.menu.is_none() {
+            return;
+        }
+        // A tray app's own menu takes clicks outside us on purpose; the
+        // tray-menu state machine decides when Quick settings should close.
+        if self.tray_menu.is_some() {
+            return;
+        }
+        if let Some(n) = self.screens.iter().position(|s| x >= s.m.x && x < s.m.x + s.m.w && y >= s.m.y && y < s.m.y + s.m.h) {
+            let (lx, ly) = self.screens[n].point(x - self.screens[n].m.x, y - self.screens[n].m.y);
+            if self.screens[n].hit(&self.st, lx, ly).is_some() {
+                return;
+            }
+        }
+        if !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
+            self.close(false);
+        } else {
+            self.close_menu();
+        }
+    }
+
+    /// Start a fresh window-switcher carousel.
+    pub fn reset_switch(&mut self) {
+        self.cancel(Tick::SwitchMove);
+        self.switch_to = 0.0;
+        self.switch_anim = None;
+        self.st.switch_pos = 0.0;
+        self.st.switch_dir = 0.0;
+    }
+
+    /// Put the carousel exactly on the current selection, without motion.
+    pub fn snap_switch(&mut self) {
+        self.cancel(Tick::SwitchMove);
+        self.switch_to = self.st.selected as f32;
+        self.switch_anim = None;
+        self.st.switch_pos = self.switch_to;
+    }
+
+    /// Move the switcher wheel one window around, wrapping and easing there.
+    pub fn choose_switch(&mut self, by: isize) {
+        let n = self.st.switch.len();
+        if n == 0 {
+            return;
+        }
+        let from = self.st.switch_pos;
+        let to = self.switch_to + by as f32;
+        self.switch_to = to;
+        self.st.switch_dir = if by == 0 { self.st.switch_dir } else { by.signum() as f32 };
+        self.st.selected = to.rem_euclid(n as f32).round() as usize;
+        if self.motion.reduced || by == 0 {
+            self.cancel(Tick::SwitchMove);
+            self.st.switch_pos = to;
+            self.switch_anim = None;
+        } else {
+            let dist = (to - from).abs().max(0.25);
+            let ms = (110.0 + 55.0 * dist).clamp(140.0, 230.0);
+            self.switch_anim = Some(SwitchAnim { from, to, start: Instant::now(), len: Duration::from_millis(ms as u64) });
+            self.after(Tick::SwitchMove, 0);
+        }
+        self.dirty |= topic::VIEW;
+    }
+
+    fn step_switch(&mut self) {
+        let Some(a) = self.switch_anim else { return };
+        let elapsed = Instant::now().saturating_duration_since(a.start).as_secs_f32();
+        let t = (elapsed / a.len.as_secs_f32().max(0.001)).clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - t).powi(3);
+        self.st.switch_pos = a.from + (a.to - a.from) * eased;
+        self.dirty |= topic::VIEW;
+        if t >= 1.0 {
+            self.st.switch_pos = a.to;
+            self.switch_anim = None;
+        } else {
+            self.after(Tick::SwitchMove, 8);
         }
     }
 
@@ -838,12 +968,37 @@ impl App {
             self.activated();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
-                if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                if self.tray_menu.as_ref().is_none_or(|menu| menu.input != s.input) {
                     s.raise();
                 }
             }
         }
         self.after(Tick::Windows, 40);
+    }
+    /// The Start menu of Windows lies above everything and keeps the keyboard until it is closed. While it does that,
+    /// the keyboard can be had; once a program that runs as administrator has it back, no longer.
+    fn claim(&mut self) {
+        let Some((asked, here)) = self.claiming.take() else { return };
+        let Some((what, h)) = self.shown.panel.as_ref().filter(|p| matches!(p.what, What::Start | What::Switcher)).and_then(|p| Some((p.what.clone(), self.screen(p.monitor)?.input))) else { return };
+        if self.run.hands_off || asked >= 60 || here >= 14 {
+            return;
+        }
+        if what == What::Switcher && !keys::alt_held() {
+            // Alt was let go before we could take the keyboard.
+            self.key(keys::Key::SwitchDone);
+            return;
+        }
+        if wins::foreground() == h {
+            self.claiming = Some((asked, here + 1));
+        } else {
+            // It may not have been listening yet when it had just come.
+            if asked.is_multiple_of(6) && (wins::start_in_front() || what == What::Switcher && wins::alt_tab_in_front()) {
+                keys::escape();
+            }
+            win::focus(h);
+            self.claiming = Some((asked + 1, 0));
+        }
+        self.after(Tick::Claim, 15);
     }
     /// Something is about to be started: its window is to have the keyboard.
     pub fn expect(&mut self) {
@@ -989,6 +1144,30 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Start(before)) => {
+                // The Windows key was pressed where we could not see it: in front of a program that runs as
+                // administrator.
+                if keys::WIN.load(Relaxed) && !self.game && self.panel() != Some(&What::Start) {
+                    self.open(What::Start, Some(self.here()), None);
+                    self.before = before;
+                    self.claiming = Some((0, 0));
+                    self.claim();
+                }
+            }
+            Msg::Windows(wins::Change::AltTab(before)) => {
+                // The Windows Alt+Tab switcher came up where the hook could not see keys
+                // (an administrator window in front): replace it with ours.
+                if keys::ALT_TAB.load(Relaxed) && !self.game && self.panel() != Some(&What::Switcher) && keys::alt_held() {
+                    keys::SWITCHING.store(true, Relaxed);
+                    keys::prime_alt();
+                    self.key(keys::Key::Switch(false));
+                    self.open(What::Switcher, Some(self.here()), None);
+                    self.cancel(Tick::Switcher);
+                    self.before = before;
+                    self.claiming = Some((0, 0));
+                    self.claim();
+                }
+            }
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
                 if self.bubble.1.window(Instant::now()) {
@@ -1197,7 +1376,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = crate::state::palette(&cfg.look, dark, accent);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1212,6 +1391,9 @@ impl App {
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
+        }
+        if self.screens.iter().any(|s| s.has_lens()) && !self.waiting(Tick::Glass) {
+            self.after(Tick::Glass, 8);
         }
         self.dirty = topic::ALL;
     }
@@ -1775,6 +1957,11 @@ impl App {
             }
         }
         self.before = 0;
+        // Keep the closing animation above the window that just took the foreground,
+        // including an administrator window or the Start menu of Windows.
+        for s in &self.screens {
+            s.raise();
+        }
         if self.game {
             if let Some(screen) = self.screen(p.monitor) {
                 screen.vanish(true);

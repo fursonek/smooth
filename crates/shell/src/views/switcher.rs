@@ -1,93 +1,198 @@
-//! Alt+Tab: live pictures of every window, numbered, filtered by typing.
+//! Alt+Tab: a carousel of live pictures of every window, the selected one in front.
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::Color;
 use smooth_core::i18n::tr;
-use smooth_core::rect;
+use smooth_core::{rect, Rect};
 
-const PAD: f32 = 16.0;
-const HEAD: f32 = 32.0;
+/// How many previews a page of the carousel holds at rest.
+const VISIBLE: usize = 5;
+/// How far from the centre a preview can be and still show while the wheel turns.
+const REACH: f32 = 2.5;
+const PAD: f32 = 12.0;
+const FILTER_H: f32 = 40.0;
+const LABEL_GAP: f32 = 12.0;
+const LABEL_H: f32 = 30.0;
+const DOTS_H: f32 = 10.0;
 
-/// Columns and tile size for `n` windows on this screen.
-fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
-    let n = n.max(1);
-    let room = (ctx.w * 0.86 - 2.0 * PAD, ctx.h * 0.74 - 2.0 * PAD);
-    let tile = |cols: usize| (room.0 / cols as f32).min(330.0).min((room.1 / n.div_ceil(cols) as f32 - HEAD) * 1.6);
-    // As big as possible while everything fits. Several ways to do that: rather wide than tall, and full rows.
-    let most = (1..=n.min(9)).map(tile).fold(0.0, f32::max);
-    let shape = |cols: usize| {
-        let rows = n.div_ceil(cols);
-        let wide = cols as f32 * most / (rows as f32 * (most / 1.6 + HEAD));
-        (wide / 2.2).ln().abs() + 0.3 * (cols * rows - n) as f32
-    };
-    let cols = (1..=n.min(9)).filter(|c| tile(*c) > most - 0.5).min_by(|a, b| shape(*a).total_cmp(&shape(*b))).unwrap_or(1);
-    (cols, most, most / 1.6 + HEAD)
+/// Width and height of the selected window's preview. Most normal and
+/// maximized windows measure 16:9 (the live sample ranged 1.59-1.87).
+fn cards(ctx: Ctx) -> (f32, f32) {
+    let w = (ctx.w * 0.20).min(ctx.h * 0.36).clamp(220.0, 560.0);
+    (w, w * 9.0 / 16.0)
 }
 
-/// Column and row of the `i`th of `n` windows. A last row that is not full stands in the middle.
-fn cell(i: usize, n: usize, cols: usize) -> (f32, f32) {
-    let row = i / cols;
-    let free = cols - (n - row * cols).min(cols);
-    ((i % cols) as f32 + free as f32 / 2.0, row as f32)
+/// Size of the switcher surface for `n` windows.
+fn panel_size(n: usize, filter: bool, ctx: Ctx) -> (f32, f32) {
+    let extra = if filter { FILTER_H } else { 0.0 };
+    if n == 0 {
+        return (420.0f32.min(ctx.w - 24.0), 130.0 + extra);
+    }
+    let (bw, bh) = cards(ctx);
+    let w = (bw * 2.96 + 2.0 * PAD).min(ctx.w - 24.0);
+    let h = extra + PAD + bh + LABEL_GAP + LABEL_H + DOTS_H + PAD;
+    (w, h)
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    let n = st.switch.len();
-    let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
+    panel_size(st.switch.len(), !st.draft(Field::Filter).is_empty(), ctx)
+}
+
+/// The windows shown around the continuous wheel position `pos`, with their
+/// signed offset from the centre (-2..2 at rest, fractional while moving).
+fn around(n: usize, pos: f32, selected: usize, dir: f32) -> Vec<(usize, f32)> {
+    let mut out = vec![];
     if n == 0 {
-        return (380.0, 130.0 + filter);
+        return out;
     }
-    let (cols, w, h) = grid(n, ctx);
-    ((cols as f32 * w + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * h + 2.0 * PAD + filter)
+    let span = n as f32;
+    let half = span / 2.0;
+    let moving = (pos - selected as f32).abs() > 1e-4;
+    for i in 0..n {
+        let raw = (i as f32 - pos).rem_euclid(span);
+        let off = if (raw - half).abs() < 1e-4 {
+            // On an even ring the opposite card is a tie. Keep it on the side
+            // it is travelling from; at rest put it on the side left behind.
+            if moving {
+                if pos < selected as f32 {
+                    half
+                } else {
+                    -half
+                }
+            } else if dir >= 0.0 {
+                -half
+            } else {
+                half
+            }
+        } else if raw < half {
+            raw
+        } else {
+            raw - span
+        };
+        if off.abs() <= REACH + 1e-4 {
+            out.push((i, off));
+        }
+    }
+    // Furthest first, closest last, so the central card and its picture lie on top.
+    out.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()).then(a.1.total_cmp(&b.1)));
+    out
+}
+
+/// Place one preview around the selected card's centre, scaling smoothly as it
+/// travels out and back.
+fn place(center: (f32, f32), bw: f32, bh: f32, off: f32) -> Rect {
+    let a = off.abs();
+    let (dx, scale) = if a <= 1.0 {
+        (0.82 * a, 1.0 + (0.60 - 1.0) * a)
+    } else if a <= 2.0 {
+        let t = a - 1.0;
+        (0.82 + (1.18 - 0.82) * t, 0.60 + (0.40 - 0.60) * t)
+    } else {
+        let t = (a - 2.0).min(1.0);
+        (1.18 + (1.30 - 1.18) * t, 0.40 + (0.32 - 0.40) * t)
+    };
+    let (w, h) = (bw * scale, bh * scale);
+    let sign = if off < 0.0 { -1.0 } else { 1.0 };
+    rect(center.0 - w / 2.0 + dx * bw * sign, center.1 - h / 2.0, w, h)
 }
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
-    if !st.draft(Field::Filter).is_empty() {
-        let mut f = a.cut_top(34.0);
-        a.cut_top(6.0);
-        ui.p.icon(g::SEARCH, f.cut_left(28.0), 14.0, c.dim);
+    let area = ui.p.area();
+    let filter = !st.draft(Field::Filter).is_empty();
+    let mut top = PAD;
+    if filter {
+        let mut f = rect(area.x + PAD, area.y + 2.0, area.w - 2.0 * PAD, 34.0);
+        ui.p.fill(f, 17.0, c.well);
+        f = f.inset(12.0, 0.0);
+        ui.p.icon(g::SEARCH, f.cut_left(18.0), 13.0, c.dim);
+        f.cut_left(6.0);
         ui.edit(f, Field::Filter, "", 14.0);
+        top += FILTER_H;
     }
-    if st.switch.is_empty() {
-        return ui.empty(a, g::WINDOW, tr("No windows"), if st.draft(Field::Filter).is_empty() { "" } else { tr("Nothing matches") });
+    let n = st.switch.len();
+    if n == 0 {
+        let a = rect(area.x + PAD, area.y + top, area.w - 2.0 * PAD, area.bottom() - area.y - top - PAD);
+        return ui.empty(a, g::WINDOW, tr("No windows"), if filter { tr("Nothing matches") } else { "" });
     }
-    let (cols, w, h) = grid(st.switch.len(), ui.ctx);
-    let left = a.cx() - cols as f32 * w / 2.0;
-    for (i, hwnd) in st.switch.iter().enumerate() {
-        let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
-        let id = st.owner.get(hwnd).cloned().unwrap_or_default();
-        let (x, y) = cell(i, st.switch.len(), cols);
-        let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
-        let on = i == st.selected;
-        if on {
-            ui.out.ring = Some((r, 16.0));
-        }
-        let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
-        s.role = Role::Radio(on);
-        s.glow = None;
-        let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
-        ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
-        t.cut_left(7.0);
-        if i < 9 {
-            ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
-        }
-        ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
-        let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
-        ui.p.fill(shot, 11.0, c.card);
+    let (bw, bh) = cards(ui.ctx);
+    let center = (area.cx(), area.y + top + bh / 2.0);
+    let mut selected: Option<(usize, Rect, String, String)> = None;
+    for (i, off) in around(n, st.switch_pos, st.selected, st.switch_dir) {
+        let Some(hwnd) = st.switch.get(i).copied() else { continue };
+        let Some(win) = st.wins.iter().find(|x| x.hwnd == hwnd) else { continue };
+        let r = place(center, bw, bh, off);
+        let id = st.owner.get(&hwnd).cloned().unwrap_or_default();
+        // No fill behind a live picture: only a lean, high-contrast border around
+        // it, entirely outside the picture so the thumbnail cannot cover it.
+        ui.p.stroke(r.inset(-1.5, -1.5), 10.5, 1.5, c.accent.alpha(if i == st.selected { 1.0 } else { 0.40 }));
         if win.minimized {
-            // The window manager keeps the last picture of it, which covers this. One that was never open has none.
-            ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
+            // Match the dock's window previews: a minimized window has no reliable
+            // live DWM picture, so show its app icon instead of a stale / magnified one.
+            let side = (r.h * 0.30).min(r.w * 0.30).max(24.0);
+            ui.picture(&IconRef::App(id.clone()), r.center(side, side));
+        } else {
+            ui.out.thumbs.push((hwnd, r));
         }
-        ui.out.thumbs.push((*hwnd, shot));
+        let s = ui.spot(r, &win.title, 12.0, Act::Window(hwnd));
+        s.role = Role::Radio(i == st.selected);
+        s.glow = None;
+        if i == st.selected {
+            selected = Some((i, r, id, win.title.clone()));
+        }
+    }
+    let Some((i, r, id, title)) = selected else { return };
+    let name = if id.is_empty() { title } else { st.app_name(&id) };
+    let tw = ui.p.measure(&name, 13.0, 600).min(area.w * 0.36);
+    let icon = 16.0;
+    let pw = tw + 10.0 + icon + 6.0 + 12.0;
+    let pill = rect(r.cx() - pw / 2.0, r.bottom() + LABEL_GAP, pw, LABEL_H);
+    ui.p.fill(pill.inset(-2.0, -2.0), LABEL_H / 2.0 + 2.0, Color::BLACK.alpha(0.12));
+    ui.p.fill(pill, LABEL_H / 2.0, c.solid.alpha(if c.dark { 0.86 } else { 0.90 }));
+    ui.p.stroke(pill, LABEL_H / 2.0, 1.0, c.line);
+    ui.picture(&IconRef::App(id), rect(pill.x + 10.0, pill.cy() - icon / 2.0, icon, icon));
+    ui.text(&name, rect(pill.x + 10.0 + icon + 6.0, pill.y, pw - 10.0 - icon - 6.0 - 12.0, LABEL_H), 13.0, 600, c.text);
+    let pages = n.div_ceil(VISIBLE);
+    if pages > 1 {
+        let page = (i / VISIBLE).min(pages - 1);
+        let total = pages as f32 * 6.0 + (pages - 1) as f32 * 6.0;
+        let y = pill.bottom() + 8.0;
+        for p in 0..pages {
+            let x = pill.cx() - total / 2.0 + p as f32 * 12.0 + 3.0;
+            ui.p.circle(x, y + 3.0, 3.0, if p == page { c.accent } else { c.faint.alpha(0.45) });
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn minimized_windows_have_a_picture_too() {
+    fn visible_windows_follow_the_selection_without_duplicates() {
+        assert_eq!(around(1, 0.0, 0, 0.0), [(0, 0.0)]);
+        // With two windows the one just left goes to the left when moving forward.
+        assert_eq!(around(2, 1.0, 1, 1.0), [(0, -1.0), (1, 0.0)]);
+        assert_eq!(around(2, 0.0, 0, -1.0), [(1, 1.0), (0, 0.0)]);
+        for n in 2..=30 {
+            for selected in 0..n {
+                let v = around(n, selected as f32, selected, 1.0);
+                assert_eq!(v.len(), n.min(VISIBLE), "{n} around {selected}");
+                let mut ids: Vec<usize> = v.iter().map(|x| x.0).collect();
+                ids.sort();
+                ids.dedup();
+                assert_eq!(ids.len(), v.len(), "{n} around {selected}");
+                assert_eq!(v.last().map(|x| x.1), Some(0.0), "selected comes last");
+            }
+            // Halfway between two windows both are near the middle and no card is lost.
+            let middle = around(n, 0.5, 1, 1.0);
+            assert!(middle.iter().any(|&(_, off)| (off + 0.5).abs() < 1e-4));
+            assert!(middle.iter().any(|&(_, off)| (off - 0.5).abs() < 1e-4));
+        }
+    }
+
+    #[test]
+    fn minimized_windows_use_the_dock_fallback() {
         use windows::Win32::System::WinRT::*;
         // The compositor wants one on its thread.
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
@@ -110,7 +215,7 @@ mod tests {
             })
         })
         .unwrap();
-        assert_eq!(shown, [1, 2]);
+        assert_eq!(shown, [1], "only the non-minimized window asks DWM for a live picture");
     }
 
     #[test]
@@ -118,26 +223,11 @@ mod tests {
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (2560.0, 1440.0)] {
             let ctx = Ctx { apps: 0, monitor: 0, w, h };
             for n in 1..60 {
-                let (cols, tw, th) = grid(n, ctx);
-                assert!(cols as f32 * tw + 2.0 * PAD <= w && n.div_ceil(cols) as f32 * th + 2.0 * PAD <= h * 0.8, "{n} on {w}x{h}");
-                assert!(tw > 40.0, "{n} on {w}x{h}: {tw}");
+                for filter in [false, true] {
+                    let (pw, ph) = panel_size(n, filter, ctx);
+                    assert!(pw <= w - 24.0 && ph < h, "{n} on {w}x{h}: {pw}x{ph}");
+                }
             }
         }
-    }
-
-    #[test]
-    fn a_short_last_row_stands_in_the_middle() {
-        let cells = |n, cols| (0..n).map(|i| cell(i, n, cols)).collect::<Vec<_>>();
-        assert_eq!(cells(5, 3), [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.5, 1.0), (1.5, 1.0)]);
-        assert_eq!(cells(4, 2), [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]);
-        assert_eq!(cells(1, 1), [(0.0, 0.0)]);
-    }
-
-    #[test]
-    fn wide_rather_than_tall() {
-        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
-        let cols = |n| grid(n, ctx).0;
-        assert_eq!((cols(1), cols(2), cols(3), cols(4)), (1, 2, 3, 2));
-        assert_eq!((cols(5), cols(6), cols(7), cols(8), cols(9)), (3, 3, 4, 4, 3));
     }
 }

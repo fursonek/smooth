@@ -553,3 +553,7 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Palette = 팔레트
+Tinted = 색조
+Tinted follows the wallpaper; Glass is the neutral glass look = 색조는 배경 화면을 따릅니다. 유리는 중립적인 유리 모습입니다
+Glass uses the live background = 유리는 라이브 배경을 사용합니다

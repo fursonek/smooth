@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Palette = Paleta
+Tinted = Tintada
+Tinted follows the wallpaper; Glass is the neutral glass look = Tintada sigue el fondo; Cristal es el aspecto de cristal neutro
+Glass uses the live background = Cristal usa el fondo en vivo

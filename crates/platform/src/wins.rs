@@ -18,6 +18,7 @@ use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
 use windows::Win32::UI::Shell::PropertiesSystem::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -174,7 +175,7 @@ pub fn icon(h: isize) -> Option<Pixels> {
 }
 
 pub fn foreground() -> isize {
-    unsafe { id(GetForegroundWindow()) }
+    crate::keys::behind(unsafe { id(GetForegroundWindow()) })
 }
 /// Does the program in front show a menu? `known` are the windows on the taskbar, which are none.
 pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
@@ -533,8 +534,42 @@ pub enum Change {
     Moved,
     /// A taskbar window of Explorer was shown.
     Taskbar,
+    /// The Start menu of Windows, or its search, has come to the front; who was there before.
+    Start(isize),
+    /// The Alt+Tab switcher of Windows has appeared; who was in front before.
+    AltTab(isize),
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+}
+
+/// The programs both of them belong to.
+fn is_start(h: HWND) -> bool {
+    crate::util::process_path(pid(h)).is_some_and(|p| {
+        let p = p.to_lowercase();
+        p.ends_with("\\startmenuexperiencehost.exe") || p.ends_with("\\searchhost.exe")
+    })
+}
+
+/// Is the Start menu of Windows, or its search, in front?
+pub fn start_in_front() -> bool {
+    is_start(unsafe { GetForegroundWindow() })
+}
+
+/// Is the Alt+Tab switcher of Windows showing on top of the foreground?
+fn is_alt_tab(h: HWND) -> bool {
+    if (unsafe { GetAsyncKeyState(VK_MENU.0 as i32) }) >= 0 {
+        return false;
+    }
+    match class(h).as_str() {
+        "MultitaskingViewFrame" => true,
+        ISLAND => !is_bubble(h),
+        _ => false,
+    }
+}
+
+/// Is the Alt+Tab switcher of Windows currently in front?
+pub fn alt_tab_in_front() -> bool {
+    is_alt_tab(unsafe { GetForegroundWindow() })
 }
 
 /// Report `Change::Moved` as well.
@@ -547,6 +582,7 @@ thread_local! {
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static FRONT: Cell<isize> = const { Cell::new(0) };
 }
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
@@ -558,7 +594,14 @@ pub fn watch(post: Post<Change>) {
         let what = match ev {
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
-                Change::Foreground
+                if is_alt_tab(h) {
+                    Change::AltTab(FRONT.get())
+                } else if is_start(h) {
+                    Change::Start(FRONT.get())
+                } else {
+                    FRONT.set(h.0 as isize);
+                    Change::Foreground
+                }
             }
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
@@ -571,6 +614,9 @@ pub fn watch(post: Post<Change>) {
                 Change::Moved
             }
             EVENT_OBJECT_SHOW => {
+                if is_alt_tab(h) {
+                    return tell(Change::AltTab(FRONT.get()));
+                }
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
@@ -621,7 +667,9 @@ pub fn watch(post: Post<Change>) {
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
-        follow(GetForegroundWindow());
+        let front = GetForegroundWindow();
+        FRONT.set(front.0 as isize);
+        follow(front);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);

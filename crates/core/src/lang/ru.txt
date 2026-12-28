@@ -551,3 +551,7 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Palette = Палитра
+Tinted = Тонированная
+Tinted follows the wallpaper; Glass is the neutral glass look = Тонированная следует за обоями; Стекло — нейтральный стеклянный вид
+Glass uses the live background = Стекло использует живой фон

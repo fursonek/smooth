@@ -552,3 +552,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Palette = Paleta
+Tinted = Tónovaná
+Tinted follows the wallpaper; Glass is the neutral glass look = Tónovaná kopíruje tapetu; Sklo je neutrální skleněný vzhled
+Glass uses the live background = Sklo používá živé pozadí

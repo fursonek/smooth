@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Palette = Palet
+Tinted = Renkli
+Tinted follows the wallpaper; Glass is the neutral glass look = Renkli duvar kağıdını takip eder; Cam nötr cam görünümüdür
+Glass uses the live background = Cam canlı arka planı kullanır

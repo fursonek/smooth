@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Palette = パレット
+Tinted = 着色
+Tinted follows the wallpaper; Glass is the neutral glass look = 着色は壁紙に合わせます。ガラスはニュートラルなガラス外観です
+Glass uses the live background = ガラスはライブ背景を使用します
