@@ -305,6 +305,9 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Капсула появляется для уведомлений, кодов и громкости
 Islands = Островки
 Drag islands along the bar to arrange them. = Перетаскивайте островки вдоль панели, чтобы изменить порядок
+Greeting = Приветствие
+Shown while the pill has nothing to tell = Показывается, когда капсуле нечего сообщить
+Hide the greeting = Скрыть приветствие
 Magnify icons = Увеличивать значки
 Middle-click to close an app = Закрывать средней кнопкой мыши
 Closes all its windows instead of opening a new one = Закрывает все окна вместо открытия нового

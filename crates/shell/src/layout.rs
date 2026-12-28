@@ -21,6 +21,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    items.retain(|i| i.kind != Island::Pill || !st.pill_rests());
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -222,6 +223,17 @@ mod tests {
         let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
         let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
         assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
+    }
+    #[test]
+    fn without_a_greeting_the_pill_waits_out_of_sight() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let pill = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).iter().any(|i| i.0 == Island::Pill);
+        assert!(pill(&st, &mut ctx));
+        st.cfg.bar.greeting = false;
+        assert!(!pill(&st, &mut ctx));
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        assert!(pill(&st, &mut ctx), "it has something to tell");
     }
     #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {

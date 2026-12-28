@@ -308,6 +308,9 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = 收到通知、验证码或调整音量时，胶囊仍会出现。
 Islands = 任务栏组件
 Drag islands along the bar to arrange them. = 在任务栏上拖动组件即可调整顺序。
+Greeting = 问候语
+Shown while the pill has nothing to tell = 胶囊没有内容可显示时出现
+Hide the greeting = 隐藏问候语
 Magnify icons = 放大图标
 Middle-click to close an app = 中键点击关闭应用
 Closes all its windows instead of opening a new one = 关闭该应用的所有窗口

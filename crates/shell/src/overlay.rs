@@ -46,11 +46,16 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
+    if floats(st, w) {
         None
     } else {
         panel_owner(w)
     }
+}
+
+/// Whether a panel that could grow out of an island floats over the bar instead: nothing grows out of a pill that is out of sight.
+pub fn floats(st: &State, w: &What) -> bool {
+    panel_owner(w).is_some_and(|i| st.cfg.bar.floating_panels || i == Island::Pill && st.pill_rests())
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -414,7 +419,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if floats(st, w) => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -687,6 +692,10 @@ impl Overlay {
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {
         let f = self.surface(s)?;
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
+    }
+    /// Where the home panel belongs: the pill, or the clock while the pill is out of sight.
+    pub fn home(&self) -> Option<Rect> {
+        self.island(Island::Pill).or_else(|| self.island(Island::Status))
     }
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
@@ -997,6 +1006,10 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }
+        // Without a greeting there is no pill for them to come from.
+        st.cfg.bar.greeting = false;
+        assert_eq!(grows_from(&st, &What::Home), None);
+        assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), Some(Island::Status));
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

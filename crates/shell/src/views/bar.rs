@@ -560,7 +560,12 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
             f.gap(9.0);
             f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
+            f.gap(6.0);
+            f.add(26.0, |ui, r| {
+                let hide = Act::Set(std::rc::Rc::new(|c| c.bar.greeting = false));
+                ui.icon_button(r.center(26.0, 26.0), g::CLOSE, tr("Hide the greeting"), hide);
+            });
+            f.gap(9.0);
         }
         Pill::Agents => {
             let list = st.busy_agents();

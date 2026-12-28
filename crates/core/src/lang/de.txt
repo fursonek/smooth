@@ -306,6 +306,9 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Die Pille erscheint weiterhin für Meldungen, Codes und Lautstärke.
 Islands = Inseln
 Drag islands along the bar to arrange them. = Ziehe Inseln entlang der Leiste, um sie anzuordnen.
+Greeting = Begrüßung
+Shown while the pill has nothing to tell = Erscheint, wenn die Pille nichts zu melden hat
+Hide the greeting = Begrüßung ausblenden
 Magnify icons = Symbole vergrößern
 Middle-click to close an app = App mit Mittelklick schließen
 Closes all its windows instead of opening a new one = Schließt alle ihre Fenster, statt ein neues zu öffnen

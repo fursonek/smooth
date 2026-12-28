@@ -306,6 +306,9 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = A pirula így is előjön az értesítésekhez, kódokhoz és a hangerőhöz.
 Islands = Szigetek
 Drag islands along the bar to arrange them. = Húzd a szigeteket a sáv mentén a rendezéshez.
+Greeting = Üdvözlés
+Shown while the pill has nothing to tell = Akkor látszik, ha a pirulának nincs mondanivalója
+Hide the greeting = Üdvözlés elrejtése
 Magnify icons = Ikonok nagyítása
 Middle-click to close an app = Alkalmazás bezárása középső kattintással
 Closes all its windows instead of opening a new one = Minden ablakát bezárja új megnyitása helyett

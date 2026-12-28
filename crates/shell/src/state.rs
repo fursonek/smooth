@@ -591,6 +591,10 @@ impl State {
             own
         }
     }
+    /// There is nothing to tell and nobody wants to be greeted, so the pill is not needed.
+    pub fn pill_rests(&self) -> bool {
+        !self.cfg.bar.greeting && matches!(self.pill(), Pill::Idle)
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);

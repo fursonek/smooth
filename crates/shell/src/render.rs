@@ -88,6 +88,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "pill-idle" => {
+            (st.track, st.timer, st.toast, st.shot, st.code) = (None, None, None, None, None);
+            st.events.clear();
+            st.agents = None;
+            What::Island(Island::Pill)
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
