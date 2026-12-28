@@ -45,6 +45,12 @@ pub struct Sampler {
     net: Option<(u64, u64, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
+    /// Cached volume labels, refreshed rarely instead of every tick.
+    labels: HashMap<char, String>,
+    labels_at: Option<Instant>,
+    /// Last free-space reading so idle bar ticks do not hammer the filesystem every 2 s.
+    disks_cache: Vec<Disk>,
+    disks_at: Option<Instant>,
     /// `(creation_time, kernel + user)` per PID for `top()`.
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
@@ -65,6 +71,10 @@ fn cpu_times() -> (u64, u64) {
 
 impl Sampler {
     pub fn sample(&mut self, disks: bool, disk_activity: bool) -> Stats {
+        self.sample_with(disks, disk_activity, true)
+    }
+
+    pub fn sample_with(&mut self, disks: bool, disk_activity: bool, network: bool) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -73,21 +83,65 @@ impl Sampler {
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
         }
-        let (rx, tx) = traffic();
         let now = Instant::now();
         let (mut down, mut up) = (0.0, 0.0);
-        if let Some((r0, t0, at)) = self.net {
-            let s = (now - at).as_secs_f64().max(0.001);
-            (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
+        if network {
+            let (rx, tx) = traffic();
+            if let Some((r0, t0, at)) = self.net {
+                let s = (now - at).as_secs_f64().max(0.001);
+                (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
+            }
+            self.net = Some((rx, tx, now));
+        } else {
+            self.net = None;
         }
-        self.net = Some((rx, tx, now));
-        let mut list = if disks { self::disks() } else { vec![] };
+        let mut list = if !disks {
+            self.disks_cache.clear();
+            self.disks_at = None;
+            vec![]
+        } else if !disk_activity && !self.disks_cache.is_empty() && self.disks_at.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(10)) {
+            self.disks_cache.clone()
+        } else {
+            let fresh = self.read_disks(now);
+            self.disks_cache = fresh.clone();
+            self.disks_at = Some(now);
+            fresh
+        };
         if disk_activity && !list.is_empty() {
             self.activity(&mut list);
         } else {
             self.drives.clear();
         }
         Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
+    }
+
+    fn read_disks(&mut self, now: Instant) -> Vec<Disk> {
+        let refresh_labels = self.labels_at.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(60));
+        if refresh_labels {
+            self.labels.clear();
+            self.labels_at = Some(now);
+        }
+        fixed()
+            .into_iter()
+            .filter_map(|letter| unsafe {
+                let root = HSTRING::from(format!("{letter}:\\"));
+                let (mut free, mut total) = (0u64, 0u64);
+                GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?;
+                if total == 0 {
+                    return None;
+                }
+                let label = self
+                    .labels
+                    .entry(letter)
+                    .or_insert_with(|| {
+                        let mut b = [0u16; 64];
+                        let _ = GetVolumeInformationW(&root, Some(&mut b), None, None, None, None);
+                        crate::util::text(&b)
+                    })
+                    .clone();
+                Some(Disk { letter, label, free, total, busy: 0.0 })
+            })
+            .collect()
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -261,8 +315,11 @@ mod tests {
     fn sample_skips_disks_and_clears_drive_history_when_unused() {
         let mut s = Sampler::default();
         s.drives.insert(0, (10, 20));
-        let out = s.sample(false, false);
+        s.net = Some((100, 200, Instant::now()));
+        let out = s.sample_with(false, false, false);
         assert!(out.disks.is_empty());
         assert!(s.drives.is_empty());
+        assert!(s.net.is_none());
+        assert_eq!((out.down, out.up), (0.0, 0.0));
     }
 }

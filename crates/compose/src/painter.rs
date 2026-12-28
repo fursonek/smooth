@@ -3,7 +3,7 @@
 use crate::gfx::Gfx;
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use windows::core::*;
@@ -47,12 +47,13 @@ pub struct Shared {
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
     widths: RefCell<Widths>,
+    widths_len: Cell<usize>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
 }
 
-/// The size of a line of text, by its text, size and weight.
-type Widths = HashMap<(String, u32, u16), (f32, f32)>;
+/// The size of a line of text, bucketed by `(size, weight)` so cache lookups borrow `&str` without allocating.
+type Widths = HashMap<(u32, u16), HashMap<String, (f32, f32)>>;
 
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
@@ -65,6 +66,7 @@ impl Shared {
                 dwrite,
                 tabular,
                 widths: Default::default(),
+                widths_len: Cell::new(0),
                 cut: Default::default(),
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
@@ -79,6 +81,7 @@ impl Shared {
         *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
+        self.widths_len.set(0);
     }
     /// Texts that were drawn since the last call and had to be cut. Nothing is collected before the first one.
     pub fn cut(&self) -> Vec<String> {
@@ -90,6 +93,7 @@ impl Shared {
             *self.locale.borrow_mut() = tag.into();
             self.formats.borrow_mut().clear();
             self.widths.borrow_mut().clear();
+            self.widths_len.set(0);
         }
     }
     pub fn has_family(&self, name: &str) -> bool {
@@ -139,19 +143,24 @@ impl Shared {
     }
     /// Width and height of one line, or of a wrapped paragraph.
     pub fn measure(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
-        let key = (text.to_string(), (size * 100.0) as u32, weight);
-        if let Some(m) = self.widths.borrow().get(&key).filter(|_| wrap.is_none()) {
-            return *m;
+        let bucket = ((size * 100.0) as u32, weight);
+        if wrap.is_none() {
+            if let Some(m) = self.widths.borrow().get(&bucket).and_then(|map| map.get(text)).copied() {
+                return m;
+            }
         }
         let mut m = DWRITE_TEXT_METRICS::default();
         let Ok(()) = self.layout(text, size, weight, wrap).and_then(|l| unsafe { l.GetMetrics(&mut m) }) else { return (0.0, 0.0) };
         let out = (m.widthIncludingTrailingWhitespace, m.height);
         if wrap.is_none() {
             let mut w = self.widths.borrow_mut();
-            if w.len() > 2000 {
+            if self.widths_len.get() >= 2000 {
                 w.clear();
+                self.widths_len.set(0);
             }
-            w.insert(key, out);
+            if w.entry(bucket).or_default().insert(text.to_string(), out).is_none() {
+                self.widths_len.set(self.widths_len.get() + 1);
+            }
         }
         out
     }
@@ -200,6 +209,8 @@ pub struct Painter<'a> {
     /// What can be seen of the area; anything outside is not worth drawing.
     seen: Rect,
     clips: Vec<Rect>,
+    /// Reusable solid brush so each fill/stroke/text call mutates color in place instead of allocating COM objects.
+    solid: OnceCell<ID2D1SolidColorBrush>,
 }
 
 fn c(v: Color) -> D2D1_COLOR_F {
@@ -218,7 +229,7 @@ impl<'a> Painter<'a> {
             dc.SetTransform(&base);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
-        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![] }
+        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], solid: OnceCell::new() }
     }
     pub fn shared(&self) -> &'a Shared {
         &self.gfx.shared
@@ -230,8 +241,15 @@ impl<'a> Painter<'a> {
     pub fn sees(&self, a: Rect) -> bool {
         a.x < self.seen.right() && a.right() > self.seen.x && a.y < self.seen.bottom() && a.bottom() > self.seen.y
     }
-    fn brush(&self, col: Color) -> Option<ID2D1SolidColorBrush> {
-        unsafe { self.dc.CreateSolidColorBrush(&c(col), None).ok() }
+    fn brush(&self, col: Color) -> Option<&ID2D1SolidColorBrush> {
+        let col = c(col);
+        if let Some(b) = self.solid.get() {
+            unsafe { b.SetColor(&col) };
+            return Some(b);
+        }
+        let b = unsafe { self.dc.CreateSolidColorBrush(&col, None).ok()? };
+        let _ = self.solid.set(b);
+        self.solid.get()
     }
     fn gradient(&self, stops: &[(f32, Color)], a: (f32, f32), b: (f32, f32)) -> Option<ID2D1LinearGradientBrush> {
         unsafe {
@@ -246,7 +264,7 @@ impl<'a> Painter<'a> {
         }
         let q = radius.min(a.w / 2.0).min(a.h / 2.0);
         if let Some(b) = self.brush(col) {
-            unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
+            unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, b) }
         }
     }
     pub fn fill_gradient(&self, a: Rect, radius: f32, stops: &[(f32, Color)], horizontal: bool) {
@@ -260,12 +278,12 @@ impl<'a> Painter<'a> {
         let a = a.inset(width / 2.0, width / 2.0);
         let q = (radius - width / 2.0).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
         if let Some(b) = self.brush(col) {
-            unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b, width, None) }
+            unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, b, width, None) }
         }
     }
     pub fn circle(&self, x: f32, y: f32, radius: f32, col: Color) {
         if let Some(b) = self.brush(col) {
-            unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
+            unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, b) }
         }
     }
     fn path(&self, build: impl FnOnce(&ID2D1GeometrySink)) -> Option<ID2D1PathGeometry1> {
@@ -286,7 +304,7 @@ impl<'a> Painter<'a> {
         }
         if len >= 0.999 {
             if let Some(b) = self.brush(col) {
-                unsafe { self.dc.DrawEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b, width, None) }
+                unsafe { self.dc.DrawEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, b, width, None) }
             }
             return;
         }
@@ -306,7 +324,7 @@ impl<'a> Painter<'a> {
             s.EndFigure(D2D1_FIGURE_END_OPEN);
         });
         if let (Some(g), Some(b)) = (g, self.brush(col)) {
-            unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+            unsafe { self.dc.DrawGeometry(&g, b, width, &self.gfx.shared.round) }
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -346,7 +364,7 @@ impl<'a> Painter<'a> {
             s.EndFigure(D2D1_FIGURE_END_OPEN);
         });
         if let (Some(g), Some(b)) = (g, self.brush(col)) {
-            unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+            unsafe { self.dc.DrawGeometry(&g, b, width, &self.gfx.shared.round) }
         }
     }
     /// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
@@ -367,7 +385,7 @@ impl<'a> Painter<'a> {
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
-            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            self.dc.DrawTextLayout(v2(a.x, a.y), &l, b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
@@ -387,7 +405,7 @@ impl<'a> Painter<'a> {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
-            self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
     fn upload(&self, b: &Bitmap) -> Option<ID2D1Bitmap1> {

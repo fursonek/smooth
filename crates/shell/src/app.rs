@@ -482,7 +482,7 @@ impl App {
         }
         self.check_focus();
         self.demand();
-        crate::uia::publish(self);
+        crate::uia::publish_if_needed(self, dirty);
     }
 
     /// Start and stop whatever costs something, depending on what is on show.
@@ -568,6 +568,7 @@ impl App {
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
+                    network: widget == Some(Island::Network) || bar && self.st.cfg.bar.order.contains(&Island::Network),
                     top: match widget {
                         Some(Island::Memory) => Some(true),
                         Some(Island::Cpu) => Some(false),
@@ -1002,19 +1003,73 @@ impl App {
                 }
             }
             Msg::Stats(s, top) => {
+                let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
+                    Some(What::Widget(i)) => Some(*i),
+                    _ => None,
+                };
+                let bar = &st.cfg.bar.order;
+                let mut changed = 0u32;
+
                 st.cpu.push_back(s.cpu);
-                st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
                     st.cpu.pop_front();
                 }
-                while st.traffic.len() > 60 {
-                    st.traffic.pop_front();
+                if widget == Some(Island::Cpu) || bar.contains(&Island::Cpu) {
+                    changed |= topic::CPU;
                 }
+
+                let mem_widget = widget == Some(Island::Memory);
+                if mem_widget || bar.contains(&Island::Memory) {
+                    let pct = |u: u64, t: u64| if t > 0 { ((u as f32 / t as f32).clamp(0.0, 1.0) * 100.0).round() as u32 } else { 0 };
+                    let mem_changed = mem_widget
+                        || st.stats.mem_total != s.mem_total
+                        || pct(st.stats.mem_used, st.stats.mem_total) != pct(s.mem_used, s.mem_total)
+                        || crate::ui::bytes(st.stats.mem_used) != crate::ui::bytes(s.mem_used);
+                    if mem_changed {
+                        changed |= topic::MEM;
+                    }
+                }
+
+                let disk_widget = widget == Some(Island::Disk);
+                if disk_widget || bar.contains(&Island::Disk) {
+                    let disk_changed = if disk_widget {
+                        st.stats.disks != s.disks
+                    } else {
+                        match (st.stats.disks.first(), s.disks.first()) {
+                            (Some(a), Some(b)) => match st.cfg.bar.disk {
+                                DiskShows::Free => a.letter != b.letter || a.total != b.total || crate::ui::bytes(a.free) != crate::ui::bytes(b.free),
+                                DiskShows::Activity => a.letter != b.letter || (a.busy * 100.0).round() != (b.busy * 100.0).round(),
+                            },
+                            (None, None) => false,
+                            _ => true,
+                        }
+                    };
+                    if disk_changed {
+                        changed |= topic::DISK;
+                    }
+                }
+
+                let net_widget = widget == Some(Island::Network);
+                let net_bar = bar.contains(&Island::Network);
+                if net_widget || net_bar {
+                    st.traffic.push_back((s.down as f32, s.up as f32));
+                    while st.traffic.len() > 60 {
+                        st.traffic.pop_front();
+                    }
+                    if net_widget || crate::views::bar::speed(st.stats.down) != crate::views::bar::speed(s.down) || crate::views::bar::speed(st.stats.up) != crate::views::bar::speed(s.up) {
+                        changed |= topic::TRAFFIC;
+                    }
+                }
+
                 st.stats = s;
                 if let Some(t) = top {
                     st.top = t;
                 }
-                self.dirty |= topic::STATS;
+                if changed != 0 {
+                    self.dirty |= changed;
+                } else {
+                    self.demand();
+                }
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),

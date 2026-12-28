@@ -101,6 +101,16 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
     Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))
 }
 
+/// Copy what is shown now, skipping idle stats-only ticks when no UIA client is listening and
+/// every screen already has a published snapshot.
+pub fn publish_if_needed(a: &App, dirty: u32) {
+    let ready = SNAPS.with_borrow(|s| a.screens.iter().all(|scr| s.contains_key(&scr.input)));
+    if ready && !listening() && dirty & !crate::views::topic::STATS == 0 {
+        return;
+    }
+    publish(a);
+}
+
 /// Copy what is shown now.
 pub fn publish(a: &App) {
     let all = a.screens.iter().map(|s| {
