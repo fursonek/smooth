@@ -566,7 +566,7 @@ impl App {
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
-                    gpu: widget == Some(Island::Cpu) || bar && self.st.cfg.bar.order.contains(&Island::Cpu),
+                    gpu: self.st.cfg.bar.gpu && (widget == Some(Island::Cpu) || bar && self.st.cfg.bar.order.contains(&Island::Cpu)),
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     top: match widget {
@@ -1002,15 +1002,18 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
-            Msg::Stats(s, top) => {
+            Msg::Stats(mut s, top) => {
                 st.cpu.push_back(s.cpu);
-                if let Some(value) = s.gpu {
-                    st.gpu.push_back(value);
-                    if st.gpu.len() > 60 {
-                        st.gpu.pop_front();
+                if st.cfg.bar.gpu {
+                    let missed = s.gpu.is_none();
+                    s.gpu = st.gpu.add(s.gpu);
+                    // The last reading still stands, and so does its list.
+                    if missed && s.gpu.is_some() {
+                        s.top_gpu = st.stats.top_gpu.take();
                     }
                 } else {
-                    st.gpu.clear();
+                    // Asked for before it was turned off.
+                    (s.gpu, s.top_gpu) = (None, None);
                 }
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
@@ -1741,7 +1744,7 @@ impl App {
             }
             What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
                 self.st.top.clear();
-                self.st.stats.top_gpu.clear();
+                self.st.stats.top_gpu = None;
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
@@ -2187,6 +2190,11 @@ impl App {
             crate::search::pins_changed(&mut self.st);
         }
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
+            self.later(Tick::Stats, 0);
+        }
+        if was.bar.gpu != now.bar.gpu {
+            self.st.gpu = Default::default();
+            (self.st.stats.gpu, self.st.stats.top_gpu) = (None, None);
             self.later(Tick::Stats, 0);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {

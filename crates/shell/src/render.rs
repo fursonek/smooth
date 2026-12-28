@@ -490,6 +490,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
+    cfg.bar.gpu = true;
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -616,21 +617,23 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.stats = os::stats::Stats {
         cpu: 0.41,
         gpu: Some(0.26),
-        top_gpu: vec![],
+        top_gpu: None,
         mem_used: 27 * GB,
         mem_total: 32 * GB,
         disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
         down: 1.4e6,
         up: 9.2e4,
     };
-    st.gpu = (0..60).map(|i| 0.26 + 0.13 * (i as f32 * 0.41).sin()).collect();
+    for i in 0..60 {
+        st.gpu.add(Some(0.26 + 0.13 * (i as f32 * 0.41).sin()));
+    }
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
         .iter()
         .map(|p| os::stats::Process { exe: format!(r"C:\Windows\{}.exe", p.0), cpu: p.1, memory: p.2 << 20 })
         .collect();
-    st.stats.top_gpu = [(0, 0.173), (3, 0.057), (1, 0.03)].into_iter().map(|(i, v)| (st.top[i].exe.clone(), v)).collect();
+    st.stats.top_gpu = Some([(0, 0.173), (3, 0.057), (1, 0.03)].into_iter().map(|(i, v)| (st.top[i].exe.clone(), v)).collect());
     let utc = os::util::now();
     let note = |id, app: &str, aumid: &str, title: &str, body: &str, ago| os::notify::Note {
         id,

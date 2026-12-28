@@ -381,12 +381,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(6.0);
             f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
         }
-        Island::Cpu => {
+        Island::Cpu if st.cfg.bar.gpu => {
             processor_face(f, Processor::Cpu, st.stats.cpu, &st.cpu);
             if let Some(gpu) = st.stats.gpu {
                 f.gap(10.0);
-                processor_face(f, Processor::Gpu, gpu, &st.gpu);
+                processor_face(f, Processor::Gpu, gpu, st.gpu.samples());
             }
+        }
+        Island::Cpu => {
+            let v = st.stats.cpu;
+            f.icon(g::CPU, 15.0, c.dim);
+            f.gap(7.0);
+            f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            f.gap(8.0);
+            f.add(52.0, |ui, r| {
+                let h = smooth_core::gpu::recent::<30>(&st.cpu);
+                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h, 1.6, load_color(&c, v), true);
+            });
         }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();

@@ -27,7 +27,8 @@ pub struct Stats {
     /// 0–1.
     pub cpu: f32,
     pub gpu: Option<f32>,
-    pub top_gpu: Vec<(String, f32)>,
+    /// `None` until the apps have been ranked, which only an open panel asks for.
+    pub top_gpu: Option<Vec<(String, f32)>>,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -102,7 +103,7 @@ impl Sampler {
         }
         Stats {
             gpu: None,
-            top_gpu: vec![],
+            top_gpu: None,
             cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 },
             mem_used: m.ullTotalPhys - m.ullAvailPhys,
             mem_total: m.ullTotalPhys,

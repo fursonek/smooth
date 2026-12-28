@@ -385,7 +385,7 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
-    pub gpu: VecDeque<f32>,
+    pub gpu: smooth_core::gpu::History,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 

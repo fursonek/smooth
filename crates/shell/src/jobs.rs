@@ -213,7 +213,8 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
                 ask = next;
             }
             let mut now = s.sample(ask.disks, ask.disk_activity);
-            now.gpu = s.graphics(ask.gpu, ask.top == Some(false));
+            let rank = ask.gpu && ask.top == Some(false);
+            now.gpu = s.graphics(ask.gpu, rank);
             let list = match ask.top {
                 Some(m) => Some(s.top(6, m)),
                 None => {
@@ -221,8 +222,8 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
                     None
                 }
             };
-            if ask.top == Some(false) {
-                now.top_gpu = s.top_gpu(6);
+            if rank && now.gpu.is_some() {
+                now.top_gpu = Some(s.top_gpu(6));
             }
             link.send(Msg::Stats(now, list));
         }
