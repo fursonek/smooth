@@ -49,7 +49,7 @@ fn main() {
                     apps::taskbar_pins().into_iter().map(|p| p.id).chain(apps::installed().into_iter().rev().take(std::env::var("ICONS").ok().and_then(|n| n.parse().ok()).unwrap_or(24)).map(|a| a.id))
                 {
                     let t = Instant::now();
-                    println!("{id}: {:?} {:?}", apps::icon(&id, 64), t.elapsed());
+                    println!("{id}: {:?} {:?}", apps::icon(&id, 64, false), t.elapsed());
                 }
             }
             "audio" => {

@@ -40,6 +40,8 @@ const fn package(pid: u32) -> PROPERTYKEY {
 }
 const PACKAGE_PLACE: PROPERTYKEY = package(15);
 const PACKAGE_NAME: PROPERTYKEY = package(21);
+/// The small picture of a package, as its manifest names it.
+const PACKAGE_LOGO: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x86D40B4D_9069_443C_819A_2A54090DCCEC), pid: 2 };
 
 /// Shortcuts that hand something to a common program, such as a prepared command prompt, must
 /// not claim every window of that program. The flag says whether the shortcut has arguments.
@@ -229,10 +231,56 @@ fn behind(id: &str) -> (String, String) {
     (prop(&i, &PKEY_Link_TargetParsingPath), crate::util::text(&args))
 }
 
-/// The icon of an app id or of any file. `px` is the wanted size in pixels.
-pub fn icon(id: &str, px: i32) -> Option<Pixels> {
+/// The best of the pictures in a folder that are meant to stand without a coloured plate, on a dark ground or a `light` one.
+/// Their names tell them apart: `Logo.targetsize-48_altform-unplated.png`.
+fn unplated<'a>(names: impl Iterator<Item = &'a str>, stem: &str, px: u32, light: bool) -> Option<&'a str> {
+    let form = if light { "altform-lightunplated" } else { "altform-unplated" };
+    let theme = if light { "theme-dark" } else { "theme-light" };
+    let fits = names.filter_map(|n| {
+        let low = n.to_lowercase();
+        let marks: Vec<&str> = low.strip_prefix(&stem.to_lowercase())?.strip_prefix('.')?.strip_suffix(".png")?.split('_').collect();
+        let other = marks.iter().any(|m| *m == theme || m.starts_with("contrast-") && *m != "contrast-standard");
+        let number = |mark: &str| marks.iter().find_map(|m| m.strip_prefix(mark)?.parse::<u32>().ok());
+        // Without a size of its own it is 44 pixels, times the scale.
+        let size = number("targetsize-").unwrap_or_else(|| number("scale-").unwrap_or(100) * 44 / 100);
+        // The smallest ones are too coarse to be better than a plate.
+        (marks.contains(&form) && !other && size >= 24).then_some((size, n))
+    });
+    // The next bigger one, or else the biggest there is.
+    fits.min_by_key(|(size, _)| if *size >= px { (0, *size) } else { (1, u32::MAX - size) }).map(|f| f.1)
+}
+/// The icon of a packaged app without the plate Windows puts behind it for the Start menu. Its own taskbar shows it like this.
+fn bare(id: &str, px: i32, light: bool) -> Option<Pixels> {
+    if !id.contains('!') || id.contains('\\') {
+        return None;
+    }
+    let i: IShellItem2 = item(id).ok()?.cast().ok()?;
+    let (logo, name) = (prop(&i, &PACKAGE_LOGO), prop(&i, &PACKAGE_NAME));
+    if logo.is_empty() || name.is_empty() {
+        return None;
+    }
+    // The manifest may name a place that only the index of the package knows.
+    let mut buf = [0u16; 1024];
+    let ask = format!("@{{{name}?ms-resource:///Files/{}}}", logo.replace('\\', "/"));
+    let real = unsafe { SHLoadIndirectString(&HSTRING::from(ask), &mut buf, None) }.is_ok().then(|| PathBuf::from(crate::util::text(&buf)));
+    // Pictures for a certain scale can be in a package of their own, and these in the main one.
+    let main = Path::new(&prop(&i, &PACKAGE_PLACE)).join(&logo);
+    real.into_iter().chain([main]).filter(|p| p.is_absolute()).find_map(|p| {
+        let stem = p.file_name()?.to_str()?.split('.').next()?.to_string();
+        let dir = p.parent()?;
+        let names: Vec<String> = std::fs::read_dir(dir).ok()?.flatten().filter_map(|f| f.file_name().into_string().ok()).collect();
+        let best = unplated(names.iter().map(String::as_str), &stem, px as u32, light)?;
+        image::load(&dir.join(best).to_string_lossy(), px as u32).ok()
+    })
+}
+
+/// The icon of an app id or of any file. `px` is the wanted size in pixels, `light` what it is to be seen on.
+pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
         return steam_icon(app, px);
+    }
+    if let Some(p) = bare(id, px, light) {
+        return Some(image::trim(p));
     }
     unsafe {
         let it = item(id).ok()?;
@@ -345,7 +393,7 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     let file = hashed.or(old.exists().then_some(old));
     match file {
         Some(f) => image::load(&f.to_string_lossy(), px as u32).ok(),
-        None => icon(&root.join("steam.exe").to_string_lossy().replace('/', "\\"), px),
+        None => icon(&root.join("steam.exe").to_string_lossy().replace('/', "\\"), px, false),
     }
 }
 
@@ -564,6 +612,28 @@ mod tests {
         let cmd = format!("{}\\system32\\cmd.exe", std::env::var("SystemRoot").unwrap());
         let v = own_targets(vec![(a("Build prompt", &cmd), true), (a("Mail", r"C:\B\brave.exe"), true), (a("Brave", r"C:\B\brave.exe"), false), (a("Discord", r"C:\D\Update.exe"), true)]);
         assert_eq!(v.iter().map(|a| a.target.is_empty()).collect::<Vec<_>>(), [true, true, false, false]);
+    }
+    #[test]
+    fn the_picture_without_a_plate() {
+        let names = [
+            "Logo.scale-200.png",
+            "Logo.targetsize-48.png",
+            "Logo.targetsize-16_altform-unplated.png",
+            "Logo.targetsize-32_altform-unplated.png",
+            "logo.targetsize-256_altform-unplated.png",
+            "Logo.targetsize-64_altform-unplated_contrast-black.png",
+            "Logo.targetsize-48_altform-lightunplated.png",
+            "LogoBig.targetsize-64_altform-unplated.png",
+        ];
+        let best = |px, light| unplated(names.into_iter(), "Logo", px, light);
+        assert_eq!(best(24, false), Some(names[3]));
+        assert_eq!(best(64, false), Some(names[4]));
+        assert_eq!(best(64, true), Some(names[6]));
+        assert_eq!(unplated(names[..5].iter().copied(), "Logo", 64, true), None, "white on white would not be seen");
+        assert_eq!(unplated(names[..4].iter().copied(), "Logo", 64, false), Some(names[3]));
+        assert_eq!(unplated(names[..3].iter().copied(), "Logo", 64, false), None);
+        let scaled = ["logo.scale-100_altform-unplated.png", "logo.scale-200_altform-unplated.png", "logo.scale-400_altform-unplated.png"];
+        assert_eq!(unplated(scaled.into_iter(), "Logo", 64, false), Some(scaled[1]));
     }
     #[test]
     fn programs_with_and_without_an_icon() {

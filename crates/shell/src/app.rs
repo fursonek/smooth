@@ -1198,6 +1198,9 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        if crate::icons::LIGHT.swap(!dark, Relaxed) == dark {
+            self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
+        }
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
