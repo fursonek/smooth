@@ -50,8 +50,8 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(
-    /// What the GPU island tells: how busy the card is, its video memory, or its temperature.
-    GpuShows { Load, Vram, Temperature }
+    /// Readings available in the GPU island.
+    GpuShows { Load, Vram, Temperature, Power, CoreClock, MemoryClock, Fan }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
@@ -206,6 +206,7 @@ pub struct Bar {
     pub labels: bool,
     pub disk: DiskShows,
     pub gpu: GpuShows,
+    pub gpu_extra: Vec<GpuShows>,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -216,6 +217,24 @@ pub struct Bar {
 }
 
 impl Bar {
+    pub fn gpu_metrics(&self) -> impl Iterator<Item = GpuShows> + '_ {
+        std::iter::once(self.gpu).chain(GpuShows::ALL.iter().copied().filter(|m| *m != self.gpu && self.gpu_extra.contains(m)))
+    }
+
+    pub fn toggle_gpu_metric(&mut self, metric: GpuShows) {
+        let mut selected: Vec<_> = self.gpu_metrics().collect();
+        if selected.contains(&metric) {
+            if selected.len() == 1 {
+                return;
+            }
+            selected.retain(|m| *m != metric);
+        } else {
+            selected.push(metric);
+        }
+        self.gpu = selected.remove(0);
+        self.gpu_extra = selected;
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -359,6 +378,7 @@ impl Default for Bar {
             labels: true,
             disk: DiskShows::Free,
             gpu: GpuShows::Load,
+            gpu_extra: vec![],
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),

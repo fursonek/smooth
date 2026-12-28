@@ -177,6 +177,18 @@ macro_rules! picks {
     };
 }
 
+pub fn gpu_label(mode: GpuShows) -> &'static str {
+    match mode {
+        GpuShows::Load => tr("Load"),
+        GpuShows::Vram => tr("VRAM"),
+        GpuShows::Temperature => tr("Temperature"),
+        GpuShows::Power => tr("Power draw"),
+        GpuShows::CoreClock => tr("GPU clock"),
+        GpuShows::MemoryClock => tr("Memory clock"),
+        GpuShows::Fan => tr("Fan speed"),
+    }
+}
+
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
@@ -271,7 +283,11 @@ fn rows(l: &mut List, p: Page) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
             if cfg.bar.order.contains(&Island::Gpu) {
-                l.pick(tr("In the GPU island"), "", picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("VRAM") => GpuShows::Vram, tr("Temperature") => GpuShows::Temperature));
+                l.section(tr("In the GPU island"));
+                for &mode in GpuShows::ALL {
+                    let on = cfg.bar.gpu_metrics().any(|m| m == mode);
+                    l.switch(gpu_label(mode), "", on, Act::Set(Rc::new(move |c| c.bar.toggle_gpu_metric(mode))));
+                }
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);

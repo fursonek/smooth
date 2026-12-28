@@ -1,4 +1,5 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
+mod nvidia;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -55,6 +56,7 @@ pub struct Sampler {
     gpu_query: Option<windows::Win32::System::Performance::PDH_HQUERY>,
     gpu_counter: Option<windows::Win32::System::Performance::PDH_HCOUNTER>,
     gpu_vram_counter: Option<windows::Win32::System::Performance::PDH_HCOUNTER>,
+    nvidia: Option<nvidia::Nvidia>,
     /// The D3DKMT adapter handle of the card being shown, and its LUID.
     temp_adapter: Option<(u32, (u32, u32))>,
 }
@@ -137,11 +139,17 @@ impl Sampler {
     /// the memory total (dedicated only, never shared system memory) from
     /// DXGI, temperature from the kernel adapter perf data.
     fn gpu(&mut self) -> smooth_core::gpu::Gpu {
-        let (total, luid, dxgi_used) = adapter();
+        let (total, luid, is_nvidia) = adapter();
         let load = self.gpu_load(luid);
-        let used = self.gpu_dedicated(luid).or(dxgi_used);
-        let temp_c = luid.and_then(|l| self.gpu_temp(l));
-        smooth_core::gpu::Gpu { load, vram_used: used, vram_total: total, temp_c }
+        let used = self.gpu_dedicated(luid);
+        let temp_c = luid.and_then(|l| self.gpu_temp(l, is_nvidia));
+        let mut gpu = smooth_core::gpu::Gpu { load, vram_used: used, vram_total: total, temp_c, ..Default::default() };
+        if is_nvidia {
+            if let Some(card) = &self.nvidia {
+                card.sample(&mut gpu);
+            }
+        }
+        gpu
     }
 
     /// GPU load as Task Manager reckons it for this adapter: engines of a
@@ -155,30 +163,23 @@ impl Sampler {
         smooth_core::gpu::load_from_engines(&self.gpu_values(c)?, luid)
     }
 
-    /// Dedicated video memory in use, for this adapter's LUID when its
-    /// instances can be told apart, everything added together otherwise.
+    // DXGI CurrentUsage is per-process. Never substitute that or another GPU's usage.
     fn gpu_dedicated(&mut self, luid: Option<(u32, u32)>) -> Option<u64> {
         let c = self.gpu_vram_counter.or_else(|| {
             let c = self.add_counter(w!(r"\GPU Adapter Memory(*)\Dedicated Usage"))?;
             self.gpu_vram_counter = Some(c);
             Some(c)
         })?;
-        let items = self.gpu_values(c)?;
-        if let Some(luid) = luid {
-            if let Some(v) = smooth_core::gpu::dedicated_for(&items, luid) {
-                return Some(v);
-            }
-        }
-        let sum: f64 = items.iter().map(|(_, v)| *v).filter(|v| *v > 0.0).sum();
-        (sum > 0.0).then_some(sum as u64)
+        smooth_core::gpu::dedicated_for(&self.gpu_values(c)?, luid?)
     }
 
     /// Core temperature as the kernel adapter perf data tells it, in tenths
     /// of a degree. Only an adapter we could open gives one.
-    fn gpu_temp(&mut self, luid: (u32, u32)) -> Option<f32> {
+    fn gpu_temp(&mut self, luid: (u32, u32), is_nvidia: bool) -> Option<f32> {
         use windows::Wdk::Graphics::Direct3D::*;
         unsafe {
             if !matches!(self.temp_adapter, Some((_, l)) if l == luid) {
+                self.nvidia = None;
                 if let Some((h, _)) = self.temp_adapter.take() {
                     let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: h });
                 }
@@ -187,6 +188,9 @@ impl Sampler {
                     return None;
                 }
                 self.temp_adapter = Some((open.hAdapter, luid));
+                if is_nvidia {
+                    self.nvidia = nvidia::Nvidia::open(open.hAdapter);
+                }
             }
             let h = self.temp_adapter?.0;
             let mut perf = D3DKMT_ADAPTER_PERFDATA::default();
@@ -241,18 +245,16 @@ impl Sampler {
             let mut size = 0u32;
             let mut count = 0u32;
             PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut count, None);
-            if size == 0 || count == 0 {
+            if size == 0 {
                 return None;
             }
-            let mut buf = vec![0u8; size as usize];
-            if PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut count, Some(buf.as_mut_ptr().cast())) != 0 {
+            let mut buf = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); (size as usize).div_ceil(size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>())];
+            if PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut count, Some(buf.as_mut_ptr())) != 0 {
                 return None;
             }
-            let item = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
             let mut out = Vec::with_capacity(count as usize);
-            for i in 0..count as usize {
-                let it = &*buf.as_ptr().add(i * item).cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-                if it.FmtValue.CStatus == 0 && it.FmtValue.Anonymous.doubleValue.is_finite() {
+            for it in buf.get(..count as usize)? {
+                if it.FmtValue.CStatus <= 1 && it.FmtValue.Anonymous.doubleValue.is_finite() {
                     let name = if it.szName.is_null() { String::new() } else { it.szName.to_string().unwrap_or_default() };
                     out.push((name, it.FmtValue.Anonymous.doubleValue));
                 }
@@ -322,28 +324,24 @@ impl Sampler {
 }
 
 /// The card to show: its dedicated memory total (never the shared system
-/// memory a budget folds in), its LUID, and DXGI's own usage as a fallback.
+/// memory a budget folds in), its LUID, and whether it supports NVIDIA telemetry.
 /// A discrete card wins over an integrated one by dedicated memory.
-fn adapter() -> (Option<u64>, Option<(u32, u32)>, Option<u64>) {
+fn adapter() -> (Option<u64>, Option<(u32, u32)>, bool) {
     use smooth_core::gpu::Adapter;
     use windows::Win32::Graphics::Dxgi::*;
     unsafe {
-        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return (None, None, None) };
-        let mut found: Vec<(Adapter, Option<IDXGIAdapter3>)> = vec![];
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return (None, None, false) };
+        let mut found: Vec<(Adapter, bool)> = vec![];
         for i in 0..16u32 {
             let Ok(adapter) = factory.EnumAdapters1(i) else { break };
             let Ok(desc) = adapter.GetDesc1() else { continue };
             let software = desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
             let info = Adapter { dedicated: desc.DedicatedVideoMemory as u64, luid: (desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart as u32), software };
-            found.push((info, adapter.cast().ok()));
+            found.push((info, desc.VendorId == 0x10de));
         }
-        let Some(at) = smooth_core::gpu::pick_adapter(&found.iter().map(|(a, _)| *a).collect::<Vec<_>>()) else { return (None, None, None) };
-        let (info, adapter) = &found[at];
-        let used = adapter.as_ref().and_then(|a| {
-            let mut mem = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
-            a.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut mem).ok().map(|()| mem.CurrentUsage)
-        });
-        ((info.dedicated > 0).then_some(info.dedicated), Some(info.luid), used)
+        let Some(at) = smooth_core::gpu::pick_adapter(&found.iter().map(|(a, _)| *a).collect::<Vec<_>>()) else { return (None, None, false) };
+        let (info, nvidia) = &found[at];
+        ((info.dedicated > 0).then_some(info.dedicated), Some(info.luid), *nvidia)
     }
 }
 
@@ -420,6 +418,21 @@ pub fn disks() -> Vec<Disk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires a Windows NVIDIA GPU with power telemetry"]
+    fn live_gpu_power() {
+        let mut sampler = Sampler::default();
+        assert_eq!(sampler.sample(false, false, false).gpu, Default::default());
+        assert!(sampler.nvidia.is_none());
+        for _ in 0..5 {
+            let gpu = sampler.sample(false, false, true).gpu;
+            println!("{gpu:?}");
+            assert!(gpu.power_mw.is_some(), "No NVIDIA power reading");
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        assert_eq!(sampler.sample(false, false, false).gpu, Default::default());
+    }
+
     #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);

@@ -87,6 +87,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        "bar-gpu-power" => {
+            st.cfg.bar.gpu_extra = vec![GpuShows::Temperature, GpuShows::Power];
+            return Some(vec![]);
+        }
         "bar-temp" => {
             st.cfg.bar.gpu = GpuShows::Temperature;
             return Some(vec![]);
@@ -634,7 +638,16 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         mem_used: 27 * GB,
         mem_total: 32 * GB,
         disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
-        gpu: smooth_core::gpu::Gpu { load: Some(0.42), vram_used: Some(3 * GB + GB / 5), vram_total: Some(16 * GB), temp_c: Some(58.0) },
+        gpu: smooth_core::gpu::Gpu {
+            load: Some(0.42),
+            vram_used: Some(3 * GB + GB / 5),
+            vram_total: Some(16 * GB),
+            temp_c: Some(58.0),
+            power_mw: Some(124000),
+            core_mhz: Some(2520),
+            memory_mhz: Some(11201),
+            fan_percent: Some(38),
+        },
         down: 1.4e6,
         up: 9.2e4,
     };

@@ -91,7 +91,13 @@ fn detail(st: &State, i: Island) -> String {
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
-        Island::Gpu => s.gpu.shown(st.cfg.bar.gpu, st.cfg.weather.units == smooth_core::config::Units::Fahrenheit),
+        Island::Gpu => st
+            .cfg
+            .bar
+            .gpu_metrics()
+            .map(|mode| format!("{} {}", super::settings::gpu_label(mode), s.gpu.shown(mode, st.cfg.weather.units == smooth_core::config::Units::Fahrenheit)))
+            .collect::<Vec<_>>()
+            .join(", "),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
@@ -370,12 +376,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let fahrenheit = st.cfg.weather.units == smooth_core::config::Units::Fahrenheit;
             // The card alone, in the processor chip's slot: no ring around any of it.
             let icon = |f: &mut Flow| f.add(17.0, |ui, r| gpu_icon(ui, r, 14.0));
+            icon(f);
+            let combined = st.cfg.bar.gpu_metrics().nth(1).is_some();
             match st.cfg.bar.gpu {
-                GpuShows::Load => {
+                GpuShows::Load if !combined => {
                     let v = g.load.unwrap_or(0.0);
-                    icon(f);
                     f.gap(7.0);
-                    f.sized(&g.shown(GpuShows::Load, fahrenheit), "88%", 13.0, 600, c.text);
+                    f.sized(&g.shown(GpuShows::Load, fahrenheit), "100%", 13.0, 600, c.text);
                     f.gap(8.0);
                     f.add(52.0, |ui, r| {
                         let mut h: Vec<f32> = st.gpu_hist.iter().copied().collect();
@@ -385,8 +392,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
                     });
                 }
-                GpuShows::Vram => {
-                    icon(f);
+                GpuShows::Vram if !combined => {
                     f.gap(7.0);
                     let used = g.vram_used.map_or_else(|| "—".to_string(), bytes);
                     f.sized(&used, &bytes(g.vram_total.unwrap_or(8 << 30)), 13.0, 600, c.text);
@@ -395,10 +401,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         f.text(&format!("/ {}", bytes(total)), 12.5, 400, c.dim);
                     }
                 }
-                GpuShows::Temperature => {
-                    icon(f);
+                GpuShows::Temperature if !combined => {
                     f.gap(7.0);
-                    f.sized(&g.shown(GpuShows::Temperature, fahrenheit), "88°", 13.0, 600, c.text);
+                    f.sized(&g.shown(GpuShows::Temperature, fahrenheit), "188°F", 13.0, 600, c.text);
                     if let Some(t) = g.temp_c {
                         let (label, col) = match smooth_core::gpu::thermal(t) {
                             smooth_core::gpu::Thermal::Normal => (tr("Normal"), c.good),
@@ -407,6 +412,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         };
                         f.gap(6.0);
                         f.sized(label, "Normal", 12.5, 600, col);
+                    }
+                }
+                _ => {
+                    for mode in st.cfg.bar.gpu_metrics() {
+                        let width = match mode {
+                            GpuShows::Load | GpuShows::Fan => "100%",
+                            GpuShows::Power => "888 W",
+                            GpuShows::CoreClock | GpuShows::MemoryClock => "88888 MHz",
+                            GpuShows::Temperature => "188°F",
+                            GpuShows::Vram => "88.8 GB",
+                        };
+                        let value = if mode == GpuShows::Vram { g.vram_used.map_or_else(|| "—".into(), bytes) } else { g.shown(mode, fahrenheit) };
+                        f.gap(7.0);
+                        f.sized(&value, width, 13.0, 600, c.text);
                     }
                 }
             }

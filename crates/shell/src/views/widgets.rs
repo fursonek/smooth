@@ -28,7 +28,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
-            Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 12.0 + 3.0 * 44.0),
+            Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 12.0 + gpu_rows(st).count() as f32 * 40.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -43,6 +43,17 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         },
         _ => (300.0, 200.0),
     }
+}
+
+fn gpu_rows(st: &State) -> impl Iterator<Item = GpuShows> + '_ {
+    let g = &st.stats.gpu;
+    GpuShows::ALL.iter().copied().filter(move |mode| match mode {
+        GpuShows::Power => g.power_mw.is_some(),
+        GpuShows::Fan => g.fan_percent.is_some(),
+        GpuShows::CoreClock => g.core_mhz.is_some(),
+        GpuShows::MemoryClock => g.memory_mhz.is_some(),
+        _ => true,
+    })
 }
 
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
@@ -100,8 +111,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let mut q = r.inset(14.0, 12.0);
             let mode = st.cfg.bar.gpu;
             match mode {
+                GpuShows::Power | GpuShows::CoreClock | GpuShows::MemoryClock | GpuShows::Fan => {
+                    ui.text(&g.shown(mode, fahrenheit), q, 26.0, 600, c.text);
+                }
                 GpuShows::Load => {
-                    ui.text(&percent(g.load.unwrap_or(0.0)), q.cut_left(86.0), 26.0, 600, c.text);
+                    ui.text(&g.shown(mode, fahrenheit), q.cut_left(86.0), 26.0, 600, c.text);
                     let mut h: Vec<f32> = st.gpu_hist.iter().copied().collect();
                     while h.len() < 60 {
                         h.insert(0, 0.0);
@@ -130,8 +144,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
                     ui.p.ring(ring_at.0, ring_at.1, 24.0, 6.0, g.vram_fraction().unwrap_or(0.0), load_color(&c, g.vram_fraction().unwrap_or(0.0)), c.track);
                 }
             }
-            for (label, mode2) in [(tr("Load"), GpuShows::Load), (tr("VRAM"), GpuShows::Vram), (tr("Temperature"), GpuShows::Temperature)] {
-                let r = a.cut_top(44.0);
+            for mode2 in gpu_rows(st) {
+                let label = super::settings::gpu_label(mode2);
+                let r = a.cut_top(32.0);
                 ui.card(r);
                 let mut q = r.inset(14.0, 0.0);
                 ui.text(label, q.cut_left(170.0), 13.0, 400, c.dim);

@@ -1,5 +1,4 @@
-//! What the graphics card reports, and how it is shown. Windows gives no
-//! temperature without a vendor's help, so that reading is usually `None`.
+//! What the graphics card reports, and how it is shown.
 use crate::config::GpuShows;
 use crate::i18n::{decimal_comma, percent};
 
@@ -11,12 +10,20 @@ pub struct Gpu {
     pub vram_used: Option<u64>,
     pub vram_total: Option<u64>,
     pub temp_c: Option<f32>,
+    pub power_mw: Option<u32>,
+    pub core_mhz: Option<u32>,
+    pub memory_mhz: Option<u32>,
+    pub fan_percent: Option<u32>,
 }
 
 impl Gpu {
     /// The reading `mode` asks for, or `—` when there is none.
     pub fn shown(&self, mode: GpuShows, fahrenheit: bool) -> String {
         match mode {
+            GpuShows::Power => self.power_mw.map_or_else(dash, |mw| format!("{} W", (u64::from(mw) + 500) / 1000)),
+            GpuShows::Fan => self.fan_percent.map_or_else(dash, percent),
+            GpuShows::CoreClock => self.core_mhz.map_or_else(dash, |v| format!("{v} MHz")),
+            GpuShows::MemoryClock => self.memory_mhz.map_or_else(dash, |v| format!("{v} MHz")),
             GpuShows::Load => self.load.map_or(dash(), load_text),
             GpuShows::Vram => self.vram_text(),
             GpuShows::Temperature => self.temp_c.map_or(dash(), |t| temp_text(t, fahrenheit)),
@@ -48,7 +55,7 @@ fn dash() -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Adapter {
     pub dedicated: u64,
-    /// `(low, high)` of its LUID, as PDH names its instances.
+    /// `(low, high)` of its LUID, in DXGI order. PDH prints the high part first.
     pub luid: (u32, u32),
     pub software: bool,
 }
@@ -61,11 +68,12 @@ pub fn pick_adapter(adapters: &[Adapter]) -> Option<usize> {
 
 /// The LUID in a PDH instance name (`LUID_0x00000000_0x0000D9F4` style).
 pub fn luid_of(name: &str) -> Option<(u32, u32)> {
-    let at = name.find("LUID_")?;
+    let at = name.find("luid_").or_else(|| name.find("LUID_"))?;
     let rest = &name[at + 5..];
     let mut parts = rest.split('_');
     let hex = |s: &str| u32::from_str_radix(s.trim_start_matches("0x").trim_start_matches("0X"), 16).ok();
-    Some((hex(parts.next()?)?, hex(parts.next()?)?))
+    let high = hex(parts.next()?)?;
+    Some((hex(parts.next()?)?, high))
 }
 
 /// Dedicated bytes summed over the instances of one adapter.
@@ -73,7 +81,7 @@ pub fn dedicated_for(items: &[(String, f64)], luid: (u32, u32)) -> Option<u64> {
     let mut sum = 0f64;
     let mut any = false;
     for (name, v) in items {
-        if v.is_finite() && *v > 0.0 && luid_of(name) == Some(luid) {
+        if v.is_finite() && *v >= 0.0 && luid_of(name) == Some(luid) {
             sum += v;
             any = true;
         }
@@ -83,7 +91,7 @@ pub fn dedicated_for(items: &[(String, f64)], luid: (u32, u32)) -> Option<u64> {
 
 /// A temperature in tenths of a degree, as the driver reports it.
 pub fn temp_c(deci: u32) -> Option<f32> {
-    (1..=2000).contains(&deci).then(|| deci as f32 / 10.0)
+    (1..=2000).contains(&deci).then_some(deci as f32 / 10.0)
 }
 
 /// The engine type in a PDH instance name (`..._engtype_3D`), as written.
@@ -93,9 +101,9 @@ pub fn engtype_of(name: &str) -> Option<&str> {
 
 /// GPU load the way Task Manager reckons it: engines of one type added
 /// together, the busiest type taken, clamped to 0–1. When the instances
-/// carry a LUID and one matches `luid`, only those count.
+/// carry adapter IDs, exclude readings from other cards.
 pub fn load_from_engines(items: &[(String, f64)], luid: Option<(u32, u32)>) -> Option<f32> {
-    let matching = luid.is_some_and(|l| items.iter().any(|(n, _)| luid_of(n) == Some(l)));
+    let matching = luid.is_some() && items.iter().any(|(n, _)| luid_of(n).is_some());
     let mut by_type: Vec<(&str, f64)> = vec![];
     let mut any = false;
     for (name, v) in items {
@@ -182,7 +190,33 @@ mod tests {
     use crate::config::{Bar, Config};
 
     fn gpu(load: Option<f32>, used: Option<u64>, total: Option<u64>, temp: Option<f32>) -> Gpu {
-        Gpu { load, vram_used: used, vram_total: total, temp_c: temp }
+        Gpu { load, vram_used: used, vram_total: total, temp_c: temp, ..Default::default() }
+    }
+
+    #[test]
+    fn power_rounds_milliwatts_and_missing_sensors_are_not_zero() {
+        let mut g = Gpu { power_mw: Some(124_499), core_mhz: Some(2520), memory_mhz: Some(11201), fan_percent: Some(0), ..Gpu::default() };
+        assert_eq!(g.shown(GpuShows::Power, false), "124 W");
+        g.power_mw = Some(124_500);
+        assert_eq!(g.shown(GpuShows::Power, false), "125 W");
+        assert_eq!(g.shown(GpuShows::CoreClock, false), "2520 MHz");
+        assert_eq!(g.shown(GpuShows::MemoryClock, false), "11201 MHz");
+        assert_eq!(g.shown(GpuShows::Fan, false), percent(0));
+        assert_eq!(Gpu::default().shown(GpuShows::Power, false), "—");
+    }
+
+    #[test]
+    fn combined_metrics_are_unique_and_keep_a_primary_reading() {
+        use GpuShows::*;
+        let mut b: Bar = toml::from_str("gpu = 'load'\ngpu_extra = ['power', 'load', 'power']").unwrap();
+        b.toggle_gpu_metric(Temperature);
+        assert_eq!(b.gpu_metrics().collect::<Vec<_>>(), [Load, Temperature, Power]);
+        b.toggle_gpu_metric(Load);
+        b.toggle_gpu_metric(Temperature);
+        b.toggle_gpu_metric(Power);
+        assert_eq!(b.gpu_metrics().collect::<Vec<_>>(), [Power]);
+        let saved: Bar = toml::from_str(&toml::to_string(&b).unwrap()).unwrap();
+        assert_eq!(saved.gpu, Power);
     }
 
     #[test]
@@ -248,12 +282,16 @@ mod tests {
 
     #[test]
     fn luids_are_read_out_of_pdh_instance_names() {
-        assert_eq!(luid_of("LUID_0x00000000_0x0000D9F4"), Some((0, 0xD9F4)));
-        assert_eq!(luid_of("gpu_LUID_0x0000AB12_0x00000034_eng"), Some((0xAB12, 0x34)));
+        assert_eq!(luid_of("LUID_0x00000000_0x0000D9F4"), Some((0xD9F4, 0)));
+        assert_eq!(luid_of("gpu_LUID_0x0000AB12_0x00000034_eng"), Some((0x34, 0xAB12)));
+        assert_eq!(luid_of("pid_42_luid_0x00000000_0x0000d9f4_phys_0_eng_2"), Some((0xd9f4, 0)));
+        let idle = [("luid_0x00000000_0x0000d9f4_phys_0".to_owned(), 0.0)];
+        assert_eq!(dedicated_for(&idle, (0xd9f4, 0)), Some(0));
+        assert_eq!(load_from_engines(&idle, Some((42, 0))), None);
         assert_eq!(luid_of("phys_0_eng_0"), None);
         assert_eq!(luid_of("LUID_nope"), None);
         let items = [("LUID_0x00000000_0x00000002".to_string(), 3.0e9), ("LUID_0x00000000_0x00000001".to_string(), 9.0e9), ("LUID_0x00000000_0x00000002".to_string(), 1.0e9)];
-        assert_eq!(dedicated_for(&items, (0, 2)), Some(4_000_000_000));
+        assert_eq!(dedicated_for(&items, (2, 0)), Some(4_000_000_000));
         assert_eq!(dedicated_for(&items, (7, 7)), None);
     }
 
@@ -278,12 +316,12 @@ mod tests {
         .map(|(n, v)| (n.into(), v))
         .collect();
         // 3D engines of the chosen adapter add to 39; the other adapter's 90 is not ours.
-        assert_eq!(load_from_engines(&items, Some((0, 2))), Some(0.39));
+        assert_eq!(load_from_engines(&items, Some((2, 0))), Some(0.39));
         // No LUID asked for: every 3D engine adds up, past a hundred, clamped.
         assert_eq!(load_from_engines(&items, None), Some(1.0));
         // Names without a LUID (one adapter) are all taken.
         let plain: Vec<(String, f64)> = [("phys_0_eng_0_engtype_3D", 44.0), ("phys_0_eng_1_engtype_Compute", 10.0)].into_iter().map(|(n, v)| (n.into(), v)).collect();
-        assert_eq!(load_from_engines(&plain, Some((0, 2))), Some(0.44));
+        assert_eq!(load_from_engines(&plain, Some((2, 0))), Some(0.44));
         assert_eq!(engtype_of("x_engtype_VideoEncode"), Some("VideoEncode"));
         // Idle is a reading too; nothing at all is not.
         assert_eq!(load_from_engines(&[("e_engtype_3D".into(), 0.0)], None), Some(0.0));
