@@ -8,7 +8,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, Island, MotionSpeed};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -1236,24 +1236,137 @@ impl App {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
+                let hit = self.screens[n].hit(&self.st, x, y);
+                let slot = hit.map(|(s, _)| s);
+                let can_drop = !crate::take::OURS.load(Relaxed) && self.st.cfg.home.stash && drop_zone(slot, self.panel());
+
+                let on_pill = slot == Some(Slot::Bar(Island::Pill));
+                if on_pill && !crate::take::OURS.load(Relaxed) && (self.shown.panel.is_none() || self.soft && self.panel() != Some(&What::Home)) && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
                     }
                 }
-                self.cancel(Tick::Unhover);
+
+                let monitor = self.screens[n].m.id;
+                let target = match hit {
+                    Some((Slot::Bar(Island::Apps), Some(place))) => self.screens[n].spot(Slot::Bar(Island::Apps), place).and_then(|(s, r)| match &s.act {
+                        Act::App(id) if !self.st.windows_on(id, monitor).is_empty() => Some((crate::app::DragTarget::App(monitor, id.clone()), r)),
+                        Act::Toggle(What::Widget(Island::Apps)) => Some((crate::app::DragTarget::Overflow(monitor), r)),
+                        _ => None,
+                    }),
+                    Some((Slot::Pop, Some(place))) if self.panel() == Some(&What::Widget(Island::Apps)) => {
+                        let bar = self.screens[n].island(Island::Apps);
+                        self.screens[n].spot(Slot::Pop, place).and_then(|(s, r)| match &s.act {
+                            Act::App(id) if !self.st.windows_on(id, monitor).is_empty() => {
+                                let from = bar.map_or(r, |b| rect(r.x, b.y, r.w, b.h));
+                                Some((crate::app::DragTarget::App(monitor, id.clone()), from))
+                            }
+                            _ => None,
+                        })
+                    }
+                    Some((Slot::Pop, Some(place))) if matches!(self.panel(), Some(What::Windows(_))) => self.screens[n].spot(Slot::Pop, place).and_then(|(s, r)| match s.act {
+                        Act::Window(hwnd) => Some((crate::app::DragTarget::Window(hwnd), r)),
+                        _ => None,
+                    }),
+                    Some((Slot::Bar(Island::ShowDesktop), _)) => self.screens[n].island(Island::ShowDesktop).map(|r| (crate::app::DragTarget::Desktop, r)),
+                    _ => None,
+                };
+
+                let mode = if can_drop {
+                    crate::drop::DropMode::Stash
+                } else if target.is_some() {
+                    crate::drop::DropMode::Hover
+                } else {
+                    crate::drop::DropMode::None
+                };
+                crate::drop::set_mode(mode);
+
+                match update_drag_hover(&mut self.drag_hover, target) {
+                    Some(true) => self.later(Tick::DragHover, drag_hover_ms(self.st.cfg.look.speed)),
+                    Some(false) => self.cancel(Tick::DragHover),
+                    None => {}
+                }
+
+                // Keep softly-opened Home/Windows/Overflow panels alive while dragging over them or their owner island.
+                let keep_panel = can_drop
+                    || matches!(slot, Some(Slot::Pop)) && matches!(self.panel(), Some(What::Windows(_) | What::Widget(Island::Apps)))
+                    || matches!(self.drag_hover.as_ref().map(|d| &d.target), Some(crate::app::DragTarget::App(_, id)) if self.panel() == Some(&What::Windows(id.clone())))
+                    || matches!(self.drag_hover.as_ref().map(|d| &d.target), Some(crate::app::DragTarget::Overflow(_))) && self.panel() == Some(&What::Widget(Island::Apps));
+                if keep_panel {
+                    self.cancel(Tick::Unhover);
+                } else if self.soft {
+                    self.after(Tick::Unhover, 350);
+                }
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                self.drag_hover = None;
+                self.cancel(Tick::DragHover);
+                crate::drop::set_mode(crate::drop::DropMode::None);
+                self.after(Tick::Unhover, 350);
+            }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    /// Something dragged over an app icon, overflow button, window preview, or Show Desktop rested long enough.
+    pub fn drag_hover(&mut self) {
+        let Some((target, from)) = self.drag_hover.as_mut().filter(|d| !d.fired).map(|d| {
+            d.fired = true;
+            (d.target.clone(), d.from)
+        }) else {
+            return;
+        };
+        match target {
+            crate::app::DragTarget::App(monitor, id) => {
+                self.windows();
+                let wins = self.st.windows_on(&id, monitor);
+                if wins.len() == 1 {
+                    let (hwnd, minimized) = (wins[0].hwnd, wins[0].minimized);
+                    self.close(false);
+                    if minimized || wins::foreground() != hwnd {
+                        self.poke(&id, Poke::Hop(crate::surface::STEP));
+                        if !self.run.hands_off {
+                            wins::activate(hwnd);
+                        }
+                    }
+                } else if wins.len() > 1 && self.panel() != Some(&What::Windows(id.clone())) {
+                    self.open_soft(What::Windows(id), monitor, from);
+                }
+            }
+            crate::app::DragTarget::Overflow(monitor) => {
+                if self.panel() != Some(&What::Widget(Island::Apps)) {
+                    self.open_soft(What::Widget(Island::Apps), monitor, from);
+                }
+            }
+            crate::app::DragTarget::Window(hwnd) => {
+                self.close(false);
+                let minimized = self.st.wins.iter().any(|w| w.hwnd == hwnd && w.minimized);
+                if !self.run.hands_off && wins::exists(hwnd) && (minimized || wins::foreground() != hwnd) {
+                    wins::activate(hwnd);
+                }
+            }
+            crate::app::DragTarget::Desktop => {
+                if !self.run.hands_off {
+                    self.show_desktop();
+                }
+            }
+        }
+    }
+    pub fn dropped(&mut self, h: isize, at: (i32, i32), files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
-        if !files.is_empty() {
-            self.keep(StashKind::Files(files));
-        } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
-            self.keep(StashKind::Text(t));
+        self.drag_hover = None;
+        self.cancel(Tick::DragHover);
+        crate::drop::set_mode(crate::drop::DropMode::None);
+        let on_stash = self.st.cfg.home.stash
+            && self.index(h).is_some_and(|n| {
+                let (x, y) = self.screens[n].desktop_point(at.0, at.1);
+                drop_zone(self.screens[n].hit(&self.st, x, y).map(|(s, _)| s), self.panel())
+            });
+        if on_stash {
+            if !files.is_empty() {
+                self.keep(StashKind::Files(files));
+            } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
+                self.keep(StashKind::Text(t));
+            }
         }
         self.after(Tick::Unhover, 1200);
     }
@@ -1286,6 +1399,36 @@ impl App {
         let side = if ux + 180.0 > s.ctx.w { -90.0 } else { 90.0 };
         self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
         self.dirty |= topic::VIEW;
+    }
+}
+
+/// Delay before a drag resting on a bar item activates it, aligned with Smooth's motion speed.
+fn drag_hover_ms(speed: MotionSpeed) -> u64 {
+    match speed {
+        MotionSpeed::Snappy => 180,
+        MotionSpeed::Normal => 250,
+        MotionSpeed::Relaxed => 400,
+    }
+}
+
+fn drop_zone(hit: Option<Slot>, panel: Option<&What>) -> bool {
+    matches!(hit, Some(Slot::Bar(Island::Pill))) || matches!((hit, panel), (Some(Slot::Pop), Some(What::Home)))
+}
+
+/// Update tracked drag-hover target; returns `Some(true)` to start the raise timer,
+/// `Some(false)` to cancel it, or `None` to leave the existing timer untouched.
+fn update_drag_hover(current: &mut Option<crate::app::DragHover>, next: Option<(crate::app::DragTarget, Rect)>) -> Option<bool> {
+    match (current.as_ref(), next) {
+        (Some(cur), Some((target, _))) if cur.target == target => None,
+        (_, Some((target, from))) => {
+            *current = Some(crate::app::DragHover { target, from, fired: false });
+            Some(true)
+        }
+        (Some(_), None) => {
+            *current = None;
+            Some(false)
+        }
+        (None, None) => None,
     }
 }
 
@@ -1356,5 +1499,57 @@ mod tests {
         assert!(pointer_moved(&mut origin, (505, 300)));
         assert_eq!(origin, None);
         assert!(pointer_moved(&mut origin, (500, 300)));
+    }
+
+    #[test]
+    fn drag_hover_state_machine_does_not_reset_on_same_target_and_cancels_on_leave() {
+        use crate::app::DragTarget;
+        let r = rect(0.0, 0.0, 40.0, 40.0);
+        let mut cur = None;
+        let telegram = DragTarget::App(1, "telegram".into());
+        let chrome = DragTarget::App(1, "chrome".into());
+
+        assert_eq!(update_drag_hover(&mut cur, Some((telegram.clone(), r))), Some(true));
+        assert!(!cur.as_ref().unwrap().fired);
+
+        // Repeated DragOver on the same target must not reset the timer.
+        assert_eq!(update_drag_hover(&mut cur, Some((telegram.clone(), r))), None);
+
+        // Once fired, staying on the same target must not re-arm it.
+        cur.as_mut().unwrap().fired = true;
+        assert_eq!(update_drag_hover(&mut cur, Some((telegram.clone(), r))), None);
+
+        // Moving to a different target arms a fresh timer.
+        assert_eq!(update_drag_hover(&mut cur, Some((chrome, r))), Some(true));
+        assert!(!cur.as_ref().unwrap().fired);
+
+        // Moving to the overflow button arms a fresh timer and stays stable across DragOver.
+        let overflow = DragTarget::Overflow(1);
+        assert_eq!(update_drag_hover(&mut cur, Some((overflow.clone(), r))), Some(true));
+        assert_eq!(update_drag_hover(&mut cur, Some((overflow, r))), None);
+
+        // Leaving cancels; staying outside is a no-op.
+        assert_eq!(update_drag_hover(&mut cur, None), Some(false));
+        assert!(cur.is_none());
+        assert_eq!(update_drag_hover(&mut cur, None), None);
+    }
+
+    #[test]
+    fn drag_hover_delay_follows_motion_speed() {
+        assert_eq!(drag_hover_ms(MotionSpeed::Snappy), 180);
+        assert_eq!(drag_hover_ms(MotionSpeed::Normal), 250);
+        assert_eq!(drag_hover_ms(MotionSpeed::Relaxed), 400);
+    }
+
+    #[test]
+    fn drop_zone_only_accepts_pill_or_open_home() {
+        let home = What::Home;
+        let windows = What::Windows("telegram".into());
+        assert!(drop_zone(Some(Slot::Bar(Island::Pill)), None));
+        assert!(drop_zone(Some(Slot::Pop), Some(&home)));
+        assert!(!drop_zone(Some(Slot::Pop), Some(&windows)));
+        assert!(!drop_zone(Some(Slot::Bar(Island::Apps)), None));
+        assert!(!drop_zone(Some(Slot::Bar(Island::ShowDesktop)), None));
+        assert!(!drop_zone(None, Some(&home)));
     }
 }

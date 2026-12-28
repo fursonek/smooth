@@ -48,6 +48,8 @@ pub enum Tick {
     Tip,
     /// The pointer left a preview.
     Unhover,
+    /// Something dragged from another program rested on an app icon, preview, or Show Desktop.
+    DragHover,
     /// Nothing has come of what was started.
     Passing,
     /// Put what was chosen where the user was writing.
@@ -140,6 +142,22 @@ impl Services {
     }
 }
 
+/// What a drag hovering over the bar wants to reveal or bring forward.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DragTarget {
+    App(isize, String),
+    Overflow(isize),
+    Window(isize),
+    Desktop,
+}
+
+#[derive(Clone, Debug)]
+pub struct DragHover {
+    pub target: DragTarget,
+    pub from: Rect,
+    pub fired: bool,
+}
+
 /// How it was started.
 #[derive(Clone, Copy, Default)]
 pub struct Run {
@@ -224,6 +242,8 @@ pub struct App {
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
     pub taking: Option<crate::clips::Taking>,
+    /// Current drag-hover target on the bar or a window preview.
+    pub drag_hover: Option<DragHover>,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
     apps_at: Option<Instant>,
@@ -325,6 +345,7 @@ impl App {
             bubble: Default::default(),
             sketch: None,
             taking: None,
+            drag_hover: None,
             reveal: false,
             apps_at: None,
             apps_again: vec![],
@@ -617,6 +638,7 @@ impl App {
                     self.close(false);
                 }
             }
+            Tick::DragHover => self.drag_hover(),
             Tick::Reveal => {
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
@@ -812,7 +834,7 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
-            Ev::Drop(h, files, text) => self.dropped(h, files, text),
+            Ev::Drop(h, at, files, text) => self.dropped(h, at, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
@@ -1275,6 +1297,9 @@ impl App {
     }
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
+        self.drag_hover = None;
+        self.cancel(Tick::DragHover);
+        crate::drop::set_mode(crate::drop::DropMode::None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
