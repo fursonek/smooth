@@ -15,6 +15,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+mod snapshot;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Icon {
     pub hwnd: isize,
@@ -27,6 +29,8 @@ pub struct Icon {
     pub hidden: bool,
     callback: u32,
     version: u32,
+    /// Only entries learned from Explorer can disappear on a later scan.
+    imported: bool,
 }
 
 impl Icon {
@@ -48,18 +52,18 @@ impl Icon {
     }
 }
 
-fn pin_key(r: &Request, by_guid: bool) -> String {
-    if by_guid {
-        return format!("guid:{:032x}", r.guid);
+fn pin_key(window: isize, uid: u32, guid: u128) -> String {
+    if guid != 0 {
+        return format!("guid:{guid:032x}");
     }
-    let h = hwnd(r.hwnd);
+    let h = hwnd(window);
     if let Some(path) = crate::util::process_path(crate::wins::pid(h)) {
-        return format!("app:{}:{}", crate::util::file_stem(&path).to_lowercase(), r.uid);
+        return format!("app:{}:{uid}", crate::util::file_stem(&path).to_lowercase());
     }
     // A higher-integrity process may not allow a query for its executable.
     let mut name = [0u16; 256];
     let len = unsafe { GetClassNameW(h, &mut name) };
-    format!("class:{}:{}", String::from_utf16_lossy(&name[..len as usize]), r.uid)
+    format!("class:{}:{uid}", String::from_utf16_lossy(&name[..len as usize]))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,10 +151,19 @@ const MODIFY: u32 = 1;
 const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
 
+impl Request {
+    fn icon_guid(&self) -> u128 {
+        if self.flags & NIF_GUID.0 != 0 {
+            self.guid
+        } else {
+            0
+        }
+    }
+}
+
 /// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
 fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, removed: impl FnOnce(Icon)) -> Option<bool> {
-    let by_guid = r.flags & NIF_GUID.0 != 0 && r.guid != 0;
-    let guid = if by_guid { r.guid } else { 0 };
+    let guid = r.icon_guid();
     let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid));
     match r.what {
         DELETE => at.map(|i| {
@@ -158,19 +171,23 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             true
         }),
         SETVERSION => at.map(|i| {
+            let changed = list[i].version != r.version;
             list[i].version = r.version;
-            false
+            changed
         }),
         ADD | MODIFY => {
             if r.what == MODIFY && at.is_none() {
                 return None;
             }
             let i = at.unwrap_or_else(|| {
-                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, pin_key: pin_key(r, by_guid), ..Default::default() });
+                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, pin_key: pin_key(r.hwnd, r.uid, guid), ..Default::default() });
                 list.len() - 1
             });
             let before = list[i].clone();
             let o = &mut list[i];
+            if r.what == ADD {
+                o.imported = false;
+            }
             // A program that names its icon by GUID may leave its window out of later requests.
             // Keep the one we know, or the icon is taken for dead and removed.
             if r.hwnd != 0 {
@@ -181,6 +198,11 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             }
             if r.flags & NIF_TIP.0 != 0 {
                 o.tip = r.tip.clone();
+            }
+            if o.tip.trim().is_empty() && (r.what == ADD || r.flags & NIF_TIP.0 != 0) {
+                if let Some(path) = crate::util::process_path(window_pid(o.hwnd)) {
+                    o.tip = crate::util::file_stem(&path);
+                }
             }
             if r.flags & NIF_ICON.0 != 0 {
                 if let Some(p) = image(r.hicon) {
@@ -257,6 +279,7 @@ struct Host {
     icons: Vec<Icon>,
     post: Post<Event>,
     restart: Restart,
+    scan: snapshot::Scan,
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -423,7 +446,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut events = vec![];
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
-                    match apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _)), |i| host.restart.remember(&i, window_pid)) {
+                    let result = apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _)), |i| host.restart.remember(&i, window_pid));
+                    host.scan.note(&r, result.is_some());
+                    match result {
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
@@ -454,7 +479,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     let host = host.as_mut()?;
                     let n = host.icons.len();
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    let restarting = host.restart.wait != 0;
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
+                    if restarting && host.restart.wait == 0 && bar != 0 {
+                        refresh();
+                    }
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
                 });
                 if let Some((p, i)) = dead {
@@ -481,7 +510,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
-/// Start collecting icons. Programs are asked to send theirs again.
+/// Use the existing tray when possible. Some owners delete their icon on
+/// TaskbarCreated and only add it back after a delay, or to the other bar.
 pub fn start(post: Post<Event>) {
     if WINDOW.load(Relaxed) != 0 {
         return;
@@ -490,7 +520,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default() }));
+        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default(), scan: snapshot::Scan::default() }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -505,15 +535,52 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        let mut initial = true;
+        refresh();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            if m.hwnd.is_invalid() && matches!(m.message, SCAN | SCANNED) {
+                let mut ask = false;
+                let update = HOST.with_borrow_mut(|host| {
+                    let host = host.as_mut()?;
+                    if m.message == SCAN && host.scan.start() {
+                        return None;
+                    }
+                    let changed = host.scan.finish(&mut host.icons);
+                    ask = initial && (changed.is_none() || !host.icons.iter().any(Icon::available));
+                    initial = false;
+                    changed.unwrap_or(false).then(|| (host.post.clone(), host.icons.clone()))
+                });
+                if ask {
+                    let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+                }
+                if let Some((post, icons)) = update {
+                    post(Event::Icons(icons));
+                }
+                continue;
+            }
             DispatchMessageW(&m);
         }
         WINDOW.store(0, Relaxed);
         let _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(hi.into()));
     });
 }
+
+// Thread messages keep the taskbar's own window messages free for Explorer.
+const SCAN: u32 = WM_APP;
+const SCANNED: u32 = WM_APP + 1;
+
+/// Check for icons that went straight to Explorer while the panel was closed.
+pub fn refresh() {
+    let h = WINDOW.load(Relaxed);
+    if h != 0 {
+        unsafe {
+            let thread = GetWindowThreadProcessId(hwnd(h), None);
+            let _ = PostThreadMessageW(thread, SCAN, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 pub fn stop() {
     let h = WINDOW.load(Relaxed);
     if h != 0 {
@@ -593,7 +660,7 @@ pub fn double_click_time() -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn wire(what: u32, uid: u32, flags: u32, tip: &str) -> Vec<u8> {
+    pub(super) fn wire(what: u32, uid: u32, flags: u32, tip: &str) -> Vec<u8> {
         let mut b = vec![0u8; 8 + 956];
         let mut put = |at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
         put(0, 0x3475_3423);

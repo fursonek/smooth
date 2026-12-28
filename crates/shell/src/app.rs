@@ -1718,8 +1718,10 @@ impl App {
                         self.after(Tick::Rescan, 0);
                     }
                     Quick::Main => {
+                        tray::refresh();
                         let _ = self.to.net.send(net::Cmd::Refresh);
                     }
+                    Quick::Tray => tray::refresh(),
                     _ => {}
                 }
             }
