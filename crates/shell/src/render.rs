@@ -225,6 +225,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
+                    "call" => st.call = smooth_core::calls::next(None, &["C:\\Zoom.exe".into()], Instant::now()),
+                    "call-muted" => {
+                        st.call = smooth_core::calls::next(None, &["C:\\Zoom.exe".into()], Instant::now());
+                        st.in_use.muted = true;
+                    }
+                    "ring" => st.ring = Some(Ring { window: 0, exe: "C:\\Telegram.exe".into(), who: "Anna".into() }),
                     "volume" => st.volume_until = Some(soon),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}

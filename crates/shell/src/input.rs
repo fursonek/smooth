@@ -1061,6 +1061,7 @@ impl App {
                 // The icons only have places once Quick settings has been painted.
                 self.focus_tray = true;
             }
+            Key::Microphone => self.microphone(),
             Key::App(n, new) => {
                 // Counted along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };

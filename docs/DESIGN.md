@@ -127,6 +127,15 @@ Not everything that changes the volume is a key. A gesture on the touchpad goes 
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
 somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
 
+## Calls
+
+Windows does not say that somebody is on a call, only which programs listen to the microphone. `core/calls.rs` knows the names of those that
+are for talking; a game or a voice channel of Discord does not count. A short gap, as when the device changes, is still the same call.
+
+Most of them have no notification for a call that comes in, but a window with two buttons. `platform/ring.rs` looks at each new window of such a
+program the way a screen reader does, and presses the same button when the pill is clicked. It gives up after 120 elements, because the window
+with the chats has thousands. The microphone is switched off for all programs, and on again when the call has been over for 20 seconds.
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,

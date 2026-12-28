@@ -2,8 +2,9 @@
 #![allow(non_snake_case)] // for `IPolicyConfig`, whose names are not ours
 use crate::util::{process_path, take};
 use crate::Post;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
@@ -179,30 +180,85 @@ fn sessions(d: &IMMDevice) -> Vec<Session> {
     out
 }
 
+/// Tells of a microphone only when it is switched off or on. Its volume changes all the time while somebody talks.
+#[implement(IAudioEndpointVolumeCallback)]
+struct MuteListener(Box<dyn Fn()>, AtomicBool);
+impl IAudioEndpointVolumeCallback_Impl for MuteListener_Impl {
+    fn OnNotify(&self, d: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
+        let muted = unsafe { d.as_ref() }.is_some_and(|d| d.bMuted.as_bool());
+        if self.1.swap(muted, Relaxed) != muted {
+            self.0();
+        }
+        Ok(())
+    }
+}
+/// The microphones we have switched off, by id.
+static MUTED: Mutex<Vec<String>> = Mutex::new(vec![]);
+/// Switches off every microphone, for all programs, or those on again that were switched off here.
+pub fn mute_microphones(on: bool) {
+    crate::util::thread("mute", move || unsafe {
+        let Ok(all) = enumerator().and_then(|e| e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)) else { return };
+        let mut ours = MUTED.lock().unwrap();
+        for d in (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()) {
+            let (Ok(id), Ok(v)) = (d.GetId().map(take), d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)) else { continue };
+            let muted = v.GetMute().is_ok_and(|m| m.as_bool());
+            // Without a list it was somebody else, or an earlier run of ours.
+            if on && !muted && v.SetMute(true, std::ptr::null()).is_ok() {
+                ours.push(id);
+            } else if !on && muted && (ours.is_empty() || ours.contains(&id)) {
+                let _ = v.SetMute(false, std::ptr::null());
+            }
+        }
+        if !on {
+            ours.clear();
+        }
+    });
+}
+
+/// A microphone we listen for, with what has to be ended again.
+struct Ear {
+    manager: IAudioSessionManager2,
+    sessions: Vec<Control>,
+    volume: Option<(IAudioEndpointVolume, IAudioEndpointVolumeCallback)>,
+}
 /// Tracks which programs use a microphone.
 pub struct Ears {
     e: IMMDeviceEnumerator,
     listener: ComObject<Listener>,
     /// Our event subscriptions. Must be kept alive, and renewed on each call to `recording`.
-    held: Vec<(IAudioSessionManager2, Vec<Control>)>,
+    held: Vec<Ear>,
+    changed: Arc<dyn Fn()>,
 }
 impl Ears {
     /// `changed` is called on other threads and must return at once. After it, ask `recording` again.
     pub fn new(changed: impl Fn() + 'static) -> Result<Ears> {
-        let ears = Ears { e: enumerator()?, listener: ComObject::new(Listener(Box::new(changed))), held: vec![] };
+        let changed: Arc<dyn Fn()> = Arc::new(changed);
+        let ears = Ears {
+            e: enumerator()?,
+            listener: ComObject::new(Listener(Box::new({
+                let changed = changed.clone();
+                move || changed()
+            }))),
+            held: vec![],
+            changed,
+        };
         unsafe { ears.e.RegisterEndpointNotificationCallback(&ears.listener.to_interface::<IMMNotificationClient>())? };
         Ok(ears)
     }
+    /// Those programs, and whether all the microphones they listen to are switched off.
     /// Register before reading so we don't miss any events.
-    pub fn recording(&mut self) -> Vec<String> {
+    pub fn recording(&mut self) -> (Vec<String>, bool) {
         let (on_new, on_state): (IAudioSessionNotification, IAudioSessionEvents) = (self.listener.to_interface(), self.listener.to_interface());
-        let mut out = vec![];
+        let (mut out, mut live, mut silent) = (vec![], false, false);
         unsafe {
-            for (m, list) in self.held.drain(..) {
-                let _ = m.UnregisterSessionNotification(&on_new);
-                list.iter().for_each(|c| drop(c.0.UnregisterAudioSessionNotification(&on_state)));
+            for e in self.held.drain(..) {
+                let _ = e.manager.UnregisterSessionNotification(&on_new);
+                e.sessions.iter().for_each(|c| drop(c.0.UnregisterAudioSessionNotification(&on_state)));
+                if let Some((v, on_mute)) = &e.volume {
+                    let _ = v.UnregisterControlChangeNotify(on_mute);
+                }
             }
-            let Ok(all) = self.e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return out };
+            let Ok(all) = self.e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return (out, false) };
             for d in (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()) {
                 let Ok(m) = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
                 let _ = m.RegisterSessionNotification(&on_new);
@@ -210,13 +266,25 @@ impl Ears {
                 let _ = m.GetSessionEnumerator().and_then(|l| l.GetCount());
                 let list = controls(&d).unwrap_or_default();
                 list.iter().for_each(|c| drop(c.0.RegisterAudioSessionNotification(&on_state)));
-                out.extend(sessions(&d).into_iter().filter(|s| s.playing && !s.exe.is_empty()).map(|s| s.exe));
-                self.held.push((m, list));
+                let volume = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok().map(|v| {
+                    let changed = self.changed.clone();
+                    let muted = v.GetMute().is_ok_and(|m| m.as_bool());
+                    let on_mute: IAudioEndpointVolumeCallback = MuteListener(Box::new(move || changed()), AtomicBool::new(muted)).into();
+                    let _ = v.RegisterControlChangeNotify(&on_mute);
+                    (v, on_mute)
+                });
+                let who: Vec<String> = sessions(&d).into_iter().filter(|s| s.playing && !s.exe.is_empty()).map(|s| s.exe).collect();
+                if !who.is_empty() {
+                    let muted = volume.as_ref().is_some_and(|v| v.0.GetMute().is_ok_and(|m| m.as_bool()));
+                    (live, silent) = (live || !muted, silent || muted);
+                }
+                out.extend(who);
+                self.held.push(Ear { manager: m, sessions: list, volume });
             }
         }
         out.sort();
         out.dedup();
-        out
+        (out, silent && !live)
     }
 }
 

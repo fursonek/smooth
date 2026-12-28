@@ -318,6 +318,9 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
+            l.section(tr("Calls"));
+            l.toggle(tr("Show in the pill"), tr("Who is calling, how long you talk, and a button for the microphone"), cfg.alerts.calls, |c| c.alerts.calls ^= true);
+            l.toggle(tr("Quiet during calls"), tr("New ones wait quietly in the home panel"), cfg.alerts.quiet_calls, |c| c.alerts.quiet_calls ^= true);
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),
@@ -353,6 +356,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + A", tr("Quick settings")),
                 ("Win + N", tr("Notifications")),
                 ("Win + B", tr("Apps in the background")),
+                ("Win + Alt + K", tr("Microphone, during a call")),
                 ("Win + V", tr("What you copied")),
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Alt + Tab", tr("Switch windows")),

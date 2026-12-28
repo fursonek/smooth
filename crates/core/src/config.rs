@@ -266,6 +266,10 @@ pub struct Alerts {
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
+    /// The pill shows a call that comes in or goes on.
+    pub calls: bool,
+    /// Notifications wait until the call is over.
+    pub quiet_calls: bool,
     pub muted: Vec<String>,
 }
 
@@ -376,7 +380,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, calls: true, quiet_calls: true, muted: vec![] }
     }
 }
 impl Default for Games {

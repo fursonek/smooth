@@ -1,6 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::calls::Call;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
@@ -229,6 +230,9 @@ pub enum Act {
     /// Ask for a new version now.
     LookForUpdate,
     Update,
+    /// Take the call that comes in, or not.
+    Answer(bool),
+    Microphone,
     ColorPicker,
     Quit,
     RestartExplorer,
@@ -329,6 +333,15 @@ pub struct Shot {
     pub away: bool,
 }
 
+/// A call that has not been answered yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ring {
+    pub window: isize,
+    pub exe: String,
+    /// The title of its window.
+    pub who: String,
+}
+
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
@@ -339,6 +352,8 @@ pub enum Pill {
     Shot,
     Code,
     Timer,
+    Ring,
+    Call,
     Media,
     /// When it starts, and its title.
     Next(i64, String),
@@ -382,6 +397,12 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    /// The call that is going on, or the last one.
+    pub call: Option<Call>,
+    /// The pill stays out to tell what has become of the microphone.
+    pub told_until: Option<Instant>,
+    /// Somebody is calling.
+    pub ring: Option<Ring>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -472,6 +493,9 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            call: None,
+            ring: None,
+            told_until: None,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
@@ -597,6 +621,8 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.ring.is_some() && self.cfg.alerts.calls {
+            Pill::Ring
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
@@ -606,6 +632,8 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
+        } else if self.on_call().is_some() && self.cfg.alerts.calls {
+            Pill::Call
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
@@ -617,6 +645,9 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    pub fn on_call(&self) -> Option<&Call> {
+        self.call.as_ref().filter(|c| c.on())
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {

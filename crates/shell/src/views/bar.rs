@@ -62,7 +62,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast => 62.0,
+        Pill::Toast | Pill::Ring => 62.0,
         _ => PILL_H,
     }
 }
@@ -129,6 +129,15 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Ring => {
+                let r = st.ring.as_ref()?;
+                (format!("{}: {}", tr("Incoming call"), r.who), Act::Window(r.window))
+            }
+            Pill::Call => {
+                let exe = &st.on_call()?.exe;
+                let window = st.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(exe));
+                (format!("{}: {}", st.app_name(exe), tr("On a call")), window.map_or(Act::Toggle(What::Home), |w| Act::Window(w.hwnd)))
+            }
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -646,6 +655,59 @@ fn pill(f: &mut Flow, st: &State) {
                 let r = r.center(30.0, 30.0);
                 let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
                 ui.icon_button(r, gl, l, Act::TimerPause);
+            });
+            f.gap(8.0);
+        }
+        Pill::Ring => {
+            let Some(k) = &st.ring else { return };
+            f.gap(16.0);
+            f.add(34.0, |ui, r| ui.picture(&IconRef::App(k.exe.clone()), r.center(34.0, 34.0)));
+            f.gap(13.0);
+            let who = if k.who.is_empty() { st.app_name(&k.exe) } else { k.who.clone() };
+            let w = f.sh.measure(&who, 13.5, 600, None).0.max(f.sh.measure(tr("Incoming call"), 12.5, 400, None).0).clamp(110.0, 260.0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(&who, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+                ui.text(tr("Incoming call"), rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+            });
+            f.gap(16.0);
+            for (yes, glyph, label, colour) in [(false, g::HANG_UP, tr("Decline"), c.bad), (true, g::PHONE, tr("Answer"), c.good)] {
+                f.add(40.0, |ui, r| {
+                    let r = r.center(40.0, 40.0);
+                    ui.p.circle(r.cx(), r.cy(), 20.0, colour);
+                    ui.p.icon(glyph, r, 16.0, Color::WHITE);
+                    ui.spot(r, label, 20.0, Act::Answer(yes));
+                });
+                f.gap(10.0);
+            }
+            f.gap(2.0);
+        }
+        Pill::Call => {
+            let Some(k) = st.on_call() else { return };
+            f.gap(11.0);
+            f.add(26.0, |ui, r| ui.picture(&IconRef::App(k.exe.clone()), r.center(26.0, 26.0)));
+            f.gap(10.0);
+            let name = st.app_name(&k.exe);
+            let secs = k.since.elapsed().as_secs() as i64;
+            let off = st.in_use.muted;
+            let sub = |s: i64| format!("{} · {}", if off { tr("Microphone off") } else { tr("On a call") }, countdown(s));
+            // As wide as the widest digits, or the neighbours would move each second.
+            let widest = sub(if secs < 3600 { 48 * 60 + 48 } else { 8 * 3600 + 48 * 60 + 48 });
+            let w = f.sh.measure(&name, 13.0, 600, None).0.max(f.sh.measure(&widest, 11.5, 400, None).0).ceil() + 2.0;
+            f.add(w.clamp(60.0, 230.0), |ui, r| {
+                ui.text(&name, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(&sub(secs), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if off { c.bad } else { c.good });
+            });
+            f.add(56.0, |ui, r| ui.out.wave = Some((rect(r.x + 14.0, r.cy() - 10.0, 26.0, 20.0), c.good)));
+            f.add(30.0, |ui, r| {
+                let r = r.center(30.0, 30.0);
+                let (glyph, label) = if off { (g::MIC_OFF, tr("Turn the microphone on")) } else { (g::MIC, tr("Turn the microphone off")) };
+                if off {
+                    ui.p.circle(r.cx(), r.cy(), 15.0, c.bad);
+                    ui.p.icon(glyph, r, 14.0, Color::WHITE);
+                    ui.spot(r, label, 15.0, Act::Microphone);
+                } else {
+                    ui.icon_button(r, glyph, label, Act::Microphone);
+                }
             });
             f.gap(8.0);
         }
