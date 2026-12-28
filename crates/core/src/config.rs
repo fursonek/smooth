@@ -463,6 +463,12 @@ impl Config {
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
+    /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
+    /// must not throw away what is in use.
+    pub fn changed(text: &str) -> Option<Config> {
+        let t = text.trim_start_matches('\u{feff}');
+        (!t.trim().is_empty() && t.parse::<toml::Table>().is_ok()).then(|| Config::parse(t))
+    }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
         if t.parse::<toml::Table>().is_err() {
@@ -488,6 +494,16 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn a_file_that_is_not_whole_changes_nothing() {
+        for t in ["", " \n", "[bar", "[bar]\nhide = "] {
+            assert_eq!(Config::changed(t), None, "{t:?}");
+        }
+        assert_eq!(Config::changed("\u{feff}[bar]\nhide = \"always\"").unwrap().bar.hide, Hide::Always);
+        let c = Config::default();
+        assert_eq!(Config::changed(&toml::to_string_pretty(&c).unwrap()), Some(c));
     }
 
     #[test]

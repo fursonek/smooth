@@ -24,11 +24,11 @@ use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -71,6 +71,8 @@ pub enum Tick {
     Github,
     Limits,
     Agents,
+    /// Has somebody else changed the settings file?
+    Reread,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -229,6 +231,8 @@ pub struct App {
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
+    /// When the settings file was written that we know.
+    config_at: Option<SystemTime>,
     /// About updates, from one run to the next.
     memory: Memory,
     /// The pins the order of the apps was made for.
@@ -240,6 +244,10 @@ pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
 }
 
+fn written(path: &Path) -> Option<SystemTime> {
+    path.metadata().ok()?.modified().ok()
+}
+
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
@@ -247,6 +255,7 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
+        let config_at = written(&file("config.toml"));
         let cfg = Config::load(&file("config.toml"));
         let look = util::system_look();
         win::register()?;
@@ -328,6 +337,7 @@ impl App {
             reveal: false,
             apps_at: None,
             apps_again: vec![],
+            config_at,
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
@@ -347,6 +357,7 @@ impl App {
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
+        os::files::watch(&util::data_dir(), a.link.post(|()| Msg::DataChanged));
         a.refresh_apps();
         a.wallpaper();
         a.power();
@@ -697,6 +708,7 @@ impl App {
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
+            Tick::Reread => self.reread(),
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
             Tick::Trim => {
@@ -1045,6 +1057,8 @@ impl App {
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
+            // Whoever writes may not be done yet.
+            Msg::DataChanged => self.after(Tick::Reread, 300),
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }
@@ -2185,12 +2199,29 @@ impl App {
         self.dirty = topic::ALL;
     }
 
+    /// Take over what somebody else wrote into the settings file, and leave the file as it is. What was changed in the program
+    /// and is not written yet comes first.
+    fn reread(&mut self) {
+        let path = file("config.toml");
+        let at = written(&path);
+        if at.is_none() || at == self.config_at || self.unsaved.config {
+            return;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else { return self.after(Tick::Reread, 1000) };
+        self.config_at = at;
+        if let Some(c) = Config::changed(&text) {
+            self.set(|now| *now = c);
+            self.unsaved.config = false;
+        }
+    }
+
     pub fn save(&mut self) {
         let u = std::mem::take(&mut self.unsaved);
         let st = &self.st;
         let mut ok = true;
         if u.config {
             ok &= st.cfg.save(&file("config.toml")).is_ok();
+            self.config_at = written(&file("config.toml"));
         }
         if u.todos {
             ok &= store::save(&file("todos.json"), &st.todos).is_ok();
