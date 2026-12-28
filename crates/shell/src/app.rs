@@ -347,6 +347,9 @@ impl App {
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
+        // Windows 11's Settings app changes the wallpaper without broadcasting WM_SETTINGCHANGE, so watch
+        // where it lands too, not just the message.
+        os::wallpaper::watch(a.link.post(|()| Msg::WallpaperChanged));
         a.refresh_apps();
         a.wallpaper();
         a.power();
@@ -1163,6 +1166,7 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
+            Msg::WallpaperChanged => self.wallpaper(),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),

@@ -1,9 +1,13 @@
 //! The desktop picture: which it is, what it looks like, and changing it.
 use crate::image::{self, Pixels};
 use crate::util::take;
+use crate::watch::Source;
+use crate::Post;
 use windows::core::*;
 use windows::Win32::Foundation::RECT;
+use windows::Win32::Storage::FileSystem::{FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE};
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME};
 use windows::Win32::UI::Shell::*;
 
 fn desktop() -> Result<IDesktopWallpaper> {
@@ -114,4 +118,22 @@ pub fn choices(max: usize) -> Vec<String> {
     }
     out.truncate(max);
     out
+}
+
+/// Reports whenever the desktop picture changes, whatever changed it.
+///
+/// Changing the wallpaper in the Windows 11 Settings app does not broadcast `WM_SETTINGCHANGE` (a known
+/// Windows gap, reported by others too), so waiting for the message alone misses it. Settings does rewrite
+/// TranscodedWallpaper and the Control Panel\Desktop values; the slideshow and our own `set` do the same. Watch
+/// both places, and sleep while neither moves.
+pub fn watch(post: Post<()>) {
+    crate::util::thread("wallpaper-watch", move || {
+        let mut sources = vec![];
+        sources.extend(Source::reg(HKEY_CURRENT_USER, r"Control Panel\Desktop", REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET));
+        if let Some(a) = std::env::var_os("APPDATA") {
+            let dir = std::path::Path::new(&a).join(r"Microsoft\Windows\Themes");
+            sources.extend(Source::dir(&dir, false, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE));
+        }
+        crate::watch::wait(sources, None, std::time::Duration::from_millis(400), post);
+    });
 }
