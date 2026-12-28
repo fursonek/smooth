@@ -85,11 +85,20 @@ pub fn stamp(secs: i64) -> String {
 }
 
 pub fn clock(minutes: i64, h24: bool) -> String {
+    clock_with(minutes, None, h24)
+}
+
+pub fn clock_with_seconds(minutes: i64, seconds: i64, h24: bool) -> String {
+    clock_with(minutes, Some(seconds.rem_euclid(60)), h24)
+}
+
+fn clock_with(minutes: i64, seconds: Option<i64>, h24: bool) -> String {
     let (h, m) = (minutes / 60 % 24, minutes % 60);
+    let s = seconds.map_or_else(String::new, |s| format!(":{s:02}"));
     if h24 {
-        format!("{h}:{m:02}")
+        format!("{h}:{m:02}{s}")
     } else {
-        format!("{}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
+        format!("{}:{m:02}{s} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
     }
 }
 
@@ -146,6 +155,8 @@ mod tests {
         assert_eq!(clock(0, false), "12:00 AM");
         assert_eq!(clock(13 * 60 + 5, false), "1:05 PM");
         assert_eq!(clock(13 * 60 + 5, true), "13:05");
+        assert_eq!(clock_with_seconds(13 * 60 + 5, 9, false), "1:05:09 PM");
+        assert_eq!(clock_with_seconds(13 * 60 + 5, 9, true), "13:05:09");
         assert_eq!(countdown(3723), "1:02:03");
         assert_eq!(span(4 * 3600 + 13 * 60), "4h 13m");
         assert_eq!((span(0), span(4), span(59), span(61), exact(90)), ("0m".into(), "4s".into(), "59s".into(), "1m".into(), "1m 30s".into()));

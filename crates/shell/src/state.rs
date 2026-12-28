@@ -530,6 +530,13 @@ impl State {
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
     }
+    pub fn current_clock(&self) -> String {
+        if self.cfg.general.show_seconds {
+            smooth_core::date::clock_with_seconds(minutes(self.now), self.now.rem_euclid(60), self.h24())
+        } else {
+            self.clock(minutes(self.now))
+        }
+    }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
     }

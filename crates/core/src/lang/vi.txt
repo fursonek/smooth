@@ -550,6 +550,7 @@ h = giờ
 km/h = km/h
 24 h = 24 giờ
 12 h = 12 giờ
+Show seconds = Hiển thị giây
 4 s = 4 giây
 6 s = 6 giây
 10 s = 10 giây

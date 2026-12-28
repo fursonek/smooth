@@ -486,6 +486,13 @@ impl App {
     }
 
     /// Start and stop whatever costs something, depending on what is on show.
+    fn clock_visible(&self) -> bool {
+        let visible = self.visible && !self.game;
+        let bar = visible && self.screens.iter().any(|s| s.side == Side::Here) && self.st.cfg.bar.order.contains(&Island::Status);
+        let home = visible && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        self.st.cfg.general.show_seconds && (bar || home)
+    }
+
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -516,8 +523,10 @@ impl App {
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if home && playing || self.clock_visible() {
             self.after(Tick::Second, 1000);
+        } else {
+            self.cancel(Tick::Second);
         }
         // When does what the pill shows run out?
         let now = Instant::now();
@@ -553,6 +562,10 @@ impl App {
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
+                if self.clock_visible() {
+                    self.st.now = util::local_now();
+                    self.dirty |= topic::CLOCK;
+                }
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }

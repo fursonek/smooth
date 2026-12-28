@@ -549,6 +549,7 @@ h = sa
 km/h = km/h
 24 h = 24 saat
 12 h = 12 saat
+Show seconds = Saniyeleri göster
 4 s = 4 sn
 6 s = 6 sn
 10 s = 10 sn

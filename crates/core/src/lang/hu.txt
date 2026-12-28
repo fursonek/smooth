@@ -547,6 +547,7 @@ h = ó
 km/h = km/h
 24 h = 24 órás
 12 h = 12 órás
+Show seconds = Másodpercek megjelenítése
 4 s = 4 mp
 6 s = 6 mp
 10 s = 10 mp

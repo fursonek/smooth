@@ -546,6 +546,7 @@ h = h
 km/h = km/h
 24 h = 24 h
 12 h = 12 h
+Show seconds = Mostra secondi
 4 s = 4 s
 6 s = 6 s
 10 s = 10 s
