@@ -277,9 +277,10 @@ fn other_handler(command: &str) -> Option<&str> {
     (!name.eq_ignore_ascii_case("explorer.exe")).then_some(exe)
 }
 /// Whether the user has made a program other than Explorer the folder handler. Windows picks it when the shell opens
-/// a folder; Arke registers `Folder\shell\open\command` under the user's classes. The value is only read, never run.
+/// a folder; Arke registers `Folder\shell\open\command` under the user's classes, and the `Directory` class can carry
+/// one too. The values are only read, never run. A verb that only sets `DelegateExecute` has no command line to read.
 pub fn other_folder_handler() -> bool {
-    reg_text(HKEY_CLASSES_ROOT, r"Folder\shell\open\command", "").is_some_and(|command| other_handler(&command).is_some())
+    [r"Folder\shell\open\command", r"Directory\shell\open\command"].into_iter().filter_map(|key| reg_text(HKEY_CLASSES_ROOT, key, "")).any(|command| other_handler(&command).is_some())
 }
 /// The signed-in user's home folder.
 pub fn home() -> Option<String> {
