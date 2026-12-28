@@ -38,6 +38,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// An app icon being moved among the pins of Start.
+    StartApp(String, isize),
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -45,6 +47,7 @@ pub enum Grab {
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
+const START_DRAG: f32 = 8.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
@@ -138,6 +141,15 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
+                    (Slot::Pop, Some(key)) if far > START_DRAG && self.panel() == Some(&What::Start) => {
+                        let place = *place;
+                        self.hide_tip();
+                        self.feel(n, Slot::Pop, place, None);
+                        let order = crate::views::start::pinned(&self.st);
+                        self.st.start_drag = Some(StartDrag { id: key.clone(), order });
+                        self.grab = Grab::StartApp(key, h);
+                        self.drag_start(n, x, y);
+                    }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
@@ -172,6 +184,7 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::StartApp(..) => self.drag_start(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -475,6 +488,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::StartApp(id, _) => self.drop_start(&id),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -501,6 +515,14 @@ impl App {
             Grab::App(id, win) => {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
+                }
+            }
+            Grab::StartApp(id, win) => {
+                if self.index(win).is_some() {
+                    self.drop_start(&id);
+                } else {
+                    self.st.start_drag = None;
+                    self.dirty |= topic::VIEW;
                 }
             }
             Grab::Island(..) => {
@@ -588,6 +610,45 @@ impl App {
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
         }
+    }
+    /// The centre of every pinned tile of Start on the desktop, in the order they are drawn.
+    fn start_spots(&self, n: usize) -> Vec<(f32, f32)> {
+        let Some(s) = self.screens[n].surface(Slot::Pop) else { return vec![] };
+        s.page.dragged().into_iter().map(|(_, c)| (s.rect.x + c.0, s.rect.y + c.1)).collect()
+    }
+    /// Move the dragged tile to the slot under the pointer, if that is another one.
+    fn drag_start(&mut self, n: usize, x: f32, y: f32) {
+        let Some(d) = &self.st.start_drag else { return };
+        let Some(from) = d.order.iter().position(|id| *id == d.id) else { return };
+        let spots = self.start_spots(n);
+        if spots.len() != d.order.len() {
+            return;
+        }
+        let Some(to) = smooth_core::layout::grid_drop(&spots, from, (x, y)) else { return };
+        if to != from {
+            let mut d = self.st.start_drag.take().unwrap();
+            smooth_core::layout::move_item(&mut d.order, from, to);
+            self.st.start_drag = Some(d);
+            self.dirty |= topic::VIEW;
+        }
+    }
+    /// Let the dragged tile go: the order it is at becomes the user's from now on.
+    fn drop_start(&mut self, id: &str) {
+        let Some(d) = self.st.start_drag.take() else { return };
+        if d.id != id {
+            return;
+        }
+        let before = crate::views::start::pinned(&self.st);
+        if d.order != before {
+            self.set(|c| c.bar.start_order = d.order);
+        }
+        self.dirty |= topic::VIEW;
+    }
+    fn cancel_start_drag(&mut self) {
+        self.st.start_drag = None;
+        self.grab = Grab::None;
+        win::capture(None);
+        self.dirty |= topic::VIEW;
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
@@ -799,6 +860,10 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if matches!(self.grab, Grab::StartApp(..)) => {
+                self.cancel_start_drag();
+                return;
+            }
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {

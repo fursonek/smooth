@@ -89,6 +89,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "lyrics" => {
+            st.lyrics.open = true;
+            What::Home
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
@@ -99,6 +103,27 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-drag" => {
+            let p = crate::views::start::pinned(st);
+            if p.len() > 1 {
+                let mut order = p.clone();
+                order.swap(0, 1);
+                st.start_drag = Some(StartDrag { id: p[1].clone(), order });
+            }
+            What::Start
+        }
+        "notes-many" => {
+            for i in 3..8u32 {
+                let mut n = st.notes[0].clone();
+                n.id = i;
+                n.title = format!("Message {i}");
+                n.body = "A line of the message that came in".into();
+                n.at -= i as i64 * 60;
+                st.notes.push(n);
+            }
+            st.tab = Tab::Notes;
+            What::Home
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -572,6 +597,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         app: "MSEdge".into(),
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
+        album: "Aurora".into(),
         cover: Some(cover),
         playing: true,
         position: 83.0,
@@ -582,6 +608,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_seek: true,
         sources: 2,
     });
+    let words = "[00:05.00]City lights are fading\n[00:30.00]The long night falls around us\n[00:55.00]And the sky begins to glow\n[01:20.00]Northern lights are calling\n[01:45.00]We follow the quiet hours\n[02:30.00]Home before the morning\n";
+    st.lyrics = LyricsView { song: "demo".into(), lines: Some(Arc::new(smooth_core::lyrics::Lyrics::parse(words))), loading: false, failed: false, open: false };
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
     st.sound = os::audio::Sound {

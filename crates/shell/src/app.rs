@@ -71,6 +71,8 @@ pub enum Tick {
     Github,
     Limits,
     Agents,
+    /// Look for the words of the song that is playing.
+    Lyrics,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -688,6 +690,13 @@ impl App {
                 (self.agents_at, self.st.agents) = (None, None);
                 self.dirty |= topic::APPS | topic::PILL;
             }
+            Tick::Lyrics => {
+                if self.st.lyrics.loading {
+                    if let Some(t) = &self.st.track {
+                        jobs::lyrics(&self.link, self.st.lyrics.song.clone(), t.title.clone(), t.artist.clone(), t.album.clone(), t.duration);
+                    }
+                }
+            }
             Tick::Update => {
                 if self.st.cfg.general.updates && !self.st.update.busy() {
                     crate::update::look(&self.link);
@@ -935,6 +944,15 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                self.lyrics_changed();
+            }
+            Msg::Lyrics(key, lines) => {
+                if key == st.lyrics.song {
+                    st.lyrics.loading = false;
+                    st.lyrics.failed = lines.is_none();
+                    st.lyrics.lines = lines;
+                    self.dirty |= topic::LYRICS;
+                }
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -1054,12 +1072,13 @@ impl App {
                 st.icons.borrow_mut().remove(&id);
                 let start = st.cfg.bar.start_pins.clone().filter(|v| v.contains(&id));
                 let bar = Some(st.pins().to_vec()).filter(|v| v.contains(&id));
-                if start.is_some() || bar.is_some() {
+                if start.is_some() || bar.is_some() || st.cfg.bar.start_order.contains(&id) {
                     let without = |v: Vec<String>| v.into_iter().filter(|p| *p != id).collect::<Vec<_>>();
                     let (start, bar) = (start.map(without), bar.map(without));
                     self.set(|c| {
                         c.bar.start_pins = start.or(c.bar.start_pins.take());
                         c.bar.pins = bar.or(c.bar.pins.take());
+                        c.bar.start_order.retain(|p| p != &id);
                     });
                 }
                 self.windows();
@@ -1276,6 +1295,7 @@ impl App {
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.st.start_drag = None;
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
@@ -1747,6 +1767,7 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.st.start_drag = None;
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
@@ -1821,6 +1842,8 @@ impl App {
         }
         match e {
             notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Cleared(Some(0)) => {}
+            notify::Event::Cleared(_) => self.say(tr("Windows did not clear all notifications"), ""),
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
@@ -1835,6 +1858,29 @@ impl App {
         }
         self.dirty |= topic::NOTES;
     }
+    // The words of the song that is playing.
+
+    /// What tells one recording from another: its title, artist, album and length.
+    fn lyrics_song(t: &os::media::Track) -> String {
+        format!("{}\u{1f}{}\u{1f}{}\u{1f}{:.1}", t.title, t.artist, t.album, t.duration)
+    }
+    /// Another song is playing: forget the old words straight away and ask for the new ones
+    /// after a moment, so skipping through a list asks for none of the songs in between.
+    fn lyrics_changed(&mut self) {
+        let song = self.st.track.as_ref().filter(|_| self.st.cfg.home.lyrics && self.st.cfg.home.media).map(Self::lyrics_song).unwrap_or_default();
+        if song == self.st.lyrics.song {
+            return;
+        }
+        let open = self.st.lyrics.open;
+        self.st.lyrics = LyricsView { song: song.clone(), loading: !song.is_empty(), open, ..Default::default() };
+        if song.is_empty() {
+            self.cancel(Tick::Lyrics);
+        } else {
+            self.later(Tick::Lyrics, 1100);
+        }
+        self.dirty |= topic::LYRICS;
+    }
+
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
@@ -2181,6 +2227,9 @@ impl App {
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
+        }
+        if was.home.lyrics != now.home.lyrics || was.home.media != now.home.media {
+            self.lyrics_changed();
         }
         self.dirty = topic::ALL;
     }

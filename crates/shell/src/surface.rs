@@ -640,6 +640,21 @@ impl Page {
             _ => r,
         })
     }
+    /// The spots of the scrolled part that say they can be dragged: their id and where their
+    /// centre is on the page, scrolling included.
+    pub fn dragged(&self) -> Vec<(String, (f32, f32))> {
+        let Some(b) = &self.body else { return vec![] };
+        b.out
+            .spots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let id = s.drag.clone()?;
+                let r = self.place(Place::Body(i))?;
+                Some((id, (r.cx(), r.cy())))
+            })
+            .collect()
+    }
     /// Whether something in the scrolled part can be seen.
     pub fn in_view(&self, r: Rect) -> bool {
         self.body.as_ref().is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)

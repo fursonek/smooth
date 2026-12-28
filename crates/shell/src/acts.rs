@@ -83,9 +83,14 @@ impl App {
                 let mut v = crate::views::start::pinned(&self.st);
                 v.retain(|p| *p != id);
                 if on {
-                    v.push(id);
+                    v.push(id.clone());
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
+                self.set(|c| {
+                    c.bar.start_pins = Some(v);
+                    if !on {
+                        c.bar.start_order.retain(|p| p != &id);
+                    }
+                });
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -222,10 +227,14 @@ impl App {
             }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesClear => {
+                // The list is emptied when Windows says so (`notify::Event::All`), not before:
+                // what could not be removed has to stay on show.
                 self.to.notes(notify::Cmd::Clear);
-                self.st.notes.clear();
-                self.st.toast = None;
                 self.dirty |= topic::NOTES;
+            }
+            Act::Lyrics => {
+                self.st.lyrics.open ^= true;
+                self.dirty |= topic::LYRICS;
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {

@@ -204,6 +204,9 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    /// App ids in the order the user dragged the icons of Start into. Those not named follow
+    /// after them; ids no longer pinned are ignored. See `smooth_core::start::arrange`.
+    pub start_order: Vec<String>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
 }
@@ -231,6 +234,8 @@ impl Bar {
 #[serde(default)]
 pub struct Home {
     pub media: bool,
+    /// Words of the song that is playing, under the player.
+    pub lyrics: bool,
     pub timer: bool,
     pub stash: bool,
     pub todo: bool,
@@ -355,13 +360,14 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            start_order: vec![],
             tray_pins: vec![],
         }
     }
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, lyrics: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -450,6 +456,8 @@ impl Config {
         }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        let mut seen = std::collections::HashSet::new();
+        self.bar.start_order.retain(|i| seen.insert(i.clone()));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -552,6 +560,20 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
     }
+    #[test]
+    fn the_start_order_is_kept_with_the_settings() {
+        let mut c = Config::default();
+        c.bar.start_order = vec!["b".into(), "a".into(), "b".into()];
+        let back = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(back.bar.start_order, ["b", "a"], "the order stays, a spelling kept twice counts once");
+        // A file from before this existed reads without the field.
+        let old = Config::parse("[bar]\nstart_pins = [\"a\", \"b\"]\n");
+        assert!(old.bar.start_order.is_empty() && old.bar.start_pins == Some(vec!["a".into(), "b".into()]));
+        // A bad value costs only itself: the other settings stand.
+        let bad = Config::parse("[bar]\nstart_order = 3\nstart_pins = [\"a\"]\n");
+        assert!(bad.bar.start_order.is_empty() && bad.bar.start_pins == Some(vec!["a".into()]));
+    }
+
     #[test]
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");

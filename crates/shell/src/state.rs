@@ -195,6 +195,8 @@ pub enum Act {
     Agent(String),
     NoteDismiss(u32),
     NotesClear,
+    /// Show the lines around the one being sung, or only that one.
+    Lyrics,
     CopyCode,
     Day(Date),
     Month,
@@ -264,6 +266,28 @@ impl Timer {
     pub fn left(&self) -> Duration {
         self.paused.unwrap_or_else(|| self.ends.saturating_duration_since(Instant::now()))
     }
+}
+
+/// The words of the song that is playing: what is known about them, and whether the panel is
+/// open to more than the line being sung.
+#[derive(Clone, Debug, Default)]
+pub struct LyricsView {
+    /// Names the song these lines are for: its title, artist and length.
+    pub song: String,
+    pub lines: Option<Arc<smooth_core::lyrics::Lyrics>>,
+    /// The answer is on its way.
+    pub loading: bool,
+    /// Looking was tried and did not find words for this song.
+    pub failed: bool,
+    /// Show the lines around the one being sung as well.
+    pub open: bool,
+}
+
+/// An app icon being dragged in Start, and the order the icons would have if it were let go now.
+#[derive(Clone, Debug)]
+pub struct StartDrag {
+    pub id: String,
+    pub order: Vec<String>,
 }
 
 /// Something the pill says for a few seconds.
@@ -371,6 +395,7 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    pub lyrics: LyricsView,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
@@ -424,6 +449,8 @@ pub struct State {
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
+    /// The app of Start being dragged, with the order its icon is at now.
+    pub start_drag: Option<StartDrag>,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
     pub screen_day: i64,
@@ -461,6 +488,7 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            lyrics: LyricsView::default(),
             players: vec![],
             cover: None,
             levels: Default::default(),
@@ -506,6 +534,7 @@ impl State {
             results: vec![],
             clips: vec![],
             sort: Sort::All,
+            start_drag: None,
             selected: 0,
             screen_day: 0,
             wifi_ask: None,

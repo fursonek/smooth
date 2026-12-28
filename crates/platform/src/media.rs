@@ -17,6 +17,7 @@ pub struct Track {
     pub app: String,
     pub title: String,
     pub artist: String,
+    pub album: String,
     pub cover: Option<Arc<Pixels>>,
     pub playing: bool,
     /// Seconds at the moment `at`.
@@ -46,8 +47,8 @@ impl PartialEq for Track {
             (a, b) => a.is_none() && b.is_none(),
         };
         same_cover
-            && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
-                == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
+            && (&self.app, &self.title, &self.artist, &self.album, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
+                == (&o.app, &o.title, &o.artist, &o.album, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
             && (self.now() - o.now()).abs() < 1.5
     }
 }
@@ -197,7 +198,7 @@ impl Drop for Watch {
     }
 }
 
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usize) -> Result<Track> {
+fn read(s: &Session, song: &(String, String, String, Option<Arc<Pixels>>), sources: usize) -> Result<Track> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
@@ -211,7 +212,8 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
         app: s.SourceAppUserModelId()?.to_string(),
         title: song.0.clone(),
         artist: song.1.clone(),
-        cover: song.2.clone(),
+        album: song.2.clone(),
+        cover: song.3.clone(),
         playing,
         position: (t.Position()?.Duration as f64 / TICKS + age).max(0.0),
         duration: end.max(0.0),
@@ -240,7 +242,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         }));
         let mut watch: Option<Watch> = None;
         let mut picked: Option<String> = None;
-        let mut song = (String::new(), String::new(), None);
+        let mut song = (String::new(), String::new(), String::new(), None);
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
         let mut transports = Vec::new();
@@ -297,11 +299,12 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
                         let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
                         let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
+                        let album = p.AlbumTitle().map(|t| t.to_string()).unwrap_or_default();
                         let new = p.Thumbnail().ok().and_then(|t| cover(&t));
                         // Keep the same picture object when nothing changed, so nothing is redrawn.
-                        let keep = song.0 == title && song.1 == artist && song.2.as_deref() == new.as_ref();
+                        let keep = song.0 == title && song.1 == artist && song.2 == album && song.3.as_deref() == new.as_ref();
                         if !keep {
-                            song = (title, artist, new.map(Arc::new));
+                            song = (title, artist, album, new.map(Arc::new));
                         }
                     }
                 }

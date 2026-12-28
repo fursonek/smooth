@@ -32,6 +32,9 @@ pub enum Event {
     Denied,
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
+    /// The answer to `Cmd::Clear`: how many notifications Windows still lists. `None` when the
+    /// list could not be read at all.
+    Cleared(Option<usize>),
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
@@ -108,16 +111,42 @@ fn ask(n: &UserNotification) -> Result<Note> {
     })
 }
 
-/// Removing or clearing a notification through the listener does not always take: Windows keeps handing
+/// Removing a notification through the listener does not always take: Windows keeps handing
 /// the same ones back, so they would reappear. We remember the ids the user got rid of and leave them out
-/// until Windows drops them for good. `present` are the ids it lists now; `cleared` means the user just
-/// cleared everything.
-fn still_gone(gone: &mut HashSet<u32>, present: &[u32], cleared: bool) {
-    if cleared {
-        gone.extend(present.iter().copied());
-    }
+/// until Windows drops them for good. `present` are the ids it lists now.
+fn still_gone(gone: &mut HashSet<u32>, present: &[u32]) {
     // Once Windows forgets one, so do we, so a later notification may reuse its id.
     gone.retain(|id| present.contains(id));
+}
+
+/// Take every notification out of the centre.
+///
+/// `ClearNotifications` is the call for that, but from a program that is not installed as a package
+/// Windows 11 answers 0x80070490 ("element not found") and leaves all of them in place. Then the
+/// ones it lists are removed one at a time, which does work. Returns the ids there were and the
+/// ones it still lists afterwards; `None` when the list could not be read.
+fn clear_all(l: &UserNotificationListener) -> Option<(Vec<u32>, Vec<u32>)> {
+    let listed = |l: &UserNotificationListener| -> Option<Vec<u32>> {
+        let list = l.GetNotificationsAsync(NotificationKinds::Toast).ok()?.join().ok()?;
+        Some((&list).into_iter().filter_map(|n| n.Id().ok()).collect())
+    };
+    let before = listed(l)?;
+    if before.is_empty() {
+        return Some((before, vec![]));
+    }
+    if l.ClearNotifications().is_ok() && listed(l).is_some_and(|v| v.is_empty()) {
+        return Some((before, vec![]));
+    }
+    for id in &before {
+        let _ = l.RemoveNotification(*id);
+    }
+    let mut after = listed(l)?;
+    if !after.is_empty() {
+        // Windows can take a moment to stop listing what it has let go of.
+        std::thread::sleep(Duration::from_millis(30));
+        after = listed(l)?;
+    }
+    Some((before, after))
 }
 
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
@@ -134,8 +163,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut seen: Option<HashSet<u32>> = None;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
-        // Still to be done, if the look right after it fails.
-        let (mut cleared, mut forced) = (false, false);
+        // A look was asked for even if nothing that Windows lists has changed.
+        let mut forced = false;
         let mut looks = Looks::default();
         loop {
             // The change event only works for packaged apps, so look every now and then. Every notification
@@ -148,8 +177,18 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     looks.again();
                 }
                 Ok(Cmd::Clear) => {
-                    let _ = l.ClearNotifications();
-                    (cleared, forced) = (true, true);
+                    match clear_all(&l) {
+                        Some((before, after)) => {
+                            // Hold back what Windows still lists for a moment after letting it go.
+                            gone.extend(before.iter().filter(|id| !after.contains(id)).copied());
+                            if after.is_empty() {
+                                gone.extend(before);
+                            }
+                            post(Event::Cleared(Some(after.len())));
+                        }
+                        None => post(Event::Cleared(None)),
+                    }
+                    forced = true;
                     looks.again();
                 }
                 Ok(Cmd::Look) => looks.again(),
@@ -169,8 +208,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 continue;
             };
             let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
-            still_gone(&mut gone, &ids, cleared);
-            cleared = false;
+            still_gone(&mut gone, &ids);
             if !forced && seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
                 continue;
             }
@@ -217,19 +255,19 @@ mod tests {
     fn cleared_notifications_stay_gone_until_windows_drops_them() {
         let mut gone = HashSet::new();
         // The user clears while 1, 2 and 3 are listed: all are remembered.
-        still_gone(&mut gone, &[1, 2, 3], true);
+        gone.extend([1, 2, 3]);
         assert_eq!(gone, HashSet::from([1, 2, 3]));
         // Windows keeps handing the same ones back: still left out, so the reopened panel is empty.
-        still_gone(&mut gone, &[3, 2, 1], false);
+        still_gone(&mut gone, &[3, 2, 1]);
         assert_eq!(gone, HashSet::from([1, 2, 3]));
         // Windows finally drops 2: forgotten, the other two stay out.
-        still_gone(&mut gone, &[1, 3], false);
+        still_gone(&mut gone, &[1, 3]);
         assert_eq!(gone, HashSet::from([1, 3]));
         // A genuinely new notification is not held back.
-        still_gone(&mut gone, &[1, 3, 4], false);
+        still_gone(&mut gone, &[1, 3, 4]);
         assert!(!gone.contains(&4));
         // Once they all leave, nothing is remembered and an id may be reused.
-        still_gone(&mut gone, &[], false);
+        still_gone(&mut gone, &[]);
         assert!(gone.is_empty());
     }
 
@@ -237,9 +275,9 @@ mod tests {
     fn one_removed_notification_does_not_come_back() {
         // The user dismissed 7 while 7 and 8 were listed.
         let mut gone = HashSet::from([7]);
-        still_gone(&mut gone, &[7, 8], false);
+        still_gone(&mut gone, &[7, 8]);
         assert!(gone.contains(&7), "held back while Windows still lists it");
-        still_gone(&mut gone, &[8], false);
+        still_gone(&mut gone, &[8]);
         assert!(gone.is_empty(), "forgotten once Windows drops it");
     }
 }

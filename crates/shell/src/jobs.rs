@@ -24,6 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 pub enum Msg {
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
+    /// The words of the song named `key`, when there are any.
+    Lyrics(String, Option<Arc<smooth_core::lyrics::Lyrics>>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),
@@ -314,6 +316,53 @@ pub fn files(link: &Link, query: String) {
             }
         }
     });
+}
+
+/// What a song says: first a file the user put beside the others, then lrclib.net. `key` names
+/// the song and comes back with the answer, so a late one can be told from the song now playing.
+/// The answers of this run are kept, so the same song is asked for once.
+pub fn lyrics(link: &Link, key: String, title: String, artist: String, album: String, duration: f64) {
+    static KEPT: Mutex<Vec<(String, Option<Arc<smooth_core::lyrics::Lyrics>>)>> = Mutex::new(Vec::new());
+    if let Some(hit) = KEPT.lock().unwrap().iter().find(|k| k.0 == key) {
+        link.send(Msg::Lyrics(key, hit.1.clone()));
+        return;
+    }
+    let link = link.clone();
+    thread("lyrics", move || {
+        let got = load_lyrics(&title, &artist, &album, duration).map(Arc::new);
+        {
+            let mut kept = KEPT.lock().unwrap();
+            kept.retain(|k| k.0 != key);
+            kept.push((key.clone(), got.clone()));
+            if kept.len() > 32 {
+                kept.remove(0);
+            }
+        }
+        link.send(Msg::Lyrics(key, got));
+    });
+}
+
+/// A file in `Smooth/lyrics` named after the song, or the answer of lrclib.net. Only timed
+/// words are of use.
+fn load_lyrics(title: &str, artist: &str, album: &str, duration: f64) -> Option<smooth_core::lyrics::Lyrics> {
+    let name = |s: &str| s.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect::<String>().trim().to_string();
+    let (t, a) = (name(title), name(artist));
+    let mut names = vec![format!("{a} - {t}.lrc"), format!("{t} - {a}.lrc"), format!("{t}.lrc")];
+    names.retain(|n| n != " - .lrc" && n != ".lrc");
+    let dir = data_dir().join("lyrics");
+    for n in names {
+        if let Ok(bytes) = std::fs::read(dir.join(n)) {
+            let l = smooth_core::lyrics::Lyrics::parse(&smooth_core::lyrics::decode(&bytes));
+            if !l.is_empty() {
+                return Some(l);
+            }
+        }
+    }
+    let body = os::web::get(&smooth_core::lyrics::search_url(title, artist, album)).ok()?;
+    let found = smooth_core::lyrics::search_results(&body);
+    let best = smooth_core::lyrics::choose(&found, title, artist, duration)?;
+    let l = smooth_core::lyrics::Lyrics::parse(best.synced.as_deref()?);
+    (!l.is_empty()).then_some(l)
 }
 
 pub fn weather(link: &Link, t: &Town) {

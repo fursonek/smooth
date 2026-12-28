@@ -76,6 +76,23 @@ pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {
     i
 }
 
+/// Where a thing dragged in a grid belongs, in reading order. `spots` are the centres of every
+/// slot in order, the dragged one included: the pointer takes the nearest one. `None` when the
+/// pointer is not over any slot (far outside, or in a gap wider than half a cell), so letting go
+/// there leaves the order as it was.
+pub fn grid_drop(spots: &[(f32, f32)], from: usize, at: (f32, f32)) -> Option<usize> {
+    if spots.is_empty() || from >= spots.len() {
+        return None;
+    }
+    let d_at = |c: &(f32, f32)| (c.0 - at.0).powi(2) + (c.1 - at.1).powi(2);
+    let gap = |a: &(f32, f32), b: &(f32, f32)| (a.0 - b.0).powi(2) + (a.1 - b.1).powi(2);
+    let best = (0..spots.len()).min_by(|a, b| d_at(&spots[*a]).total_cmp(&d_at(&spots[*b]))).unwrap_or(from);
+    // The nearest neighbour tells how wide a slot is. Beyond three quarters of it there is nothing.
+    let near = (0..spots.len()).filter(|i| *i != from).map(|i| gap(&spots[from], &spots[i]).sqrt()).fold(f32::INFINITY, f32::min);
+    let limit = if near.is_finite() { near * 0.75 } else { f32::INFINITY };
+    (d_at(&spots[best]).sqrt() <= limit).then_some(best)
+}
+
 pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize) {
     if from != to && from < v.len() && to < v.len() {
         let x = v.remove(from);

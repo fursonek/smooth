@@ -13,12 +13,18 @@ const ROW: f32 = 50.0;
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
 
-/// What is pinned in Start: the user's choice, or else the taskbar's pins.
+/// What is pinned in Start: the user's choice, or else the taskbar's pins, in the order the user
+/// dragged them into (see `smooth_core::start`). While something is dragged, the order it would
+/// leave behind is shown in its place.
 pub fn pinned(st: &State) -> Vec<String> {
-    match &st.cfg.bar.start_pins {
+    if let Some(d) = &st.start_drag {
+        return d.order.clone();
+    }
+    let pins = match &st.cfg.bar.start_pins {
         Some(p) => p.clone(),
         None => st.pins().to_vec(),
-    }
+    };
+    smooth_core::start::arrange(&st.cfg.bar.start_order, &pins)
 }
 /// The apps listed below the pins.
 fn listed(st: &State) -> &[smooth_platform::apps::App] {
@@ -90,10 +96,19 @@ fn recent(st: &State) -> usize {
     }
 }
 
-fn tile(ui: &mut Ui, r: Rect, id: &str) {
+fn tile(ui: &mut Ui, r: Rect, id: &str, drag: bool) {
     let name = ui.st.app_name(id);
     let q = r.inset(4.0, 3.0);
+    if drag && ui.st.start_drag.as_ref().is_some_and(|d| d.id == id) {
+        // What is being carried stands out, and the slot it is over is marked.
+        ui.p.fill(q, 14.0, ui.c.accent.alpha(0.16));
+        ui.out.ring = Some((q, 14.0));
+    }
     ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+    if drag {
+        // Left-button drag reorders it among the pins; a click still starts the app.
+        ui.out.spots.last_mut().unwrap().drag = Some(id.into());
+    }
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
     ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
     ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
@@ -109,7 +124,7 @@ pub fn body(ui: &mut Ui) {
     }
     for row in pins.chunks(COLS) {
         for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, id);
+            tile(ui, r, id, true);
         }
     }
     if recent(st) > 0 {
@@ -131,7 +146,7 @@ pub fn body(ui: &mut Ui) {
     }
     for row in listed(st).chunks(COLS) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, &app.id);
+            tile(ui, r, &app.id, false);
         }
     }
 }

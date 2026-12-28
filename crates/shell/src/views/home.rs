@@ -11,6 +11,60 @@ use smooth_core::{rect, Rect};
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+/// Room the words take under the player: one line, three when open, or a note about them.
+const LYRIC_ONE: f32 = 26.0;
+const LYRIC_ALL: f32 = 64.0;
+const LYRIC_STATE: f32 = 22.0;
+
+fn lyrics_height(st: &State) -> f32 {
+    if !st.cfg.home.lyrics || st.track.is_none() || st.lyrics.song.is_empty() {
+        return 0.0;
+    }
+    match &st.lyrics.lines {
+        Some(l) if !l.is_empty() => {
+            if st.lyrics.open {
+                LYRIC_ALL
+            } else {
+                LYRIC_ONE
+            }
+        }
+        _ => LYRIC_STATE,
+    }
+}
+
+fn lyric_say(ui: &mut Ui, s: &str, r: Rect, size: f32, weight: u16, color: smooth_core::color::Color) {
+    let style = Ui::style(size, weight, color, Align::Center);
+    if ui.p.measure(s, size, weight) > r.w && ui.st.cfg.look.marquee && ui.st.look.animations {
+        ui.out.marquee = Some((r, s.to_string(), style));
+    } else {
+        ui.p.text(s, r, style);
+    }
+}
+
+fn lyric_block(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    ui.spot(r, tr("Lyrics"), 10.0, Act::Lyrics);
+    if let Some(lines) = &st.lyrics.lines {
+        if !lines.is_empty() {
+            let i = st.track.as_ref().and_then(|t| lines.line_at(t.now())).unwrap_or(0);
+            if st.lyrics.open {
+                let h = r.h / 3.0;
+                if i > 0 {
+                    lyric_say(ui, &lines.lines[i - 1].text, rect(r.x, r.y, r.w, h), 12.0, 400, c.faint);
+                }
+                lyric_say(ui, &lines.lines[i].text, rect(r.x, r.y + h, r.w, h), 14.0, 600, c.accent);
+                if i + 1 < lines.lines.len() {
+                    lyric_say(ui, &lines.lines[i + 1].text, rect(r.x, r.y + 2.0 * h, r.w, h), 12.0, 400, c.faint);
+                }
+            } else {
+                lyric_say(ui, &lines.lines[i].text, r, 13.0, 600, c.accent);
+            }
+            return;
+        }
+    }
+    let text = if st.lyrics.loading { tr("Looking for lyrics…") } else { tr("No lyrics") };
+    ui.center(text, r, 12.5, 400, c.faint);
+}
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -42,7 +96,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
+        y += 116.0 + lyrics_height(st) + 10.0;
     }
     if h.timer {
         y += 52.0 + 10.0;
@@ -79,7 +133,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+        media(ui, a.cut_top(116.0 + lyrics_height(st)));
         a.cut_top(10.0);
     }
     if h.timer {
@@ -105,6 +159,12 @@ pub fn draw(ui: &mut Ui) {
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
             list.cut_bottom(6.0);
+        } else if on == Tab::Notes && rows(st, on) > 0 {
+            // Pinned below the list: with three or more notifications the old place at the end
+            // of the scrolled list was out of sight. It leaves with the last notification.
+            let clear = list.cut_bottom(30.0).center(160.0, 26.0);
+            list.cut_bottom(4.0);
+            ui.button(clear, Some(g::DELETE), tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
         let rows = rows(st, on);
         if rows == 0 {
@@ -119,7 +179,7 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
+            let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
     }
@@ -148,6 +208,7 @@ fn media(ui: &mut Ui, r: Rect) {
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
+    let footer = (lyrics_height(st) > 0.0).then(|| a.cut_bottom(lyrics_height(st)));
     let cover = a.cut_left(92.0);
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
@@ -196,6 +257,9 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    if let Some(f) = footer {
+        lyric_block(ui, f);
+    }
 }
 
 pub(super) fn transport_keys(
@@ -346,7 +410,6 @@ pub fn body(ui: &mut Ui) {
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
     }
 }
