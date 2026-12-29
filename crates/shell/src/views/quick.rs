@@ -35,10 +35,32 @@ pub(super) fn toggle_pin(key: String) -> Act {
 
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let tip = tray_label(ui.st, i);
+    let key = ui.st.tray[i].pin_key.clone();
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
+    s.tray = Some(key);
     ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+}
+
+/// The pin button in the corner of a background icon. It is always available to the keyboard and
+/// screen readers, but only drawn on hover, on focus or when pinned.
+fn tray_pin(ui: &mut Ui, i: usize, q: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let key = st.tray[i].pin_key.clone();
+    let on = st.cfg.bar.tray_pins.contains(&key);
+    let r = rect(q.right() - 14.0, q.y - 1.0, 15.0, 15.0);
+    let pointed = [&st.tray_pointed, &st.tray_focused].iter().any(|k| k.as_deref() == Some(&*key));
+    if on || pointed {
+        ui.p.circle(r.cx(), r.cy(), r.w / 2.0, if on { c.accent } else { c.raised });
+        ui.p.icon(g::PIN, r, 9.0, if on { c.on_accent } else { c.text });
+    }
+    let label = if on { tr("Unpin from the bar") } else { tr("Pin to the bar") };
+    let s = ui.spot(r, &format!("{label}: {}", tray_label(st, i)), r.w / 2.0, toggle_pin(key.clone()));
+    s.role = Role::Toggle(on);
+    s.alt = Act::TrayMenu(i);
+    s.tip = Some(label.into());
+    s.tray = Some(key);
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     let all = || st.screens.first().filter(|_| st.cfg.quick.all_screens);
@@ -441,7 +463,9 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.text(tr("In the background"), heading, 12.5, 600, c.dim);
         for row in icons.chunks(TRAY_COLS) {
             for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
-                tray_icon(ui, *i, r.center(38.0, 38.0));
+                let q = r.center(38.0, 38.0);
+                tray_icon(ui, *i, q);
+                tray_pin(ui, *i, q);
             }
         }
         a.cut_top(8.0);

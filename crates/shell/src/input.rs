@@ -298,6 +298,12 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
+        // Show the pin button on the hovered icon.
+        let icon = spot.as_ref().filter(|_| !matches!(hit, Some((_, Slot::Bar(Island::Tray), _)))).and_then(|s| s.tray.clone());
+        if self.st.tray_pointed != icon {
+            self.st.tray_pointed = icon;
+            self.dirty |= topic::VIEW;
+        }
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
@@ -1208,6 +1214,11 @@ impl App {
             }
         }
         self.focus = f;
+        let icon = f.and_then(|(w, slot, p)| self.screens[self.index(w)?].spot(slot, p)?.0.tray.clone());
+        if self.st.tray_focused != icon {
+            self.st.tray_focused = icon;
+            self.dirty |= topic::VIEW;
+        }
         if let Some((w, slot, p)) = f {
             if let Some(n) = self.index(w) {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.focus(cx, &s.what.clone(), Some(p)));

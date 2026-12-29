@@ -458,6 +458,9 @@ pub struct State {
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// The tray icon the pointer is on in a panel, and the one the keyboard is on.
+    pub tray_pointed: Option<String>,
+    pub tray_focused: Option<String>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -603,6 +606,8 @@ impl State {
             volume_until: None,
             song_until: None,
             tray: vec![],
+            tray_pointed: None,
+            tray_focused: None,
             weather: None,
             towns: vec![],
             events: vec![],
