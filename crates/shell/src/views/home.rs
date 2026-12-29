@@ -428,11 +428,6 @@ fn timer(ui: &mut Ui, r: Rect) {
             a.cut_right(6.0);
         }
     }
-    let parsed = smooth_core::quickadd::duration(st.draft(Field::Timer));
-    if let Some(secs) = parsed {
-        ui.icon_button(a.cut_right(30.0), g::PLAY, tr("Set a timer"), Act::Timer(secs));
-        a.cut_right(4.0);
-    }
     ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
     ui.icon_button(a.cut_left(24.0).center(28.0, 28.0), g::TIMER, tr("Stopwatch"), Act::Stopwatch).tip = Some(tr("Stopwatch").into());
     a.cut_left(4.0);
@@ -719,6 +714,15 @@ mod tests {
         assert_eq!(all, Some(vec![1, 3, 4, 5]), "what cannot be seen goes as well");
         st.unfolded = st.note_rows()[0].group.clone();
         assert_eq!(shown(&st), [1, 3, 4, 5, 2]);
+    }
+    #[test]
+    fn a_typed_time_has_one_button_to_start_it() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        st.drafts.insert(Field::Timer, smooth_core::edit::TextBox::new("1h 30"));
+        let out = easel.draw(&st, ctx, size(&st, ctx), draw);
+        let buttons: Vec<_> = out.spots.iter().filter(|s| s.label == tr("Set a timer") && s.role != Role::Field).map(|s| &s.act).collect();
+        assert!(matches!(buttons[..], [Act::Submit(Field::Timer)]), "{} buttons", buttons.len());
     }
     #[test]
     fn the_list_grows_with_what_waits_in_it() {
