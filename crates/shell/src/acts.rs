@@ -250,6 +250,9 @@ impl App {
             }
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
+                if id == crate::views::bar::START {
+                    c.bar.start_button = smooth_core::config::StartButton::Smooth;
+                }
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
