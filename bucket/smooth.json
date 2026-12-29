@@ -1,0 +1,64 @@
+{
+    "version": "0.7.1",
+    "description": "A bar, home panel, Start and window switcher for Windows 11, written in Rust",
+    "homepage": "https://github.com/fursonek/smooth",
+    "license": "GPL-3.0-only",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/fursonek/smooth/releases/download/v0.7.1/smooth.exe",
+            "hash": "6dffd3ca52b0dbb9ea70efc86d2f6f89399670c76a97ab0f85f299c4136424d0",
+            "bin": "smooth.exe",
+            "shortcuts": [
+                [
+                    "smooth.exe",
+                    "Smooth"
+                ]
+            ]
+        },
+        "arm64": {
+            "url": "https://github.com/fursonek/smooth/releases/download/v0.7.1/smooth-arm64.exe",
+            "hash": "fc9eb96f8df5fd26de44c559efa66b889602f4a3f59085d815d1c97b25693456",
+            "bin": [
+                [
+                    "smooth-arm64.exe",
+                    "smooth"
+                ]
+            ],
+            "shortcuts": [
+                [
+                    "smooth-arm64.exe",
+                    "Smooth"
+                ]
+            ]
+        }
+    },
+    "pre_uninstall": [
+        "if (Get-Process smooth, smooth-arm64 -ErrorAction SilentlyContinue) {",
+        "    $exe = if ($architecture -eq 'arm64') { \"$dir\\smooth-arm64.exe\" } else { \"$dir\\smooth.exe\" }",
+        "    if (Test-Path $exe) {",
+        "        & $exe --quit | Out-Null",
+        "        Start-Sleep -Milliseconds 400",
+        "        & $exe --restore | Out-Null",
+        "    }",
+        "}"
+    ],
+    "notes": [
+        "Run 'smooth --try' to test alongside the Windows taskbar without replacing it or taking keys.",
+        "Run 'smooth --quit' to exit, or 'smooth --restore' if the Windows taskbar needs to be restored.",
+        "Settings and data are stored in %LOCALAPPDATA%\\Smooth."
+    ],
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/fursonek/smooth/releases/download/v$version/smooth.exe"
+            },
+            "arm64": {
+                "url": "https://github.com/fursonek/smooth/releases/download/v$version/smooth-arm64.exe"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS.txt"
+        }
+    }
+}
