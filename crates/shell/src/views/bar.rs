@@ -86,7 +86,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
-            Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            Island::Ai | Island::Receivers => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -103,6 +103,7 @@ pub fn meters(st: &State) -> [(u32, String); 3] {
 fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
+        Island::Receivers => batteries(st).iter().map(|d| format!("{}  {}", d.name, d.value())).collect::<Vec<_>>().join("   ·   "),
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
@@ -144,6 +145,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
+        Island::Receivers => Some((super::settings::island_name(i).into(), Act::Toggle(What::Widget(i)))),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
@@ -257,6 +259,54 @@ pub fn battery_color(b: &smooth_platform::power::Battery, c: &Palette, rest: Col
         c.good
     } else {
         rest
+    }
+}
+
+pub(super) struct BatteryRow<'a> {
+    pub name: &'a str,
+    pub kind: DeviceKind,
+    pub percent: Option<u8>,
+    pub charging: bool,
+    pub wireless: bool,
+}
+
+impl BatteryRow<'_> {
+    pub fn value(&self) -> String {
+        self.percent.map_or_else(|| "—".into(), smooth_core::i18n::percent)
+    }
+    pub fn ring(&self, ui: &Ui, r: Rect, radius: f32) {
+        let c = ui.c;
+        let col = match self.percent {
+            None => c.track,
+            Some(_) if self.charging => c.good,
+            Some(v) if v <= Status::LOW => device_color(v, &c),
+            _ => c.accent,
+        };
+        ui.p.ring(r.cx(), r.cy(), radius, 2.4, self.percent.unwrap_or(0) as f32 / 100.0, col, c.track);
+        ui.p.icon(self.glyph(), r, radius, c.dim);
+    }
+    pub fn glyph(&self) -> char {
+        // Windows reports some wireless microphones as headsets.
+        if self.name.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("DJI Mic")) {
+            g::MIC
+        } else {
+            device_glyph(self.kind)
+        }
+    }
+}
+
+pub(super) fn batteries(st: &State) -> Vec<BatteryRow<'_>> {
+    let usb = st.receivers.iter().map(|d| BatteryRow { name: d.name, kind: d.kind, percent: d.level.map(|v| v.percent), charging: d.level.is_some_and(|v| v.charging), wireless: true });
+    let bt = st.net.devices.iter().filter(|d| d.connected).map(|d| BatteryRow { name: &d.name, kind: d.kind, percent: d.battery, charging: false, wireless: false });
+    usb.chain(bt).collect()
+}
+
+pub(super) fn battery_layout(count: usize) -> (bool, f32) {
+    match count {
+        0..=3 => (true, 9.0),
+        4 => (false, 7.0),
+        5 => (false, 5.0),
+        _ => (false, 3.0),
     }
 }
 
@@ -454,6 +504,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     f.gap(10.0);
     match i {
+        Island::Receivers => {
+            let list = batteries(st);
+            let (numbers, gap) = battery_layout(list.len());
+            if list.is_empty() {
+                f.icon(g::BATTERY[0], 16.0, c.dim);
+            }
+            for (n, d) in list.iter().enumerate() {
+                if n != 0 {
+                    f.gap(gap);
+                }
+                f.add(24.0, |ui, r| d.ring(ui, r, 11.0));
+                if numbers {
+                    f.gap(7.0);
+                    f.sized(&d.value(), &percent(1.0), 13.0, 600, if d.percent.is_some() { c.text } else { c.dim });
+                }
+            }
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };

@@ -90,6 +90,7 @@ pub enum Tick {
     Night,
     /// Read the batteries of the devices with a ring.
     Devices,
+    BatteriesReady,
     Weather,
     Calendars,
     Github,
@@ -287,6 +288,7 @@ pub struct App {
     visible: bool,
     /// How often the computer was measured since the numbers came into view.
     looks: u32,
+    receivers: Option<Sender<()>>,
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
@@ -437,6 +439,7 @@ impl App {
             xbox: false,
             visible: true,
             looks: 0,
+            receivers: None,
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
@@ -662,6 +665,14 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
+        if self.st.cfg.bar.zone(Island::Receivers).is_some() {
+            if self.receivers.is_none() {
+                self.receivers = os::receivers::watch(self.link.post(Msg::Receivers));
+            }
+        } else if self.receivers.take().is_some() {
+            self.st.receivers = Default::default();
+            self.dirty |= topic::RECEIVERS;
+        }
         let measured = |i: Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
         if let Some(ms) = measure_every(self.shows(measured), widget.is_some_and(measured), self.game, self.looks) {
             if !self.waiting(Tick::Stats) {
@@ -863,6 +874,10 @@ impl App {
                 }
                 self.st.night = os::night::get();
                 self.dirty |= topic::POWER;
+            }
+            Tick::BatteriesReady => {
+                self.st.refreshing_batteries = false;
+                self.dirty |= topic::RECEIVERS;
             }
             Tick::Devices => {
                 let _ = self.to.net.send(net::Cmd::Devices);
@@ -1120,6 +1135,17 @@ impl App {
             30_000
         }
     }
+    pub fn refresh_batteries(&mut self) {
+        if self.st.refreshing_batteries {
+            return;
+        }
+        let _ = self.to.net.send(net::Cmd::Devices);
+        if self.receivers.as_ref().is_some_and(|tx| tx.send(()).is_ok()) {
+            self.st.refreshing_batteries = true;
+            self.dirty |= topic::RECEIVERS;
+            self.later(Tick::BatteriesReady, 6500);
+        }
+    }
     /// One has connected or left, or may have. See to it after `ms`.
     fn device_came(&mut self, ms: u64) {
         (self.devices.next, self.devices.fresh) = (Instant::now() + Duration::from_millis(ms), true);
@@ -1128,12 +1154,13 @@ impl App {
     }
     /// The rings for batteries hear at once who comes and goes. What is left in them is read now and then, while they are seen.
     fn look_at_devices(&mut self) {
-        let on = self.st.cfg.status.devices && self.visible;
+        let battery_widget = self.st.cfg.bar.zone(Island::Receivers).is_some();
+        let on = (self.st.cfg.status.devices || battery_widget) && self.visible;
         if on != self.devices.watched {
             (self.devices.watched, self.devices.next) = (on, Instant::now());
             let _ = self.to.net.send(net::Cmd::WatchDevices(on));
         }
-        if on && self.shows(|i| i == Island::Status) && !self.game {
+        if on && (battery_widget || self.shows(|i| i == Island::Status)) && !self.game {
             self.at(Tick::Devices, self.devices.next);
         } else {
             self.cancel(Tick::Devices);
@@ -1292,6 +1319,15 @@ impl App {
                 } else {
                     self.cancel(Tick::Song);
                     self.track(t);
+                }
+            }
+            Msg::Receivers((v, manual)) => {
+                if self.receivers.is_some() && st.receivers != v {
+                    st.receivers = v;
+                    self.dirty |= topic::RECEIVERS;
+                }
+                if manual && st.refreshing_batteries {
+                    self.later(Tick::BatteriesReady, 450);
                 }
             }
             Msg::Levels(v) => {
@@ -2217,6 +2253,9 @@ impl App {
                 }
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
+            What::Widget(Island::Receivers) => {
+                let _ = self.to.net.send(net::Cmd::Devices);
+            }
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {

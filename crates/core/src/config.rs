@@ -112,6 +112,7 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    Receivers,
     Memory,
     Cpu,
     Disk,
@@ -129,6 +130,7 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::Receivers,
         Island::Memory,
         Island::Cpu,
         Island::Disk,
@@ -885,6 +887,23 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn receiver_island_round_trip() {
+        let mut c = Config::parse(
+            r#"[bar]
+order = ["disk", "memory", "status", "pill", "apps"]"#,
+        );
+        let was = c.bar.order.clone();
+        assert_eq!(c.bar.zone(Island::Receivers), None);
+        c.bar.move_to(Island::Receivers, Zone::Middle, Some(Island::Memory));
+        let mut c = Config::parse(&toml::to_string(&c).unwrap());
+        assert_eq!(c.bar.order[2], Island::Receivers);
+        c.bar.put(Island::Receivers, Some(Zone::Left));
+        assert_eq!(c.bar.order, was);
+        assert_eq!(c.bar.left, [Island::Receivers]);
+        c.bar.put(Island::Receivers, None);
+        assert_eq!(c.bar.zone(Island::Receivers), None);
+    }
     #[test]
     fn tiles_from_another_version_do_not_take_the_others_along() {
         use Tile::*;
