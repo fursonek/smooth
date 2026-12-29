@@ -1295,7 +1295,7 @@ impl Default for Alerts {
             codes: true,
             over_full: false,
             seconds: 6,
-            sound: AlertSound::Soft,
+            sound: AlertSound::Off,
             sound_volume: 0.7,
             agents: Agents::Off,
             copilot: Agents::Off,
@@ -1917,7 +1917,7 @@ mod tests {
     #[test]
     fn alert_sound_defaults_round_trip_and_clamping() {
         let d = Config::default();
-        assert_eq!(d.alerts.sound, AlertSound::Soft);
+        assert_eq!(d.alerts.sound, AlertSound::Off);
         assert!((d.alerts.sound_volume - 0.7).abs() < 1e-6);
         for (name, expected) in
             [("off", AlertSound::Off), ("soft", AlertSound::Soft), ("chime", AlertSound::Chime), ("drop", AlertSound::Drop), ("bell", AlertSound::Bell), ("system", AlertSound::System)]
