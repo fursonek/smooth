@@ -376,6 +376,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.reserve_space",
             "bar.distance",
             "bar.backing",
+            "bar.window_colours",
             "bar.locked",
             "bar.scrolling",
         ],
@@ -697,9 +698,12 @@ fn bar(l: &mut List) {
     l.pick(tr("Islands"), "", &[(tr("Middle"), Layout::Middle), (tr("As in Windows"), Layout::Windows)].map(|(name, to)| (name, now == Some(to), layout(to))));
     l.pick(
         tr("Background behind the bar"),
-        tr("One strip of glass from side to side"),
+        if cfg.bar.backing == Backing::Filled && cfg.bar.window_colours { "" } else { tr("One strip of glass from side to side") },
         picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
     );
+    if cfg.bar.backing == Backing::Filled {
+        l.toggle(tr("Extend window colours"), tr("Fill the reserved space using colours sampled at the window edge"), cfg.bar.window_colours, |c| c.bar.window_colours ^= true);
+    }
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
     if !cfg.bar.edge.upright() {

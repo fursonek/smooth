@@ -290,8 +290,15 @@ screen.
 
 A bar can lie on one strip of glass from side to side, always or while a window fills the screen. The strip is exactly as high as what is
 reserved, so no line of the desktop shows between it and a maximised window. The islands on it give up glass, shadow and rim of their own
-(`Glass::bare`) and move to the middle of the strip; a panel that grows out of one has them back while it is open. Next to something full screen
-there is no strip, and without the setting it is not even built.
+(`Glass::over_strip`) and move to the middle of the strip. A panel that grows out of one has them back while it is open. Next to something
+full screen there is no strip, and without the setting it is not even built.
+
+With `bar.window_colours` enabled under `When maximised`, a monitor with reserved space can extend the colours of the adjoining window.
+The ordinary window check schedules a narrow sample only while the edge is clear of Smooth's own surfaces. A worker checks the window
+and capture protection, reads a strip 10 to 32 pixels deep, reduces it to median colours and discards the pixels. Only the palette goes back
+to the shell. The monitor, window, strip bounds and request time must still match. Two small composition surfaces fade between changed
+palettes. Islands keep their own tint and rim. Glass remains the fallback when sampling is unavailable, in a contrast theme or when saving power.
+
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 

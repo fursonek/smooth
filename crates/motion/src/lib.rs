@@ -140,6 +140,13 @@ pub enum Speed {
     Snappy,
 }
 
+pub const EXPO: f32 = 10.0 * std::f32::consts::LN_2;
+
+/// Normalize the exponential to land exactly at 1 without a final jump.
+pub fn ease_out_expo(t: f32) -> f32 {
+    (-EXPO * t.clamp(0.0, 1.0)).exp_m1() / (-EXPO).exp_m1()
+}
+
 /// Every duration and spring in the shell comes from here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Motion {
@@ -192,6 +199,9 @@ impl Motion {
     }
     pub fn content_out(&self) -> Duration {
         self.time(80.0)
+    }
+    pub fn edge_tint(&self) -> Duration {
+        self.time(470.0)
     }
     pub fn popover(&self) -> Duration {
         self.time(140.0)

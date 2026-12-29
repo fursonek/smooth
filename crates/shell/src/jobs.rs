@@ -124,6 +124,7 @@ pub enum Msg {
     Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
     /// The wallpaper may have changed.
     DesktopChanged,
+    WindowColours(os::edge::Sample, Instant, Option<Vec<u8>>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
     /// The drives that can be pulled out.
@@ -286,6 +287,20 @@ pub fn reads(link: &Link) {
 pub fn words(link: &Link, path: String) {
     let link = link.clone();
     thread("words", move || link.send(Msg::Words(os::ocr::read(&path).map(|l| read_text(&l)).map_err(|e| e.message()))));
+}
+
+/// Screen reads may wait for the GPU. Only start the worker when a monitor needs a palette.
+pub fn window_colours(link: &Link) -> Sender<(os::edge::Sample, Instant)> {
+    let (tx, rx) = channel::<(os::edge::Sample, Instant)>();
+    let link = link.clone();
+    thread("window colours", move || {
+        for (sample, at) in rx {
+            if at.elapsed() < Duration::from_secs(1) {
+                link.send(Msg::WindowColours(sample, at, sample.capture()));
+            }
+        }
+    });
+    tx
 }
 
 /// Measures the computer when asked. `None`: nobody looks any more.

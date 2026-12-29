@@ -264,6 +264,7 @@ pub struct App {
     pub motion: Motion,
     pub run: Run,
     pub link: Link,
+    colours: Option<Sender<(os::edge::Sample, Instant)>>,
     rx: Receiver<Msg>,
     host: isize,
     pub to: Services,
@@ -479,6 +480,7 @@ impl App {
             motion: Motion::default(),
             run,
             link,
+            colours: None,
             rx,
             host,
             to,
@@ -1566,6 +1568,15 @@ impl App {
         let st = &mut self.st;
         match m {
             Msg::Key(k) => self.key(k),
+            Msg::WindowColours(sample, at, palette) => {
+                if self.use_window_colours() {
+                    if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == sample.monitor) {
+                        if s.extend(&self.st, sample, at, palette, self.motion).unwrap_or(false) {
+                            self.dirty |= topic::VIEW;
+                        }
+                    }
+                }
+            }
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
@@ -2465,6 +2476,10 @@ impl App {
         }
     }
 
+    fn use_window_colours(&self) -> bool {
+        self.st.cfg.bar.window_colours && self.st.cfg.bar.backing == Backing::Filled && self.visible && !self.game && !self.xbox && !self.st.saving() && self.st.contrast.is_none()
+    }
+
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
@@ -2486,13 +2501,6 @@ impl App {
                 || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::lies_over(h, s.input))
             {
                 covered.push(s.m.id);
-            }
-        }
-        for s in &mut self.screens {
-            // What is full screen has no bar next to it.
-            let filled = self.st.cfg.bar.backing == Backing::Filled && !covered.contains(&s.m.id) && self.st.wins.iter().any(|w| !w.minimized && wins::fills(w.hwnd, s.m.id));
-            if std::mem::replace(&mut s.filled, filled) != filled {
-                self.dirty |= topic::VIEW;
             }
         }
         let front_is_game = !covered.is_empty() && {
@@ -2528,6 +2536,31 @@ impl App {
             } else {
                 self.after(Tick::Look, 400);
             }
+        }
+        let colours = self.use_window_colours();
+        if !colours {
+            self.colours = None;
+        }
+        let mut again = false;
+        let now = Instant::now();
+        for s in &mut self.screens {
+            // What is full screen has no bar next to it.
+            let window = (self.st.cfg.bar.backing == Backing::Filled && !covered.contains(&s.m.id)).then(|| self.st.wins.iter().find(|w| !w.minimized && wins::fills(w.hwnd, s.m.id))).flatten();
+            let filled = window.is_some();
+            if std::mem::replace(&mut s.filled, filled) != filled {
+                self.dirty |= topic::VIEW;
+            }
+            let source = window.filter(|w| colours && !behind.contains(&w.hwnd) && !wins::elsewhere(w.hwnd)).map(|w| w.hwnd);
+            if s.follow_window(&self.st, source, self.motion) {
+                self.dirty |= topic::VIEW;
+                again |= source.is_some();
+            } else if let Some(sample) = s.sample(now) {
+                let tx = self.colours.get_or_insert_with(|| jobs::window_colours(&self.link));
+                let _ = tx.send((sample, now));
+            }
+        }
+        if again {
+            self.after(Tick::Look, 180);
         }
         let moved = std::mem::replace(&mut self.covered, covered) != self.covered;
         if self.game || changed || moved {
@@ -3521,11 +3554,14 @@ impl App {
             let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
             (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
-        if g(&was) != g(&now) {
+        let take_over = g(&was) != g(&now);
+        if take_over {
             self.take_over();
-            self.look_around();
         } else if was.pill.changes != now.pill.changes {
             self.take_keys();
+        }
+        if take_over || was.bar.window_colours != now.bar.window_colours {
+            self.look_around();
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

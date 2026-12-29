@@ -6,6 +6,7 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::band::Band;
 use smooth_compose::painter::Shared;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
@@ -15,9 +16,11 @@ use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, Tr
 use smooth_core::layout::Seat;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
+use smooth_platform::edge::Sample;
 use smooth_platform::taskbar::{strip_rect, Strip};
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -227,6 +230,10 @@ pub struct Overlay {
     feeler: SpriteVisual,
     /// One piece of glass from side to side, under the islands.
     band: Option<Glass>,
+    colours: Option<Band>,
+    source: Option<Sample>,
+    requested: Option<Instant>,
+    clear_after: Cell<Option<Instant>>,
     /// A window fills this screen, up to the bar.
     pub filled: bool,
     /// The thin line where a hidden bar is, and its colour.
@@ -323,6 +330,10 @@ impl Overlay {
             _target: target,
             feeler,
             band: None,
+            colours: None,
+            source: None,
+            requested: None,
+            clear_after: Cell::new(Some(Instant::now())),
             line: None,
             filled: false,
             bars,
@@ -515,9 +526,73 @@ impl Overlay {
         }
         self.feeler.SetIsVisible(live)
     }
+    /// Neither a panel above the bar nor the moving islands should become part of the sample.
+    fn clear_edge(&self, now: Instant) -> bool {
+        self.clear_after.get().is_some_and(|t| t <= now)
+            && self.strip.is_some()
+            && self.side == Side::Here
+            && !self.kept_off
+            && !self.expanded()
+            && self.bar.iter().all(|(_, s)| s.glass.settled(now) && self.seat(s.rect).far() <= self.depth + 1.0)
+    }
+
+    /// Keep the last palette through a switch. Wait for the maximise animation to settle before reading the new one.
+    pub fn follow_window(&mut self, st: &State, window: Option<isize>, motion: Motion) -> bool {
+        let sample = window.filter(|_| self.strip.is_some()).map(|id| Sample::new(&self.m, self.edge, (layout::strip(st) * self.scale).round() as i32, id));
+        if self.source == sample {
+            return false;
+        }
+        self.source = sample;
+        self.requested = None;
+        // Another window event may arrive before the delayed look. Do not
+        // sample mid-maximise, or clear a pause due to magnified icons.
+        if let Some(t) = self.clear_after.get() {
+            self.clear_after.set(Some(t.max(Instant::now() + Duration::from_millis(140))));
+        }
+        if sample.is_none() {
+            if let Some(c) = &mut self.colours {
+                let _ = c.hide(motion.popover());
+            }
+        }
+        true
+    }
+
+    pub fn sample(&mut self, now: Instant) -> Option<Sample> {
+        let source = self.source?;
+        if self.requested.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_millis(600)) || !self.clear_edge(now) {
+            return None;
+        }
+        self.requested = Some(now);
+        Some(source)
+    }
+
+    /// A result belongs to one request on one screen. Ignore it if a panel opened or the window changed meanwhile.
+    /// Only a change to or from glass needs a layout pass. Further colour changes happen in the compositor.
+    pub fn extend(&mut self, st: &State, sample: Sample, at: Instant, palette: Option<Vec<u8>>, motion: Motion) -> Result<bool> {
+        if self.source != Some(sample) || self.requested != Some(at) || at.elapsed() >= Duration::from_secs(1) || !self.clear_edge(at) || !self.whole(st) {
+            return Ok(false);
+        }
+        let was = self.colours.as_ref().is_some_and(Band::visible);
+        if let Some(row) = palette {
+            let bounds = self.band_place(st, 0.0);
+            if self.colours.is_none() {
+                let b = Band::new(&self.gfx)?;
+                self.bars.Children()?.InsertAtBottom(&b.visual)?;
+                self.colours = Some(b);
+            }
+            if let Some(b) = &mut self.colours {
+                b.update(bounds, self.edge.upright(), row, motion.edge_tint())?;
+            }
+        } else if let Some(b) = &mut self.colours {
+            b.hide(motion.popover())?;
+        }
+        Ok(was != self.colours.as_ref().is_some_and(Band::visible))
+    }
+
     /// One strip of glass with everything on it, or a piece for each island.
     fn unite(&mut self, st: &State, motion: Motion, held: Option<Island>) -> Result<()> {
-        let (whole, time) = (self.whole(st), motion.popover());
+        let coloured = self.whole(st) && self.colours.as_ref().is_some_and(Band::visible);
+        let (whole, time) = (self.whole(st) && !coloured, motion.popover());
         if whole && self.band.is_none() {
             let b = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
             b.style(&self.style, &st.pal)?;
@@ -539,7 +614,7 @@ impl Overlay {
             for (i, s) in &self.bar {
                 // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
                 let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
-                s.glass.bare(whole && flat, time)?;
+                s.glass.over_strip(whole && flat, coloured && flat && !matches!(self.style.backdrop, Backdrop::Solid), time)?;
             }
         }
         Ok(())
@@ -1182,6 +1257,7 @@ impl Overlay {
         if let Some(at) = at {
             self.lens_to(at);
         }
+        self.clear_after.set(at.is_none().then(|| Instant::now() + motion.popover()));
         let _ = self.lens.strength(at.is_some() as u8 as f32, motion.popover());
     }
     pub fn lens_to(&self, (x, y): (f32, f32)) {
@@ -1408,16 +1484,23 @@ impl Overlay {
             win::place(self.show, r.left, r.top, r.right - r.left, r.bottom - r.top);
         }
     }
-    /// Cover no more of the screen than what is drawn needs. Whoever lets you pick a window, like the Snipping Tool,
-    /// takes the topmost one under the pointer, and would find nothing but ours. Returns when to look again.
-    fn fit(&mut self, now: Instant) -> Option<Instant> {
-        let open = [&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().any(|s| s.is_some())
+    fn expanded(&self) -> bool {
+        [&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().any(|s| s.is_some())
             || self.bar.iter().any(|b| !matches!(b.1.what, What::Island(_)))
             || !self.leaving.is_empty()
             || !self.fading_drags.is_empty()
             || self.shot_flight.is_some()
             || self.held.is_some()
-            || self.target.iter().flatten().any(|f| f.at().is_some());
+            || self.target.iter().flatten().any(|f| f.at().is_some())
+    }
+
+    /// Cover no more of the screen than what is drawn needs. Whoever lets you pick a window, like the Snipping Tool,
+    /// takes the topmost one under the pointer, and would find nothing but ours. Returns when to look again.
+    fn fit(&mut self, now: Instant) -> Option<Instant> {
+        let open = self.expanded();
+        if open {
+            self.requested = None;
+        }
         let furthest = self.bar.iter().map(|b| self.seat(b.1.rect).far()).fold(self.depth, f32::max);
         let rest = (!open).then(|| ((furthest + REACH) * self.scale).ceil() as i32);
         let full = if self.edge.upright() { self.m.w } else { self.m.h };

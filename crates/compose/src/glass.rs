@@ -113,7 +113,7 @@ pub struct Glass {
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
-    bare: Cell<bool>,
+    bare: Cell<(bool, bool)>,
     lifted: Cell<(f32, f32)>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
@@ -193,7 +193,7 @@ impl Glass {
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
-            bare: Cell::new(false),
+            bare: Cell::new((false, false)),
             lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
@@ -377,13 +377,21 @@ impl Glass {
     pub fn freshen(&self) -> Result<()> {
         fade(&self.veil, Some(1.0), 0.0, Duration::from_millis(1500), Duration::ZERO)
     }
-    /// Only what is in it can be seen, because it lies on glass that is there for several.
-    pub fn bare(&self, on: bool, time: Duration) -> Result<()> {
-        if self.bare.replace(on) == on {
-            return Ok(());
+    /// Live backdrop brushes see through the shell to the wallpaper. Over a colour strip
+    /// let the strip show through the island's own tint, keeping its rim and shadow.
+    pub fn over_strip(&self, whole: bool, coloured: bool, time: Duration) -> Result<()> {
+        let hide_back = whole || coloured;
+        let (was, back) = self.bare.replace((whole, hide_back));
+        if was != whole {
+            let parts: [Visual; 3] = [self.shadow.cast()?, self.tint.cast()?, self.rim.cast()?];
+            for v in parts {
+                fade(&v, None, if whole { 0.0 } else { 1.0 }, time, Duration::ZERO)?;
+            }
         }
-        let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
-        parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
+        if back != hide_back {
+            fade(&self.backdrop, None, if hide_back { 0.0 } else { 1.0 }, time, Duration::ZERO)?;
+        }
+        Ok(())
     }
     /// It ends where windows begin, so it throws no shadow on them.
     pub fn flat(&self) -> Result<()> {
