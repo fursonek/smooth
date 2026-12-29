@@ -20,6 +20,7 @@ pub mod g {
     pub const POWER: char = '\u{E7E8}';
     pub const LOCK: char = '\u{E72E}';
     pub const MOON: char = '\u{E708}';
+    pub const HIBERNATE: char = '\u{E917}';
     pub const RESTART: char = '\u{E777}';
     pub const SIGN_OUT: char = '\u{F3B1}';
     pub const PLAY: char = '\u{F5B0}';
@@ -48,6 +49,7 @@ pub mod g {
     pub const PASTE: char = '\u{E77F}';
     pub const CAMERA: char = '\u{E722}';
     pub const MIC: char = '\u{E720}';
+    pub const MIC_OFF: char = '\u{EC54}';
     pub const SUN: char = '\u{E706}';
     pub const NIGHT: char = '\u{F08C}';
     pub const TIMER: char = '\u{E916}';
@@ -56,12 +58,22 @@ pub mod g {
     pub const MEMORY: char = '\u{EEA0}';
     pub const DISK: char = '\u{EDA2}';
     pub const NETWORK: char = '\u{E968}';
+    pub const HOTSPOT: char = '\u{E88A}';
+    pub const VPN: char = '\u{E705}';
+    pub const AIRPLANE: char = '\u{E709}';
+    pub const CONTRAST: char = '\u{E793}';
+    pub const SLIDERS: char = '\u{E9E9}';
     pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';
     pub const KEYBOARD: char = '\u{E765}';
+    pub const MOUSE: char = '\u{E962}';
+    pub const GAMEPAD: char = '\u{E7FC}';
+    pub const PHONE: char = '\u{E8EA}';
     pub const PERSON: char = '\u{E77B}';
     pub const BRUSH: char = '\u{E771}';
     pub const APPS: char = '\u{E71D}';
+    pub const BAR: char = '\u{E90E}';
+    pub const ISLANDS: char = '\u{F246}';
     pub const INFO: char = '\u{E946}';
     pub const LINK: char = '\u{E71B}';
     pub const SHIELD: char = '\u{EA18}';
@@ -72,6 +84,7 @@ pub mod g {
     pub const SPEED: char = '\u{EC4A}';
     pub const CODE: char = '\u{E943}';
     pub const HOME: char = '\u{E80F}';
+    pub const SEE: char = '\u{E7B3}';
     pub const HIDE: char = '\u{ED1A}';
     pub const WINDOW: char = '\u{E8A7}';
     pub const FOCUS: char = '\u{F272}';
@@ -87,6 +100,7 @@ pub mod g {
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
+    pub const SAVER: [char; 11] = ['\u{E863}', '\u{E864}', '\u{E865}', '\u{E866}', '\u{E867}', '\u{E868}', '\u{E869}', '\u{E86A}', '\u{E86B}', '\u{EA94}', '\u{EA95}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }
 
@@ -96,6 +110,8 @@ pub enum Role {
     Toggle(bool),
     Radio(bool),
     Slider,
+    /// Work that goes on by itself.
+    Progress,
     Field,
 }
 
@@ -160,6 +176,10 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    /// The same for the list of the day.
+    pub day: Option<(Rect, f32)>,
+    /// Where the wheel turns the leaves of the calendar.
+    pub leaves: Option<Rect>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
@@ -277,7 +297,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
     }
     /// A thick slider with an icon inside.
-    pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
+    pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) -> &mut Spot {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
         self.p.fill(r, q, self.c.track);
@@ -290,6 +310,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;
+        s
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
@@ -314,6 +335,11 @@ impl<'a, 'p> Ui<'a, 'p> {
         let s = self.spot(r, placeholder, 14.0, Act::Field(f));
         s.role = Role::Field;
         s.glow = None;
+        // A plus adds what was typed, like Enter. An input method has to finish its word first.
+        if glyph == Some(g::ADD) && self.st.drafts.get(&f).is_some_and(|t| !t.text.trim().is_empty() && !t.composing()) {
+            let side = r.h - 8.0;
+            self.spot(rect(r.x + 23.0, r.cy(), 0.0, 0.0).center(side, side), placeholder, side / 2.0, Act::Submit(f));
+        }
         self.edit(a, f, placeholder, size);
     }
     /// The text of a field, its selection, inline IME composition and caret.
@@ -321,7 +347,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = self.st.masked(f);
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(if on { t.display_text() } else { t.text.clone() });
         if shown.is_empty() {
@@ -364,13 +390,30 @@ impl<'a, 'p> Ui<'a, 'p> {
         if !self.p.sees(r) {
             return;
         }
-        match i {
-            IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
-            IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
-                Some(b) => self.p.image_fit(&b, r, 1.0),
-                None => letter(self.p, &self.c, &self.st.app_name(k), r),
-            },
+        let (k, b) = match i {
+            IconRef::Glyph(gl) => return self.p.icon(*gl, r, r.h * 0.56, self.c.text),
+            IconRef::App(k) => (k, self.st.app_icon(k)),
+            IconRef::File(k) => (k, self.st.icon(k)),
+        };
+        match b {
+            Some(b) => self.p.image_fit(&b, r, 1.0),
+            None => letter(self.p, &self.c, &self.st.app_name(k), r),
         }
+    }
+    /// The title of a notification, and the website it comes from. A website writes the title itself, but not its address, so
+    /// a long title never pushes that out.
+    pub fn headline(&self, title: &str, site: Option<&str>, r: Rect, size: f32) {
+        let Some(site) = site else { return self.text(title, r, size, 600, self.c.text) };
+        let wide = |s: &str| self.p.measure(s, 11.5, 400).ceil() + 2.0;
+        let w = wide(site).min(r.w * 0.5);
+        let mut site = site.to_string();
+        // The end of an address tells whose it is.
+        while wide(&site) > w && !site.contains(' ') && site.chars().count() > 2 {
+            site = format!("…{}", site.chars().skip(2).collect::<String>());
+        }
+        let t = (self.p.measure(title, size, 600).ceil() + 2.0).min(r.w - w - 8.0);
+        self.text(title, rect(r.x, r.y, t, r.h), size, 600, self.c.text);
+        self.text(&site, rect(r.x + t + 8.0, r.y + 1.0, w, r.h), 11.5, 400, self.c.dim);
     }
     /// Who a notification is from: their picture with the app in the corner, or just the app.
     pub fn sender(&self, n: &smooth_platform::notify::Note, r: Rect) {
@@ -425,6 +468,75 @@ pub fn bytes(n: u64) -> String {
         n if n >= 1e6 => (n / 1048576.0, "MB"),
         _ => (n / 1024.0, "KB"),
     };
-    let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+    let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { tenths(v) };
+    format!("{s} {}", smooth_core::i18n::tr(u))
+}
+/// With a digit after the point, unless that is a zero: `1.5`, but `80`.
+pub fn tenths(v: f64) -> String {
+    let s = format!("{v:.1}");
+    match s.strip_suffix(".0") {
+        Some(whole) => whole.into(),
+        None if smooth_core::i18n::decimal_comma() => s.replace('.', ","),
+        None => s,
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use smooth_core::edit::{Preedit, TextBox};
+    use windows::System::DispatcherQueueController;
+    use windows::Win32::System::WinRT::*;
+
+    /// Draws views out of sight, to see what they record.
+    pub struct Easel {
+        gfx: Rc<smooth_compose::Gfx>,
+        _queue: DispatcherQueueController,
+    }
+    impl Easel {
+        pub fn new() -> Self {
+            // The compositor wants a queue on its thread.
+            let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+            let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+            Self { gfx: smooth_compose::Gfx::new().unwrap(), _queue }
+        }
+        pub fn draw(&self, st: &State, ctx: Ctx, (w, h): (f32, f32), view: impl FnOnce(&mut Ui)) -> Out {
+            let mut out = Out::default();
+            let paint = |p: &mut Painter| {
+                p.inner(rect(0.0, 0.0, w, h), |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    view(&mut ui);
+                    out = ui.out;
+                })
+            };
+            self.gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, paint).unwrap();
+            out
+        }
+    }
+    pub fn state() -> State {
+        State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
+    }
+    pub fn screen(h: f32) -> Ctx {
+        Ctx { apps: 0, monitor: 0, w: 1920.0, h }
+    }
+
+    #[test]
+    fn the_plus_adds_what_was_typed() {
+        let easel = Easel::new();
+        let mut st = state();
+        // Whether a click on the sign adds, and one on the text beside it.
+        let adds = |st: &State, glyph| {
+            let out = easel.draw(st, screen(1080.0), (300.0, 40.0), |ui| ui.field(rect(0.0, 0.0, 300.0, 40.0), Field::Agenda, "Add", Some(glyph), 13.0));
+            [23.0, 60.0].map(|x| out.spots.iter().rfind(|s| s.r.contains(x, 20.0)).is_some_and(|s| matches!(s.act, Act::Submit(Field::Agenda))))
+        };
+        assert_eq!(adds(&st, g::ADD), [false, false], "nothing to add yet");
+        st.drafts.insert(Field::Agenda, TextBox::new("  "));
+        assert_eq!(adds(&st, g::ADD), [false, false]);
+        st.drafts.insert(Field::Agenda, TextBox::new("lunch 13:00"));
+        assert_eq!(adds(&st, g::ADD), [true, false]);
+        assert_eq!(adds(&st, g::SEARCH), [false, false], "only a plus adds");
+        // An input method is not done with the word.
+        st.drafts.get_mut(&Field::Agenda).unwrap().preedit = Some(Preedit { text: "に".into(), cursor: 1 });
+        assert_eq!(adds(&st, g::ADD), [false, false]);
+    }
 }

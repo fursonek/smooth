@@ -9,9 +9,11 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
+use windows::Win32::System::SystemServices::{GUID_ACTIVE_POWERSCHEME, GUID_CONSOLE_DISPLAY_STATE};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::{GetCurrentInputMessageSource, IMDT_TOUCHPAD, INPUT_MESSAGE_SOURCE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +42,7 @@ pub enum Ev {
     Release(isize, Button, i32, i32),
     /// The mouse was taken away in the middle of a drag.
     Lost,
-    Wheel(isize, i32, i32, i32),
+    Wheel(isize, Wheel, i32, i32),
     Key(u16),
     Char(char),
     Ime(Ime),
@@ -55,6 +57,8 @@ pub enum Ev {
     /// The screen went on or off, or the session was locked or unlocked.
     Visible(bool),
     Power,
+    /// Another power plan is in use.
+    Plan,
     Explorer,
     /// Explorer reported that appbar positions changed (`ABN_POSCHANGED`).
     Strip,
@@ -75,7 +79,41 @@ pub enum Call {
     Quit = 2,
 }
 
+/// A turn of the wheel, or two fingers on a touchpad.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wheel {
+    pub delta: i32,
+    /// Not in whole notches.
+    pub fine: bool,
+}
+impl Wheel {
+    fn new(delta: i32) -> Self {
+        // Some touchpads pass for a mouse, but those do not keep to whole notches.
+        let mut from = INPUT_MESSAGE_SOURCE::default();
+        let touchpad = unsafe { GetCurrentInputMessageSource(&mut from).is_ok() } && from.deviceType == IMDT_TOUCHPAD;
+        Self { delta, fine: touchpad || delta % WHEEL_DELTA as i32 != 0 }
+    }
+    /// How far to scroll a list `h` high. `lines` for each notch, as set in Windows; there `u32::MAX` means a whole page.
+    pub fn distance(self, lines: u32, h: f32) -> f32 {
+        -(self.delta as f32) / WHEEL_DELTA as f32 * (lines as f32 * LINE).min(h)
+    }
+}
+/// With the three lines Windows starts with, a notch moves about two rows.
+const LINE: f32 = 92.0 / 3.0;
+pub fn wheel_lines() -> u32 {
+    LINES.get().unwrap_or_else(|| {
+        let mut n = 3u32;
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, Some(&mut n as *mut _ as _), Default::default());
+        }
+        LINES.set(Some(n));
+        n
+    })
+}
+
 thread_local! {
+    /// Asked once, until a setting of Windows changes.
+    static LINES: Cell<Option<u32>> = const { Cell::new(None) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
@@ -88,15 +126,22 @@ pub const WAKE: u32 = WM_APP + 1;
 /// Callback of the reserved strips.
 pub const STRIP: u32 = WM_APP + 2;
 
-pub fn push(e: Ev) {
-    QUEUE.with_borrow_mut(|q| {
-        if let (Ev::Move(a, ..), Some(Ev::Move(b, ..))) = (&e, q.back()) {
-            if a == b {
-                q.pop_back();
-            }
+fn queue(q: &mut VecDeque<Ev>, e: Ev) {
+    match (&e, q.back_mut()) {
+        (Ev::Move(a, ..), Some(Ev::Move(b, ..))) if a == b => {
+            q.pop_back();
         }
-        q.push_back(e);
-    });
+        // Painted once for all the small steps that have come together, but turning back is a step of its own.
+        (Ev::Wheel(a, new, x, y), Some(Ev::Wheel(b, was, u, v))) if (a, x, y) == (b, u, v) && was.delta.signum() == new.delta.signum() => {
+            *was = Wheel { delta: was.delta + new.delta, fine: was.fine || new.fine };
+            return;
+        }
+        _ => {}
+    }
+    q.push_back(e);
+}
+pub fn push(e: Ev) {
+    QUEUE.with_borrow_mut(|q| queue(q, e));
     // Many messages are sent, not posted, and `GetMessageW` handles those without returning. A
     // posted one makes it return, so that the event is not left until something else happens.
     if !CALLED.replace(true) {
@@ -177,7 +222,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_CAPTURECHANGED => push(Ev::Lost),
             WM_MOUSEWHEEL => {
-                push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
+                push(Ev::Wheel(me, Wheel::new((w.0 >> 16) as i16 as i32), x, y));
             }
             WM_SETCURSOR => {
                 if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
@@ -242,14 +287,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 return DefWindowProcW(h, m, w, l);
             }
             WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
-            WM_SETTINGCHANGE => push(Ev::Settings(w.0 as u32)),
+            WM_SETTINGCHANGE => {
+                LINES.set(None);
+                push(Ev::Settings(w.0 as u32));
+            }
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
                 PBT_POWERSETTINGCHANGE => {
                     let s = &*(l.0 as *const POWERBROADCAST_SETTING);
-                    if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE {
+                    if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
                         push(Ev::Visible(s.Data[0] != 0));
+                    } else if s.PowerSetting == GUID_ACTIVE_POWERSCHEME {
+                        push(Ev::Plan);
                     }
                 }
                 _ => push(Ev::Power),
@@ -310,10 +360,14 @@ pub fn host() -> Result<isize> {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
         let _ = RegisterShellHookWindow(h);
-        let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        for what in [GUID_CONSOLE_DISPLAY_STATE, GUID_ACTIVE_POWERSCHEME] {
+            let _ = RegisterPowerSettingNotification(h.into(), &what, DEVICE_NOTIFY_WINDOW_HANDLE);
+        }
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
-        // Another instance may run without our rights, or with more.
-        let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
+        // Another instance may run without our rights, or with more, and Explorer always runs without those of an administrator.
+        for m in IDS.get() {
+            let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
+        }
         smooth_platform::clipboard::watch(id(h));
         Ok(id(h))
     }
@@ -328,6 +382,8 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
         let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
         let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        // From Explorer, see `host`.
+        let _ = ChangeWindowMessageFilterEx(show, STRIP, MSGFLT_ALLOW, None);
         let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
         for h in [show, input] {
@@ -369,7 +425,19 @@ pub fn visible(h: isize, on: bool) {
 }
 pub fn raise(h: isize) {
     unsafe {
-        let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        // The picture of what is being dragged stays above us. Behind one that is not topmost we would not be either.
+        let top = |w: &HWND| IsWindowVisible(*w).as_bool() && GetWindowLongW(*w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+        let after = FindWindowW(w!("SysDragImage"), None).ok().filter(top).unwrap_or(HWND_TOPMOST);
+        let _ = SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+/// Right below a window of another program, which then has nothing of ours in front of it. If that one stays on top by itself,
+/// not being on top is enough. Some do so for a moment only, and to follow them there would be to end up in front again.
+pub fn below(h: isize, other: isize) {
+    let to = |after| unsafe { SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+    let _ = to(HWND_NOTOPMOST);
+    if unsafe { GetWindowLongW(hwnd(other), GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 == 0 {
+        let _ = to(hwnd(other));
     }
 }
 pub fn destroy(h: isize) {
@@ -490,9 +558,9 @@ pub fn there() -> bool {
 pub fn call(c: Call) -> Option<u32> {
     unsafe {
         let h = FindWindowW(HOST, &home()).ok()?;
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
+        let _ = AllowSetForegroundWindow(pid);
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
     }
 }
@@ -507,5 +575,19 @@ mod tests {
         assert_eq!(utf16_to_char_offset("a😀b", 3), 2);
         assert_eq!(utf16_to_char_offset("a😀b", 4), 3);
         assert_eq!(utf16_to_char_offset("a😀b", 99), 3);
+    }
+    #[test]
+    fn small_steps_of_a_touchpad_add_up() {
+        let mut q = VecDeque::new();
+        let step = |delta| Ev::Wheel(1, Wheel { delta, fine: true }, 20, 30);
+        (0..120).for_each(|_| queue(&mut q, step(-1)));
+        queue(&mut q, step(1));
+        let all: Vec<_> = q.iter().map(|e| if let Ev::Wheel(_, w, ..) = e { w.delta } else { 0 }).collect();
+        assert_eq!(all, [-120, 1], "turning back is a step of its own");
+    }
+    #[test]
+    fn a_notch_scrolls_as_far_as_windows_says() {
+        let notch = |lines| Wheel { delta: -120, fine: false }.distance(lines, 500.0);
+        assert_eq!((notch(0), notch(3), notch(6), notch(u32::MAX)), (0.0, 92.0, 184.0, 500.0));
     }
 }

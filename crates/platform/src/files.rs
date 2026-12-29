@@ -2,6 +2,26 @@
 use windows::core::*;
 use windows::Storage::Search::*;
 use windows::Storage::*;
+use windows::Win32::Foundation::WAIT_OBJECT_0;
+use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE};
+use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+
+/// Reports whenever something in a folder is written, renamed or deleted; sleeps in between.
+pub fn watch(dir: &std::path::Path, post: crate::Post<()>) {
+    let dir = HSTRING::from(dir.as_os_str());
+    crate::util::thread("files-watch", move || unsafe {
+        let Ok(h) = FindFirstChangeNotificationW(&dir, false, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE) else { return };
+        while WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 {
+            // Asked for again first, so that nothing is missed in between.
+            let more = FindNextChangeNotification(h).is_ok();
+            post(());
+            if !more {
+                break;
+            }
+        }
+        let _ = FindCloseChangeNotification(h);
+    });
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
@@ -30,7 +50,11 @@ pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
 }
 
 /// What programs keep for themselves, and shortcuts to apps, which are found as apps.
-const OF_NO_USE: [&str; 2] = [r"\AppData\", r"\Start Menu\"];
+fn of_use(path: &str) -> bool {
+    const NOT: [&str; 5] = [r"\appdata\", r"\start menu\", r"\node_modules\", r"\.git\", r"\__pycache__\"];
+    let path = path.to_ascii_lowercase();
+    !path.is_empty() && !NOT.iter().any(|p| path.contains(p))
+}
 
 fn home() -> Option<String> {
     std::env::var("USERPROFILE").ok().filter(|h| !h.is_empty())
@@ -49,10 +73,23 @@ fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
     sort.Clear()?;
     sort.Append(&SortEntry { PropertyName: h!("System.DateModified").clone(), AscendingOrder: false })?;
     let dir = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(dir))?.join()?;
-    let items = dir.CreateItemQueryWithOptions(&o)?.GetItemsAsync(0, max as u32)?.join()?;
+    // More than needed, as the folders of programs can fill the first ones.
+    let items = dir.CreateItemQueryWithOptions(&o)?.GetItemsAsync(0, 4 * max as u32)?.join()?;
     Ok(items
         .into_iter()
         .filter_map(|i| Some(Hit { name: i.Name().ok()?.to_string(), path: i.Path().ok()?.to_string(), folder: i.IsOfType(StorageItemTypes::Folder).unwrap_or(false) }))
-        .filter(|h| !h.path.is_empty() && !OF_NO_USE.iter().any(|p| h.path.contains(p)))
+        .filter(|h| of_use(&h.path))
+        .take(max)
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn leaves_out_what_programs_keep_for_themselves() {
+        for p in [r"D:\app\node_modules\.bin\tsc.cmd", r"C:\Users\me\AppData\Local\Temp\x.txt", r"C:\repo\.git\HEAD", r"C:\py\__pycache__\a.pyc", ""] {
+            assert!(!super::of_use(p), "{p}");
+        }
+        assert!([r"C:\Users\me\Desktop\.gitignore", r"C:\Users\me\Documents\node_modules.txt"].iter().all(|p| super::of_use(p)));
+    }
 }

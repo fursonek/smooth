@@ -2,12 +2,13 @@
 #![allow(non_snake_case)] // for `IPolicyConfig`, whose names are not ours
 use crate::util::{process_path, take};
 use crate::Post;
+use smooth_core::hush::{out, Hush};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
-use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Foundation::{E_ACCESSDENIED, PROPERTYKEY};
 use windows::Win32::Media::Audio::Endpoints::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
@@ -30,6 +31,8 @@ pub struct Session {
 pub struct Sound {
     pub volume: f32,
     pub muted: bool,
+    /// Whether all microphones are muted; `None` when there is none, or nobody has asked yet.
+    pub quiet: Option<bool>,
     /// Id of the output in use; empty when there is none.
     pub device: String,
     pub devices: Vec<Device>,
@@ -47,6 +50,10 @@ pub enum Cmd {
     SessionMute(String, bool),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
+    /// The same for the microphones.
+    WatchMicrophones(bool),
+    /// Mute every microphone, or let them hear again.
+    MuteMicrophones(bool),
 }
 
 #[interface("f8679f50-850a-41cf-9c72-430f290290c8")]
@@ -143,10 +150,20 @@ fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
     }
 }
 
+/// The microphones that are there. This does not listen to any of them.
+fn microphones(e: &IMMDeviceEnumerator) -> Result<Vec<(String, IMMDevice)>> {
+    unsafe {
+        let c = e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        (0..c.GetCount()?).map(|i| c.Item(i).and_then(|d| Ok((take(d.GetId()?), d)))).collect()
+    }
+}
+
 type Control = (IAudioSessionControl2, ISimpleAudioVolume, String);
 fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
+    controls_of(&unsafe { d.Activate(CLSCTX_ALL, None)? })
+}
+fn controls_of(m: &IAudioSessionManager2) -> Result<Vec<Control>> {
     unsafe {
-        let m: IAudioSessionManager2 = d.Activate(CLSCTX_ALL, None)?;
         let l = m.GetSessionEnumerator()?;
         let mut out = vec![];
         for i in 0..l.GetCount()? {
@@ -185,11 +202,14 @@ pub struct Ears {
     listener: ComObject<Listener>,
     /// Our event subscriptions. Must be kept alive, and renewed on each call to `recording`.
     held: Vec<(IAudioSessionManager2, Vec<Control>)>,
+    /// Microphones Windows or a security program keeps from us. Some ask the user every time, so they are left alone
+    /// until they are plugged in anew.
+    refused: Vec<String>,
 }
 impl Ears {
     /// `changed` is called on other threads and must return at once. After it, ask `recording` again.
     pub fn new(changed: impl Fn() + 'static) -> Result<Ears> {
-        let ears = Ears { e: enumerator()?, listener: ComObject::new(Listener(Box::new(changed))), held: vec![] };
+        let ears = Ears { e: enumerator()?, listener: ComObject::new(Listener(Box::new(changed))), held: vec![], refused: vec![] };
         unsafe { ears.e.RegisterEndpointNotificationCallback(&ears.listener.to_interface::<IMMNotificationClient>())? };
         Ok(ears)
     }
@@ -203,14 +223,30 @@ impl Ears {
                 list.iter().for_each(|c| drop(c.0.UnregisterAudioSessionNotification(&on_state)));
             }
             let Ok(all) = self.e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return out };
-            for d in (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()) {
-                let Ok(m) = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+            let all: Vec<_> = (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()).filter_map(|d| Some((d.GetId().map(take).ok()?, d))).collect();
+            self.refused.retain(|r| all.iter().any(|d| d.0 == *r));
+            for (id, d) in all {
+                if self.refused.contains(&id) {
+                    continue;
+                }
+                let m = match d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        if e.code() == E_ACCESSDENIED {
+                            self.refused.push(id);
+                        }
+                        continue;
+                    }
+                };
                 let _ = m.RegisterSessionNotification(&on_new);
-                // Looks unused, but Windows only reports new sessions after we've counted the existing ones...
-                let _ = m.GetSessionEnumerator().and_then(|l| l.GetCount());
-                let list = controls(&d).unwrap_or_default();
-                list.iter().for_each(|c| drop(c.0.RegisterAudioSessionNotification(&on_state)));
-                out.extend(sessions(&d).into_iter().filter(|s| s.playing && !s.exe.is_empty()).map(|s| s.exe));
+                // Windows only reports new sessions after the existing ones have been counted, which this does.
+                let list = controls_of(&m).unwrap_or_default();
+                for (c, _, exe) in &list {
+                    let _ = c.RegisterAudioSessionNotification(&on_state);
+                    if !exe.is_empty() && c.GetState().is_ok_and(|s| s == AudioSessionStateActive) {
+                        out.push(exe.clone());
+                    }
+                }
                 self.held.push((m, list));
             }
         }
@@ -221,6 +257,11 @@ impl Ears {
 }
 
 /// Runs until the sender is dropped.
+/// The sound Windows plays for a new volume. Whoever has chosen none there hears none.
+pub fn chime() {
+    let _ = unsafe { PlaySoundW(w!("SystemDefault"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT) };
+}
+
 pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
@@ -236,6 +277,9 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
         let mut watch = false;
+        let mut listen = false;
+        let mut inputs: Vec<(String, IAudioEndpointVolume)> = vec![];
+        let mut hush = Hush::default();
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
@@ -293,9 +337,30 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
                 Cmd::Watch(w) => watch = *w,
+                Cmd::WatchMicrophones(w) => listen = *w,
                 _ => {}
             }
-            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
+            let there = if listen { microphones(&e).unwrap_or_default() } else { vec![] };
+            if !there.iter().map(|m| &m.0).eq(inputs.iter().map(|m| &m.0)) {
+                for (_, v) in inputs.drain(..) {
+                    let _ = v.UnregisterControlChangeNotify(&on_volume);
+                }
+                for (id, d) in there {
+                    if let Ok(v) = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                        let _ = v.RegisterControlChangeNotify(&on_volume);
+                        inputs.push((id, v));
+                    }
+                }
+            }
+            let muted = || -> Vec<(String, bool)> { inputs.iter().map(|(id, v)| (id.clone(), v.GetMute().is_ok_and(|m| m.as_bool()))).collect() };
+            if let Cmd::MuteMicrophones(mute) = &next {
+                let list = hush.set(&muted(), *mute);
+                for (_, v) in inputs.iter().filter(|m| list.contains(&m.0)) {
+                    let _ = v.SetMute(*mute, std::ptr::null());
+                }
+            }
+            let quiet = if listen { out(&muted()) } else { last.quiet };
+            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), quiet, ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());

@@ -25,6 +25,8 @@ pub struct App {
     pub name: String,
     /// The program behind the shortcut, if there is one.
     pub target: String,
+    /// That program starts other apps too, and only the arguments of the shortcut say which.
+    pub shared: bool,
     /// The folder of a package or a game.
     pub place: String,
     pub remove: Remove,
@@ -40,24 +42,76 @@ const fn package(pid: u32) -> PROPERTYKEY {
 }
 const PACKAGE_PLACE: PROPERTYKEY = package(15);
 const PACKAGE_NAME: PROPERTYKEY = package(21);
+/// The small picture of a package, as its manifest names it.
+const PACKAGE_LOGO: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x86D40B4D_9069_443C_819A_2A54090DCCEC), pid: 2 };
 
 /// Shortcuts that hand something to a common program, such as a prepared command prompt, must
-/// not claim every window of that program. The flag says whether the shortcut has arguments.
+/// not claim every window of that program. Where there are only such shortcuts, none of them can claim all
+/// of its windows. The flag says whether the shortcut has arguments.
 fn own_targets(v: Vec<(App, bool)>) -> Vec<App> {
     let windows = std::env::var("SystemRoot").unwrap_or_default().to_lowercase();
     let plain: std::collections::HashSet<String> = v.iter().filter(|a| !a.1).map(|a| a.0.target.to_lowercase()).collect();
+    // A shortcut that is there twice is still one app.
+    let mut names: std::collections::HashMap<String, std::collections::HashSet<String>> = Default::default();
+    for (a, _) in v.iter().filter(|a| a.1) {
+        names.entry(a.target.to_lowercase()).or_default().insert(a.name.to_lowercase());
+    }
     v.into_iter()
         .map(|(mut a, args)| {
             let t = a.target.to_lowercase();
             if args && (t.starts_with(&windows) || plain.contains(&t)) {
                 a.target.clear();
             }
+            a.shared = args && !a.target.is_empty() && names[&t].len() > 1;
             a
         })
         .collect()
 }
 
-/// Everything in the Start menu's app list.
+/// The shortcuts on the desktop, the user's own and those for everybody.
+fn shortcuts(dir: &Path) -> Vec<PathBuf> {
+    let ours = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url"));
+    let mut v: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()).filter(ours).collect();
+    v.sort();
+    v
+}
+fn desktops() -> impl Iterator<Item = PathBuf> {
+    [&FOLDERID_Desktop, &FOLDERID_PublicDesktop].into_iter().filter_map(known_dir)
+}
+/// Many games put a shortcut there and none into the Start menu.
+fn on_desktop() -> Vec<(App, bool)> {
+    let found = desktops().flat_map(|d| shortcuts(&d)).filter_map(|path| {
+        let id = path.to_string_lossy().into_owned();
+        let app = App { name: path.file_stem()?.to_string_lossy().into_owned(), ..Default::default() };
+        if path.extension()?.eq_ignore_ascii_case("url") {
+            return starts_a_game(&crate::util::read(&path)?).then_some((App { id, ..app }, false));
+        }
+        let i = item(&id).ok()?.cast::<IShellItem2>().ok()?;
+        let target = prop(&i, &PKEY_Link_TargetParsingPath);
+        // Asking for a file on the network could wake a computer that sleeps.
+        let program = target.to_lowercase().ends_with(".exe") && !target.starts_with("\\\\") && Path::new(&target).is_file();
+        program.then(|| (App { id, target, ..app }, !prop(&i, &PKEY_Link_Arguments).is_empty()))
+    });
+    found.collect()
+}
+/// Launchers have addresses of their own, such as `com.epicgames.launcher://`. The games of Steam come from Steam.
+fn starts_a_game(url: &str) -> bool {
+    let link = url.lines().find_map(|l| l.trim().strip_prefix("URL=")).unwrap_or_default().to_lowercase();
+    link.split_once("://").is_some_and(|(scheme, _)| !matches!(scheme, "" | "http" | "https" | "file" | "ftp" | "steam"))
+}
+/// Without those that go by the name of a known app, or only start the program of one.
+fn new_ones(known: &[(App, bool)], found: Vec<(App, bool)>) -> Vec<(App, bool)> {
+    let same = |a: &str, b: &str| !a.is_empty() && a.to_lowercase() == b.to_lowercase();
+    let mut out: Vec<(App, bool)> = vec![];
+    for (a, args) in found {
+        if !known.iter().chain(&out).any(|(k, _)| same(&a.name, &k.name) || !args && same(&a.target, &k.target)) {
+            out.push((a, args));
+        }
+    }
+    out
+}
+
+/// Everything in the Start menu's app list, and the programs on the desktop.
 pub fn installed() -> Vec<App> {
     let read = || -> Result<Vec<(App, bool)>> {
         unsafe {
@@ -85,7 +139,9 @@ pub fn installed() -> Vec<App> {
             Ok(out)
         }
     };
-    let mut v = own_targets(read().unwrap_or_default());
+    let mut v = read().unwrap_or_default();
+    v.extend(new_ones(&v, on_desktop()));
+    let mut v = own_targets(v);
     // Manuals and web links next to programs only get in the way.
     v.retain(|a| {
         let t = a.target.to_lowercase();
@@ -181,8 +237,8 @@ fn steam_libs() -> Vec<PathBuf> {
     use smooth_core::feeds::vdf;
     let Some(root) = reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath") else { return vec![] };
     let mut libs = vec![PathBuf::from(&root)];
-    if let Ok(t) = std::fs::read_to_string(PathBuf::from(&root).join("steamapps/libraryfolders.vdf")) {
-        libs.extend(vdf(&t, "path").into_iter().map(|p| PathBuf::from(p.replace("\\\\", "\\"))));
+    if let Some(t) = crate::util::read(PathBuf::from(&root).join("steamapps/libraryfolders.vdf")) {
+        libs.extend(vdf(&t, "path").into_iter().map(PathBuf::from));
     }
     let mut seen = std::collections::HashSet::new();
     libs.retain(|p| seen.insert(p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()));
@@ -192,20 +248,22 @@ fn steam_libs() -> Vec<PathBuf> {
 pub fn steam() -> Vec<App> {
     use smooth_core::feeds::vdf;
     let mut out: Vec<App> = vec![];
+    let mut seen = std::collections::HashSet::new();
     for l in steam_libs() {
         for f in std::fs::read_dir(l.join("steamapps")).into_iter().flatten().flatten() {
             let n = f.file_name().to_string_lossy().into_owned();
             if !(n.starts_with("appmanifest_") && n.ends_with(".acf")) {
                 continue;
             }
-            let Ok(t) = std::fs::read_to_string(f.path()) else { continue };
+            let Some(t) = crate::util::read(f.path()) else { continue };
             if let (Some(id), Some(name)) = (vdf(&t, "appid").first(), vdf(&t, "name").first()) {
+                if name.starts_with("Steamworks") || !seen.insert(id.to_string()) {
+                    continue;
+                }
                 let place = vdf(&t, "installdir").first().map(|d| l.join("steamapps/common").join(d).to_string_lossy().replace('/', "\\")).unwrap_or_default();
                 let remove = Remove::Steam(id.to_string());
                 let id = format!("{STEAM}{id}");
-                if !name.starts_with("Steamworks") && !out.iter().any(|a| a.id == id) {
-                    out.push(App { id, name: name.to_string(), place, remove, ..Default::default() });
-                }
+                out.push(App { id, name: name.to_string(), place, remove, ..Default::default() });
             }
         }
     }
@@ -229,10 +287,56 @@ fn behind(id: &str) -> (String, String) {
     (prop(&i, &PKEY_Link_TargetParsingPath), crate::util::text(&args))
 }
 
-/// The icon of an app id or of any file. `px` is the wanted size in pixels.
-pub fn icon(id: &str, px: i32) -> Option<Pixels> {
+/// The best of the pictures in a folder that are meant to stand without a coloured plate, on a dark ground or a `light` one.
+/// Their names tell them apart: `Logo.targetsize-48_altform-unplated.png`.
+fn unplated<'a>(names: impl Iterator<Item = &'a str>, stem: &str, px: u32, light: bool) -> Option<&'a str> {
+    let form = if light { "altform-lightunplated" } else { "altform-unplated" };
+    let theme = if light { "theme-dark" } else { "theme-light" };
+    let fits = names.filter_map(|n| {
+        let low = n.to_lowercase();
+        let marks: Vec<&str> = low.strip_prefix(&stem.to_lowercase())?.strip_prefix('.')?.strip_suffix(".png")?.split('_').collect();
+        let other = marks.iter().any(|m| *m == theme || m.starts_with("contrast-") && *m != "contrast-standard");
+        let number = |mark: &str| marks.iter().find_map(|m| m.strip_prefix(mark)?.parse::<u32>().ok());
+        // Without a size of its own it is 44 pixels, times the scale.
+        let size = number("targetsize-").unwrap_or_else(|| number("scale-").unwrap_or(100) * 44 / 100);
+        // The smallest ones are too coarse to be better than a plate.
+        (marks.contains(&form) && !other && size >= 24).then_some((size, n))
+    });
+    // The next bigger one, or else the biggest there is.
+    fits.min_by_key(|(size, _)| if *size >= px { (0, *size) } else { (1, u32::MAX - size) }).map(|f| f.1)
+}
+/// The icon of a packaged app without the plate Windows puts behind it for the Start menu. Its own taskbar shows it like this.
+fn bare(id: &str, px: i32, light: bool) -> Option<Pixels> {
+    if !id.contains('!') || id.contains('\\') {
+        return None;
+    }
+    let i: IShellItem2 = item(id).ok()?.cast().ok()?;
+    let (logo, name) = (prop(&i, &PACKAGE_LOGO), prop(&i, &PACKAGE_NAME));
+    if logo.is_empty() || name.is_empty() {
+        return None;
+    }
+    // The manifest may name a place that only the index of the package knows.
+    let mut buf = [0u16; 1024];
+    let ask = format!("@{{{name}?ms-resource:///Files/{}}}", logo.replace('\\', "/"));
+    let real = unsafe { SHLoadIndirectString(&HSTRING::from(ask), &mut buf, None) }.is_ok().then(|| PathBuf::from(crate::util::text(&buf)));
+    // Pictures for a certain scale can be in a package of their own, and these in the main one.
+    let main = Path::new(&prop(&i, &PACKAGE_PLACE)).join(&logo);
+    real.into_iter().chain([main]).filter(|p| p.is_absolute()).find_map(|p| {
+        let stem = p.file_name()?.to_str()?.split('.').next()?.to_string();
+        let dir = p.parent()?;
+        let names: Vec<String> = std::fs::read_dir(dir).ok()?.flatten().filter_map(|f| f.file_name().into_string().ok()).collect();
+        let best = unplated(names.iter().map(String::as_str), &stem, px as u32, light)?;
+        image::load(&dir.join(best).to_string_lossy(), px as u32).ok()
+    })
+}
+
+/// The icon of an app id or of any file. `px` is the wanted size in pixels, `light` what it is to be seen on.
+pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
         return steam_icon(app, px);
+    }
+    if let Some(p) = bare(id, px, light) {
+        return Some(image::trim(p));
     }
     unsafe {
         let it = item(id).ok()?;
@@ -257,12 +361,26 @@ fn drawn(it: &IShellItem, px: i32) -> Option<Pixels> {
         let x: IExtractIconW = it.BindToHandler(None, &BHID_SFUIObject).ok()?;
         let (mut path, mut index, mut flags) = ([0u16; 1024], 0, 0);
         x.GetIconLocation(GIL_FORSHELL, &mut path, &mut index, &mut flags).ok()?;
-        let mut h = HICON::default();
         if flags & GIL_NOTFILENAME == 0 {
-            SHDefExtractIconW(PCWSTR(path.as_ptr()), index, 0, Some(&mut h), None, px as u32).ok().ok()?;
-        } else {
-            x.Extract(PCWSTR(path.as_ptr()), index as u32, Some(&mut h), None, px as u32).ok()?;
+            return in_file(PCWSTR(path.as_ptr()), index, px);
         }
+        let mut h = HICON::default();
+        // Nothing comes back for a size the program does not have, and the usual way puts a frame around a small icon.
+        for s in [px, 128, 64, 48, 32] {
+            x.Extract(PCWSTR(path.as_ptr()), index as u32, Some(&mut h), None, s as u32).ok()?;
+            if !h.is_invalid() {
+                break;
+            }
+        }
+        let p = image::from_hicon(h);
+        let _ = DestroyIcon(h);
+        p
+    }
+}
+fn in_file(path: impl Param<PCWSTR>, index: i32, px: i32) -> Option<Pixels> {
+    unsafe {
+        let mut h = HICON::default();
+        SHDefExtractIconW(path, index, 0, Some(&mut h), None, px as u32).ok().ok()?;
         let p = image::from_hicon(h);
         let _ = DestroyIcon(h);
         p
@@ -337,6 +455,12 @@ pub fn sender_icon(id: &str) -> Option<Pixels> {
     image::load(&path, 128).ok()
 }
 fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
+    // The picture in the library is a flat one, where the ground of the icon has become black.
+    let own = LISTS.into_iter().find_map(|(root, list)| reg_text(root, &format!(r"{list}\Steam App {app}"), "DisplayIcon"));
+    let own = own.filter(|f| Path::new(f).is_absolute() && f.to_lowercase().ends_with(".ico"));
+    if let Some(p) = own.and_then(|f| in_file(&HSTRING::from(f), 0, px)) {
+        return Some(image::trim(p));
+    }
     let root = PathBuf::from(reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath")?);
     let dir = root.join("appcache/librarycache").join(app);
     // Newer Steam keeps the square icon under a hashed name.
@@ -345,7 +469,7 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     let file = hashed.or(old.exists().then_some(old));
     match file {
         Some(f) => image::load(&f.to_string_lossy(), px as u32).ok(),
-        None => icon(&root.join("steam.exe").to_string_lossy().replace('/', "\\"), px),
+        None => icon(&root.join("steam.exe").to_string_lossy().replace('/', "\\"), px, false),
     }
 }
 
@@ -460,12 +584,22 @@ pub fn write_link(at: &Path, exe: &str, args: &str, about: &str) -> Result<()> {
 
 enum Source {
     Dir(HANDLE),
+    /// Files come and go there all day, so only the shortcuts among them are news.
+    Desktop(HANDLE, PathBuf, Vec<PathBuf>),
     Reg(HKEY, HANDLE),
 }
 impl Source {
     fn dir(path: &Path, subtree: bool) -> Option<Source> {
+        Source::changes(path, subtree).map(Source::Dir)
+    }
+    fn desktop(path: PathBuf) -> Option<Source> {
+        let h = Source::changes(&path, false)?;
+        let there = shortcuts(&path);
+        Some(Source::Desktop(h, path, there))
+    }
+    fn changes(path: &Path, subtree: bool) -> Option<HANDLE> {
         let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME) }.ok()?;
-        (!h.is_invalid()).then_some(Source::Dir(h))
+        (!h.is_invalid()).then_some(h)
     }
     fn reg(root: HKEY, path: &str) -> Option<Source> {
         unsafe {
@@ -480,15 +614,21 @@ impl Source {
         }
     }
     fn handle(&self) -> HANDLE {
-        match *self {
-            Source::Dir(h) | Source::Reg(_, h) => h,
+        match self {
+            Source::Dir(h) | Source::Desktop(h, ..) | Source::Reg(_, h) => *h,
         }
+    }
+    /// Has something happened that matters?
+    fn news(&mut self) -> bool {
+        let Source::Desktop(_, path, was) = self else { return true };
+        let now = shortcuts(path);
+        std::mem::replace(was, now) != *was
     }
     fn arm(&self) -> bool {
         unsafe {
-            match *self {
-                Source::Dir(h) => FindNextChangeNotification(h).is_ok(),
-                Source::Reg(key, event) => RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_NAME, Some(event), true).is_ok(),
+            match self {
+                Source::Dir(h) | Source::Desktop(h, ..) => FindNextChangeNotification(*h).is_ok(),
+                Source::Reg(key, event) => RegNotifyChangeKeyValue(*key, false, REG_NOTIFY_CHANGE_NAME, Some(*event), true).is_ok(),
             }
         }
     }
@@ -496,14 +636,14 @@ impl Source {
 impl Drop for Source {
     fn drop(&mut self) {
         unsafe {
-            match *self {
-                Source::Dir(h) => {
-                    let _ = FindCloseChangeNotification(h);
+            match self {
+                Source::Dir(h) | Source::Desktop(h, ..) => {
+                    let _ = FindCloseChangeNotification(*h);
                 }
                 Source::Reg(key, event) => {
                     // Cancel any pending notification on the key before closing its event handle.
-                    let _ = RegCloseKey(key);
-                    let _ = CloseHandle(event);
+                    let _ = RegCloseKey(*key);
+                    let _ = CloseHandle(*event);
                 }
             }
         }
@@ -528,10 +668,13 @@ fn wait_loop(mut sources: Vec<Source>, stop: Option<HANDLE>, post: Post<()>) {
         if i >= sources.len() {
             break;
         }
-        if !sources[i].arm() {
+        let (goes_on, news) = (sources[i].arm(), sources[i].news());
+        if !goes_on {
             sources.remove(i);
         }
-        post(());
+        if news {
+            post(());
+        }
     }
 }
 
@@ -547,6 +690,7 @@ pub fn watch(post: Post<()>) {
         for dir in steam_dirs() {
             sources.extend(Source::dir(&dir, false));
         }
+        sources.extend(desktops().filter_map(Source::desktop));
         const PACKAGES: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
         for (root, path) in [(HKEY_CURRENT_USER, PACKAGES)].into_iter().chain(LISTS) {
             sources.extend(Source::reg(root, path));
@@ -564,6 +708,80 @@ mod tests {
         let cmd = format!("{}\\system32\\cmd.exe", std::env::var("SystemRoot").unwrap());
         let v = own_targets(vec![(a("Build prompt", &cmd), true), (a("Mail", r"C:\B\brave.exe"), true), (a("Brave", r"C:\B\brave.exe"), false), (a("Discord", r"C:\D\Update.exe"), true)]);
         assert_eq!(v.iter().map(|a| a.target.is_empty()).collect::<Vec<_>>(), [true, true, false, false]);
+        assert!(v.iter().all(|a| !a.shared));
+    }
+    #[test]
+    fn apps_that_differ_only_in_their_arguments_share_a_program() {
+        let a = |n: &str, t: &str| App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() };
+        let launcher = r"C:\O\Launcher.exe";
+        let v = own_targets(vec![
+            (a("Meta", launcher), true),
+            (a("Guide", &launcher.to_uppercase()), true),
+            (a("Discord", r"C:\D\Update.exe"), true),
+            (a("Discord", r"C:\D\Update.exe"), true),
+            (a("Notes", r"C:\N\notes.exe"), false),
+            (a("Notes 2", r"C:\N\notes.exe"), false),
+            (a("Package!App", ""), false),
+        ]);
+        assert_eq!(v.iter().map(|a| a.shared).collect::<Vec<_>>(), [true, true, false, false, false, false, false]);
+        assert_eq!(v[0].target, launcher, "it can still be shown in its folder");
+    }
+    #[test]
+    fn the_desktop_adds_only_what_is_new() {
+        let a = |n: &str, t: &str, args| (App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() }, args);
+        let known = [a("Launcher", r"D:\L\Launcher.exe", false), a("Mail", "", false)];
+        let found = vec![
+            a("Play the game", r"D:\G\Game.exe", false),
+            a("Start it", r"d:\l\launcher.exe", false),
+            a("mail", r"C:\M\m.exe", false),
+            a("Another profile", r"D:\L\Launcher.exe", true),
+            a("The game again", r"D:\G\Game.exe", false),
+            a("A link", "", false),
+        ];
+        let names: Vec<_> = new_ones(&known, found).into_iter().map(|a| a.0.name).collect();
+        assert_eq!(names, ["Play the game", "Another profile", "A link"]);
+    }
+    #[test]
+    fn only_links_of_launchers_are_games() {
+        assert!(starts_a_game("[InternetShortcut]\r\nIconIndex=0\r\nURL=com.epicgames.launcher://apps/x?action=launch\r\n"));
+        for other in ["https://example.com", "HTTP://example.com", "file:///C:/a.exe", "steam://rungameid/1", "://x", r"C:\a.exe", ""] {
+            assert!(!starts_a_game(&format!("[InternetShortcut]\nURL={other}")), "{other}");
+        }
+        assert!(!starts_a_game("BASEURL=game://x"));
+    }
+    #[test]
+    fn other_files_on_the_desktop_are_no_news() {
+        let dir = std::env::temp_dir().join(format!("smooth-desktop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Source::desktop(dir.clone()).unwrap();
+        std::fs::write(dir.join("a.png"), "").unwrap();
+        assert!(!s.news());
+        std::fs::write(dir.join("Game.LNK"), "").unwrap();
+        assert!(s.news() && !s.news());
+        drop(s);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn the_picture_without_a_plate() {
+        let names = [
+            "Logo.scale-200.png",
+            "Logo.targetsize-48.png",
+            "Logo.targetsize-16_altform-unplated.png",
+            "Logo.targetsize-32_altform-unplated.png",
+            "logo.targetsize-256_altform-unplated.png",
+            "Logo.targetsize-64_altform-unplated_contrast-black.png",
+            "Logo.targetsize-48_altform-lightunplated.png",
+            "LogoBig.targetsize-64_altform-unplated.png",
+        ];
+        let best = |px, light| unplated(names.into_iter(), "Logo", px, light);
+        assert_eq!(best(24, false), Some(names[3]));
+        assert_eq!(best(64, false), Some(names[4]));
+        assert_eq!(best(64, true), Some(names[6]));
+        assert_eq!(unplated(names[..5].iter().copied(), "Logo", 64, true), None, "white on white would not be seen");
+        assert_eq!(unplated(names[..4].iter().copied(), "Logo", 64, false), Some(names[3]));
+        assert_eq!(unplated(names[..3].iter().copied(), "Logo", 64, false), None);
+        let scaled = ["logo.scale-100_altform-unplated.png", "logo.scale-200_altform-unplated.png", "logo.scale-400_altform-unplated.png"];
+        assert_eq!(unplated(scaled.into_iter(), "Logo", 64, false), Some(scaled[1]));
     }
     #[test]
     fn programs_with_and_without_an_icon() {

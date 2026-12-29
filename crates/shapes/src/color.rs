@@ -109,7 +109,7 @@ pub fn vivid(c: Color) -> Color {
 /// Same colour, only lighter where it would be lost on dark glass. A grey one stays grey.
 pub fn readable(mut out: Color) -> Color {
     // Blues and violets look darker than their lightness says.
-    for _ in 0..8 {
+    for _ in 0..16 {
         if out.contrast(rgb(0x131318)) >= 5.0 {
             break;
         }
@@ -157,7 +157,7 @@ impl Palette {
                 dark,
                 text: rgb(0xf6f6f8),
                 dim: Color::WHITE.alpha(0.66),
-                faint: Color::WHITE.alpha(0.42),
+                faint: Color::WHITE.alpha(0.48),
                 card: Color::WHITE.alpha(0.065),
                 track: Color::WHITE.alpha(0.12),
                 well: Color::WHITE.alpha(0.065),
@@ -184,8 +184,8 @@ impl Palette {
             Self {
                 dark,
                 text: rgb(0x16161a),
-                dim: Color::BLACK.alpha(0.62),
-                faint: Color::BLACK.alpha(0.44),
+                dim: Color::BLACK.alpha(0.68),
+                faint: Color::BLACK.alpha(0.56),
                 card: Color::WHITE.alpha(0.46),
                 track: Color::BLACK.alpha(0.08),
                 well: Color::BLACK.alpha(0.055),
@@ -220,6 +220,7 @@ mod tests {
         let c = readable(rgb(0x7b797d));
         assert!(c.contrast(rgb(0x131318)) >= 5.0);
         assert!(c.hsl().1 < 0.1, "grey stays grey");
+        assert!(readable(Color::BLACK).contrast(rgb(0x131318)) >= 5.0);
         assert_eq!(readable(Color::WHITE), Color::WHITE);
     }
     #[test]
@@ -232,6 +233,21 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+    }
+    /// WCAG AA for small text, on panels without glass and on what lies on them. On glass the wallpaper has a say too.
+    #[test]
+    fn small_grey_text_is_readable() {
+        for h in (0..360).step_by(15) {
+            for dark in [true, false] {
+                let p = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
+                let on = |c: Color, below: Color| below.mix(c.alpha(1.0), c.a);
+                for below in [p.solid, on(p.card, p.solid), on(p.well, p.solid)] {
+                    let (dim, faint) = (on(p.dim, below).contrast(below), on(p.faint, below).contrast(below));
+                    assert!(faint >= 4.5, "hue {h} dark {dark}: {faint}");
+                    assert!(dim >= faint * 1.4, "the two greys can be told apart: {dim} {faint}");
+                }
+            }
+        }
     }
     #[test]
     fn text_is_readable_on_every_accent() {
