@@ -2264,6 +2264,53 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+/// Plays a minimalist modern 3-note warm bell chime (C5 -> E5 -> G5) asynchronously via winmm.
+fn play_timer_chime() {
+    #[link(name = "winmm")]
+    extern "system" {
+        fn PlaySoundW(psz_sound: *const u8, hmod: usize, fdw_sound: u32) -> i32;
+    }
+    util::thread("chime", move || {
+        const SR: u32 = 44_100;
+        const DUR_MS: u32 = 1_350;
+        let samples = (SR * DUR_MS / 1000) as usize;
+        let data_len = (samples * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // Mono
+        wav.extend_from_slice(&SR.to_le_bytes());
+        wav.extend_from_slice(&(SR * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        // Minimalist warm triad: C5 (523.25 Hz), E5 (659.25 Hz), G5 (783.99 Hz)
+        let notes: [(f32, f32, f32); 3] = [(0.0, 523.25, 0.55), (0.16, 659.25, 0.55), (0.32, 783.99, 0.95)];
+        for i in 0..samples {
+            let t = i as f32 / SR as f32;
+            let mut v = 0.0f32;
+            for &(start, freq, decay) in &notes {
+                if t >= start {
+                    let dt = t - start;
+                    let env = (1.0 - (-dt / 0.008).exp()) * (-dt / (decay * 0.45)).exp();
+                    let tone = (std::f32::consts::TAU * freq * dt).sin() + 0.18 * (std::f32::consts::TAU * freq * 2.0 * dt).sin();
+                    v += tone * env * 0.28;
+                }
+            }
+            let s = (v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+        unsafe {
+            // SND_MEMORY (0x4) | SND_SYNC (0x0) | SND_NODEFAULT (0x2)
+            PlaySoundW(wav.as_ptr(), 0, 0x0004 | 0x0002);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2322,51 +2369,4 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
     }
-}
-
-/// Plays a minimalist modern 3-note warm bell chime (C5 -> E5 -> G5) asynchronously via winmm.
-fn play_timer_chime() {
-    #[link(name = "winmm")]
-    extern "system" {
-        fn PlaySoundW(psz_sound: *const u8, hmod: usize, fdw_sound: u32) -> i32;
-    }
-    util::thread("chime", move || {
-        const SR: u32 = 44_100;
-        const DUR_MS: u32 = 1_350;
-        let samples = (SR * DUR_MS / 1000) as usize;
-        let data_len = (samples * 2) as u32;
-        let mut wav = Vec::with_capacity(44 + data_len as usize);
-        wav.extend_from_slice(b"RIFF");
-        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-        wav.extend_from_slice(b"WAVEfmt ");
-        wav.extend_from_slice(&16u32.to_le_bytes());
-        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
-        wav.extend_from_slice(&1u16.to_le_bytes()); // Mono
-        wav.extend_from_slice(&SR.to_le_bytes());
-        wav.extend_from_slice(&(SR * 2).to_le_bytes());
-        wav.extend_from_slice(&2u16.to_le_bytes());
-        wav.extend_from_slice(&16u16.to_le_bytes());
-        wav.extend_from_slice(b"data");
-        wav.extend_from_slice(&data_len.to_le_bytes());
-        // Minimalist warm triad: C5 (523.25 Hz), E5 (659.25 Hz), G5 (783.99 Hz)
-        let notes: [(f32, f32, f32); 3] = [(0.0, 523.25, 0.55), (0.16, 659.25, 0.55), (0.32, 783.99, 0.95)];
-        for i in 0..samples {
-            let t = i as f32 / SR as f32;
-            let mut v = 0.0f32;
-            for &(start, freq, decay) in &notes {
-                if t >= start {
-                    let dt = t - start;
-                    let env = (1.0 - (-dt / 0.008).exp()) * (-dt / (decay * 0.45)).exp();
-                    let tone = (std::f32::consts::TAU * freq * dt).sin() + 0.18 * (std::f32::consts::TAU * freq * 2.0 * dt).sin();
-                    v += tone * env * 0.28;
-                }
-            }
-            let s = (v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-            wav.extend_from_slice(&s.to_le_bytes());
-        }
-        unsafe {
-            // SND_MEMORY (0x4) | SND_SYNC (0x0) | SND_NODEFAULT (0x2)
-            PlaySoundW(wav.as_ptr(), 0, 0x0004 | 0x0002);
-        }
-    });
 }
