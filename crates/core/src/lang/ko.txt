@@ -620,6 +620,7 @@ Snap group = 스냅 그룹
 Expires {} = {}에 만료
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = 월간 또는 연간 요금제는 달력에서 시작일을 선택하세요. 그 외에는 만료일을 입력하세요.
 Outer ring = 바깥쪽 링
+Cache expired = 캐시 만료
 Inner ring = 안쪽 링
 Create a private repository and upload settings? = 비공개 저장소를 만들고 설정을 업로드할까요?
 Upload this computer's settings? = 이 PC의 설정을 업로드할까요?

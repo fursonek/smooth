@@ -618,6 +618,7 @@ Snap group = Gruppo di finestre
 Expires {} = Scade il {}
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = Per piani mensili o annuali scegli la data di inizio sul calendario. Altrimenti inserisci la data di scadenza.
 Outer ring = Anello esterno
+Cache expired = Cache scaduta
 Inner ring = Anello interno
 Create a private repository and upload settings? = Creare un repository privato e caricare le impostazioni?
 Upload this computer's settings? = Caricare le impostazioni di questo PC?

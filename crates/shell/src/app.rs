@@ -2118,6 +2118,10 @@ impl App {
         let mut news = vec![];
         for (p, seat) in self.st.accounts.iter().zip(seats) {
             for w in &p.windows {
+                if p.claude_expired(w, now) {
+                    self.used_up.remove(&(p.id.clone(), w.label.clone(), w.length));
+                    continue;
+                }
                 let is = w.current(now);
                 let was = self.used_up.insert((p.id.clone(), w.label.clone(), w.length), is.used);
                 if let Some(t) = was.and_then(|was| usage::turn(was, is.used)).filter(|_| seat != Seat::Hidden) {

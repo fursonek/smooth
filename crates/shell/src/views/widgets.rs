@@ -401,6 +401,13 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     for w in &p.windows {
         let mut l = q.cut_top(LIMIT);
+        if p.claude_expired(w, now) {
+            let mut t = l.cut_top(20.0);
+            ui.text(&window_name(w), t.cut_left(92.0), 13.0, 400, c.dim);
+            ui.right(tr("Cache expired"), t, 12.5, 600, c.warn);
+            ui.p.fill(rect(l.x, l.y + 5.0, l.w, 7.0), 3.5, c.track);
+            continue;
+        }
         let w = w.current(now);
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);

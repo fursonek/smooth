@@ -619,6 +619,7 @@ Snap group = Andockgruppe
 Expires {} = Läuft am {} ab
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = Bei Monats- oder Jahresabos das Startdatum im Kalender wählen. Sonst das Ablaufdatum eingeben.
 Outer ring = Äußerer Ring
+Cache expired = Cache abgelaufen
 Inner ring = Innerer Ring
 Create a private repository and upload settings? = Privates Repository erstellen und Einstellungen hochladen?
 Upload this computer's settings? = Einstellungen dieses PCs hochladen?

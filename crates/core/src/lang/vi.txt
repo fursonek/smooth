@@ -622,6 +622,7 @@ Snap group = Nhóm cửa sổ
 Expires {} = Hết hạn ngày {}
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = Với gói tháng hoặc năm, hãy chọn ngày bắt đầu trên lịch. Với gói khác, hãy nhập ngày hết hạn.
 Outer ring = Vòng ngoài
+Cache expired = Bộ nhớ đệm đã hết hạn
 Inner ring = Vòng trong
 Create a private repository and upload settings? = Tạo kho riêng tư và tải cài đặt lên?
 Upload this computer's settings? = Tải cài đặt của máy này lên?

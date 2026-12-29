@@ -9,6 +9,7 @@ use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::usage::{Plan, Window};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -147,27 +148,54 @@ pub(super) fn agy_missing(st: &State) -> bool {
 /// Ring order is independent of the order returned by agy. Only combine visible models.
 struct BarLimits<'a> {
     dual: Option<[f32; 2]>,
+    claude: Option<&'a Plan>,
     singles: Vec<(&'a smooth_core::usage::Plan, f32)>,
 }
 
 fn bar_limits<'a>(cfg: &Ai, plans: &'a [smooth_core::usage::Plan], now: i64) -> BarLimits<'a> {
     use smooth_core::config::Seat;
-    let mut singles: Vec<_> =
-        plans.iter().zip(smooth_core::usage::seats(cfg, plans)).filter(|(_, seat)| *seat == Seat::Bar).filter_map(|(p, _)| Some((p, p.main(cfg.number, now)?.used / 100.0))).collect();
+    let mut claude = None;
+    let mut singles = Vec::new();
+    for (p, seat) in plans.iter().zip(smooth_core::usage::seats(cfg, plans)) {
+        if seat != Seat::Bar {
+            continue;
+        }
+        if p.id == "claude" && claude_windows(p).iter().any(Option::is_some) {
+            claude = Some(p);
+        } else if let Some(w) = p.main(cfg.number, now) {
+            singles.push((p, w.used / 100.0));
+        }
+    }
     let ids = ["agy-Gemini", "agy-Claude/GPT"];
     let [outer, inner] = ids.map(|id| singles.iter().find(|(p, _)| p.id == id).map(|(_, value)| *value));
     let dual = outer.zip(inner).map(|(gemini, claude)| [gemini, claude]);
     if dual.is_some() {
         singles.retain(|(p, _)| !ids.contains(&p.id.as_str()));
     }
-    BarLimits { dual, singles }
+    BarLimits { dual, claude, singles }
 }
 
 const AGY_MODELS: [&str; 2] = ["Gemini", "Claude/GPT"];
 
+fn claude_windows(p: &Plan) -> [Option<&Window>; 2] {
+    [5 * 3600, 7 * smooth_core::date::DAY].map(|length| p.windows.iter().find(|w| w.length == length && w.label.is_empty()))
+}
+
+fn claude_tip(p: &Plan, cfg: &Ai, now: i64) -> String {
+    let rings = [tr("Outer ring"), tr("Inner ring")];
+    let windows = claude_windows(p);
+    let details = [0, 1].map(|i| {
+        let Some(w) = windows[i] else { return format!("{} —", rings[i]) };
+        let value = if p.claude_expired(w, now) { tr("Cache expired").into() } else { percent(cfg.shown(w.used / 100.0)) };
+        format!("{} {} {value}", rings[i], super::widgets::window_name(w))
+    });
+    format!("Claude · {}", details.join(" · "))
+}
+
 fn quota_text(st: &State) -> (String, Option<String>) {
     let cfg = &st.cfg.ai;
-    let limits = bar_limits(cfg, &st.accounts, utc(st));
+    let now = utc(st);
+    let limits = bar_limits(cfg, &st.accounts, now);
     let mut all = Vec::new();
     let mut tip = None;
     if let Some(pair) = limits.dual {
@@ -175,6 +203,13 @@ fn quota_text(st: &State) -> (String, Option<String>) {
         let pair = [0, 1].map(|i| format!("{} {} {}", rings[i], AGY_MODELS[i], percent(cfg.shown(pair[i])))).join(" · ");
         tip = Some(pair.clone());
         all.push(pair);
+    }
+    if let Some(p) = limits.claude {
+        let text = claude_tip(p, cfg, now);
+        if tip.is_none() {
+            tip = Some(text.clone());
+        }
+        all.push(text);
     }
     all.extend(limits.singles.iter().map(|(p, v)| format!("{} {}", p.name, percent(cfg.shown(*v)))));
     let what = if cfg.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
@@ -224,6 +259,55 @@ fn antigravity_rings(f: &mut Flow, cfg: &Ai, used: [f32; 2]) {
             f.gap(4.0);
         }
         f.sized(&percent(cfg.shown(used[i])), "88%", 13.0, 600, colors[i].mix(c.text, 0.24));
+    }
+}
+
+fn claude_rings(f: &mut Flow, cfg: &Ai, p: &Plan, now: i64) {
+    let c = f.c;
+    let start = f.x;
+    let windows = claude_windows(p);
+    let expired = windows.map(|w| w.is_some_and(|w| p.claude_expired(w, now)));
+    f.add(28.0, |ui, r| {
+        for (i, radius) in [12.7, 9.2].into_iter().enumerate() {
+            if let Some(w) = windows[i].filter(|_| !expired[i]) {
+                let used = w.used / 100.0;
+                let (color, track) = quota_ring(&c, used);
+                ui.p.ring(r.cx(), r.cy(), radius, 2.2, cfg.shown(used), color, track);
+            } else {
+                ui.p.ring(r.cx(), r.cy(), radius, 2.2, 0.0, c.dim, if expired[i] { c.warn.alpha(0.55) } else { c.track });
+            }
+        }
+        ui.provider("Claude", r.center(13.0, 13.0));
+        if expired.contains(&true) {
+            let badge = rect(r.right() - 8.0, r.cy() - 15.0, 11.0, 11.0);
+            ui.p.circle(badge.cx(), badge.cy(), 5.5, c.warn);
+            ui.center("!", badge, 9.0, 700, Color::BLACK);
+        }
+    });
+    if cfg.detail != Detail::Rings {
+        f.gap(5.0);
+        if cfg.detail == Detail::Names {
+            f.text("Claude", 12.5, 400, c.dim);
+            f.gap(4.0);
+        }
+        for i in 0..2 {
+            if i == 1 {
+                f.gap(3.0);
+                f.text("/", 12.0, 400, c.faint);
+                f.gap(3.0);
+            }
+            if let Some(w) = windows[i].filter(|_| !expired[i]) {
+                let used = w.used / 100.0;
+                f.sized(&percent(cfg.shown(used)), "88%", 13.0, 600, if used > 0.8 { load_color(&c, used) } else { c.text });
+            } else {
+                f.text("—", 13.0, 600, if expired[i] { c.warn } else { c.faint });
+            }
+        }
+    }
+    if let Some(ui) = &mut f.ui {
+        let s = ui.spot(rect(start, 2.0, f.x - start, f.h - 4.0), "Claude", 12.0, Act::Toggle(What::Widget(Island::Ai)));
+        s.tip = Some(claude_tip(p, cfg, now));
+        s.alt = Act::Open(What::Menu(Menu::Bar));
     }
 }
 
@@ -467,8 +551,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let cfg = &st.cfg.ai;
             let pending = agy_missing(st);
             let show_tripo = cfg.tripo == smooth_core::config::Seat::Bar;
-            let limits = bar_limits(cfg, &st.accounts, utc(st));
-            let branded = show_tripo || pending || limits.dual.is_some() || limits.singles.iter().any(|(p, _)| crate::icons::provider(&p.maker, c.dark).is_some());
+            let now = utc(st);
+            let limits = bar_limits(cfg, &st.accounts, now);
+            let branded = show_tripo || pending || limits.dual.is_some() || limits.claude.is_some() || limits.singles.iter().any(|(p, _)| crate::icons::provider(&p.maker, c.dark).is_some());
             if cfg.detail == Detail::Rings && !branded && !limits.singles.is_empty() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
@@ -494,6 +579,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             if let Some(pair) = limits.dual {
                 antigravity_rings(f, cfg, pair);
+                any = true;
+            }
+            if let Some(p) = limits.claude {
+                if any {
+                    f.gap(12.0);
+                }
+                claude_rings(f, cfg, p, now);
                 any = true;
             }
             for (p, v) in limits.singles {
@@ -916,6 +1008,38 @@ mod tests {
                 assert!(track.a > 0.0 && track.a < 1.0);
                 assert_eq!(track.alpha(1.0), expected);
             }
+        }
+    }
+
+    #[test]
+    fn claude_displays_both_windows_and_never_invents_remaining_quota() {
+        use super::*;
+        use smooth_core::config::{Number, Seat};
+        let now = 2_000_000;
+        let w = |length, used| Window { label: String::new(), length, used, resets_at: 0 };
+        let mut p = Plan { id: "claude".into(), maker: "Claude".into(), seen: now, windows: vec![w(604800, 14.), w(18000, 55.)], ..Default::default() };
+        let mut cfg = Ai { count: Count::Left, number: Number::Week, ..Default::default() };
+        let view = |p: &Plan, cfg: &Ai, t| {
+            let limits = bar_limits(cfg, std::slice::from_ref(p), t);
+            assert!(limits.singles.is_empty());
+            limits.claude.map(|plan| claude_tip(plan, cfg, t))
+        };
+        let fresh = view(&p, &cfg, now).unwrap();
+        assert!(fresh.find("45%").unwrap() < fresh.find("86%").unwrap());
+        cfg.number = Number::Session;
+        let stale = view(&p, &cfg, now + 60_000).unwrap();
+        assert!(stale.contains("Cache expired") && stale.contains("86%") && !stale.contains("100%"));
+        let old = view(&p, &cfg, now + 604800).unwrap();
+        assert_eq!(old.matches("Cache expired").count(), 2);
+        cfg.count = Count::Used;
+        let used = view(&p, &cfg, now).unwrap();
+        assert!(used.contains("55%") && used.contains("14%"));
+        p.windows.pop();
+        let weekly = view(&p, &cfg, now).unwrap();
+        assert!(weekly.contains("—") && weekly.contains("14%") && !weekly.contains("100%"));
+        for seat in [Seat::Panel, Seat::Hidden] {
+            cfg.accounts.insert("claude".into(), seat);
+            assert_eq!(view(&p, &cfg, now), None);
         }
     }
 

@@ -619,6 +619,7 @@ Snap group = Groupe d’ancrage
 Expires {} = Expire le {}
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = Pour un abonnement mensuel ou annuel, choisissez la date de début dans le calendrier. Sinon, indiquez la date de fin.
 Outer ring = Anneau extérieur
+Cache expired = Cache expiré
 Inner ring = Anneau intérieur
 Create a private repository and upload settings? = Créer un dépôt privé et y envoyer les paramètres ?
 Upload this computer's settings? = Envoyer les paramètres de ce PC ?

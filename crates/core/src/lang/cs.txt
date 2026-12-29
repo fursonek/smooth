@@ -619,6 +619,7 @@ Snap group = Skupina přichycení
 Expires {} = Vyprší {}
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = U měsíčního nebo ročního tarifu vyberte v kalendáři začátek. Jinak zadejte datum konce.
 Outer ring = Vnější prstenec
+Cache expired = Platnost dat vypršela
 Inner ring = Vnitřní prstenec
 Create a private repository and upload settings? = Vytvořit soukromý repozitář a nahrát nastavení?
 Upload this computer's settings? = Nahrát nastavení z tohoto počítače?

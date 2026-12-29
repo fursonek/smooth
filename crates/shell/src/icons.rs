@@ -16,12 +16,14 @@ pub const BIG: &str = "big:";
 // The same key is used in the bar and the expanded panel.
 const CODEX_DARK: &str = "provider:codex-dark";
 const CODEX_LIGHT: &str = "provider:codex-light";
+const CLAUDE: &str = "provider:claude";
 const AGY: &str = "provider:antigravity";
 const TRIPO: &str = "provider:tripo-studio";
 const SKYDIVE: &str = "OpenAI.Codex_2p2nqsd0c76g0!Skydive";
 
 pub fn provider(maker: &str, dark: bool) -> Option<&'static str> {
     match maker {
+        "Claude" => Some(CLAUDE),
         "Antigravity" => Some(AGY),
         "Tripo Studio" => Some(TRIPO),
         "Codex" => Some(if dark { CODEX_DARK } else { CODEX_LIGHT }),
@@ -30,11 +32,11 @@ pub fn provider(maker: &str, dark: bool) -> Option<&'static str> {
 }
 
 /// Skydive and ChatGPT share an MSIX package but have different application assets.
-fn openai_logo(relative: &str, size: u32) -> Option<Pixels> {
+fn package_logo(family: &str, relative: &str, size: u32) -> Option<Pixels> {
     use windows::core::HSTRING;
     use windows::Management::Deployment::PackageManager;
 
-    let packages = PackageManager::new().ok()?.FindPackagesByUserSecurityIdPackageFamilyName(&HSTRING::new(), &HSTRING::from("OpenAI.Codex_2p2nqsd0c76g0")).ok()?;
+    let packages = PackageManager::new().ok()?.FindPackagesByUserSecurityIdPackageFamilyName(&HSTRING::new(), &HSTRING::from(family)).ok()?;
     packages.into_iter().find_map(|pkg| {
         let dir = std::path::PathBuf::from(pkg.InstalledPath().ok()?.to_string_lossy());
         image::load(dir.join(relative).to_str()?, size).ok()
@@ -54,14 +56,18 @@ fn antigravity_logo() -> Option<Pixels> {
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     match key {
+        CLAUDE => {
+            return package_logo("Claude_pzs8sxrjxfjjc", r"assets\Square44x44Logo.targetsize-256_altform-unplated.png", 64)
+                .or_else(|| apps::icon("Claude_pzs8sxrjxfjjc!Claude", 64));
+        }
         CODEX_DARK | CODEX_LIGHT => {
             let suffix = if key == CODEX_DARK { "unplated" } else { "lightunplated" };
-            return openai_logo(&format!(r"assets\Square44x44Logo.targetsize-256_altform-{suffix}.png"), 64);
+            return package_logo("OpenAI.Codex_2p2nqsd0c76g0", &format!(r"assets\Square44x44Logo.targetsize-256_altform-{suffix}.png"), 64);
         }
         // Original favicon from https://studio.tripo3d.com/logo-48x48.png
         TRIPO => return image::decode(include_bytes!("../assets/tripo-studio.png"), 48).ok(),
         _ if is_skydive(key) => {
-            if let Some(p) = openai_logo(r"app\resources\skydive\Square44x44Logo.targetsize-256_altform-unplated.png", SIZE.load(Relaxed) as u32) {
+            if let Some(p) = package_logo("OpenAI.Codex_2p2nqsd0c76g0", r"app\resources\skydive\Square44x44Logo.targetsize-256_altform-unplated.png", SIZE.load(Relaxed) as u32) {
                 return Some(p);
             }
         }
@@ -99,6 +105,9 @@ mod tests {
 
     #[test]
     fn provider_keys_stay_distinct() {
+        assert_eq!(provider("Claude", true), Some(CLAUDE));
+        assert_eq!(provider("Claude", false), Some(CLAUDE));
+        assert_ne!(CLAUDE, AGY);
         assert_eq!(provider("Codex", true), Some(CODEX_DARK));
         assert_eq!(provider("Codex", false), Some(CODEX_LIGHT));
         assert_eq!(provider("Antigravity", true), Some(AGY));

@@ -621,6 +621,7 @@ Snap group = 貼齊群組
 Expires {} = {} 到期
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = 月繳或年繳方案可在行事曆中選擇開始日期，自動計算到期日。也可以選擇「到期日」直接填寫。
 Outer ring = 外圈
+Cache expired = 快取已過期
 Inner ring = 內圈
 Create a private repository and upload settings? = 建立私人存放庫並上傳設定？
 Upload this computer's settings? = 上傳這台電腦的設定？

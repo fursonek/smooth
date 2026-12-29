@@ -621,6 +621,7 @@ Snap group = Tutturma grubu
 Expires {} = {} tarihinde sona eriyor
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = Aylık veya yıllık planlarda takvimden başlangıç tarihini seçin. Diğer planlarda bitiş tarihini girin.
 Outer ring = Dış halka
+Cache expired = Önbellek süresi doldu
 Inner ring = İç halka
 Create a private repository and upload settings? = Gizli bir depo oluşturulup ayarlar yüklensin mi?
 Upload this computer's settings? = Bu bilgisayarın ayarları yüklensin mi?

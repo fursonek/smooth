@@ -621,6 +621,7 @@ Snap group = Grupo de ventanas
 Expires {} = Caduca el {}
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = Para planes mensuales o anuales, elige la fecha de inicio en el calendario. Si no, indica el vencimiento.
 Outer ring = Anillo exterior
+Cache expired = Caché caducada
 Inner ring = Anillo interior
 Create a private repository and upload settings? = ¿Crear un repositorio privado y subir la configuración?
 Upload this computer's settings? = ¿Subir la configuración de este equipo?

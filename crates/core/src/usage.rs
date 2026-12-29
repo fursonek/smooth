@@ -71,12 +71,16 @@ impl Window {
 }
 
 impl Plan {
+    pub fn claude_expired(&self, w: &Window, now: i64) -> bool {
+        self.id == "claude" && ((w.resets_at > 0 && w.resets_at <= now) || (self.seen > 0 && w.length > 0 && now.saturating_sub(self.seen) >= w.length))
+    }
+
     /// The one number that stands for the whole plan.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
         let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
         let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
-        let from = from.into_iter().map(|w| w.current(now));
+        let from = from.into_iter().filter(|w| !self.claude_expired(w, now)).map(|w| w.current(now));
         match which {
             Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
             Number::Session => from.min_by_key(|w| w.length),
@@ -454,6 +458,20 @@ mod tests {
             assert_eq!(claude_app(bad, 0), None, "{bad}");
         }
     }
+    #[test]
+    fn claude_cache_expiry_is_not_a_refill() {
+        let t = 101_000;
+        let p = claude_app(APP, t + 18_000).unwrap();
+        assert!(!p.claude_expired(&p.windows[0], t + 17_999));
+        assert!(p.claude_expired(&p.windows[0], t + 18_000));
+        assert!(!p.claude_expired(&p.windows[1], t + 18_000));
+        assert!(!p.claude_expired(&p.windows[1], t + 7 * DAY - 1));
+        assert!(p.claude_expired(&p.windows[1], t + 7 * DAY));
+        assert_eq!(p.main(Number::Fullest, t + 7 * DAY), None);
+        let other = Plan { id: "codex".into(), ..p.clone() };
+        assert!(!other.claude_expired(&p.windows[1], t + 7 * DAY));
+    }
+
     #[test]
     fn an_older_reading_can_know_when_it_starts_over() {
         let line = |resets: i64, seen| claude(&format!(r#"{{"rate_limits":{{"five_hour":{{"used_percentage":5,"resets_at":{resets}}}}}}}"#), seen).unwrap();

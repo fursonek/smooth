@@ -618,6 +618,7 @@ Snap group = Группа привязки
 Expires {} = Истекает {}
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = Для месячной или годовой подписки выберите дату начала в календаре. В остальных случаях укажите дату окончания.
 Outer ring = Внешнее кольцо
+Cache expired = Кэш устарел
 Inner ring = Внутреннее кольцо
 Create a private repository and upload settings? = Создать приватный репозиторий и отправить настройки?
 Upload this computer's settings? = Отправить настройки этого компьютера?

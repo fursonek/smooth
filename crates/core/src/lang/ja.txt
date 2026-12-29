@@ -621,6 +621,7 @@ Snap group = スナップ グループ
 Expires {} = {} まで
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = 月額または年額プランはカレンダーで開始日を選択してください。それ以外は有効期限を入力してください。
 Outer ring = 外側のリング
+Cache expired = キャッシュの有効期限切れ
 Inner ring = 内側のリング
 Create a private repository and upload settings? = 非公開リポジトリを作成して設定をアップロードしますか？
 Upload this computer's settings? = この PC の設定をアップロードしますか？

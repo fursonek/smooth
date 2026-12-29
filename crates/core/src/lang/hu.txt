@@ -619,6 +619,7 @@ Snap group = Dokkolási csoport
 Expires {} = Lejár ekkor: {}
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = Havi vagy éves csomagnál válassza ki a kezdőnapot a naptárban. Egyébként adja meg a lejáratot.
 Outer ring = Külső gyűrű
+Cache expired = A gyorsítótár lejárt
 Inner ring = Belső gyűrű
 Create a private repository and upload settings? = Létrehozol egy privát tárolót, és feltöltöd a beállításokat?
 Upload this computer's settings? = Feltöltöd ennek a gépnek a beállításait?

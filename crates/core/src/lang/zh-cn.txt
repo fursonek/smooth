@@ -621,6 +621,7 @@ Snap group = 分屏组合
 Expires {} = {} 到期
 For monthly or yearly plans, choose the start date on the calendar. Otherwise enter the expiry date. = 月订阅和年订阅可在日历中选择开始日期，自动计算到期日。也可以选择「到期日」直接填写。
 Outer ring = 外环
+Cache expired = 缓存已过期
 Inner ring = 内环
 Create a private repository and upload settings? = 创建此私有仓库并上传本机配置？
 Upload this computer's settings? = 上传这台电脑的配置？
