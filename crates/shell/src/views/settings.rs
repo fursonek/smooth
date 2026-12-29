@@ -371,6 +371,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.gpu",
             "bar.card",
             "bar.desktops",
+            "bar.wallpaper_engine",
             "bar.tray_arrow",
             "status.seconds",
             "status.date",
@@ -777,6 +778,9 @@ fn islands(l: &mut List) {
         }
         if i == Island::Desktops && now.is_some() {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
+        }
+        if i == Island::Wallpaper && now.is_some() {
+            l.toggle("Wallpaper Engine", tr("Show Wallpaper Engine projects in the Wallpaper menu"), cfg.bar.wallpaper_engine, |c| c.bar.wallpaper_engine ^= true);
         }
     }
     // On an upright bar there is only room for the compact form.

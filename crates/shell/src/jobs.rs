@@ -117,7 +117,8 @@ pub enum Msg {
     Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
     /// The wallpaper may have changed.
     DesktopChanged,
-    Wallpapers(Vec<String>),
+    /// Wallpaper list: `(entries, installed, running, active, recent)`.
+    Wallpapers(Vec<(String, String)>, bool, bool, Vec<String>, Vec<String>),
     ChosenIcon(String, String),
     /// What is in the recycle bin now.
     Recycled(String),
@@ -379,9 +380,23 @@ pub fn forget_recent(link: &Link, path: String) {
         link.send(Msg::Recent(os::apps::recent(6)))
     });
 }
-pub fn wallpapers(link: &Link) {
+pub fn wallpapers(link: &Link, include_engine: bool) {
     let link = link.clone();
-    thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+    thread("wallpapers", move || {
+        if !include_engine {
+            let list = os::wallpaper::choices(60).into_iter().map(|p| {
+                let label = os::util::file_stem(&p);
+                (p, label)
+            });
+            link.send(Msg::Wallpapers(list.collect(), false, false, vec![], vec![]));
+            return;
+        }
+        let (installed, running) = os::wallpaper_engine::status();
+        let active = os::wallpaper::active_all();
+        let recent = os::wallpaper_engine::recent_projects();
+        let list = if running { os::wallpaper_engine::choices(120) } else { os::wallpaper::choices_named(120, 60) };
+        link.send(Msg::Wallpapers(list, installed, running, active, recent));
+    });
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);

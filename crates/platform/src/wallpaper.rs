@@ -34,7 +34,15 @@ pub fn current(x: i32, y: i32) -> Picture {
     let read = || -> Result<Picture> {
         unsafe {
             let d = desktop()?;
-            let mut path = monitor(&d, x, y).and_then(|m| d.GetWallpaper(&m).ok()).map(take).unwrap_or_default();
+            let mon = monitor(&d, x, y);
+            if let Some(m) = &mon {
+                if let Some(we) = crate::wallpaper_engine::active(&m.to_string()) {
+                    if std::path::Path::new(&we).is_file() {
+                        return Ok(Picture::File(we));
+                    }
+                }
+            }
+            let mut path = mon.and_then(|m| d.GetWallpaper(&m).ok()).map(take).unwrap_or_default();
             if path.is_empty() {
                 path = d.GetWallpaper(PCWSTR::null()).map(take).unwrap_or_default();
             }
@@ -112,11 +120,63 @@ pub fn watch(post: Post<()>) {
 
 /// Change the picture of the screen at that point only.
 pub fn set(path: &str, x: i32, y: i32) -> bool {
+    set_on(path, x, y, None)
+}
+
+/// Change the wallpaper on a monitor, routing Wallpaper Engine `project.json` files through `-control openWallpaper`.
+pub fn set_on(path: &str, x: i32, y: i32, monitor_index: Option<u32>) -> bool {
+    if smooth_core::wallpaper_engine::is_project(path) {
+        return crate::wallpaper_engine::set(path, monitor_index);
+    }
     let change = |d: IDesktopWallpaper| match monitor(&d, x, y) {
         Some(m) => unsafe { d.SetWallpaper(&m, &HSTRING::from(path)) },
         None => unsafe { d.SetWallpaper(PCWSTR::null(), &HSTRING::from(path)) },
     };
     desktop().and_then(change).is_ok()
+}
+
+/// All active wallpaper paths (Wallpaper Engine projects when running, plus Windows monitor wallpapers).
+pub fn active_all() -> Vec<String> {
+    let mut out = crate::wallpaper_engine::active_projects();
+    if let Ok(d) = desktop() {
+        unsafe {
+            if let Ok(n) = d.GetMonitorDevicePathCount() {
+                for i in 0..n {
+                    let Ok(m) = d.GetMonitorDevicePathAt(i) else { continue };
+                    let p = d.GetWallpaper(PCWSTR(m.0)).map(take).unwrap_or_default();
+                    CoTaskMemFree(Some(m.0 as _));
+                    if !p.is_empty() && std::path::Path::new(&p).is_file() && !out.iter().any(|x| smooth_core::wallpaper_engine::same_path(x, &p)) {
+                        out.push(p);
+                    }
+                }
+            }
+            if let Ok(p) = d.GetWallpaper(PCWSTR::null()).map(take) {
+                if !p.is_empty() && std::path::Path::new(&p).is_file() && !out.iter().any(|x| smooth_core::wallpaper_engine::same_path(x, &p)) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Pictures and Wallpaper Engine projects to choose from, as `(path, label)`.
+pub fn choices_named(max_engine: usize, max_windows: usize) -> Vec<(String, String)> {
+    let mut out = crate::wallpaper_engine::choices(max_engine);
+    for p in choices(max_windows) {
+        let label = crate::util::file_stem(&p);
+        if !out.iter().any(|(x, _)| smooth_core::wallpaper_engine::same_path(x, &p)) {
+            out.push((p, label));
+        }
+    }
+    for p in active_all() {
+        if !std::path::Path::new(&p).is_file() || out.iter().any(|(x, _)| smooth_core::wallpaper_engine::same_path(x, &p)) {
+            continue;
+        }
+        let label = if smooth_core::wallpaper_engine::is_project(&p) { crate::wallpaper_engine::title_of(&p).unwrap_or_else(|| crate::util::file_stem(&p)) } else { crate::util::file_stem(&p) };
+        out.insert(0, (p, label));
+    }
+    out
 }
 
 /// Pictures to choose from: next to the current one, in Pictures\Wallpapers, and the ones that come with Windows.

@@ -36,6 +36,7 @@ pub mod tray;
 pub mod util;
 pub mod vpn;
 pub mod wallpaper;
+pub mod wallpaper_engine;
 pub mod web;
 pub mod wins;
 

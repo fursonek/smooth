@@ -616,11 +616,50 @@ impl App {
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
             Act::Wallpaper(p) => {
+                if smooth_core::wallpaper_engine::is_project(&p) && smooth_platform::wallpaper_engine::is_elevated_mismatch() {
+                    self.say(tr("Wallpaper Engine runs as administrator"), tr("Run Smooth as administrator or lower Wallpaper Engine priority"));
+                    return;
+                }
+                let single = self.screens.len() <= 1;
+                if single {
+                    self.st.wall_active.clear();
+                }
+                self.st.mark_wall_used(&p);
+                self.dirty |= topic::WALL;
                 let (x, y) = self.screen(at.monitor).map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
+                let idx = (!single).then(|| self.screens.iter().position(|s| s.m.id == at.monitor).map(|i| i as u32)).flatten();
                 util::thread("set wallpaper", move || {
-                    wallpaper::set(&p, x, y);
-                })
+                    wallpaper::set_on(&p, x, y, idx);
+                });
+                jobs::wallpapers(&self.link, self.st.cfg.bar.wallpaper_engine);
             }
+            Act::WallTab(t) => {
+                self.st.wall_tab = t;
+                self.dirty |= topic::WALL;
+            }
+            Act::WallEngine(cmd) => match cmd {
+                WallCmd::Pause => {
+                    self.st.wall_paused = true;
+                    self.dirty |= topic::WALL;
+                    util::thread("we pause", || {
+                        smooth_platform::wallpaper_engine::control("pause");
+                    });
+                }
+                WallCmd::Play => {
+                    self.st.wall_paused = false;
+                    self.dirty |= topic::WALL;
+                    util::thread("we play", || {
+                        smooth_platform::wallpaper_engine::control("play");
+                    });
+                }
+                WallCmd::Open => {
+                    self.expect();
+                    self.close(false);
+                    util::thread("we open", || {
+                        smooth_platform::wallpaper_engine::open_ui();
+                    });
+                }
+            },
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;

@@ -197,6 +197,21 @@ pub enum Slide {
     Size,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WallTab {
+    #[default]
+    All,
+    Engine,
+    Windows,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WallCmd {
+    Pause,
+    Play,
+    Open,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Session {
     Lock,
@@ -360,6 +375,8 @@ pub enum Act {
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
+    WallTab(WallTab),
+    WallEngine(WallCmd),
     ScreenDay(i64),
     RunDialog,
     /// As administrator?
@@ -711,7 +728,13 @@ pub struct State {
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
     /// The virtual desktops, known while the bar has something to do with them.
     pub desks: os::desks::Desks,
-    pub wallpapers: Vec<String>,
+    pub wallpapers: Vec<(String, String)>,
+    pub wall_engine: bool,
+    pub wall_engine_running: bool,
+    pub wall_paused: bool,
+    pub wall_tab: WallTab,
+    pub wall_active: Vec<String>,
+    pub wall_recent: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
 
@@ -905,6 +928,12 @@ impl State {
             desktops: Default::default(),
             desks: Default::default(),
             wallpapers: vec![],
+            wall_engine: false,
+            wall_engine_running: false,
+            wall_paused: false,
+            wall_tab: WallTab::All,
+            wall_active: vec![],
+            wall_recent: vec![],
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
@@ -975,6 +1004,48 @@ impl State {
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
+    }
+    pub fn is_wall_active(&self, path: &str) -> bool {
+        self.wall_active.iter().any(|x| smooth_core::wallpaper_engine::same_path(x, path))
+    }
+    pub fn mark_wall_used(&mut self, path: &str) {
+        self.wall_active.retain(|x| !smooth_core::wallpaper_engine::same_path(x, path));
+        self.wall_active.insert(0, path.to_string());
+        self.wall_recent.retain(|x| !smooth_core::wallpaper_engine::same_path(x, path));
+        self.wall_recent.insert(0, path.to_string());
+        self.wall_recent.truncate(30);
+    }
+    /// Wallpapers visible for the current tab, with active first and recent items directly behind.
+    pub fn shown_wallpapers(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = self
+            .wallpapers
+            .iter()
+            .filter(|(p, _)| {
+                let engine = smooth_core::wallpaper_engine::is_project(p);
+                if !self.cfg.bar.wallpaper_engine {
+                    return !engine;
+                }
+                if self.wall_engine_running {
+                    return engine;
+                }
+                match self.wall_tab {
+                    WallTab::All => true,
+                    WallTab::Engine => engine,
+                    WallTab::Windows => !engine,
+                }
+            })
+            .cloned()
+            .collect();
+        out.sort_by_key(|(p, _)| {
+            if self.is_wall_active(p) {
+                (0usize, 0usize)
+            } else if let Some(i) = self.wall_recent.iter().position(|x| smooth_core::wallpaper_engine::same_path(x, p)) {
+                (1, i)
+            } else {
+                (2, usize::MAX)
+            }
+        });
+        out
     }
     pub fn h24(&self) -> bool {
         use smooth_core::config::Clock;

@@ -162,12 +162,45 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
-            title(ui, &mut a, tr("Wallpaper"), "");
-            a.cut_top(4.0);
+            let show_engine = st.cfg.bar.wallpaper_engine;
+            let engine_running = show_engine && st.wall_engine_running;
+            let engine_installed = show_engine && st.wall_engine;
+            title(ui, &mut a, tr("Wallpaper"), if engine_running { "Wallpaper Engine" } else { "" });
+            let has_engine = show_engine && (st.wall_engine || st.wallpapers.iter().any(|(p, _)| smooth_core::wallpaper_engine::is_project(p)));
+            if has_engine && !engine_running {
+                let tabs = [
+                    (tr("All").to_string(), st.wall_tab == WallTab::All, Act::WallTab(WallTab::All)),
+                    ("Wallpaper Engine".to_string(), st.wall_tab == WallTab::Engine, Act::WallTab(WallTab::Engine)),
+                    ("Windows".to_string(), st.wall_tab == WallTab::Windows, Act::WallTab(WallTab::Windows)),
+                ];
+                ui.segments(a.cut_top(34.0), &tabs);
+                a.cut_top(10.0);
+            } else {
+                a.cut_top(4.0);
+            }
             let foot = a.cut_bottom(34.0);
             a.cut_bottom(10.0);
-            ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
-            ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
+            if engine_running {
+                let cols = foot.columns(2, 8.0);
+                if st.wall_paused {
+                    ui.button(cols[0], Some(g::PLAY), tr("Play"), Kind::Normal, Act::WallEngine(WallCmd::Play));
+                } else {
+                    ui.button(cols[0], Some(g::PAUSE), tr("Pause"), Kind::Normal, Act::WallEngine(WallCmd::Pause));
+                }
+                ui.button(cols[1], None, "Wallpaper Engine", Kind::Normal, Act::WallEngine(WallCmd::Open));
+            } else if engine_installed {
+                let cols = foot.columns(2, 8.0);
+                ui.button(cols[0], None, "Wallpaper Engine", Kind::Normal, Act::WallEngine(WallCmd::Open));
+                ui.button(cols[1], None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
+            } else {
+                ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
+            }
+            let items = st.shown_wallpapers();
+            if items.is_empty() && show_engine && (engine_running || st.wall_tab == WallTab::Engine) {
+                ui.empty(a, g::PICTURE, tr("No Wallpaper Engine wallpapers"), tr("Subscribe or create one in Wallpaper Engine"));
+            } else {
+                ui.out.body = Some((a, items.len().div_ceil(3) as f32 * 88.0));
+            }
         }
         Island::Apps => {
             let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
@@ -774,15 +807,17 @@ pub fn body(ui: &mut Ui, w: &What) {
     if *w != What::Widget(Island::Wallpaper) {
         return;
     }
-    for row in st.wallpapers.chunks(3) {
-        for (p, r) in row.iter().zip(a.cut_top(88.0).columns(3, 8.0)) {
+    for row in st.shown_wallpapers().chunks(3) {
+        for ((p, name), r) in row.iter().zip(a.cut_top(88.0).columns(3, 8.0)) {
             let r = rect(r.x, r.y, r.w, r.h - 8.0);
             match st.icon(&format!("wall:{p}")) {
                 Some(b) => ui.p.image(&b, r, 12.0, 1.0),
                 None => ui.plate(r, 12.0, ui.c.card),
             }
-            let name = smooth_platform::util::file_stem(p);
-            ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
+            if st.is_wall_active(p) {
+                ui.p.stroke(r.inset(1.0, 1.0), 11.0, 2.0, ui.c.accent);
+            }
+            ui.spot(r, name, 12.0, Act::Wallpaper(p.clone()));
         }
     }
 }

@@ -487,6 +487,8 @@ pub struct Bar {
     pub round_icons: bool,
     /// Behind the apps.
     pub recycle_bin: bool,
+    /// Show Wallpaper Engine projects and controls in the Wallpaper panel when available.
+    pub wallpaper_engine: bool,
     pub middle_click_closes: bool,
     pub several: Several,
     pub wheel: Wheel,
@@ -1122,6 +1124,7 @@ impl Default for Bar {
             hop: true,
             round_icons: false,
             recycle_bin: false,
+            wallpaper_engine: true,
             middle_click_closes: false,
             several: Several::Next,
             wheel: Wheel::Nothing,
