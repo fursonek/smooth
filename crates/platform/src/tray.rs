@@ -37,9 +37,11 @@ impl Icon {
         !self.hidden && !self.of_windows() && self.image.is_some()
     }
 
-    /// Volume, network, battery and notifications, which Windows itself puts there.
+    /// Volume, network, battery, notifications and microphone, which Windows itself puts there.
     pub fn of_windows(&self) -> bool {
-        (0x7820_AE73..=0x7820_AE76).contains(&(self.guid as u32))
+        // Windows shell notification-area icons share `-23E3-4229-82C1-E41CB67D5B9C`.
+        const TAIL: u128 = 0x9C5B_7DB6_1CE4_C182_4229_23E3;
+        self.guid >> 32 == TAIL && matches!(self.guid as u32, 0x7820_AE73..=0x7820_AE76 | 0x7820_AE82)
     }
 
     fn matches(&self, guid: u128, hwnd: isize, uid: u32) -> bool {
@@ -1266,5 +1268,35 @@ mod tests {
         msg.shared = 0x1234;
         msg.data.size = 48;
         assert!(!appbar_needs_remarshal(64, &msg));
+    }
+    #[test]
+    fn windows_microphone_and_status_icons_are_left_out() {
+        let icon = |guid: [u8; 16]| {
+            let mut b = wire(ADD, 101, NIF_GUID.0 | NIF_ICON.0 | NIF_TIP.0, "App is using your microphone");
+            b[8 + 936..8 + 952].copy_from_slice(&guid);
+            let mut l = vec![];
+            apply(&mut l, &parse(&b).unwrap(), |_| Some(Pixels { w: 1, h: 1, bgra: vec![255; 4] }), drop);
+            l.pop().unwrap()
+        };
+        let shell = |first: u32| {
+            let mut g = [0u8; 16];
+            g[..4].copy_from_slice(&first.to_le_bytes());
+            g[4..].copy_from_slice(&[0xE3, 0x23, 0x29, 0x42, 0x82, 0xC1, 0xE4, 0x1C, 0xB6, 0x7D, 0x5B, 0x9C]);
+            icon(g)
+        };
+        for first in [0x7820_AE73, 0x7820_AE74, 0x7820_AE75, 0x7820_AE76, 0x7820_AE82] {
+            let i = shell(first);
+            assert!(i.of_windows() && !i.available(), "0x{first:08X} belongs to Windows' status indicators");
+        }
+        for first in [0x7820_AE78, 0x7820_AE81] {
+            let i = shell(first);
+            assert!(!i.of_windows() && i.available(), "0x{first:08X} should stay in the tray");
+        }
+        // Another GUID that only happens to share the first 32 bits must stay visible.
+        let mut foreign = [0u8; 16];
+        foreign[..4].copy_from_slice(&0x7820_AE82u32.to_le_bytes());
+        foreign[4] = 0x01;
+        let other = icon(foreign);
+        assert!(!other.of_windows() && other.available());
     }
 }
