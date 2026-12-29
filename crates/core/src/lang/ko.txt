@@ -249,6 +249,7 @@ Password = 암호
 Show password = 암호 표시
 Paired = 페어링됨
 Play through = 재생 장치
+Like the others = 다른 앱과 같게
 Apps = 앱
 Nothing is playing = 재생 중인 항목 없음
 System sounds = 시스템 소리

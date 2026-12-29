@@ -189,7 +189,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "home" | "player" => {
             st.apps.iter_mut().find(|a| a.id == "MSEdge")?.target = r"C:\Apps\msedge.exe".into();
-            st.sound.sessions.push(os::audio::Session { exe: r"C:\Apps\msedge.exe".into(), volume: 0.65, muted: false, playing: true });
+            st.sound.sessions.push(os::audio::Session { exe: r"C:\Apps\msedge.exe".into(), volume: 0.65, muted: false, playing: true, output: None });
             if name == "player" {
                 What::Player
             } else {
@@ -401,8 +401,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.asked = [(1, false, false), (2, true, false), (3, true, true)].map(|(n, connect, failed)| os::net::Asked { device: n, connect, failed }).into();
             What::Quick(Quick::Bluetooth)
         }
-        "mixer" | "mixer-empty" => {
+        "mixer" | "mixer-empty" | "mixer-outputs" => {
             st.mixer = true;
+            if name == "mixer-outputs" {
+                let app = &mut st.sound.sessions[0];
+                app.output = Some("b".into());
+                st.mixer_open = Some(app.exe.clone());
+            }
             if name == "mixer-empty" {
                 st.sound.sessions.clear();
             }
@@ -962,7 +967,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sources: 3,
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
-    let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
+    let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true, output: (!exe.is_empty()).then(String::new) };
     st.sound = os::audio::Sound {
         volume: 0.62,
         muted: false,

@@ -252,6 +252,7 @@ Password = Mật khẩu
 Show password = Hiện mật khẩu
 Paired = Đã ghép nối
 Play through = Phát qua
+Like the others = Như các ứng dụng khác
 Apps = Ứng dụng
 Nothing is playing = Không có gì đang phát
 System sounds = Âm thanh hệ thống

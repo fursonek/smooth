@@ -249,6 +249,7 @@ Password = Jelszó
 Show password = Jelszó megjelenítése
 Paired = Párosítva
 Play through = Lejátszás itt:
+Like the others = Mint a többi
 Apps = Alkalmazások
 Nothing is playing = Semmi nem játszik
 System sounds = Rendszerhangok

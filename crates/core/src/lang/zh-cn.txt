@@ -250,6 +250,7 @@ Password = 密码
 Show password = 显示密码
 Paired = 已配对
 Play through = 播放设备
+Like the others = 与其他应用相同
 Apps = 应用
 Nothing is playing = 暂无播放内容
 System sounds = 系统声音

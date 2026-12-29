@@ -347,6 +347,10 @@ pub enum Act {
     Mixer,
     Mute,
     MuteApp(String, bool),
+    /// List the outputs for one app, or put the list away.
+    AppOutputs(String),
+    /// Let one app play on that output, or with an empty id where the others do.
+    AppOutput(String, String),
     /// Mute all microphones, or none.
     Quiet(bool),
     /// Type with this layout.
@@ -633,6 +637,8 @@ pub struct State {
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
+    /// The app whose outputs are listed in the mixer.
+    pub mixer_open: Option<String>,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
@@ -844,6 +850,7 @@ impl State {
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
+            mixer_open: None,
             net: Default::default(),
             battery: None,
             saver: 0,

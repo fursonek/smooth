@@ -26,6 +26,7 @@ pub mod notify;
 pub mod ocr;
 pub mod power;
 pub mod privacy;
+mod route;
 pub mod sqlite;
 pub mod stats;
 pub mod taskbar;

@@ -252,6 +252,7 @@ Password = Parola
 Show password = Parolayı göster
 Paired = Eşleştirildi
 Play through = Ses çıkışı
+Like the others = Diğerleri gibi
 Apps = Uygulamalar
 Nothing is playing = Şu anda bir şey çalmıyor
 System sounds = Sistem sesleri

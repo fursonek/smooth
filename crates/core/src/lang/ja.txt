@@ -250,6 +250,7 @@ Password = パスワード
 Show password = パスワードを表示
 Paired = ペアリング済み
 Play through = 出力先
+Like the others = ほかのアプリと同じ
 Apps = アプリ
 Nothing is playing = 再生中のものはありません
 System sounds = システム音

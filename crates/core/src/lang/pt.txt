@@ -251,6 +251,7 @@ Password = Senha
 Show password = Mostrar senha
 Paired = Emparelhado
 Play through = Reproduzir em
+Like the others = Como os outros
 Apps = Aplicativos
 Nothing is playing = Nada tocando
 System sounds = Sons do sistema

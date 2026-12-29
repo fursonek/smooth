@@ -837,7 +837,27 @@ fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): 
 }
 
 fn session_height(st: &State) -> f32 {
-    st.sound.sessions.len().max(1) as f32 * 56.0
+    st.sound.sessions.len().max(1) as f32 * 56.0 + if outputs_open(st).is_some() { (st.sound.devices.len() + 1) as f32 * 40.0 + 8.0 } else { 0.0 }
+}
+/// Whether there is an output to choose for this app.
+fn has_outputs(st: &State, s: &smooth_platform::audio::Session) -> bool {
+    !s.exe.is_empty() && s.output.is_some() && st.sound.devices.len() > 1
+}
+/// The app whose outputs are listed. It may be gone by now.
+fn outputs_open(st: &State) -> Option<&str> {
+    let open = st.mixer_open.as_deref()?;
+    st.sound.sessions.iter().any(|s| s.exe == open && has_outputs(st, s)).then_some(open)
+}
+/// Where one app plays: with the others, or on an output of its own.
+fn outputs(ui: &mut Ui, a: &mut Rect, exe: &str, chosen: &str) {
+    let st = ui.st;
+    let all = std::iter::once(("", tr("Like the others"))).chain(st.sound.devices.iter().map(|d| (d.id.as_str(), d.name.as_str())));
+    for (id, name) in all {
+        let mut r = a.cut_top(40.0).inset(0.0, 2.0);
+        r.cut_left(44.0);
+        choice(ui, r, name, id.eq_ignore_ascii_case(chosen), Act::AppOutput(exe.into(), id.into()));
+    }
+    a.cut_top(8.0);
 }
 
 fn sessions(ui: &mut Ui, mut a: Rect) {
@@ -856,6 +876,22 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         }
         ui.spot(i, &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
         r.cut_left(12.0);
+        let mine = s.output.as_deref().filter(|_| has_outputs(st, s));
+        if let Some(id) = mine {
+            let own = st.sound.devices.iter().find(|d| d.id.eq_ignore_ascii_case(id));
+            let used = own.or_else(|| st.sound.devices.iter().find(|d| d.id == st.sound.device));
+            let glyph = if used.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER };
+            let button = r.cut_right(32.0).center(32.0, 32.0);
+            r.cut_right(6.0);
+            let open = outputs_open(st) == Some(s.exe.as_str());
+            if open {
+                ui.p.fill(button, 16.0, c.track);
+            }
+            ui.p.icon(glyph, button, 15.0, if id.is_empty() { c.dim } else { c.accent });
+            let b = ui.spot(button, &format!("{name}: {}", tr("Play through")), 16.0, Act::AppOutputs(s.exe.clone()));
+            b.role = Role::Toggle(open);
+            b.tip = used.map(|d| d.name.clone());
+        }
         let mut top = r.cut_top(24.0);
         ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim);
         ui.text(&name, top, 12.5, 600, c.text);
@@ -865,10 +901,13 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         ui.p.fill(b, 3.0, c.track);
         ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, c.accent);
         ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, c.accent.mix(c.text, 0.35));
-        let s = ui.spot(line, &name, 0.0, Act::Slide(Slide::App(s.exe.clone())));
-        s.role = Role::Slider;
-        s.glow = None;
-        s.value = v;
+        let slider = ui.spot(line, &name, 0.0, Act::Slide(Slide::App(s.exe.clone())));
+        slider.role = Role::Slider;
+        slider.glow = None;
+        slider.value = v;
+        if let Some(id) = mine.filter(|_| outputs_open(st) == Some(s.exe.as_str())) {
+            outputs(ui, &mut a, &s.exe, id);
+        }
     }
 }
 
@@ -899,9 +938,43 @@ mod tests {
         st.mixer = true;
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 56.0);
-        st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
+        st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true, output: None }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
+    }
+    #[test]
+    fn an_app_can_be_sent_to_another_output() {
+        use crate::ui::tests::{state, Easel};
+        use smooth_platform::audio::{Device, Session};
+        let easel = Easel::new();
+        let mut st = state();
+        let ctx = crate::ui::tests::screen(1080.0);
+        let app = |exe: &str, output: Option<&str>| Session { exe: exe.into(), volume: 0.5, muted: false, playing: true, output: output.map(str::to_string) };
+        st.sound.devices = ["a", "b"].map(|id| Device { id: id.into(), name: id.into(), headphones: false }).into();
+        st.sound.device = "a".into();
+        st.sound.sessions = vec![app("game", Some("B")), app("old", None), app("", None)];
+        let asks = |st: &State| {
+            let out = easel.draw(st, ctx, (W - PAD * 2.0, session_height(st)), |ui| {
+                let a = ui.p.area();
+                sessions(ui, a)
+            });
+            assert!(out.spots.iter().all(|s| s.r.bottom() <= session_height(st)));
+            let list = |f: &dyn Fn(&Act) -> bool| out.spots.iter().filter(|s| f(&s.act)).count();
+            let on: Vec<bool> = out.spots.iter().filter(|s| matches!(s.act, Act::AppOutput(..))).map(|s| matches!(s.role, Role::Radio(true))).collect();
+            (list(&|a| matches!(a, Act::AppOutputs(_))), on)
+        };
+        // Only where Windows says which output it is.
+        assert_eq!(asks(&st), (1, vec![]));
+        st.mixer_open = Some("game".into());
+        assert_eq!(asks(&st), (1, vec![false, false, true]));
+        // It was closed while its list was open.
+        st.sound.sessions.remove(0);
+        assert_eq!((session_height(&st), asks(&st)), (112.0, (0, vec![])));
+        // Nothing to choose from.
+        st.sound.sessions = vec![app("old", Some(""))];
+        st.mixer_open = Some("old".into());
+        st.sound.devices.pop();
+        assert_eq!(asks(&st), (0, vec![]));
     }
     #[test]
     fn every_tile_that_was_chosen_is_there_and_answers() {

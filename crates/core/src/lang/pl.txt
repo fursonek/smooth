@@ -246,6 +246,7 @@ Password = Hasło
 Show password = Pokaż hasło
 Paired = Sparowane
 Play through = Odtwarzaj przez
+Like the others = Jak pozostałe
 Apps = Aplikacje
 Nothing is playing = Nic nie gra
 System sounds = Dźwięki systemowe

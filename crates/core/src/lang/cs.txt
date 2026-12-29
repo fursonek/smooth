@@ -247,6 +247,7 @@ Password = Heslo
 Show password = Zobrazit heslo
 Paired = Spárované
 Play through = Přehrávat přes
+Like the others = Jako ostatní
 Apps = Aplikace
 Nothing is playing = Nic nehraje
 System sounds = Systémové zvuky

@@ -248,6 +248,7 @@ Password = Пароль
 Show password = Показать пароль
 Paired = Сопряжено
 Play through = Вывод звука
+Like the others = Как у остальных
 Apps = Приложения
 Nothing is playing = Ничего не воспроизводится
 System sounds = Системные звуки

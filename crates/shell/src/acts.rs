@@ -580,6 +580,14 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
                 self.dirty |= topic::SOUND;
             }
+            Act::AppOutputs(exe) => {
+                self.st.mixer_open = (self.st.mixer_open.as_ref() != Some(&exe)).then_some(exe);
+                self.dirty |= topic::SOUND;
+            }
+            // Shown only once it is true: Windows has the last word.
+            Act::AppOutput(exe, id) => {
+                let _ = self.to.audio.send(audio::Cmd::SessionOutput(exe, id));
+            }
             Act::Mode(m) => {
                 self.st.mode = Some(m);
                 let _ = self.to.power.send(power::Pick::Mode(m));

@@ -1,5 +1,6 @@
 //! Volume, outputs, per-app volume, and the live levels behind the music animation.
 #![allow(non_snake_case)] // for `IPolicyConfig`, whose names are not ours
+use crate::route::Routes;
 use crate::util::{process_path, take};
 use crate::Post;
 use smooth_core::hush::{out, Hush};
@@ -26,6 +27,8 @@ pub struct Session {
     pub volume: f32,
     pub muted: bool,
     pub playing: bool,
+    /// Id of the output chosen for this program; empty when it goes where the others go, `None` when Windows does not say.
+    pub output: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Sound {
@@ -54,6 +57,8 @@ pub enum Cmd {
     /// Change the volume of one app by hundredths.
     SessionStep(String, i32),
     SessionMute(String, bool),
+    /// Let one app play on the output with that id, or with an empty one where the others do.
+    SessionOutput(String, String),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
     /// The same for the microphones.
@@ -187,19 +192,61 @@ fn controls_of(m: &IAudioSessionManager2) -> Result<Vec<Control>> {
         Ok(out)
     }
 }
-fn sessions(d: &IMMDevice) -> Vec<Session> {
-    let mut out: Vec<Session> = vec![];
-    for (c, v, exe) in controls(d).unwrap_or_default() {
-        unsafe {
-            let s = Session { exe, volume: v.GetMasterVolume().unwrap_or(1.0), muted: v.GetMute().is_ok_and(|m| m.as_bool()), playing: c.GetState().is_ok_and(|s| s == AudioSessionStateActive) };
-            match out.iter_mut().find(|o| o.exe == s.exe) {
-                Some(o) => o.playing |= s.playing,
-                None => out.push(s),
-            }
+fn session((c, v, exe): &Control) -> Session {
+    unsafe {
+        Session {
+            exe: exe.clone(),
+            volume: v.GetMasterVolume().unwrap_or(1.0),
+            muted: v.GetMute().is_ok_and(|m| m.as_bool()),
+            playing: c.GetState().is_ok_and(|s| s == AudioSessionStateActive),
+            output: None,
         }
     }
-    out.sort_by_key(|s| (s.exe.is_empty(), !s.playing, s.exe.to_lowercase()));
-    out
+}
+fn sessions(d: &IMMDevice) -> Vec<Session> {
+    let mut out = vec![];
+    controls(d).unwrap_or_default().iter().for_each(|c| add(&mut out, session(c)));
+    sorted(out)
+}
+/// One line for each program. Where it plays counts more than where it is silent.
+fn add(out: &mut Vec<Session>, s: Session) {
+    match out.iter_mut().find(|o| o.exe == s.exe) {
+        Some(o) if s.playing && !o.playing => *o = s,
+        Some(_) => {}
+        None => out.push(s),
+    }
+}
+fn sorted(mut list: Vec<Session>) -> Vec<Session> {
+    list.sort_by_key(|s| (s.exe.is_empty(), !s.playing, s.exe.to_lowercase()));
+    list
+}
+/// The usual output first, then the others: a program can have one of its own.
+fn outputs(e: &IMMDeviceEnumerator, usual: &IMMDevice) -> Vec<IMMDevice> {
+    unsafe {
+        let id = usual.GetId().map(take).unwrap_or_default();
+        let all = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).ok();
+        let all = all.iter().flat_map(|c| (0..c.GetCount().unwrap_or(0)).filter_map(|i| c.Item(i).ok()));
+        std::iter::once(usual.clone()).chain(all.filter(|d| d.GetId().is_ok_and(|d| take(d) != id))).collect()
+    }
+}
+/// The sessions of one program, wherever it plays.
+fn controls_for(e: &IMMDeviceEnumerator, usual: &IMMDevice, exe: &str) -> Vec<Control> {
+    // The sounds of Windows are there once for each output, and only the usual one is shown.
+    let there = if exe.is_empty() { vec![usual.clone()] } else { outputs(e, usual) };
+    there.iter().flat_map(|d| controls(d).unwrap_or_default()).filter(|c| c.2 == exe).collect()
+}
+fn everywhere(e: &IMMDeviceEnumerator, usual: &IMMDevice, routes: Option<&Routes>) -> Vec<Session> {
+    let mut out = vec![];
+    for (i, d) in outputs(e, usual).iter().enumerate() {
+        for c in controls(d).unwrap_or_default().iter().filter(|c| i == 0 || !c.2.is_empty()) {
+            let mut s = session(c);
+            if !s.exe.is_empty() {
+                s.output = routes.and_then(|r| r.of(unsafe { c.0.GetProcessId() }.ok()?));
+            }
+            add(&mut out, s);
+        }
+    }
+    sorted(out)
 }
 
 /// Tracks which programs use a microphone.
@@ -294,6 +341,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
         let mut watch = false;
+        let mut routes: Option<Routes> = None;
         let mut listen = false;
         let mut inputs: Vec<(String, IAudioEndpointVolume)> = vec![];
         let mut hush = Hush::default();
@@ -337,13 +385,13 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let _ = v.SetMute(!m, std::ptr::null());
                     }
                     Cmd::Session(exe, x) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in controls_for(&e, d, exe) {
                             let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
                             let _ = s.SetMute(false, std::ptr::null());
                         }
                     }
                     Cmd::SessionStep(exe, n) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in controls_for(&e, d, exe) {
                             let x = ((s.GetMasterVolume().unwrap_or(1.0) * 100.0).round() + *n as f32) / 100.0;
                             let x = x.clamp(0.0, 1.0);
                             let _ = s.SetMasterVolume(x, std::ptr::null());
@@ -352,8 +400,16 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         }
                     }
                     Cmd::SessionMute(exe, m) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in controls_for(&e, d, exe) {
                             let _ = s.SetMute(*m, std::ptr::null());
+                        }
+                    }
+                    Cmd::SessionOutput(exe, id) => {
+                        let mut pids: Vec<u32> = controls_for(&e, d, exe).iter().filter_map(|c| c.0.GetProcessId().ok()).collect();
+                        pids.sort_unstable();
+                        pids.dedup();
+                        for pid in pids {
+                            routes.iter().for_each(|r| r.set(pid, id));
                         }
                     }
                     _ => {}
@@ -368,7 +424,12 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         }
                     }
                 }
-                Cmd::Watch(w) => watch = *w,
+                Cmd::Watch(w) => {
+                    watch = *w;
+                    if watch && routes.is_none() {
+                        routes = Routes::open();
+                    }
+                }
                 Cmd::WatchMicrophones(w) => listen = *w,
                 _ => {}
             }
@@ -397,7 +458,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
                 if watch {
-                    now.sessions = sessions(d);
+                    now.sessions = everywhere(&e, d, routes.as_ref());
                 }
             }
             if now != last {
@@ -686,8 +747,18 @@ mod tests {
         assert!(v[0] < 0.3, "{v:?}");
     }
     #[test]
+    fn a_program_has_one_line_however_many_outputs_it_knows() {
+        let s = |exe: &str, volume, playing| Session { exe: exe.into(), volume, muted: false, playing, output: None };
+        let mut out = vec![];
+        // It played on the usual output, was sent to another one, and left a silent session behind.
+        for x in [s("game", 0.4, false), s("music", 0.7, true), s("game", 0.9, true), s("music", 0.1, false), s("game", 0.2, true)] {
+            add(&mut out, x);
+        }
+        assert_eq!(sorted(out), [s("game", 0.9, true), s("music", 0.7, true)]);
+    }
+    #[test]
     fn the_player_decides_which_output() {
-        let s = |exe: &str, playing| Session { exe: exe.into(), volume: 1.0, muted: false, playing };
+        let s = |exe: &str, playing| Session { exe: exe.into(), volume: 1.0, muted: false, playing, output: None };
         let spotify = [s(r"C:\Apps\Spotify\Spotify.exe", true)];
         let game = [s(r"C:\Games\game.exe", true)];
         let app = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify";
