@@ -746,17 +746,7 @@ fn codex_home() -> Option<PathBuf> {
 }
 fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
-    // Year, month, day: the newest folders are the last ones by name.
-    let newest = |p: &PathBuf| {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect();
-        v.sort();
-        v.reverse();
-        v
-    };
-    let days = newest(&root).into_iter().take(2).flat_map(|y| newest(&y).into_iter().take(2)).flat_map(|m| newest(&m).into_iter().take(4));
-    let mut files: Vec<_> = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| Some((age(&f)?, f))).collect();
-    files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.truncate(12);
+    let files = usage::codex_files(&root);
     // Nothing has to be read again while none of them has grown.
     type Seen = (Option<i64>, Vec<(PathBuf, u64)>);
     static KEPT: Mutex<Option<(Seen, Option<Plan>)>> = Mutex::new(None);
@@ -850,6 +840,41 @@ pub fn load_settings(link: &Link) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_finds_a_resumed_session_in_an_old_folder() {
+        use std::fs::{create_dir, create_dir_all, File};
+        use std::io::Write;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("smooth-codex-{}-{now}", std::process::id()));
+        create_dir(&root).unwrap();
+        let session = |day: &str, at: u64| {
+            let dir = root.join(day);
+            create_dir_all(&dir).unwrap();
+            let mut file = File::options().create(true).append(true).open(dir.join("rollout-test.jsonl")).unwrap();
+            writeln!(file, r#"{{"timestamp":{at},"payload":{{"rate_limits":{{"primary":{{"used_percent":25}}}}}}}}"#).unwrap();
+            file.set_modified(UNIX_EPOCH + Duration::from_secs(at)).unwrap();
+        };
+        // The twelve newest files already fill the reader's budget.
+        for day in 1..=12 {
+            session(&format!("2026/03/{day:02}"), 100 + day);
+        }
+        session("2025/01/01", 50);
+        let before = codex(root.clone(), None);
+        session("2025/01/01", 200);
+        session("backup/01/01", 300);
+        let files = usage::codex_files(&root);
+        let after = codex(root.clone(), None);
+        let switched = codex(root.clone(), Some(200));
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(before.unwrap().seen, 112);
+        assert_eq!(files.len(), 12);
+        assert_eq!(files[0].0, 200);
+        assert_eq!(after.unwrap().seen, 200);
+        assert!(switched.is_none());
+    }
 
     #[test]
     fn claude_app_file_finds_msix_and_picks_newest() {

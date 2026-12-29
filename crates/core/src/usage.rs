@@ -2,6 +2,8 @@
 use crate::config::{Ai, Number, Showing};
 use crate::date::{Date, DAY};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 mod asked;
 mod money;
@@ -244,6 +246,40 @@ pub fn claude_note(old: &str, json: &str) -> Option<String> {
         quiet.iter().for_each(|id| drop(said.shift_remove(id)));
     }
     Some(serde_json::json!({ "rate_limits": limits, "sessions": said }).to_string())
+}
+
+/// Codex keeps writing to the day a chat began, even when it is resumed months later.
+/// Rank the files across all YYYY/MM/DD folders before limiting how many tails we read.
+pub fn codex_files(root: &Path) -> Vec<(i64, PathBuf)> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+
+    fn folders(dir: &Path, digits: usize) -> impl Iterator<Item = PathBuf> {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(move |e| {
+            let name = e.file_name();
+            let s = name.to_str()?;
+            (s.len() == digits && s.bytes().all(|b| b.is_ascii_digit()) && e.file_type().ok()?.is_dir()).then(|| e.path())
+        })
+    }
+
+    let days = folders(root, 4).flat_map(|y| folders(&y, 2)).flat_map(|m| folders(&m, 2));
+    let mut newest = BinaryHeap::new();
+    for day in days {
+        for entry in std::fs::read_dir(day).into_iter().flatten().flatten() {
+            // On Windows the directory entry already has the times. Do not open every chat.
+            let Ok(meta) = entry.metadata() else { continue };
+            let path = entry.path();
+            if !meta.is_file() || path.extension().is_none_or(|e| e != "jsonl") {
+                continue;
+            }
+            let Ok(at) = meta.modified() else { continue };
+            newest.push(Reverse((at, path)));
+            if newest.len() > 12 {
+                newest.pop();
+            }
+        }
+    }
+    newest.into_sorted_vec().into_iter().map(|Reverse((t, f))| (t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64, f)).collect()
 }
 
 /// The time of a session file says little: what was written last can be about something else, and Windows may still show an
