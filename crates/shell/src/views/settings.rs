@@ -1048,7 +1048,7 @@ fn search(l: &mut List) {
     }
     l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
     if cfg.search.files {
-        l.toggle("Everything", tr("While that program is running, it finds the files, on all disks"), cfg.search.everything, |c| c.search.everything ^= true);
+        l.toggle("Everything", tr("Uses its search syntax while it runs; Windows Search is the fallback"), cfg.search.everything, |c| c.search.everything ^= true);
     }
     l.section(tr("Start"));
     let look = |to: StartButton| Act::Set(Rc::new(move |c: &mut Config| c.bar.start_button = to));
