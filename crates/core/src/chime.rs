@@ -159,7 +159,7 @@ mod tests {
     use super::*;
 
     fn peak_sample(wav: &[u8]) -> i16 {
-        wav[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]).abs()).max().unwrap_or(0)
+        wav[44..].as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b).abs()).max().unwrap_or(0)
     }
 
     #[test]
@@ -188,7 +188,7 @@ mod tests {
             assert!(peak_sample(&data) > 1000, "{sound:?} peak too quiet");
             let last = i16::from_le_bytes([data[data.len() - 2], data[data.len() - 1]]);
             assert!(last.abs() <= 4, "{sound:?} does not end silently: {last}");
-            assert!(data[44..].chunks_exact(2).all(|b| i16::from_le_bytes([b[0], b[1]]) != i16::MIN));
+            assert!(data[44..].as_chunks::<2>().0.iter().all(|&b| i16::from_le_bytes(b) != i16::MIN));
         }
     }
 
