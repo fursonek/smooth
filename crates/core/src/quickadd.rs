@@ -156,22 +156,22 @@ fn plain_hour(say: Say, low: &[String], at: usize, beside_day: bool, today: Date
     end += hours as usize;
     end += (said > 0 && low.get(end).is_some_and(|w| has(say, |w| &w.endings, w))) as usize;
     let next = end + phrase(say, |w| &w.joiners, low, end).unwrap_or(0);
-    let before_day = next < low.len() && day_at(say, low, next, today).is_some_and(|d| d.0.is_some());
+    let before_day = || next < low.len() && day_at(say, low, next, today).is_some_and(|d| d.0.is_some());
     if midday {
-        return (said > 0 || beside_day || before_day).then_some((12 * 60, end - at));
+        return (said > 0 || beside_day || before_day()).then_some((12 * 60, end - at));
     }
     // "at 5 pm" says it all, "de las 9 a las 11" and "a las 9 y diez" are not understood.
     let part = phrase(say, |w| &w.am, low, end).or_else(|| phrase(say, |w| &w.pm, low, end)).is_some();
     let more = |i: usize| low.get(i).is_some_and(|w| has(say, |w| &w.more, w));
     let range = at > 0 && (more(at - 1) || more(at) && number(&low[at - 1]));
-    if said == 0 || !(beside_day || before_day || end == low.len()) || part || range || more(end) {
+    if said == 0 || !(beside_day || end == low.len() || before_day()) || part || range || more(end) {
         return None;
     }
     let digits = word.trim_end_matches('.');
     let h: i64 = digits.parse().ok().filter(|_| number(digits))?;
-    let evening = |i: usize| has(say, |w| &w.tonight, &low[i]);
+    let evening = |i: usize| low.get(i).is_some_and(|x| has(say, |w| &w.tonight, x));
     let h = match h {
-        5..=11 if beside_day && evening(at - 1) || before_day && evening(next) => h + 12,
+        5..=11 if beside_day && evening(at - 1) || evening(next) && before_day() => h + 12,
         // Nobody means the middle of the night without saying so.
         1..=6 if !word.starts_with('0') && !hours => h + 12,
         _ => h,
@@ -180,13 +180,17 @@ fn plain_hour(say: Say, low: &[String], at: usize, beside_day: bool, today: Date
 }
 
 /// A short form is a day after a joiner ("on sat", "w pt"), or when it is not the first word and nothing but a time follows
-/// it ("Dentist sat 3pm"). Never right after "the".
-fn means_day(say: Say, low: &[String], at: usize, n: usize) -> bool {
+/// it ("Dentist sat 3pm", "Dentist sat at 3"). Never right after "the".
+fn means_day(say: Say, low: &[String], at: usize, n: usize, today: Date) -> bool {
     if ends_with(say, |w| &w.joiners, &low[..at]) > 0 {
         return true;
     }
     let rest = at + n;
-    at > 0 && low[at - 1] != "the" && (rest == low.len() || time_at(say, low, rest).is_some_and(|t| rest + t.1 == low.len()))
+    let time = || {
+        let at = rest + phrase(say, |w| &w.at, low, rest).unwrap_or(0);
+        time_at(say, low, at).map(|t| at + t.1).or_else(|| Some(rest + plain_hour(say, low, rest, true, today)?.1))
+    };
+    at > 0 && low[at - 1] != "the" && (rest == low.len() || time() == Some(low.len()))
 }
 /// A month that is named from `at` on, how many words that takes, and whether nothing else is written like this behind the
 /// number of a day. `behind`: one stands in front of it. If not, accents must be right: "Marco 5" is not `março`.
@@ -335,7 +339,7 @@ fn day_at(say: Say, low: &[String], at: usize, today: Date) -> Option<(Option<Da
                 return Some((d, next + more - at, true));
             }
         }
-        if short && !means_day(say, low, at, n) {
+        if short && !means_day(say, low, at, n, today) {
             return None;
         }
         let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
@@ -676,6 +680,19 @@ mod tests {
         assert_eq!(p("Dentist sat 3 pm"), Some(("Dentist".into(), t.add(2), Some(900))));
         assert_eq!(p("Dentysta sob 15:30"), Some(("Dentysta".into(), t.add(2), Some(930))));
         assert_eq!(p("Dentist sat"), Some(("Dentist".into(), t.add(2), None)));
+        // Also with the word that belongs to the time.
+        for (text, ahead, time) in [
+            ("Dentist wed at 3pm", 6, 900),
+            ("Dentist fri @ 3:30 pm", 1, 930),
+            ("Dentist mon at 9", 4, 540),
+            ("Dentist mon at 9 am", 4, 540),
+            ("Dentist fri at noon", 1, 720),
+            ("Dentist pt o 15:30", 1, 930),
+        ] {
+            assert_eq!(p(text), Some(("Dentist".into(), t.add(ahead), Some(time))), "{text}");
+        }
+        assert_eq!(p("They sat at 5 tables"), Some(("They sat at 5 tables".into(), t, None)));
+        assert_eq!(p("They wed at 3pm in Vegas"), Some(("They wed in Vegas".into(), t, Some(900))));
         // Ordinary words.
         assert_eq!(p("Watch the sun rise"), Some(("Watch the sun rise".into(), t, None)));
         assert_eq!(p("Watch the sun"), Some(("Watch the sun".into(), t, None)));
