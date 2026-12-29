@@ -6,11 +6,12 @@ use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::habits::Habits;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
-use smooth_core::tasks::Task;
+use smooth_core::tasks::{Aside, Task};
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -78,6 +79,10 @@ pub enum Page {
     General,
     Look,
     Bar,
+    /// What the islands are and show.
+    Islands,
+    /// Their icons on the bar, their windows and the switching between them.
+    Apps,
     Home,
     Search,
     Alerts,
@@ -88,7 +93,8 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -116,6 +122,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search in the settings.
+    Find,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -227,6 +235,11 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    /// Copy this program to the user's programs and go on from there.
+    Install,
+    /// Write the settings into a file of the user's choice, or take them from one.
+    KeepSettings,
+    LoadSettings,
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
@@ -361,6 +374,8 @@ pub struct State {
     pub wins: Vec<os::wins::Win>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
+    /// Apps with windows that ask to be left out, and why. Those that are shown all the same are among them.
+    pub left_out: Vec<(String, Aside)>,
     pub names: HashMap<String, String>,
     pub active: isize,
     pub attention: HashSet<isize>,
@@ -400,6 +415,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// A new song, or one that was stopped or went on, is shown until then.
+    pub song_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -409,11 +426,13 @@ pub struct State {
     pub todos: Vec<Todo>,
     pub stash: Stash,
     pub screen: ScreenTime,
+    pub habits: Habits,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
-    pub wallpaper: Option<Rc<Bitmap>>,
+    /// A small picture of the desktop of each screen.
+    pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
@@ -438,6 +457,10 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// This is the copy that `--install` made.
+    pub installed: bool,
+    /// How far the settings were moved from the middle of the screen.
+    pub settings_at: (f32, f32),
 }
 
 impl State {
@@ -454,6 +477,7 @@ impl State {
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
+            left_out: vec![],
             names: Default::default(),
             active: 0,
             attention: Default::default(),
@@ -487,6 +511,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            song_until: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -495,11 +520,12 @@ impl State {
             todos: vec![],
             stash: Default::default(),
             screen: Default::default(),
+            habits: Default::default(),
             accounts: vec![],
             found: Default::default(),
             github: vec![],
             update: Update::default(),
-            wallpaper: None,
+            desktops: Default::default(),
             wallpapers: vec![],
             recent: vec![],
             timer: None,
@@ -519,6 +545,8 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            installed: false,
+            settings_at: (0.0, 0.0),
         }
     }
     pub fn today(&self) -> Date {
@@ -555,12 +583,27 @@ impl State {
             }
         }
     }
+    /// The picture for an app: the one chosen for it, or its own.
+    pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
+        self.icon(self.cfg.bar.icons.get(id).map_or(id, |p| p))
+    }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, &n.app);
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+    }
+    /// Is `filed` what Windows made of `balloon`, a message that came with a tray icon? Another app with the same words
+    /// is not meant; a sender that is no app has no name to borrow.
+    pub fn same_message(&self, balloon: &os::notify::Note, filed: &os::notify::Note) -> bool {
+        let from = self.sender(filed);
+        (&balloon.title, &balloon.body) == (&filed.title, &filed.body) && (balloon.at - filed.at).abs() <= 5 && (from == self.sender(balloon) || self.app(&from).is_none())
+    }
+    /// The app a program is part of, or else the program itself.
+    pub fn app_of(&self, exe: String) -> String {
+        let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        smooth_core::tasks::match_app("", &exe, &apps).map_or(exe, |i| self.apps[i].id.clone())
     }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
@@ -609,6 +652,8 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if self.track.is_some() && self.song_until.is_some_and(|t| t > now) {
+            Pill::Media
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
@@ -621,6 +666,22 @@ impl State {
             Pill::Media
         } else {
             Pill::Idle
+        }
+    }
+    /// Between two songs Windows reports a pause, or nothing at all, for a moment. Whether that is worth waiting for: the
+    /// pill would show something else in between. `open`: somebody is looking at the button, which must answer at once.
+    pub fn between_songs(&self, next: Option<&os::media::Track>, open: bool) -> bool {
+        let Some(now) = &self.track else { return false };
+        let Some(next) = next else { return true };
+        !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
+    }
+    /// How long the pill shows what has become of the music, if that is news.
+    pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
+        let (was, is) = (self.track.as_ref()?, next.filter(|_| self.cfg.home.new_songs)?);
+        if (&was.title, &was.artist, &was.app) != (&is.title, &is.artist, &is.app) {
+            is.playing.then_some(Duration::from_millis(2500))
+        } else {
+            (was.playing != is.playing).then_some(Duration::from_millis(1500))
         }
     }
     /// T3 Code, if it is installed.
@@ -648,18 +709,36 @@ impl State {
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
+    /// What there is on one day: events of the calendars, and own ones with their numbers.
+    fn planned(&self, day: Date) -> (impl Iterator<Item = &Event>, impl Iterator<Item = (usize, &OwnEvent)>) {
+        let (a, b) = (day.at(0), day.add(1).at(0));
+        (self.events.iter().filter(move |e| e.start < b && e.end.max(e.start + 1) > a), self.own.iter().enumerate().filter(move |(_, e)| e.start >= a && e.start < b))
+    }
+    /// How many that are, for the dots under a day. More than `most` are not counted.
+    pub fn count(&self, day: Date, most: usize) -> usize {
+        let (events, own) = self.planned(day);
+        events.map(drop).chain(own.map(drop)).take(most).count()
+    }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
         let (a, b) = (day.at(0), day.add(1).at(0));
-        let mut v: Vec<_> = self
-            .events
-            .iter()
-            .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
-            .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
+        let (events, own) = self.planned(day);
+        let mut v: Vec<_> = events.map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None)).collect();
+        v.extend(own.map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// The day so many leaves of the calendar further: months when a whole one is open, otherwise weeks.
+    pub fn leaf(&self, n: i64) -> Date {
+        if self.month {
+            self.day.add_months(n as i32)
+        } else {
+            self.day.add(n * 7)
+        }
+    }
+    /// The one on show first: it may know about a tray icon.
+    pub fn note(&self, id: u32) -> Option<&os::notify::Note> {
+        self.toast.iter().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
     }
     pub fn unread(&self) -> usize {
         self.notes.len()
@@ -669,6 +748,38 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn with(apps: Vec<os::apps::App>) -> State {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.apps = apps;
+        st
+    }
+    #[test]
+    fn a_program_is_not_taken_for_an_app_without_one() {
+        let app = |id: &str, target: &str| os::apps::App { id: id.into(), target: target.into(), ..Default::default() };
+        let st = with(vec![app("Store!App", ""), app("Maker.Game", r"C:\Game\GameLauncher.exe")]);
+        for (exe, id) in [("", ""), (r"C:\Game\Bin\Game.exe", "Maker.Game"), (r"C:\Other\o.exe", r"C:\Other\o.exe")] {
+            assert_eq!(st.app_of(exe.into()), id);
+        }
+    }
+    #[test]
+    fn a_message_is_known_again_by_its_words_and_its_sender() {
+        let st = with(["Mail", "Chat"].map(|id| os::apps::App { id: id.into(), name: id.into(), ..Default::default() }).into());
+        let note = |id, aumid: &str, body: &str, at| os::notify::Note {
+            id,
+            app: String::new(),
+            aumid: aumid.into(),
+            title: "Hi".into(),
+            body: body.into(),
+            at,
+            face: None,
+            link: None,
+            source: None,
+            tray: None,
+        };
+        let balloon = note(0, "Mail", "there", 100);
+        let filed = [note(1, "Mail", "there", 101), note(2, "Some.Program", "there", 100), note(3, "Chat", "there", 100), note(4, "Mail", "you", 100), note(5, "Mail", "there", 90)];
+        assert_eq!(filed.map(|n| st.same_message(&balloon, &n)), [true, true, false, false, false]);
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
@@ -693,15 +804,82 @@ mod tests {
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
     }
     #[test]
+    fn the_calendar_turns_by_what_it_shows() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.day = Date::new(2026, 1, 31);
+        assert_eq!(st.leaf(-1), Date::new(2026, 1, 24));
+        st.month = true;
+        assert_eq!([st.leaf(1), st.leaf(-2)], [Date::new(2026, 2, 28), Date::new(2025, 11, 30)]);
+    }
+    #[test]
+    fn a_stale_notification_click_cannot_open_a_different_toast() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let note = |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None };
+        st.notes.push(note(1));
+        st.toast = Some(Toast { note: note(2), until: Instant::now(), to: To::Sender });
+        assert_eq!(st.note(1), Some(&note(1)));
+        assert_eq!(st.note(2), Some(&note(2)));
+        st.notes.clear();
+        assert_eq!(st.note(1), None);
+    }
+    fn track(app: &str, playing: bool) -> os::media::Track {
+        os::media::Track {
+            app: app.into(),
+            title: "Song".into(),
+            artist: String::new(),
+            cover: None,
+            playing,
+            position: 0.0,
+            duration: 0.0,
+            at: Instant::now(),
+            can_next: true,
+            can_prev: true,
+            can_seek: true,
+            sources: 1,
+        }
+    }
+    #[test]
+    fn the_pill_keeps_the_song_until_the_next_one() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        assert!(!st.between_songs(None, false));
+        st.track = Some(track("a", true));
+        let (paused, other) = (track("a", false), track("b", false));
+        assert!(st.between_songs(None, false) && !st.between_songs(Some(&track("a", true)), false));
+        assert!(!st.between_songs(Some(&paused), false), "the song stays in the pill anyway");
+        st.now = Date::new(2026, 12, 24).at(14 * 60 + 30);
+        st.own = vec![OwnEvent { title: "Dentist".into(), start: st.now + 600 }];
+        assert!(st.between_songs(Some(&paused), false));
+        assert!(!st.between_songs(Some(&paused), true) && !st.between_songs(Some(&other), false));
+    }
+    #[test]
+    fn a_new_song_is_shown_for_a_moment_if_that_is_wanted() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let song = |title: &str, playing| os::media::Track { title: title.into(), ..track("a", playing) };
+        let (a, b) = (song("One", true), song("Two", true));
+        assert!(st.song_news(Some(&a)).is_none(), "it was already playing when Smooth began");
+        st.track = Some(a.clone());
+        assert!(st.song_news(Some(&b)).is_none(), "nobody asked for it");
+        st.cfg.home.new_songs = true;
+        assert!(st.song_news(Some(&b)).is_some() && st.song_news(Some(&song("One", false))).is_some());
+        assert!(st.song_news(Some(&a)).is_none() && st.song_news(None).is_none());
+        st.timer = Some(Timer { ends: Instant::now(), total: 60, paused: None, focus: false });
+        assert!(st.pill() == Pill::Timer);
+        st.song_until = Some(Instant::now() + Duration::from_secs(9));
+        assert!(st.pill() == Pill::Media);
+    }
+    #[test]
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
+        assert_eq!(st.count(d, 3), 0);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+        st.own = (0..5).map(|h| OwnEvent { title: "x".into(), start: d.at(h * 60) }).collect();
+        assert_eq!([st.count(d, 3), st.count(d, 9), st.count(d.add(1), 3), st.count(d.add(2), 3)], [3, 6, 1, 0]);
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {
