@@ -1,5 +1,5 @@
 //! Asks the program Everything, from version 1.4.1 on, for files, the way its makers describe in `everything_ipc.h`.
-use super::{of_use, words, Hit, OF_NO_USE};
+use super::{of_use, Hit, OF_NO_USE};
 use std::cell::Cell;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -58,22 +58,26 @@ pub fn search(query: &str, max: usize) -> Option<Vec<Hit>> {
     }
 }
 
-fn terms(query: &str) -> String {
-    // Even in quotes, Everything treats separators and wildcards as search syntax.
-    if query.contains(['\\', '/', '?', '*']) {
-        return String::new();
+/// Keep Everything's own query language intact. Group it so Smooth's exclusions apply
+/// to every branch of an OR expression, rather than only to the final branch.
+fn query_filter(query: &str) -> Option<String> {
+    let query = query.trim();
+    if query.is_empty() || query.contains('\0') {
+        return None;
     }
-    words(query).map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" ")
+    let mut filter = format!("({query})");
+    for path in OF_NO_USE {
+        let path = path.trim_matches('\\');
+        filter.push_str(&format!(" !path:\"{path}\""));
+    }
+    Some(filter)
 }
 
 fn request(server: HWND, h: HWND, query: &str, max: usize) -> Option<Vec<Hit>> {
-    let mut filter = terms(query);
-    if filter.is_empty() || max == 0 {
+    if max == 0 || query.trim().is_empty() {
         return Some(vec![]);
     }
-    for path in OF_NO_USE {
-        filter.push_str(&format!(" !\"{path}\""));
-    }
+    let filter = query_filter(query)?;
     // QUERY2W uses 32-bit handles even on Win64. Echo the reply window as the query ID.
     let id = h.0 as u32;
     let header = [id, id, 0, 0, u32::try_from(max).ok()?, FULL_PATH_AND_NAME, DATE_MODIFIED_DESCENDING];
@@ -141,11 +145,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn path_separators_and_wildcards_cannot_match_a_filename() {
-        assert_eq!(terms("report 2026"), r#""report" "2026""#);
-        for query in [r"report 2026\", "report/", "report 202?", "report*"] {
-            assert!(terms(query).is_empty(), "{query}");
-        }
+    fn preserves_everything_query_syntax_and_groups_exclusions() {
+        let query = r#"*.pdf | (ext:docx !draft) path:"C:\Projects\Reports""#;
+        let filter = query_filter(query).unwrap();
+        assert!(filter.starts_with(&format!("({query}) ")));
+        assert!(filter.contains(r#"!path:"appdata""#));
+        assert!(filter.contains(r#"!path:"start menu""#));
+        assert!(filter.contains(r#"!path:"node_modules""#));
+        assert!(filter.contains(r#"!path:".git""#));
+        assert!(filter.contains(r#"!path:"__pycache__""#));
+    }
+
+    #[test]
+    fn rejects_empty_and_nul_queries_without_rewriting_valid_syntax() {
+        assert_eq!(query_filter("  "), None);
+        assert_eq!(query_filter("name\0ext:pdf"), None);
+        assert!(query_filter("  *.pdf  ").unwrap().starts_with("(*.pdf) "));
     }
 
     #[test]
