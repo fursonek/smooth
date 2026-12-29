@@ -180,8 +180,8 @@ impl Palette {
             Self {
                 dark,
                 text: rgb(0xf6f6f8),
-                dim: Color::WHITE.alpha(0.68),
-                faint: Color::WHITE.alpha(0.48),
+                dim: Color::WHITE.alpha(if strength < 0.6 { 0.74 } else { 0.68 }),
+                faint: Color::WHITE.alpha(if strength < 0.6 { 0.52 } else { 0.48 }),
                 card: Color::WHITE.alpha(0.085),
                 track: Color::WHITE.alpha(0.14),
                 well: Color::WHITE.alpha(0.075),

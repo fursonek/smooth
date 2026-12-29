@@ -581,8 +581,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let has_timer = st.timer.as_ref().is_some_and(|t| t.paused.is_none());
             if !shown.is_empty() || any_privacy || has_quiet || has_timer {
                 let mut words = status(st);
-                if !st.in_use.location.is_empty() { words.insert(0, "Location".into()); }
-                if !st.in_use.screen.is_empty() { words.insert(0, "Screen capture".into()); }
+                let who = |v: &[String]| -> String {
+                    v.iter()
+                        .filter_map(|p| p.rsplit(['\\', '/']).next())
+                        .map(|s| s.split('_').next().unwrap_or(s).trim_end_matches(".exe"))
+                        .take(2)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                if !st.in_use.location.is_empty() { words.insert(0, format!("Location ({})", who(&st.in_use.location))); }
+                if !st.in_use.screen.is_empty() { words.insert(0, format!("Screen ({})", who(&st.in_use.screen))); }
+                if !st.in_use.microphone.is_empty() { words.insert(0, format!("Mic ({})", who(&st.in_use.microphone))); }
+                if !st.in_use.camera.is_empty() { words.insert(0, format!("Camera ({})", who(&st.in_use.camera))); }
                 if has_quiet { words.push("Quiet".into()); }
                 if has_timer { words.push("Timer".into()); }
                 chunk(f, tr("Quick settings"), words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
@@ -1226,11 +1236,20 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.add(32.0, |ui, r| super::note::face(ui, t, r));
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
+            let body_txt = if body.is_empty() { n.app.as_str() } else { body.as_str() };
             let site = n.source.as_ref().map_or(0.0, |s| (f.sh.measure(s, 11.5, 400, None).0 + 10.0).min(165.0));
-            let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(body_txt, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(r.x, 11.0, r.w, 20.0), 13.5);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+                let top_y = ((r.h - 38.0) * 0.5).max(5.0);
+                let bot_y = top_y + 19.0;
+                ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(r.x, top_y, r.w, 19.0), 13.5);
+                let body_r = rect(r.x, bot_y, r.w, 18.0);
+                let style = Ui::style(12.5, 400, c.dim, Align::Left);
+                if ui.p.measure(body_txt, 12.5, 400) > r.w && st.cfg.look.marquee && st.moves() && !st.saving() {
+                    ui.out.marquee = Some((body_r, body_txt.to_string(), style));
+                } else {
+                    ui.p.text(body_txt, body_r, style);
+                }
             });
             f.gap(8.0);
             if let Some(p) = file {

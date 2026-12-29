@@ -872,7 +872,7 @@ impl App {
                     self.timer_done();
                 }
                 let song = self.progress() || self.music_card();
-                self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 };
+                self.dirty |= if self.st.timer.is_some() { topic::TIMER } else { 0 } | if song { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 self.looks = self.looks.saturating_add(1);
