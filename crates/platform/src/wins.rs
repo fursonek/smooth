@@ -244,7 +244,7 @@ pub fn monitor_of(h: isize) -> isize {
     id_of(unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST) })
 }
 pub fn foreground() -> isize {
-    unsafe { id(GetForegroundWindow()) }
+    crate::keys::behind(unsafe { id(GetForegroundWindow()) })
 }
 /// Does the program in front show a menu? `known` are the windows on the taskbar, which are none.
 pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
