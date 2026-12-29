@@ -577,10 +577,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 || !st.in_use.screen.is_empty()
                 || !st.in_use.microphone.is_empty()
                 || !st.in_use.camera.is_empty();
-            let has_quiet = st.cfg.alerts.do_not_disturb;
-            let has_timer = st.timer.as_ref().is_some_and(|t| t.paused.is_none());
-            if !shown.is_empty() || any_privacy || has_quiet || has_timer {
-                let mut words = status(st);
+            if any_privacy {
                 let who = |v: &[String]| -> String {
                     v.iter()
                         .filter_map(|p| p.rsplit(['\\', '/']).next())
@@ -589,42 +586,48 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         .collect::<Vec<_>>()
                         .join(", ")
                 };
-                if !st.in_use.location.is_empty() { words.insert(0, format!("Location ({})", who(&st.in_use.location))); }
-                if !st.in_use.screen.is_empty() { words.insert(0, format!("Screen ({})", who(&st.in_use.screen))); }
-                if !st.in_use.microphone.is_empty() { words.insert(0, format!("Mic ({})", who(&st.in_use.microphone))); }
-                if !st.in_use.camera.is_empty() { words.insert(0, format!("Camera ({})", who(&st.in_use.camera))); }
+                let mut pwords: Vec<String> = Vec::new();
+                if !st.in_use.location.is_empty() { pwords.push(format!("Location ({})", who(&st.in_use.location))); }
+                if !st.in_use.screen.is_empty() { pwords.push(format!("Screen ({})", who(&st.in_use.screen))); }
+                if !st.in_use.microphone.is_empty() { pwords.push(format!("Mic ({})", who(&st.in_use.microphone))); }
+                if !st.in_use.camera.is_empty() { pwords.push(format!("Camera ({})", who(&st.in_use.camera))); }
+                chunk(f, "Privacy", pwords.join(", "), Some(pwords.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                    if !st.in_use.location.is_empty() {
+                        f.icon(g::PLACE, 13.5, smooth_core::color::rgb(0x60a5fa));
+                        f.gap(5.0);
+                    }
+                    if !st.in_use.screen.is_empty() {
+                        f.icon(g::CAST, 13.5, c.bad);
+                        f.gap(5.0);
+                    }
+                    if !st.in_use.microphone.is_empty() {
+                        f.icon(g::MIC, 13.0, c.warn);
+                        f.gap(5.0);
+                    }
+                    if !st.in_use.camera.is_empty() {
+                        f.icon(g::CAMERA, 13.0, c.good);
+                        f.gap(5.0);
+                    }
+                });
+            }
+            let has_vpn = st.net.vpns.iter().any(|v| v.connected);
+            let has_hotspot = st.net.hotspot == Some(true);
+            let has_quiet = st.cfg.alerts.do_not_disturb;
+            let has_timer = st.timer.as_ref().is_some_and(|t| t.paused.is_none());
+            if !shown.is_empty() || has_vpn || has_hotspot || has_quiet || has_timer {
+                let mut words = status(st);
+                if has_vpn { words.push("VPN".into()); }
+                if has_hotspot { words.push("Hotspot".into()); }
                 if has_quiet { words.push("Quiet".into()); }
                 if has_timer { words.push("Timer".into()); }
                 chunk(f, tr("Quick settings"), words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                    if any_privacy {
-                        let pill_start = f.x;
-                        f.gap(6.0);
-                        if !st.in_use.location.is_empty() {
-                            f.icon(g::PLACE, 13.5, smooth_core::color::rgb(0x60a5fa));
-                            f.gap(5.0);
-                        }
-                        if !st.in_use.screen.is_empty() {
-                            f.icon(g::CAST, 13.5, c.bad);
-                            f.gap(5.0);
-                        }
-                        if !st.in_use.microphone.is_empty() {
-                            f.icon(g::MIC, 13.0, c.warn);
-                            f.gap(5.0);
-                        }
-                        if !st.in_use.camera.is_empty() {
-                            f.icon(g::CAMERA, 13.0, c.good);
-                            f.gap(5.0);
-                        }
-                        f.gap(1.0);
-                        let pill_w = f.x - pill_start;
-                        let pill_r = rect(pill_start, (f.h - 22.0) * 0.5, pill_w, 22.0);
-                        if let Some(ui) = &mut f.ui {
-                            let bg = if c.dark { Color::WHITE.alpha(0.11) } else { Color::BLACK.alpha(0.08) };
-                            ui.p.fill(pill_r, 8.0, bg);
-                        }
-                        if !shown.is_empty() || has_quiet || has_timer {
-                            f.gap(8.0);
-                        }
+                    if has_vpn {
+                        f.icon(g::VPN, 13.5, c.good);
+                        f.gap(7.0);
+                    }
+                    if has_hotspot {
+                        f.icon(g::HOTSPOT, 13.5, c.good);
+                        f.gap(7.0);
                     }
                     if has_quiet {
                         f.icon(g::MOON, 13.0, smooth_core::color::rgb(0xa78bfa));

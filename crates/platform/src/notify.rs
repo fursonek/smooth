@@ -104,6 +104,11 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             continue;
         }
         let id: u32 = id.parse().ok()?;
+        let at_sec = at.parse::<i64>().unwrap_or(0) / SECOND - EPOCH;
+        if let Some(prev) = known.iter().find(|n| n.id == id && n.at == at_sec) {
+            out.push(prev.clone());
+            continue;
+        }
         // Without that table there is still the text.
         let values = if xml.contains('{') { db.rows(VALUES, id as i64).unwrap_or_default() } else { vec![] };
         let values: Vec<(String, String)> = values.into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).map(|[k, v]| (k, v)).collect();
@@ -116,7 +121,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             aumid: sender,
             title,
             body: lines.join("\n"),
-            at: at.parse::<i64>().unwrap_or(0) / SECOND - EPOCH,
+            at: at_sec,
             face: face(&xml),
             source: source(&xml, &values),
             asks: asks(&xml),

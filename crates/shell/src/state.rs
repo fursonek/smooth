@@ -1300,7 +1300,19 @@ impl State {
         let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
         let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
         let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
-        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+        let note_count = || {
+            let tid = t.id.to_lowercase();
+            let count = self
+                .notes
+                .iter()
+                .filter(|n| {
+                    let s = self.sender(n).to_lowercase();
+                    s == tid || self.wins.iter().any(|w| t.windows.contains(&w.hwnd) && !w.aumid.is_empty() && w.aumid.eq_ignore_ascii_case(&n.aumid))
+                })
+                .count();
+            (count > 0).then(|| Badge::Number(count.min(99).to_string()))
+        };
+        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number)).or_else(note_count)
     }
     /// How far an app is with something; of several windows the one that will take longest.
     pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
