@@ -1348,6 +1348,7 @@ impl App {
                     self.poke(&self.st.icon_of(&id, h), Poke::Hop(LEAP));
                     self.flashes(&id);
                 }
+                self.glow_edge(Some(wins::monitor_of(h)));
             }
             return;
         }
@@ -2419,6 +2420,7 @@ impl App {
             let lately = st.closed.iter().map(String::as_str).chain(st.screen.lately()).filter(known);
             tasks.extend(smooth_core::tasks::recent(&tasks, lately, st.cfg.bar.recent.into()));
         }
+        let opened = !st.tasks.is_empty() && smooth_core::tasks::opened(&st.tasks, &tasks).next().is_some();
         for t in smooth_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.id.contains(":\\") && st.icons.borrow().contains_key(&t.id)) {
             // Its picture was looked for while there was no window to ask.
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
@@ -2437,6 +2439,9 @@ impl App {
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
         st.opened.extend(new);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if opened {
+            self.glow_edge(None);
+        }
         self.recent.retain(|h| wins::exists(*h));
         for h in self.switch_all.clone() {
             if !self.st.wins.iter().any(|w| w.hwnd == h) {
@@ -2538,6 +2543,20 @@ impl App {
             self.close(false);
         }
         self.aside();
+    }
+    /// Glow the hidden edge on one screen (or every screen with a bar), unless covered by fullscreen.
+    fn glow_edge(&mut self, only: Option<isize>) {
+        if !self.st.cfg.bar.edge_glow {
+            return;
+        }
+        for s in &mut self.screens {
+            let id = s.m.id;
+            if only.is_some_and(|m| m != id) || s.side == Side::Here || self.covered.contains(&id) {
+                continue;
+            }
+            let at = s.edge.turn((s.ctx.w, s.ctx.h)).0 / 2.0;
+            s.touched(self.motion, at);
+        }
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
