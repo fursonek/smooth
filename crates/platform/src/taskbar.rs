@@ -19,6 +19,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 fn note() -> PathBuf {
     data_dir().join("taskbar.txt")
 }
+fn desktop_note() -> PathBuf {
+    data_dir().join("desktop.json")
+}
 
 /// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
 pub fn explorer_bars() -> Vec<HWND> {
@@ -286,6 +289,27 @@ pub fn cover_again() {
         }
     });
 }
+/// Snapshot the user's desktop icon layout before the work area changes.
+pub fn save_desktop() {
+    ask(|| {
+        if let Some(icons) = crate::desktop::snapshot() {
+            if !icons.is_empty() {
+                let _ = smooth_core::store::write_atomic(&desktop_note(), smooth_core::desktop::format(&icons).as_bytes());
+            }
+        }
+    });
+}
+/// Put moved desktop icons back once Explorer finishes adjusting to the work area.
+/// Keeps `desktop.json` on disk until `restore()` runs so a crash still recovers them.
+pub fn restore_desktop() {
+    ask(|| {
+        let Ok(text) = std::fs::read_to_string(desktop_note()) else { return };
+        let icons = smooth_core::desktop::parse(&text);
+        if !icons.is_empty() {
+            crate::desktop::restore_settled(&icons, Duration::from_millis(600));
+        }
+    });
+}
 /// Put everything back, without waiting for Explorer longer than that. The guard does what is not done by then.
 pub fn give_back(time: Duration) {
     ask(restore);
@@ -296,27 +320,36 @@ pub fn give_back(time: Duration) {
 /// Put everything back. Safe to call at any time, from any process, but it waits for Explorer.
 pub fn restore() {
     crate::tray::return_tasks();
-    let Ok(t) = std::fs::read_to_string(note()) else { return };
-    let bars = explorer_bars();
-    if bars.is_empty() {
-        // Explorer is not running; it will start with a visible taskbar and the note stays for later.
-        return;
-    }
-    RETURNED.store(true, SeqCst);
-    let show = || {
-        for h in &bars {
-            unsafe {
-                let _ = ShowWindowAsync(*h, SW_SHOWNA);
-            }
+    let taskbar_note = std::fs::read_to_string(note()).ok();
+    if let Some(t) = taskbar_note {
+        let bars = explorer_bars();
+        if bars.is_empty() {
+            // Explorer is not running; it will start with a visible taskbar and the note stays for later.
+            return;
         }
-    };
-    show();
-    bars.iter().for_each(|h| solid(*h));
-    set_state(t.trim().parse().unwrap_or(ABS_ALWAYSONTOP));
-    // Not before Explorer has answered. If it never does, there still is something for the guard to go by.
-    let _ = std::fs::remove_file(note());
-    // Another copy that is still running may have hidden it in the meantime.
-    show();
+        RETURNED.store(true, SeqCst);
+        let show = || {
+            for h in &bars {
+                unsafe {
+                    let _ = ShowWindowAsync(*h, SW_SHOWNA);
+                }
+            }
+        };
+        show();
+        bars.iter().for_each(|h| solid(*h));
+        set_state(t.trim().parse().unwrap_or(ABS_ALWAYSONTOP));
+        // Not before Explorer has answered. If it never does, there still is something for the guard to go by.
+        let _ = std::fs::remove_file(note());
+        // Another copy that is still running may have hidden it in the meantime.
+        show();
+    }
+    if let Ok(text) = std::fs::read_to_string(desktop_note()) {
+        let icons = smooth_core::desktop::parse(&text);
+        if !icons.is_empty() {
+            crate::desktop::restore_settled(&icons, Duration::from_millis(600));
+        }
+        let _ = std::fs::remove_file(desktop_note());
+    }
 }
 
 /// A taskbar that hides itself can come back stuck in view, until the pointer passes over it.

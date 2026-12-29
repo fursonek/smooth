@@ -11,6 +11,7 @@ pub mod clipboard;
 pub mod copilot;
 mod counters;
 pub mod desks;
+pub mod desktop;
 pub mod downloads;
 pub mod files;
 mod gpu;

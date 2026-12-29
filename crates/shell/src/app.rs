@@ -1268,12 +1268,16 @@ impl App {
                     smooth_platform::indicator::wake();
                     // A new taskbar knows nothing about the old one, nor about our strips.
                     if !self.run.trial {
+                        taskbar::save_desktop();
                         taskbar::cover_again();
                     }
                     for s in &mut self.screens {
                         s.forget_strip();
                     }
-                    self.reserve();
+                    self.reserve_inner(false);
+                    if !self.run.trial && self.st.cfg.general.replace_taskbar {
+                        taskbar::restore_desktop();
+                    }
                 }
                 self.after(Tick::Cover, 1500);
             }
@@ -2184,37 +2188,67 @@ impl App {
             keys::stop();
         }
     }
+    /// Whether any monitor's reserved strip would change under the current settings.
+    fn strip_changes(&self) -> bool {
+        let c = &self.st.cfg;
+        let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
+        self.screens.iter().any(|s| s.strip_changes(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never))
+    }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
         self.take_keys();
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
         if on && g.replace_taskbar {
+            let will_change = !taskbar::hidden() || self.strip_changes();
+            if will_change {
+                taskbar::save_desktop();
+            }
             taskbar::hide();
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
             taskbar::finish(Duration::from_millis(300));
             tray::start(self.link.post(Msg::Tray));
+            self.reserve_inner(false);
+            if will_change {
+                taskbar::restore_desktop();
+            }
         } else if on {
             tray::stop();
             self.tray_hover.end();
+            let will_change = taskbar::hidden() || self.screens.iter().any(|s| s.strip_changes(&self.st, false));
+            if will_change {
+                taskbar::save_desktop();
+            }
+            self.reserve_inner(false);
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
             self.st.badges.clear();
             self.st.progress.clear();
+        } else {
+            self.reserve_inner(false);
         }
-        self.reserve();
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
+        self.reserve_inner(true);
+    }
+    fn reserve_inner(&mut self, bracket: bool) {
         let c = &self.st.cfg;
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
         // too, to leave the window in front its buttons.
         let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
         wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
+        let changed = bracket && !self.run.trial && self.strip_changes();
+        if changed {
+            taskbar::save_desktop();
+        }
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
+        }
+        if changed {
+            taskbar::restore_desktop();
         }
     }
 
@@ -3587,6 +3621,9 @@ impl App {
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
+        if !self.run.trial && taskbar::hidden() {
+            taskbar::save_desktop();
+        }
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
