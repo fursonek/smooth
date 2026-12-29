@@ -24,6 +24,20 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
+    /// Whether the bar also shows the apps of the other virtual desktops.
+    AllDesktops { AsInWindows, On, Off }
+);
+impl AllDesktops {
+    /// `windows`: what is chosen in Windows for its taskbar.
+    pub fn wanted(self, windows: bool) -> bool {
+        match self {
+            AllDesktops::AsInWindows => windows,
+            AllDesktops::On => true,
+            AllDesktops::Off => false,
+        }
+    }
+}
+choice!(
     /// An app with several windows: a click goes to the next one, shows all to choose from, or each has its own icon.
     Several { Next, Show, Apart }
 );
@@ -460,6 +474,7 @@ pub struct Bar {
     pub screens: BTreeMap<String, OnScreen>,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
+    pub all_desktops: AllDesktops,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
@@ -1064,6 +1079,7 @@ impl Default for Bar {
             all_screens: true,
             screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
+            all_desktops: AllDesktops::AsInWindows,
             floating_panels: false,
             hide: Hide::Never,
             edge_glow: true,
@@ -1461,6 +1477,16 @@ mod tests {
         let c = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!((c.status.hidden, c.status.seconds), (vec![Symbol::Sound], true));
         assert_eq!(Config::parse("[status]\nhidden = [\"toaster\"]\nseconds = true").status, Status { seconds: true, ..Default::default() });
+    }
+    #[test]
+    fn other_desktops_follow_windows_until_somebody_chooses() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.all_desktops.wanted(true) && !c.bar.all_desktops.wanted(false));
+        for (choice, wanted) in [(AllDesktops::On, true), (AllDesktops::Off, false)] {
+            c.bar.all_desktops = choice;
+            let saved = Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.all_desktops;
+            assert_eq!((saved, saved.wanted(true), saved.wanted(false)), (choice, wanted, wanted));
+        }
     }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {

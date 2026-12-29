@@ -2231,7 +2231,8 @@ impl App {
 
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
-        let (on_bar, in_switcher) = wins::all_desktops();
+        let (on_taskbar, in_switcher) = wins::all_desktops();
+        let on_bar = self.st.cfg.bar.all_desktops.wanted(on_taskbar);
         let all = self.lister.list(on_bar || in_switcher);
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
@@ -3368,7 +3369,12 @@ impl App {
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
         }
-        if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show || was.bar.recent != now.bar.recent {
+        if was.bar.pins != now.bar.pins
+            || was.bar.hidden_apps != now.bar.hidden_apps
+            || was.bar.always_show != now.bar.always_show
+            || was.bar.recent != now.bar.recent
+            || was.bar.all_desktops != now.bar.all_desktops
+        {
             self.windows();
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {

@@ -211,7 +211,8 @@ Not released yet. This is what is in so far; more is on its way.
 - The settings say how to add holidays to the calendar.
 - A click beside Alt+Tab closes it without switching.
 - Alt+Tab opens a little faster.
-- Windows on all desktops are on the bar and in Alt+Tab when Windows is set that way.
+- Windows on all desktops are on the bar and in Alt+Tab when Windows is set that way. For the bar you can also choose it under
+  Settings → Apps and windows → "Apps from all desktops".
 - The settings for the icons of the apps have a group of their own.
 - Scrolling over an icon in the background goes to its program, some of which change the volume that way, and no longer to the volume of
   Windows.

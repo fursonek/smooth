@@ -392,6 +392,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.round_icons",
             "bar.recycle_bin",
             "bar.middle_click_closes",
+            "bar.all_desktops",
             "bar.several",
             "bar.wheel",
             "bar.marks",
@@ -860,6 +861,11 @@ fn apps(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("On the bar"));
     l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
+    l.pick(
+        tr("Apps from all desktops"),
+        tr("Automatic: as in Windows"),
+        picks!(cfg.bar.all_desktops, bar.all_desktops; tr("Automatic") => AllDesktops::AsInWindows, tr("On") => AllDesktops::On, tr("Off") => AllDesktops::Off),
+    );
     l.pick(tr("Several windows of an app"), "", picks!(cfg.bar.several, bar.several; tr("Next one") => Several::Next, tr("Show all") => Several::Show, tr("An icon each") => Several::Apart));
     if cfg.bar.several == Several::Apart {
         l.toggle(tr("Titles next to the icons"), tr("While there is room for them"), cfg.bar.titles, |c| c.bar.titles ^= true);
