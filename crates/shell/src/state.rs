@@ -172,6 +172,7 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    GithubToken,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -392,6 +393,7 @@ pub enum Act {
     ChooseTool(Tool),
     KeepSettings,
     LoadSettings,
+    GithubTokenClear,
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
@@ -733,6 +735,7 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    pub github_token: bool,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -934,6 +937,7 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            github_token: os::vault::has_github_token(),
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),
@@ -1032,7 +1036,7 @@ impl State {
     }
     /// Whether dots stand for what is typed here.
     pub fn masked(&self, f: Field) -> bool {
-        f == Field::WifiPassword && !self.wifi_show
+        (f == Field::WifiPassword && !self.wifi_show) || f == Field::GithubToken
     }
     /// The time at `secs` as the bar shows it.
     pub fn bar_clock(&self, secs: i64) -> String {

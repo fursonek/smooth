@@ -35,6 +35,36 @@ fn crypt(b: &[u8], seal: bool) -> Option<Vec<u8>> {
 pub fn read(path: impl AsRef<Path>) -> Result<Vec<u8>> {
     unseal(std::fs::read(path)?)
 }
+
+const GITHUB_TOKEN: &str = "github.token";
+
+/// Whether a GitHub token is saved on this PC.
+pub fn has_github_token() -> bool {
+    data_dir().join(GITHUB_TOKEN).is_file()
+}
+/// The saved GitHub token, unsealed with Windows' key for this user.
+pub fn github_token() -> Option<String> {
+    read_secret(&data_dir().join(GITHUB_TOKEN))
+}
+/// Keep a GitHub token sealed on this PC, or remove it when empty.
+pub fn set_github_token(token: &str) -> Result<()> {
+    write_secret(&data_dir().join(GITHUB_TOKEN), token)
+}
+fn read_secret(path: &Path) -> Option<String> {
+    let text = String::from_utf8(read(path).ok()?).ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+fn write_secret(path: &Path, secret: &str) -> Result<()> {
+    let trimmed = secret.trim();
+    if trimmed.is_empty() {
+        return match std::fs::remove_file(path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            r => r,
+        };
+    }
+    smooth_core::store::write_atomic(path, &seal(trimmed.as_bytes().to_vec()))
+}
 /// Is this one of the pictures that were copied?
 pub fn ours(path: &str) -> bool {
     Path::new(path).starts_with(data_dir().join("stash"))
@@ -67,6 +97,10 @@ mod tests {
         assert_eq!(read(&file).unwrap(), b"a secret");
         open_up(&file);
         assert_eq!(std::fs::read(&file).unwrap(), b"a secret");
+        write_secret(&file, "ghp_test123").unwrap();
+        assert_eq!(read_secret(&file).as_deref(), Some("ghp_test123"));
+        write_secret(&file, "   ").unwrap();
+        assert!(read_secret(&file).is_none());
         let _ = std::fs::remove_file(file);
     }
 }

@@ -531,11 +531,18 @@ pub fn github(link: &Link, user: &str) {
     if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return;
     }
-    let url = format!("https://github.com/users/{user}/contributions");
+    let user = user.to_string();
     let (link, turn) = (link.clone(), GITHUB.next());
     thread("github", move || {
-        if let Ok(t) = os::web::get(&url) {
-            link.send(Msg::Github(turn, feeds::contributions(&t)));
+        let days = if let Some(token) = os::vault::github_token() {
+            let body = feeds::github_contributions_query(&user);
+            os::web::post_json("https://api.github.com/graphql", &token, &body).ok().and_then(|t| feeds::contributions_json(&t))
+        } else {
+            let url = format!("https://github.com/users/{user}/contributions");
+            os::web::get(&url).ok().map(|t| feeds::contributions(&t))
+        };
+        if let Some(days) = days {
+            link.send(Msg::Github(turn, days));
         }
     });
 }

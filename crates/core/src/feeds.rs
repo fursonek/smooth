@@ -240,6 +240,38 @@ pub fn contributions(html: &str) -> Vec<(Date, u8, u32)> {
     out
 }
 
+/// The JSON body sent to GitHub's GraphQL API for a user's contribution calendar (including private ones when authorized).
+pub fn github_contributions_query(user: &str) -> String {
+    serde_json::json!({
+        "query": "query($login: String!) { user(login: $login) { contributionsCollection { contributionCalendar { weeks { contributionDays { date contributionCount contributionLevel } } } } } }",
+        "variables": { "login": user }
+    })
+    .to_string()
+}
+
+/// A contribution calendar returned by GitHub's GraphQL API: `(date, level 0-4, count)`, oldest first.
+pub fn contributions_json(text: &str) -> Option<Vec<(Date, u8, u32)>> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let weeks = v["data"]["user"]["contributionsCollection"]["contributionCalendar"]["weeks"].as_array()?;
+    let mut out = Vec::new();
+    for week in weeks {
+        for day in week["contributionDays"].as_array()? {
+            let date = Date::parse(day["date"].as_str()?)?;
+            let count = day["contributionCount"].as_u64()? as u32;
+            let level = match day["contributionLevel"].as_str().unwrap_or("NONE") {
+                "FIRST_QUARTILE" => 1,
+                "SECOND_QUARTILE" => 2,
+                "THIRD_QUARTILE" => 3,
+                "FOURTH_QUARTILE" => 4,
+                _ => 0,
+            };
+            out.push((date, level, count));
+        }
+    }
+    out.sort();
+    Some(out)
+}
+
 /// `"key" "value"` pairs anywhere in a Valve KeyValues file. Quotes and backslashes in them come with a backslash.
 pub fn vdf(text: &str, key: &str) -> Vec<String> {
     text.lines()
@@ -413,6 +445,34 @@ mod tests {
         let h = r#"<td data-date="2026-12-24" id="d-0-1" data-level="3" role="x"></td><td data-date="2026-12-23" id="d-0-0" data-level="0"></td>
           <tool-tip id="t1" for="d-0-1" x>13 contributions on December 24th.</tool-tip><tool-tip for="d-0-0">No contributions on December 23rd.</tool-tip>"#;
         assert_eq!(contributions(h), [(Date::new(2026, 12, 23), 0, 0), (Date::new(2026, 12, 24), 3, 13)]);
+    }
+    #[test]
+    fn builds_and_reads_github_graphql_contributions() {
+        let body: Value = serde_json::from_str(&github_contributions_query("ada")).unwrap();
+        assert_eq!(body["variables"]["login"], "ada");
+        assert!(body["query"].as_str().unwrap().contains("contributionCalendar"));
+        let json = serde_json::json!({
+            "data": {
+                "user": {
+                    "contributionsCollection": {
+                        "contributionCalendar": {
+                            "weeks": [
+                                {
+                                    "contributionDays": [
+                                        {"date": "2026-12-24", "contributionCount": 13, "contributionLevel": "THIRD_QUARTILE"},
+                                        {"date": "2026-12-23", "contributionCount": 0, "contributionLevel": "NONE"},
+                                        {"date": "2026-12-25", "contributionCount": 21, "contributionLevel": "FOURTH_QUARTILE"}
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        });
+        assert_eq!(contributions_json(&json.to_string()).unwrap(), [(Date::new(2026, 12, 23), 0, 0), (Date::new(2026, 12, 24), 3, 13), (Date::new(2026, 12, 25), 4, 21)]);
+        assert!(contributions_json(r#"{"errors":[{"message":"Bad credentials"}]}"#).is_none());
+        assert!(contributions_json("not json").is_none());
     }
     #[test]
     fn steam_names_may_have_quotes() {
