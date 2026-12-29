@@ -356,11 +356,13 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     if pins.is_empty() {
         return;
     }
-    let slots = ((ctx.w * 0.18 / 32.0) as usize).max(2);
+    // The apps are not on the menu bar, which leaves the icons more of it. They also stand closer there.
+    let (share, wide) = if ctx.role == BarKind::Menubar { (0.3, 26.0) } else { (0.18, 32.0) };
+    let slots = ((ctx.w * share / wide) as usize).max(2);
     let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
     f.gap(5.0);
     for &i in &pins[..visible] {
-        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
+        f.add(wide, |ui, r| super::quick::tray_icon(ui, i, r.center(wide, wide)));
     }
     if visible < pins.len() {
         f.add(36.0, |ui, r| {
@@ -471,7 +473,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 if !clock {
                     return f.text(&date, 13.0, 400, c.dim);
                 }
-                if st.cfg.status.two_lines && !date.is_empty() {
+                if st.cfg.status.two_lines && !st.cfg.bar.menubar && !date.is_empty() {
                     let w = f.wide(&date, 11.0, 400).max(f.wide(&time, 12.5, 600)).max(f.wide(&like, 12.5, 600)).ceil() + 1.0;
                     return f.add(w, |ui, r| {
                         ui.center(&time, rect(r.x, r.cy() - 16.0, r.w, 17.0), 12.5, 600, c.text);
@@ -733,6 +735,8 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
+    // On the menu bar there is room for one line.
+    let low = f.h <= MENU_H;
     match st.pill() {
         Pill::Idle => {
             f.gap(18.0);
@@ -759,7 +763,7 @@ fn pill(f: &mut Flow, st: &State) {
             };
             let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
             f.add(w.clamp(60.0, 230.0), |ui, r| {
-                if n > 1 {
+                if n > 1 || low {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
                 ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
@@ -770,27 +774,32 @@ fn pill(f: &mut Flow, st: &State) {
         Pill::Media => {
             let Some(t) = &st.track else { return };
             f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
+            let side = if low { 20.0 } else { 30.0 };
+            f.add(side, |ui, r| {
+                let r = r.center(side, side);
                 match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    Some(k) => ui.p.image(&k.1, r, side * 0.3, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
             f.gap(10.0);
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
+            let (name, artist) = match low && !t.artist.is_empty() {
+                true => (format!("{} – {}", t.title, t.artist), ""),
+                false => (t.title.clone(), t.artist.as_str()),
+            };
+            let w = f.sh.measure(&name, 13.0, 600, None).0.max(f.sh.measure(artist, 11.5, 400, None).0).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
             f.add(shown, |ui, r| {
-                let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+                let full = ui.p.measure(&name, 13.0, 600);
+                let (title, below) = if artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);
                 if full > r.w && st.cfg.look.marquee && st.look.animations {
-                    ui.out.marquee = Some((title, t.title.clone(), style));
+                    ui.out.marquee = Some((title, name.clone(), style));
                 } else {
-                    ui.p.text(&t.title, title, style);
+                    ui.p.text(&name, title, style);
                 }
-                if let Some(a) = artist {
-                    ui.text(&t.artist, a, 11.5, 400, c.dim);
+                if let Some(a) = below {
+                    ui.text(artist, a, 11.5, 400, c.dim);
                 }
             });
             f.gap(14.0);
@@ -869,6 +878,9 @@ fn pill(f: &mut Flow, st: &State) {
             let (title, sub) = (tr("Screenshot"), tr("Drag it anywhere"));
             let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
             f.add(w, |ui, r| {
+                if low {
+                    return ui.text(title, r, 13.0, 600, c.text);
+                }
                 ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
                 ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
             });

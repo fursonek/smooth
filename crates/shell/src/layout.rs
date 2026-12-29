@@ -118,23 +118,23 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
 pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
     let empty = |i: Island| i == Island::Tray && bar::size(st, sh, ctx, i).0 == 0.0;
-    st.islands_on(ctx.monitor).filter(|i| !empty(*i) && !there.iter().any(|t| t.0 == *i)).collect()
+    st.cfg.bar.islands_for(ctx.role, st.key(ctx.monitor)).into_iter().filter(|i| !empty(*i) && !there.iter().any(|t| t.0 == *i)).collect()
 }
 /// Where a pill of that width goes when it comes out without the others: into the middle, or to its end of the bar.
 pub fn alone(st: &State, ctx: Ctx, w: f32) -> f32 {
     match st.cfg.bar.zone_on(ctx.role, Island::Pill) {
-        Some(Zone::Left) => st.cfg.bar.distance,
-        Some(Zone::Right) => (ctx.w - st.cfg.bar.distance - w).floor(),
+        Some(Zone::Left) => st.cfg.bar.distance_of(ctx.role),
+        Some(Zone::Right) => (ctx.w - st.cfg.bar.distance_of(ctx.role) - w).floor(),
         _ => ((ctx.w - w) / 2.0).round(),
     }
 }
 /// Keep an open panel where it is although its row has become wider or narrower.
 pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x: f32) {
-    let zone = |k: Island| st.cfg.bar.zone(k);
+    let zone = |k: Island| st.cfg.bar.zone_on(ctx.role, k);
     let Some(dx) = places.iter().find(|p| p.0 == i).map(|p| x - p.1.x).filter(|dx| *dx != 0.0) else { return };
     let row: Vec<_> = places.iter().map(|(k, r)| Placed { kind: *k, x: r.x + if zone(*k) == zone(i) { dx } else { 0.0 }, w: r.w }).collect();
     let Some(panel) = row.iter().find(|p| p.kind == i) else { return };
-    let row = make_room(&row, *panel, ctx.w, GAP, st.cfg.bar.distance);
+    let row = make_room(&row, *panel, ctx.w, GAP, st.cfg.bar.distance_of(ctx.role));
     places.retain_mut(|(k, r)| row.iter().find(|p| p.kind == *k).map(|p| r.x = p.x).is_some());
 }
 
@@ -465,6 +465,30 @@ mod tests {
         st.cfg.bar.order = Island::ALL.to_vec();
         let lost = no_room(&st, &sh, screen(800.0, 600.0).0);
         assert!(lost.contains(&Island::Github) && lost.iter().all(|i| !i.fixed() && *i != Island::Tray), "{lost:?}");
+    }
+    #[test]
+    fn a_menu_bar_has_the_icons_and_the_dock_the_apps() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.menubar = true;
+        st.cfg.status.two_lines = true;
+        st.tray = (0..18).map(|_| Default::default()).collect();
+        for role in [BarKind::Menubar, BarKind::Dock] {
+            ctx.role = role;
+            let there = islands(&st, &sh, &mut ctx, None);
+            let has = |i: Island| there.iter().any(|t| t.0 == i);
+            assert_eq!(has(Island::Apps), role == BarKind::Dock);
+            assert_eq!(has(Island::Menu) && has(Island::Status) && has(Island::Tray), role == BarKind::Menubar);
+            assert_eq!(no_room(&st, &sh, ctx), [], "{role:?}");
+            if role == BarKind::Menubar {
+                assert!(there.iter().all(|t| t.1.y >= 0.0 && t.1.bottom() <= bar::MENU_H), "{there:?}");
+            }
+        }
+        ctx.role = BarKind::Menubar;
+        let wide = |st: &State| bar::size(st, &sh, ctx, Island::Tray).0;
+        let all = wide(&st);
+        st.tray.pop();
+        assert_eq!(all - wide(&st), 26.0, "each of them has its place");
     }
     #[test]
     fn the_bar_keeps_its_distance() {

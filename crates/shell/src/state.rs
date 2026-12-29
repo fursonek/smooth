@@ -773,11 +773,6 @@ impl State {
     pub fn hide_on(&self, monitor: isize) -> Hide {
         self.cfg.bar.hide_on(self.key(monitor))
     }
-    /// The islands of a screen, from left to right.
-    pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
-        let key = self.key(monitor);
-        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key) && (*i != Island::Pill || self.cfg.bar.pill))
-    }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
         if !self.own_only(monitor) {
@@ -918,6 +913,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use smooth_core::config::BarKind;
     fn with(apps: Vec<os::apps::App>) -> State {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;
@@ -926,10 +922,10 @@ mod tests {
     #[test]
     fn a_pill_that_is_switched_off_is_on_no_screen() {
         let mut st = with(vec![]);
-        assert!(st.islands_on(0).any(|i| i == Island::Pill));
+        assert!(st.cfg.bar.islands_for(BarKind::Bar, "").contains(&Island::Pill));
         st.cfg.bar.pill = false;
-        assert!(!st.islands_on(0).any(|i| i == Island::Pill));
-        assert!(st.islands_on(0).any(|i| i == Island::Status), "the clock opens the home panel");
+        assert!(!st.cfg.bar.islands_for(BarKind::Bar, "").contains(&Island::Pill));
+        assert!(st.cfg.bar.islands_for(BarKind::Bar, "").contains(&Island::Status), "the clock opens the home panel");
     }
     #[test]
     fn an_app_counts_the_messages_nobody_has_seen() {
@@ -1020,10 +1016,10 @@ mod tests {
         st.cfg.bar.on_screen("tv", |s| (s.hide, s.without) = (Some(Hide::Always), vec![Island::Status]));
         st.only = Some("tv".into());
         assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
-        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (7, 6));
+        assert_eq!((st.cfg.bar.islands_for(BarKind::Bar, st.key(1)).len(), st.cfg.bar.islands_for(BarKind::Bar, st.key(2)).len()), (7, 6));
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
-        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));
+        assert_eq!((st.hide_on(2), st.cfg.bar.islands_for(BarKind::Bar, st.key(2)).len(), st.only()), (Hide::Never, 7, None));
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {

@@ -824,7 +824,7 @@ impl App {
                 // A window may have come into the corner by now.
                 self.look_around();
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
-                    self.revealed = Some(s.m.id);
+                    self.revealed = Some(s.id);
                     self.look_around();
                 }
             }
@@ -1785,7 +1785,7 @@ impl App {
         let c = &self.st.cfg;
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top has to know it too, to
         // leave the window in front its buttons.
-        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && c.bar.edge == Edge::Top;
+        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && !c.bar.menubar && c.bar.edge == Edge::Top;
         wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
         let may = c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
@@ -2118,12 +2118,15 @@ impl App {
         self.cancel(Tick::Unhover);
         // A screen that has just lost its bar cannot show anything.
         let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
-            Some(p) => p.monitor,
+            // Next to a menu bar the dock has only what is about its apps.
+            Some(p) if matches!(what, What::Windows(_) | What::Widget(Island::Apps)) => p.monitor,
+            Some(p) => crate::overlay::screen_of(p.monitor),
             None => self.here(),
         });
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
+            What::Start if self.st.cfg.bar.menubar => Island::Menu,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -2300,7 +2303,7 @@ impl App {
     /// still does: a click that went through it would hit whatever is behind, and take the game's screen for nothing.
     fn leave_to_game(&self) {
         for s in &self.screens {
-            let called = !self.soft && self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.m.id);
+            let called = !self.soft && self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.id);
             s.vanish(self.game && !called && taken(&self.covered, s.m.id));
         }
     }
