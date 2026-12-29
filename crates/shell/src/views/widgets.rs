@@ -686,7 +686,7 @@ mod tests {
         let panel = What::Widget(Island::Ai);
         assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + 210.0);
         for i in 1..=5 {
-            let w = Window { label: String::new(), used: 87.0, resets_at: utc(&st) + 4000, length: 7200 };
+            let w = Window { label: String::new(), used: 87.0, resets_at: utc(&st) + 4000, length: 7200, seen: 0 };
             st.accounts.push(Plan { id: i.to_string(), windows: vec![w], spare: 1, ..Default::default() });
             let cards = i as f32 * (26.0 + HEAD + LIMIT + 2.0 * LINE) + (i - 1) as f32 * GAP;
             assert_eq!(plans_height(&st), cards);

@@ -3,7 +3,7 @@ use crate::config::{Ai, Number, Seat};
 use crate::date::{Date, DAY};
 use serde_json::Value;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Window {
     /// What is limited, when it is not simply everything: a model, a feature.
     pub label: String,
@@ -12,6 +12,8 @@ pub struct Window {
     /// Unix seconds; 0 when nobody said.
     pub resets_at: i64,
     pub length: i64,
+    /// When this window alone was written, Unix seconds; 0 means the plan's `seen`.
+    pub seen: i64,
 }
 
 /// One account somewhere.
@@ -101,17 +103,38 @@ pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
         .collect()
 }
 
-/// The same account can be read in more than one way: keep the newest numbers, in the order of first sight. When a limit starts over is
-/// as true as before if only an older reading says it.
+/// The same account can be read in more than one way: keep the newest numbers, in the order of first sight.
+/// Each window keeps whichever reading saw it last; when a limit starts over is as true as before if only an
+/// older reading says it, and a window only an older reading has is kept while it has not started over.
 pub fn merge(all: Vec<Plan>) -> Vec<Plan> {
+    let at = |w: &Window, fallback: i64| if w.seen > 0 { w.seen } else { fallback };
     let mut out: Vec<Plan> = vec![];
     for p in all {
         match out.iter_mut().find(|o| o.id == p.id) {
             Some(o) => {
                 let old = if p.seen > o.seen { std::mem::replace(o, p) } else { p };
-                for w in o.windows.iter_mut().filter(|w| w.resets_at == 0) {
-                    let same = old.windows.iter().find(|x| x.label == w.label && x.length == w.length && x.resets_at > o.seen);
-                    w.resets_at = same.map_or(0, |x| x.resets_at);
+                let mut added = false;
+                for mut x in old.windows {
+                    let xt = at(&x, old.seen);
+                    if let Some(w) = o.windows.iter_mut().find(|w| w.label == x.label && w.length == x.length) {
+                        let wt = at(w, o.seen);
+                        if xt > wt {
+                            if x.resets_at == 0 && w.resets_at > xt {
+                                x.resets_at = w.resets_at;
+                            }
+                            x.seen = xt;
+                            *w = x;
+                        } else if w.resets_at == 0 && x.resets_at > wt {
+                            w.resets_at = x.resets_at;
+                        }
+                    } else if x.resets_at > o.seen {
+                        x.seen = xt;
+                        o.windows.push(x);
+                        added = true;
+                    }
+                }
+                if added {
+                    o.windows.sort_by(|a, b| (!a.label.is_empty()).cmp(&(!b.label.is_empty())).then(a.length.cmp(&b.length)).then(a.label.cmp(&b.label)));
                 }
             }
             None => out.push(p),
@@ -165,7 +188,7 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let limits = v.get("rate_limits")?;
     let win = |k: &str, length: i64| {
         let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: percentage(w, &["used_percentage"])?, resets_at: secs(num(w, &["resets_at"])?), length })
+        Some(Window { label: String::new(), used: percentage(w, &["used_percentage"])?, resets_at: secs(num(w, &["resets_at"])?), length, seen: 0 })
     };
     let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
@@ -196,7 +219,7 @@ pub fn claude_app(json: &str, now: i64) -> Option<Plan> {
     let (seen, last) = v.get("samples")?.as_array()?.iter().filter_map(|s| Some((secs(num(s, &["t"])? / 1000.0), s.get("u")?))).max_by_key(|s| s.0)?;
     let win = |k: &str, length: i64| {
         let used = num(last, &[k])?.clamp(0.0, 100.0) as f32;
-        Some(Window { label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length })
+        Some(Window { label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length, seen: 0 })
     };
     let windows: Vec<_> = [win("fh", 5 * 3600), win("sd", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
@@ -221,7 +244,7 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
             let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))).unwrap_or(0);
-            windows.push(Window { label: String::new(), used: percentage(w, &["used_percent", "usedPercent"])?, resets_at, length: long });
+            windows.push(Window { label: String::new(), used: percentage(w, &["used_percent", "usedPercent"])?, resets_at, length: long, seen: 0 });
         }
         (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
     })
@@ -246,6 +269,7 @@ pub fn t3(json: &str) -> Option<Plan> {
                 used: percentage(w, &["usedPercent"])?,
                 resets_at: w.get("resetsAt").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["windowDurationMins"])),
+                seen: 0,
             })
         })
         .collect();
@@ -303,7 +327,7 @@ pub fn orca(json: &str) -> Vec<Plan> {
                 Some((seen, used.clamp(0.0, 100.0) as f32, resets_at))
             })?;
             let length = num(s, &["windowMinutes"]).map(|m| length(Some(m))).unwrap_or_else(|| orca_length(window));
-            Some(Reading { host, provider, account, window, seen, win: Window { label: String::new(), used, resets_at, length } })
+            Some(Reading { host, provider, account, window, seen, win: Window { label: String::new(), used, resets_at, length, seen } })
         })
         .collect();
     let mut providers: Vec<&str> = vec![];
@@ -446,6 +470,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
                 used: (num(w, &["used"])? / of * 100.0).clamp(0.0, 100.0) as f32,
                 resets_at: w.get("resets_at").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["minutes"])),
+                seen: 0,
             })
         };
         let windows: Vec<_> = v.get("windows")?.as_array()?.iter().filter_map(one).collect();
@@ -459,7 +484,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
 mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
-        Window { label: String::new(), used, resets_at, length }
+        Window { label: String::new(), used, resets_at, length, seen: 0 }
     }
     #[test]
     fn ignores_nonfinite_custom_usage() {
@@ -501,10 +526,11 @@ mod tests {
             [("claude", "Claude", "Claude", 20), ("antigravity:gemini", "Gemini", "Antigravity", 120), ("antigravity:3p", "Claude & GPT", "Antigravity", 120),]
         );
         // Whole-plan windows come before model-specific ones, shortest first.
-        assert_eq!(p[0].windows, [win(41.0, 900, 7 * DAY), Window { label: "Fable".into(), used: 1.0, resets_at: 900, length: 7 * DAY }]);
-        assert_eq!(p[0].main(Number::Fullest, 0).unwrap(), win(41.0, 900, 7 * DAY));
-        assert_eq!(p[1].windows, [win(34.5, 2000, 5 * 3600), win(12.0, 8000, 7 * DAY)]);
-        assert_eq!(p[2].windows, [win(0.0, 0, 5 * 3600), win(0.0, 0, 7 * DAY)]);
+        let at = |used, resets_at, length, seen| Window { seen, ..win(used, resets_at, length) };
+        assert_eq!(p[0].windows, [at(41.0, 900, 7 * DAY, 20), Window { label: "Fable".into(), used: 1.0, resets_at: 900, length: 7 * DAY, seen: 10 }]);
+        assert_eq!(p[0].main(Number::Fullest, 0).unwrap(), at(41.0, 900, 7 * DAY, 20));
+        assert_eq!(p[1].windows, [at(34.5, 2000, 5 * 3600, 120), at(12.0, 8000, 7 * DAY, 100)]);
+        assert_eq!(p[2].windows, [at(0.0, 0, 5 * 3600, 50), at(0.0, 0, 7 * DAY, 50)]);
         // Gemini gets the bar seat for Antigravity; Claude & GPT waits in the panel.
         assert_eq!(seats(&Ai::default(), &p), [Seat::Bar, Seat::Bar, Seat::Panel]);
         for bad in ["", "nope", "{}", r#"{"series":[]}"#, r#"{"series":{"too|few|parts":{"points":[[1,2,3]]}}}"#, r#"{"series":{"local|claude|a|weekly":{"points":[[1,"NaN",900]]}}}"#] {
@@ -513,10 +539,40 @@ mod tests {
     }
     #[test]
     fn orca_merges_with_other_sources() {
+        let at = |used, resets_at, length, seen| Window { seen, ..win(used, resets_at, length) };
+        // Orca has only the weekly window; a live 5h session window from Codex is kept until it resets.
         let from_orca = orca(r#"{"series":{"local|codex|default|weekly":{"windowMinutes":10080,"points":[[200,25,9000]]}}}"#);
-        let from_session = codex(r#"{"timestamp":100,"payload":{"type":"token_count","rate_limits":{"secondary":{"used_percent":10,"window_minutes":10080,"resets_at":9000}}}}"#, 100).unwrap();
-        let merged = merge([vec![from_session], from_orca].concat());
-        assert_eq!((merged.len(), merged[0].id.as_str(), merged[0].seen, merged[0].windows[0].used), (1, "codex", 200, 25.0));
+        let session = |five_h_resets| {
+            codex(
+                &format!(
+                    r#"{{"timestamp":100,"payload":{{"type":"token_count","rate_limits":{{"primary":{{"used_percent":40,"window_minutes":300,"resets_at":{five_h_resets}}},"secondary":{{"used_percent":10,"window_minutes":10080,"resets_at":9000}}}}}}}}"#
+                ),
+                100,
+            )
+            .unwrap()
+        };
+        for both in [vec![session(500), from_orca[0].clone()], vec![from_orca[0].clone(), session(500)]] {
+            let m = merge(both);
+            assert_eq!((m.len(), m[0].id.as_str(), m[0].seen), (1, "codex", 200));
+            assert_eq!(m[0].windows, [at(40.0, 500, 5 * 3600, 100), at(25.0, 9000, 7 * DAY, 200)]);
+        }
+        // Once the older 5h window has already started over, it is not kept.
+        let m = merge(vec![session(150), from_orca[0].clone()]);
+        assert_eq!(m[0].windows, [at(25.0, 9000, 7 * DAY, 200)]);
+
+        // A stale weekly series in Orca must not overwrite a newer weekly reading just because 5h is fresh.
+        let orca_claude = orca(
+            r#"{"series":{
+                "local|claude|me|5h":{"windowMinutes":300,"points":[[1000,30,5000]]},
+                "local|claude|me|weekly":{"windowMinutes":10080,"points":[[100,10,90000]]}
+            }}"#,
+        );
+        let code_claude = claude(r#"{"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":5000},"seven_day":{"used_percentage":55,"resets_at":90000}}}"#, 800).unwrap();
+        for both in [vec![code_claude.clone(), orca_claude[0].clone()], vec![orca_claude[0].clone(), code_claude]] {
+            let m = merge(both);
+            assert_eq!((m.len(), m[0].id.as_str(), m[0].seen), (1, "claude", 1000));
+            assert_eq!(m[0].windows, [at(30.0, 5000, 5 * 3600, 1000), at(55.0, 90000, 7 * DAY, 800)]);
+        }
     }
     #[test]
     fn reads_claude() {
