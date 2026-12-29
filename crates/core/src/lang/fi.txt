@@ -396,6 +396,7 @@ Graphics card = Näytönohjain
 Card to show = Näytettävä näytönohjain
 Disks = Levyt
 Screen time = Ruutuaika
+Since you signed in = Kirjautumisesta lähtien
 Wallpaper = Taustakuva
 Show desktop = Näytä työpöytä
 Virtual desktops = Virtuaalityöpöydät

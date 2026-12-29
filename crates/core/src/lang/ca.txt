@@ -399,6 +399,7 @@ Graphics card = Targeta gràfica
 Card to show = Targeta mostrada
 Disks = Discs
 Screen time = Temps de pantalla
+Since you signed in = Des de l'inici de sessió
 Wallpaper = Fons de pantalla
 Show desktop = Mostra l'escriptori
 Virtual desktops = Escriptoris virtuals

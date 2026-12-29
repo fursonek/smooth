@@ -395,6 +395,7 @@ Graphics card = Graafikakaart
 Card to show = Kuvatav kaart
 Disks = Kettad
 Screen time = Ekraaniaeg
+Since you signed in = Alates sisselogimisest
 Wallpaper = Taustpilt
 Show desktop = Kuva töölaud
 Virtual desktops = Virtuaalsed töölauad

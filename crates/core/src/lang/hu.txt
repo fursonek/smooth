@@ -392,6 +392,7 @@ Graphics card = Videókártya
 Card to show = Megjelenített kártya
 Disks = Lemezek
 Screen time = Képernyőidő
+Since you signed in = Bejelentkezés óta
 Wallpaper = Háttérkép
 Show desktop = Asztal megjelenítése
 Virtual desktops = Virtuális asztalok

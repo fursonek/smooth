@@ -390,6 +390,7 @@ Graphics card = Karta graficzna
 Card to show = Pokazywana karta
 Disks = Dyski
 Screen time = Czas przed ekranem
+Since you signed in = Od zalogowania
 Wallpaper = Tapeta
 Show desktop = Pokaż pulpit
 Virtual desktops = Wirtualne pulpity

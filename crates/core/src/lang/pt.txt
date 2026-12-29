@@ -395,6 +395,7 @@ Graphics card = Placa gráfica
 Card to show = Placa mostrada
 Disks = Discos
 Screen time = Tempo de tela
+Since you signed in = Desde a entrada na conta
 Wallpaper = Papel de parede
 Show desktop = Mostrar área de trabalho
 Virtual desktops = Áreas de trabalho virtuais

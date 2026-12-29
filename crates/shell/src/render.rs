@@ -1190,7 +1190,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, copilot: true, opencode: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
-    for d in 0..7 {
+    for d in (0..7).rev() {
+        // Since yesterday.
+        st.screen.signed_in(d.max(1));
         for (i, a) in ids.iter().enumerate().take(5) {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);
         }

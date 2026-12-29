@@ -390,6 +390,7 @@ Graphics card = Scheda grafica
 Card to show = Scheda mostrata
 Disks = Dischi
 Screen time = Tempo di utilizzo
+Since you signed in = Dall'accesso
 Wallpaper = Sfondo
 Show desktop = Mostra desktop
 Virtual desktops = Desktop virtuali

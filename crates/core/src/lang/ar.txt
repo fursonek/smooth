@@ -400,6 +400,7 @@ Graphics card = بطاقة الرسومات
 Card to show = البطاقة المعروضة
 Disks = الأقراص
 Screen time = وقت الشاشة
+Since you signed in = منذ تسجيل الدخول
 Wallpaper = خلفية الشاشة
 Show desktop = عرض سطح المكتب
 Virtual desktops = أسطح المكتب الافتراضية

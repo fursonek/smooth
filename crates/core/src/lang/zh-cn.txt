@@ -394,6 +394,7 @@ Graphics card = 显卡
 Card to show = 要显示的显卡
 Disks = 磁盘
 Screen time = 屏幕使用时间
+Since you signed in = 自登录以来
 Wallpaper = 壁纸
 Show desktop = 显示桌面
 Virtual desktops = 虚拟桌面

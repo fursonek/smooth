@@ -448,6 +448,8 @@ impl App {
         st.stash = store::load_with(&file(STASH), vault::unseal);
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
+        // Nobody knows when: then it counts from now on.
+        st.screen.signed_in(util::session::signed_in().unwrap_or_else(util::now));
         st.habits = store::load(&file(HABITS));
         st.contrast = util::contrast();
         st.battery = power::battery();

@@ -394,6 +394,7 @@ Graphics card = Kartu grafis
 Card to show = Kartu yang ditampilkan
 Disks = Disk
 Screen time = Waktu layar
+Since you signed in = Sejak masuk
 Wallpaper = Wallpaper
 Show desktop = Tampilkan desktop
 Virtual desktops = Desktop virtual

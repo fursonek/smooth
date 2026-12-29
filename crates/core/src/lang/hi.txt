@@ -391,6 +391,7 @@ Graphics card = ग्राफ़िक्स कार्ड
 Card to show = दिखाया जाने वाला कार्ड
 Disks = डिस्क
 Screen time = स्क्रीन टाइम
+Since you signed in = साइन इन करने के बाद से
 Wallpaper = वॉलपेपर
 Show desktop = डेस्कटॉप दिखाएँ
 Virtual desktops = वर्चुअल डेस्कटॉप

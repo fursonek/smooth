@@ -398,6 +398,7 @@ Graphics card = Tarjeta gráfica
 Card to show = Tarjeta mostrada
 Disks = Discos
 Screen time = Tiempo de pantalla
+Since you signed in = Desde el inicio de sesión
 Wallpaper = Fondo de pantalla
 Show desktop = Mostrar escritorio
 Virtual desktops = Escritorios virtuales

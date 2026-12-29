@@ -253,16 +253,31 @@ pub struct OwnEvent {
 pub struct ScreenTime {
     /// Day → app → seconds.
     pub days: BTreeMap<String, BTreeMap<String, i64>>,
+    /// When somebody signed in, and app → seconds since then.
+    #[serde(default)]
+    pub session: (i64, BTreeMap<String, i64>),
 }
 
 impl ScreenTime {
+    /// What was counted since another time of signing in is over.
+    pub fn signed_in(&mut self, at: i64) {
+        if self.session.0 != at {
+            self.session = (at, BTreeMap::new());
+        }
+    }
     pub fn add(&mut self, day: Date, app: &str, secs: i64) {
-        *self.days.entry(day.key()).or_default().entry(app.to_string()).or_default() += secs;
+        for apps in [self.days.entry(day.key()).or_default(), &mut self.session.1] {
+            *apps.entry(app.to_string()).or_default() += secs;
+        }
         let oldest = day.add(-60).key();
         self.days.retain(|k, _| *k >= oldest);
     }
-    pub fn total(&self, day: Date) -> i64 {
-        self.days.get(&day.key()).map_or(0, |d| d.values().sum())
+    /// Of a day, or with `None` since signing in.
+    fn apps(&self, day: Option<Date>) -> Option<&BTreeMap<String, i64>> {
+        day.map_or(Some(&self.session.1), |d| self.days.get(&d.key()))
+    }
+    pub fn total(&self, day: Option<Date>) -> i64 {
+        self.apps(day).map_or(0, |d| d.values().sum())
     }
     /// All apps, those of the last day first, and of each day the most used.
     pub fn lately(&self) -> impl Iterator<Item = &str> {
@@ -272,8 +287,8 @@ impl ScreenTime {
             v.into_iter().map(|a| a.0.as_str())
         })
     }
-    pub fn top(&self, day: Date, n: usize) -> Vec<(String, i64)> {
-        let mut v: Vec<_> = self.days.get(&day.key()).into_iter().flatten().map(|(a, s)| (a.clone(), *s)).collect();
+    pub fn top(&self, day: Option<Date>, n: usize) -> Vec<(String, i64)> {
+        let mut v: Vec<_> = self.apps(day).into_iter().flatten().map(|(a, s)| (a.clone(), *s)).collect();
         v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         v.truncate(n);
         v
@@ -496,7 +511,23 @@ mod tests {
         s.add(d, "Edge", 60);
         s.add(d, "Notepad", 90);
         s.add(d, "Edge", 60);
-        assert_eq!((s.total(d), s.top(d, 1)), (210, vec![("Edge".into(), 120)]));
+        assert_eq!((s.total(Some(d)), s.top(Some(d), 1)), (210, vec![("Edge".into(), 120)]));
         assert_eq!(s.days.len(), 1);
+    }
+    #[test]
+    fn screen_time_since_signing_in() {
+        // A file from before there was such a thing.
+        let mut s: ScreenTime = serde_json::from_str(r#"{"days":{"2026-12-24":{"Edge":60}}}"#).unwrap();
+        let d = Date::new(2026, 12, 24);
+        s.signed_in(7);
+        assert_eq!((s.total(Some(d)), s.total(None)), (60, 0));
+        s.add(d, "Edge", 30);
+        s.add(d.add(1), "Edge", 10);
+        // Smooth starts again, and midnight has passed.
+        s = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        s.signed_in(7);
+        assert_eq!((s.top(None, 9), s.total(Some(d.add(1)))), (vec![("Edge".into(), 40)], 10));
+        s.signed_in(8);
+        assert_eq!((s.total(None), s.total(Some(d))), (0, 90), "the days stay");
     }
 }

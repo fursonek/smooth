@@ -398,6 +398,7 @@ Graphics card = Видеокарта
 Card to show = Показвана карта
 Disks = Дискове
 Screen time = Време пред екрана
+Since you signed in = От влизането
 Wallpaper = Тапет
 Show desktop = Показване на работния плот
 Virtual desktops = Виртуални работни плотове

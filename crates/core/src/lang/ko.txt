@@ -393,6 +393,7 @@ Graphics card = 그래픽 카드
 Card to show = 표시할 카드
 Disks = 디스크
 Screen time = 화면 사용 시간
+Since you signed in = 로그인 이후
 Wallpaper = 배경 화면
 Show desktop = 바탕 화면 보기
 Virtual desktops = 가상 데스크톱

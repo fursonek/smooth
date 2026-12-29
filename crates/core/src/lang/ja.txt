@@ -394,6 +394,7 @@ Graphics card = グラフィックカード
 Card to show = 表示するカード
 Disks = ディスク
 Screen time = 使用時間
+Since you signed in = サインインしてから
 Wallpaper = 壁紙
 Show desktop = デスクトップを表示
 Virtual desktops = 仮想デスクトップ

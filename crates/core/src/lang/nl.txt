@@ -396,6 +396,7 @@ Graphics card = Grafische kaart
 Card to show = Getoonde kaart
 Disks = Schijven
 Screen time = Schermtijd
+Since you signed in = Sinds aanmelden
 Wallpaper = Wallpaper
 Show desktop = Bureaublad weergeven
 Virtual desktops = Virtuele bureaubladen

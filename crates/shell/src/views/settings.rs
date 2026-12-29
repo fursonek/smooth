@@ -390,6 +390,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.bits",
             "bar.gpu",
             "bar.card",
+            "bar.since_sign_in",
             "bar.desktops",
             "bar.tray_arrow",
             "status.seconds",
@@ -806,6 +807,9 @@ fn islands(l: &mut List) {
                 sub,
                 picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
             );
+        }
+        if i == Island::ScreenTime && now.is_some() {
+            l.pick(island_name(i), "", picks!(cfg.bar.since_sign_in, bar.since_sign_in; tr("Today") => false, tr("Since you signed in") => true));
         }
         if i == Island::Desktops && now.is_some() {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));

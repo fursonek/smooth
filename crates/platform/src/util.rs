@@ -645,12 +645,23 @@ pub mod session {
     use windows::Win32::Foundation::*;
     use windows::Win32::Security::*;
     use windows::Win32::System::Power::*;
+    use windows::Win32::System::RemoteDesktop::*;
     use windows::Win32::System::Shutdown::*;
     use windows::Win32::System::Threading::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     const HIBERFILE_REDUCED: u8 = 1;
 
+    /// When the user signed in, as a file time. After shutting down with a fast start Windows itself goes on counting, but this is new.
+    pub fn signed_in() -> Option<i64> {
+        let (mut p, mut n) = (PWSTR::null(), 0);
+        unsafe {
+            WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfo, &mut p, &mut n).ok()?;
+            let at = (n as usize >= size_of::<WTSINFOW>()).then(|| p.0.cast::<WTSINFOW>().read_unaligned().LogonTime);
+            WTSFreeMemory(p.0.cast());
+            at.filter(|t| *t > 0)
+        }
+    }
     pub fn lock() {
         unsafe {
             let _ = LockWorkStation();

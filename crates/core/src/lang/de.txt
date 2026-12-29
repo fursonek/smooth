@@ -391,6 +391,7 @@ Graphics card = Grafikkarte
 Card to show = Angezeigte Karte
 Disks = Laufwerke
 Screen time = Bildschirmzeit
+Since you signed in = Seit der Anmeldung
 Wallpaper = Hintergrundbild
 Show desktop = Desktop anzeigen
 Virtual desktops = Virtuelle Desktops

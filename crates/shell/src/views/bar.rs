@@ -224,7 +224,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                 .collect();
             all.join(comma())
         }
-        Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::ScreenTime => span(st.screen.total(st.screen_of(0))),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -922,21 +922,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         // Only the app used most, and the hours above the minutes.
         Island::ScreenTime if f.down => {
-            for (id, _) in st.screen.top(day, 1) {
+            for (id, _) in st.screen.top(st.screen_of(0), 1) {
                 f.add(24.0, |ui, r| ui.picture(&IconRef::App(id), r.center(20.0, 20.0)));
                 f.gap(2.0);
             }
-            for part in span(st.screen.total(day)).split(' ') {
+            for part in span(st.screen.total(st.screen_of(0))).split(' ') {
                 f.text(part, 12.5, 600, c.text);
             }
         }
         Island::ScreenTime => {
-            for (id, _) in st.screen.top(day, 3) {
+            for (id, _) in st.screen.top(st.screen_of(0), 3) {
                 f.add(20.0, |ui, r| ui.picture(&IconRef::App(id), r.center(20.0, 20.0)));
                 f.gap(3.0);
             }
             f.gap(5.0);
-            f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
+            f.text(&span(st.screen.total(st.screen_of(0))), 13.0, 600, c.text);
         }
         Island::Wallpaper => {
             f.x = 5.0;

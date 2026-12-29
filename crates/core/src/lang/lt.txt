@@ -397,6 +397,7 @@ Graphics card = Vaizdo plokštė
 Card to show = Rodoma plokštė
 Disks = Diskai
 Screen time = Ekrano laikas
+Since you signed in = Nuo prisijungimo
 Wallpaper = Darbalaukio fonas
 Show desktop = Rodyti darbalaukį
 Virtual desktops = Virtualieji darbalaukiai

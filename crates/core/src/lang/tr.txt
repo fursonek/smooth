@@ -395,6 +395,7 @@ Graphics card = Ekran kartı
 Card to show = Gösterilen kart
 Disks = Diskler
 Screen time = Ekran süresi
+Since you signed in = Oturum açıldığından beri
 Wallpaper = Duvar kâğıdı
 Show desktop = Masaüstünü göster
 Virtual desktops = Sanal masaüstleri

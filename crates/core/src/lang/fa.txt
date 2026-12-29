@@ -400,6 +400,7 @@ Graphics card = کارت گرافیک
 Card to show = کارتی که نمایش داده می‌شود
 Disks = دیسک‌ها
 Screen time = زمان استفاده
+Since you signed in = از زمان ورود به سیستم
 Wallpaper = تصویر زمینه
 Show desktop = نمایش دسکتاپ
 Virtual desktops = دسکتاپ‌های مجازی

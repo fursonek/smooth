@@ -396,6 +396,7 @@ Graphics card = Grafikkort
 Card to show = Kort som vises
 Disks = Disker
 Screen time = Skjermtid
+Since you signed in = Siden pålogging
 Wallpaper = Bakgrunnsbilde
 Show desktop = Vis skrivebordet
 Virtual desktops = Virtuelle skrivebord

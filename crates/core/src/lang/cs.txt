@@ -391,6 +391,7 @@ Graphics card = Grafická karta
 Card to show = Zobrazená karta
 Disks = Disky
 Screen time = Čas u obrazovky
+Since you signed in = Od přihlášení
 Wallpaper = Tapeta
 Show desktop = Zobrazit plochu
 Virtual desktops = Virtuální plochy

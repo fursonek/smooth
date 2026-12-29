@@ -393,6 +393,7 @@ Graphics card = Placă video
 Card to show = Placa afișată
 Disks = Discuri
 Screen time = Timp de ecran
+Since you signed in = De la conectare
 Wallpaper = Imagine de fundal
 Show desktop = Afișează desktopul
 Virtual desktops = Desktopuri virtuale

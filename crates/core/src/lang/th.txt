@@ -396,6 +396,7 @@ Graphics card = การ์ดจอ
 Card to show = การ์ดที่จะแสดง
 Disks = ดิสก์
 Screen time = เวลาใช้งานหน้าจอ
+Since you signed in = ตั้งแต่ลงชื่อเข้าใช้
 Wallpaper = วอลเปเปอร์
 Show desktop = แสดงเดสก์ท็อป
 Virtual desktops = เดสก์ท็อปเสมือน

@@ -397,6 +397,7 @@ Graphics card = Videokarte
 Card to show = Rādāmā karte
 Disks = Diski
 Screen time = Ekrāna laiks
+Since you signed in = Kopš pierakstīšanās
 Wallpaper = Fona attēls
 Show desktop = Rādīt darbvirsmu
 Virtual desktops = Virtuālās darbvirsmas

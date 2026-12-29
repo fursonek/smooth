@@ -395,6 +395,7 @@ Graphics card = Κάρτα γραφικών
 Card to show = Κάρτα που εμφανίζεται
 Disks = Δίσκοι
 Screen time = Χρόνος οθόνης
+Since you signed in = Από τη σύνδεση
 Wallpaper = Ταπετσαρία
 Show desktop = Εμφάνιση επιφάνειας εργασίας
 Virtual desktops = Εικονικές επιφάνειες εργασίας

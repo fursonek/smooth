@@ -536,6 +536,8 @@ pub struct Bar {
     pub gpu: GpuShows,
     /// The name of the graphics card to measure. Empty is the busiest one.
     pub card: String,
+    /// Screen time since signing in, and not that of today.
+    pub since_sign_in: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -1172,6 +1174,7 @@ impl Default for Bar {
             scrolling: Scrolling::Volume,
             gpu: GpuShows::Load,
             card: String::new(),
+            since_sign_in: false,
             pins: None,
             hidden_apps: vec![],
             always_show: vec![],

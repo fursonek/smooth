@@ -396,6 +396,7 @@ Graphics card = Бейнекарта
 Card to show = Көрсетілетін карта
 Disks = Дискілер
 Screen time = Экран уақыты
+Since you signed in = Жүйеге кіргеннен бері
 Wallpaper = Тұсқағаз
 Show desktop = Жұмыс үстелін көрсету
 Virtual desktops = Виртуалды үстелдер

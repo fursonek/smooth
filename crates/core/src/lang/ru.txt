@@ -392,6 +392,7 @@ Graphics card = Видеокарта
 Card to show = Какую карту показывать
 Disks = Диски
 Screen time = Экранное время
+Since you signed in = С момента входа
 Wallpaper = Обои
 Show desktop = Показать рабочий стол
 Virtual desktops = Виртуальные рабочие столы

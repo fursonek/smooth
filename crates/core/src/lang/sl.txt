@@ -397,6 +397,7 @@ Graphics card = Grafična kartica
 Card to show = Prikazana kartica
 Disks = Diski
 Screen time = Čas pred zaslonom
+Since you signed in = Od prijave
 Wallpaper = Ozadje
 Show desktop = Pokaži namizje
 Virtual desktops = Navidezna namizja

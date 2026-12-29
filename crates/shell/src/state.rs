@@ -1009,6 +1009,10 @@ impl State {
     pub fn today(&self) -> Date {
         Date::of(self.now)
     }
+    /// The day to show screen time of, counted from today. `None`: since signing in, which takes the place of today.
+    pub fn screen_of(&self, day: i64) -> Option<Date> {
+        (day != 0 || !self.cfg.bar.since_sign_in).then(|| self.today().add(day))
+    }
     pub fn h24(&self) -> bool {
         use smooth_core::config::Clock;
         match self.cfg.general.clock {

@@ -396,6 +396,7 @@ Graphics card = Card đồ họa
 Card to show = Card hiển thị
 Disks = Ổ đĩa
 Screen time = Thời gian sử dụng màn hình
+Since you signed in = Từ khi đăng nhập
 Wallpaper = Hình nền
 Show desktop = Hiện màn hình nền
 Virtual desktops = Màn hình nền ảo
