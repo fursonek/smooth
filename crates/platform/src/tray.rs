@@ -464,10 +464,18 @@ unsafe fn lend_tasks(h: HWND) -> isize {
     }
 }
 
-const RAISE: usize = 1;
+const CHECK: usize = 1;
 const CALL: usize = 2;
+/// Looking whether we are in front takes next to nothing, and an icon that comes while we are not may never come again.
+const FRONT: usize = 3;
+const FRONT_MS: u32 = 200;
 /// Not every program hears the first call, above all while Windows is still starting. Seconds between the ones after it.
 const CALLS: [u32; 3] = [3, 12, 40];
+
+/// Where to go on with the calls for one more of them. Those that are still to come are enough.
+fn once_more(calls: usize) -> Option<usize> {
+    (calls >= CALLS.len()).then_some(CALLS.len() - 1)
+}
 
 /// Windows of other programs that may have an icon. Many keep it in a window that only takes messages, which no broadcast
 /// reaches. Explorer has none that we would miss.
@@ -564,16 +572,31 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 call(ask.unwrap_or_default());
                 LRESULT(0)
             }
+            WM_TIMER if w.0 == FRONT => {
+                // Explorer raises its own window now and then; whoever is in front gets the icons.
+                let first = || FindWindowW(w!("Shell_TrayWnd"), None).ok();
+                if first().is_none_or(|f| f == h) {
+                    return LRESULT(0);
+                }
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                if first() == Some(h) {
+                    let windows = owners();
+                    let ask = HOST.with_borrow_mut(|host| {
+                        let host = host.as_mut()?;
+                        // One that is only just starting does not listen yet: the last of the calls is made once more.
+                        if let Some(n) = once_more(host.calls) {
+                            host.calls = n;
+                            SetTimer(Some(h), CALL, CALLS[0] * 1000, None);
+                        }
+                        Some(host.asked.missing(windows, &host.icons, window_pid))
+                    });
+                    call(ask.unwrap_or_default());
+                }
+                LRESULT(0)
+            }
             WM_TIMER => {
                 let bar = lend_tasks(h);
-                // Explorer raises its own window now and then; whoever is in front gets the icons.
-                let mut first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
-                let mut back = false;
-                if first.is_some_and(|f| f != h) {
-                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                    first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
-                    back = first == Some(h);
-                }
+                let first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
                 let mut ask = vec![];
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
@@ -583,10 +606,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         host.asked = Asked::default();
                     }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
-                    if back {
-                        let more = host.asked.missing(owners(), &host.icons, window_pid);
-                        ask.extend(more.into_iter().filter(|w| !ask.contains(w)).collect::<Vec<_>>());
-                    }
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
                 });
                 if let Some((p, i)) = dead {
@@ -637,7 +656,8 @@ pub fn start(post: Post<Event>) {
         });
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
-        SetTimer(Some(h), RAISE, 2000, None);
+        SetTimer(Some(h), CHECK, 2000, None);
+        SetTimer(Some(h), FRONT, FRONT_MS, None);
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
         SetTimer(Some(h), CALL, CALLS[0] * 1000, None);
         let mut m = MSG::default();
@@ -908,6 +928,12 @@ mod tests {
         let icon = Icon { hwnd: 2, ..Default::default() };
         assert_eq!(without_icon(1..=5, &[icon], owner), [3, 4]);
         assert_eq!(without_icon(1..=5, &[], owner), [1, 2, 3, 4]);
+    }
+    #[test]
+    fn after_explorer_was_in_front_there_is_one_more_call() {
+        assert_eq!((once_more(0), once_more(CALLS.len() - 1)), (None, None), "some are still to come");
+        let n = once_more(CALLS.len()).unwrap();
+        assert!(CALLS.get(n + 1).is_none(), "and it is the last");
     }
     #[test]
     fn nobody_is_asked_for_an_icon_forever() {

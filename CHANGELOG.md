@@ -107,6 +107,7 @@ Not released yet. This is what is in so far; more is on its way.
 
 ### Fixed
 
+- Icons in the notification area are lost less often when a program starts while Explorer has its taskbar in front.
 - Smooth no longer keeps Windows writing to the disk while there are notifications. That could be gigabytes within minutes.
 - The taskbar of Windows should no longer flash on a second screen, and it comes back in full, whatever happened to Smooth. If it still flashes
   for you, tell us how your screens are set up.

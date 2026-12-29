@@ -382,7 +382,7 @@ fn menu_of_the_bar(f: &mut Flow, st: &State) {
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     // The menu bar has them all, a bar only those that were pinned to it.
     let pins: Vec<_> = match ctx.role {
-        BarKind::Menubar => (0..st.tray.len()).filter(|i| !st.tray[*i].hidden).collect(),
+        BarKind::Menubar => (0..st.tray.len()).filter(|i| st.tray[*i].available()).collect(),
         _ => pinned_tray(st).collect(),
     };
     if pins.is_empty() {

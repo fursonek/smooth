@@ -476,7 +476,9 @@ mod tests {
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
         st.cfg.bar.menubar = true;
         st.cfg.status.two_lines = true;
-        st.tray = (0..18).map(|_| Default::default()).collect();
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        st.tray = vec![icon; 18];
         for role in [BarKind::Menubar, BarKind::Dock] {
             ctx.role = role;
             let there = islands(&st, &sh, &mut ctx, None);
