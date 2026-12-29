@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    Desktop,
     Home,
     Start,
     Code,
@@ -767,6 +768,10 @@ impl State {
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
         self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+    }
+    /// Whether the corner of a screen shows the desktop where the button for it is not on the bar. Not where it was left out.
+    pub fn desktop_corner_on(&self, monitor: isize) -> bool {
+        self.cfg.bar.is_on(Island::ShowDesktop, self.key(monitor))
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {

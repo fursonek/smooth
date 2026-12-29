@@ -563,6 +563,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, scroll: f32) -> R
         match list.first() {
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
+                let button = all.iter().any(|(i, _)| *i == Island::ShowDesktop);
                 let whole = st.cfg.bar.backing == Backing::Always;
                 if whole {
                     let r = rect(-4.0, h - layout::strip(st), w + 8.0, layout::strip(st) + 4.0);
@@ -576,6 +577,10 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, scroll: f32) -> R
                         glass(p, st, r, views::radius(&what, r.h));
                     }
                     view(p, st, ctx, &what, r, 0.0);
+                }
+                if !button {
+                    let r = layout::desktop_corner(st, ctx).offset(0.0, h - ctx.h);
+                    view(p, st, ctx, &What::Desktop, r, 0.0);
                 }
             }
             Some(x) => {

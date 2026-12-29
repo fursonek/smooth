@@ -16,6 +16,10 @@ pub fn strip(st: &State) -> f32 {
     st.cfg.bar.distance + bar::PILL_H + 4.0
 }
 
+/// The corner that shows the desktop without a button, on a screen of `w`×`h` units.
+pub fn desktop_corner(st: &State, ctx: Ctx) -> Rect {
+    smooth_core::layout::desktop_corner(ctx.w, ctx.h, st.cfg.bar.edge == Edge::Top, strip(st), st.cfg.bar.distance)
+}
 /// Are there apps the bar of a screen has no room for?
 pub fn more_apps(st: &State, sh: &Shared, mut ctx: Ctx) -> bool {
     islands(st, sh, &mut ctx, None);

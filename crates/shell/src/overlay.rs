@@ -146,6 +146,7 @@ pub enum Slot {
     Menu,
     Sheet,
     Pop,
+    Desktop,
     Bar(Island),
 }
 
@@ -197,6 +198,9 @@ pub struct Overlay {
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
+    /// The corner that shows the desktop, and whether this screen is to have it.
+    desktop: Option<Surface>,
+    cornered: bool,
     sheet: Option<Surface>,
     menu: Option<Surface>,
     tip: Option<Surface>,
@@ -283,6 +287,8 @@ impl Overlay {
             bar: vec![],
             carriers: vec![],
             pop: None,
+            desktop: None,
+            cornered: false,
             sheet: None,
             menu: None,
             tip: None,
@@ -352,7 +358,7 @@ impl Overlay {
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), st.cfg.bar.edge == Edge::Top)?;
         let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.desktop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             // As in `refresh`, one that fails does not keep the others from it.
             done = done.and(s.redo(&cx, &self.style));
         }
@@ -542,6 +548,22 @@ impl Overlay {
             }
         };
         let mut shut = false;
+        let r = layout::desktop_corner(st, self.ctx);
+        match self.desktop.as_mut() {
+            Some(s) => note(s.update(&cx, &What::Desktop, r, dirty, None)),
+            None => {
+                let make = || -> Result<Surface> {
+                    let s = Surface::new(&cx, &self.style, size, &What::Desktop, r, (1.0, edge.1))?;
+                    self.bars.Children()?.InsertAtBottom(&s.glass.root)?;
+                    Ok(s)
+                };
+                match make() {
+                    Ok(s) => self.desktop = Some(s),
+                    Err(e) => note(Err(e)),
+                }
+            }
+        }
+        self.cornered = st.desktop_corner_on(self.m.id);
         let mut old = std::mem::take(&mut self.bar);
         for (i, r) in &places {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
@@ -602,6 +624,7 @@ impl Overlay {
             let c = self.carriers.iter().position(|c| c.0 == i).map(|k| self.carriers.remove(k).1);
             self.leaving.push((s, c));
         }
+        self.show_desktop_corner();
 
         self.unite(st, motion, held.map(|h| h.0))?;
         self.trace(st, motion)?;
@@ -835,6 +858,10 @@ impl Overlay {
     fn mask(&mut self, st: &State) {
         let k = self.scale;
         let mut v: Vec<_> = vec![];
+        if let Some(s) = self.surface(Slot::Desktop) {
+            let r = px(s.rect, k);
+            v.push((r.x.floor() as i32, r.y.floor() as i32, self.m.w, r.bottom().ceil() as i32, 0));
+        }
         if self.side != Side::Here && !self.kept_off {
             // A thread at the edge brings the bar back.
             let strip = self.strip();
@@ -904,6 +931,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
+            Slot::Desktop => self.desktop.as_ref().filter(|_| self.desktop_corner_visible()),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -914,13 +942,14 @@ impl Overlay {
             Slot::Menu => self.menu.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
+            Slot::Desktop => self.desktop.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Desktop];
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -1028,6 +1057,7 @@ impl Overlay {
             self.alone = alone;
         }
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        self.show_desktop_corner();
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
@@ -1051,6 +1081,7 @@ impl Overlay {
     pub fn keep_off(&mut self, st: &State, on: bool) -> bool {
         let news = std::mem::replace(&mut self.kept_off, on) != on;
         if news {
+            self.show_desktop_corner();
             self.mask(st);
         }
         news
@@ -1070,6 +1101,18 @@ impl Overlay {
     /// Is this place along the desktop in a corner that was left? A bar that is out has all of its edge.
     pub fn spares(&self, x: i32) -> bool {
         self.side != Side::Here && x >= self.m.x + self.m.w - self.spared
+    }
+    fn desktop_corner_visible(&self) -> bool {
+        // It is there instead of the round button, not beside it.
+        self.cornered && self.side == Side::Here && !self.kept_off && self.island(Island::ShowDesktop).is_none()
+    }
+    fn show_desktop_corner(&self) {
+        if let Some(s) = &self.desktop {
+            let visible = self.desktop_corner_visible();
+            if visible != s.glass.visible() {
+                let _ = if visible { s.glass.show() } else { s.glass.hide() };
+            }
+        }
     }
     /// The pointer touches the edge where the bar is hidden: answer at once.
     pub fn touched(&mut self, st: &State, motion: Motion, x: f32) {
@@ -1203,7 +1246,7 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.desktop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
         soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));

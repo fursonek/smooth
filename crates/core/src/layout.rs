@@ -2,6 +2,14 @@
 
 use crate::{rect, Rect};
 
+/// A narrow target flush with the right corner of the bar's screen edge. It keeps to the `margin` beside the bar, but
+/// never gets so narrow that the pointer misses it.
+pub fn desktop_corner(width: f32, height: f32, top: bool, strip: f32, margin: f32) -> Rect {
+    let w = margin.clamp(2.0, 8.0).min(width);
+    let h = strip.min(height);
+    rect(width - w, if top { 0.0 } else { height - h }, w, h)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item<K> {
     pub kind: K,
@@ -160,6 +168,20 @@ pub fn show_height(now: i32, rest: Option<i32>, full: i32, still: bool) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_target_reaches_the_corner_at_either_edge() {
+        for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (853.3333, 480.0)] {
+            for top in [false, true] {
+                for (margin, wide) in [(8.0, 8.0), (24.0, 8.0), (5.0, 5.0), (0.0, 2.0)] {
+                    let r = desktop_corner(w, h, top, 60.0, margin);
+                    assert_eq!((r.right(), r.w), (w, wide));
+                    assert!(r.contains(w - 0.1, if top { 0.1 } else { h - 0.1 }));
+                    assert!(!r.contains(w - wide - 0.1, if top { 0.1 } else { h - 0.1 }));
+                    assert_eq!(if top { r.y } else { r.bottom() }, if top { 0.0 } else { h });
+                }
+            }
+        }
+    }
     #[test]
     fn the_drawing_window_is_no_larger_than_the_bar_at_rest() {
         assert_eq!(show_height(1080, Some(94), 1080, true), 94);

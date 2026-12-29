@@ -89,6 +89,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | new window by default. Turn on *Settings → Apps and windows → Middle-click to close an app* to close all its windows instead |
+| click the far-right corner of the screen, beside the bar (nothing is drawn there) | show the desktop; click again to restore windows |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
 | drag a file onto an app and wait | its window comes forward, or its windows to choose from |
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
@@ -103,8 +104,8 @@ To show the bar on the main monitor alone, turn off *Settings → Bar → On eve
 whether each shows all open apps or only those with a window on that screen. With several monitors, *Settings for* at the top of the pages *Bar*
 and *Islands* chooses one of them: whether it has a bar, when that hides, and which islands are left out there.
 
-Turn on *Settings → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
-Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
+*Settings → Islands → Show desktop* chooses between the invisible corner and a round button on the bar. Both work like
+<kbd>Win</kbd>+<kbd>D</kbd>: click to show the desktop and click again to bring your windows back. Drag the button along the bar to move it.
 
 If an open window is missing from the bar and Alt+Tab, look under *Settings → Bar → Always show*. Apps that ask to be left out are listed
 there, and so are overlays that let clicks through. Switch one on to see its windows.

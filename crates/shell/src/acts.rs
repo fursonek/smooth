@@ -53,6 +53,7 @@ impl App {
         let _ = self.to.net.send(c);
     }
     pub fn show_desktop(&mut self) {
+        self.clear_switch();
         self.close(false);
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));

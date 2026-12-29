@@ -471,7 +471,7 @@ fn islands(l: &mut List) {
         let now = cfg.bar.zone(i);
         let places = [(tr("Off"), None), (tr("Left"), Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (tr("Right"), Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
-        let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
+        let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && !matches!(i, Island::Tray | Island::ShowDesktop));
         let places: Vec<_> = places
             .map(|(name, z)| {
                 (*name, now == *z, {
@@ -482,6 +482,20 @@ fn islands(l: &mut List) {
             .collect();
         match i {
             Island::Tray if cfg.bar.tray_pins.is_empty() => {}
+            // Without its button the desktop still has the corner of the screen.
+            Island::ShowDesktop => {
+                let sub = l.room(i);
+                let button: Change = Rc::new(|c| {
+                    if c.bar.zone(Island::ShowDesktop).is_none() {
+                        c.bar.put(Island::ShowDesktop, Some(Zone::Right));
+                    }
+                });
+                let corner: Change = Rc::new(|c| c.bar.put(Island::ShowDesktop, None));
+                l.pick(island_name(i), sub, &[(tr("Circle"), now.is_some(), button), (tr("Invisible corner"), now.is_none(), corner)]);
+                if now.is_some() {
+                    l.pick(tr("Circle"), "", &places);
+                }
+            }
             _ => {
                 let sub = l.room(i);
                 l.pick(island_name(i), sub, &places)
