@@ -2,7 +2,7 @@
 //! what the change touched. Between events it sleeps.
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
-use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot, Tip};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -372,6 +372,26 @@ fn song_key(t: &media::Track) -> String {
 /// The names of the apps that share a program with others, for `tasks::match_window`.
 fn shared(apps: &[os::apps::App]) -> Vec<&str> {
     apps.iter().map(|a| if a.shared { a.name.as_str() } else { "" }).collect()
+}
+
+fn replace_tray(st: &mut State, tip: &mut Option<Tip>, icons: Vec<tray::Icon>) {
+    let Some(Tip { panel, tray: Some((slot, i)) }) = tip else {
+        st.tray = icons;
+        return;
+    };
+    let order = |st: &State| match slot {
+        Slot::Bar(Island::Tray) => views::bar::pinned_tray(st).collect(),
+        _ => views::quick::tray(st),
+    };
+    let place = order(st).iter().position(|n| n == i);
+    let old = std::mem::replace(&mut st.tray, icons);
+    let next = place.and_then(|p| order(st).get(p).copied());
+    if let Some(n) = next.filter(|&n| st.tray[n].same(&old[*i])) {
+        *i = n;
+        panel.what = What::Tip(views::quick::tray_label(st, n));
+    } else {
+        *tip = None;
+    }
 }
 
 impl App {
@@ -2767,7 +2787,7 @@ impl App {
                     let id = self.st.app_of(util::process_path(tray::owner_pid(i)).unwrap_or_default());
                     i.tip = self.st.app_name(&id);
                 }
-                self.st.tray = v;
+                replace_tray(&mut self.st, &mut self.shown.tip, v);
                 self.tray_pictures();
                 self.dirty |= topic::TRAY;
             }
@@ -3180,6 +3200,37 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_visible_tray_tip_follows_its_icon() {
+        let icon = |hwnd, pin: &str, tip: &str| {
+            let mut i = tray::Icon::default();
+            i.hwnd = hwnd;
+            i.pin_key = pin.into();
+            i.tip = tip.into();
+            i.image = Some(std::sync::Arc::new(os::image::Pixels { w: 1, h: 1, bgra: vec![0; 4] }));
+            i
+        };
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.bar.tray_pins = vec!["a".into(), "b".into()];
+        for slot in [Slot::Pop, Slot::Bar(Island::Tray)] {
+            st.tray = vec![icon(1, "a", "A"), icon(2, "b", "B")];
+            let panel = Panel { what: What::Tip("A".into()), monitor: 1, from: rect(0.0, 0.0, 32.0, 32.0) };
+            let mut tip = Some(Tip { panel, tray: Some((slot, 0)) });
+            replace_tray(&mut st, &mut tip, vec![icon(1, "a", "1 MB/s"), icon(2, "b", "B")]);
+            replace_tray(&mut st, &mut tip, vec![icon(1, "a", "VPN\n12 MB/s"), icon(2, "b", "B")]);
+            assert_eq!(tip.as_ref().unwrap().panel.what, What::Tip("VPN 12 MB/s".into()));
+            replace_tray(&mut st, &mut tip, vec![icon(2, "b", "B"), icon(1, "a", "3 MB/s")]);
+            if slot == Slot::Pop {
+                assert!(tip.is_none());
+            } else {
+                assert_eq!(tip.as_ref().unwrap().panel.what, What::Tip("3 MB/s".into()));
+            }
+            replace_tray(&mut st, &mut tip, vec![icon(2, "b", "B")]);
+            assert!(tip.is_none());
+        }
+    }
 
     #[test]
     fn a_bar_next_to_a_game_is_still_measured() {

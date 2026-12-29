@@ -128,11 +128,17 @@ impl Side {
     }
 }
 
+#[derive(Clone)]
+pub struct Tip {
+    pub panel: Panel,
+    pub tray: Option<(Slot, usize)>,
+}
+
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
     pub menu: Option<Panel>,
-    pub tip: Option<Panel>,
+    pub tip: Option<Tip>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
     /// An island that is being dragged: on which screen, and where its middle is. On the others it only changes places.
@@ -512,8 +518,9 @@ impl Overlay {
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
-        let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
-        let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let mine = |p: Option<&Panel>| p.filter(|p| p.monitor == self.m.id).cloned();
+        let (panel, menu) = (mine(shown.panel.as_ref()), mine(shown.menu.as_ref()));
+        let tip = mine(shown.picker.as_ref()).or_else(|| mine(shown.tip.as_ref().map(|t| &t.panel)));
         // On a screen where its island is left out, a panel floats.
         let owner = |w: &What| grows_from(st, w).filter(|o| st.islands_on(self.m.id).any(|i| i == *o));
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));

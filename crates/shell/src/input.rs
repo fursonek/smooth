@@ -2,7 +2,7 @@
 use crate::acts::At;
 use crate::app::{App, Tick};
 use crate::layout::GAP;
-use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
+use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot, Tip};
 use crate::state::*;
 use crate::surface::{DragIcon, Place, Poke};
 use crate::ui::{g, Role};
@@ -484,9 +484,12 @@ impl App {
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
         }
-        if matches!(s.act, Act::Tray(_)) {
+        let tray = if let Act::Tray(i) = s.act {
             self.tray_hover.rest();
-        }
+            Some((slot, i))
+        } else {
+            None
+        };
         // An open panel says more than the bubble, which would lie on top of it.
         if matches!(slot, Slot::Bar(_)) && !self.soft && self.shown.panel.is_some() {
             return;
@@ -495,7 +498,7 @@ impl App {
             if self.soft {
                 self.close(false);
             }
-            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
+            self.shown.tip = Some(Tip { panel: Panel { what: What::Tip(t), monitor: mon, from: r }, tray });
             self.dirty |= topic::VIEW;
         }
     }

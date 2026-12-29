@@ -36,6 +36,11 @@ impl Icon {
         !self.hidden && !self.of_windows() && self.image.is_some()
     }
 
+    /// The same icon, though its picture or words may have changed.
+    pub fn same(&self, other: &Icon) -> bool {
+        self.matches(other.guid, other.hwnd, other.uid)
+    }
+
     /// Volume, network, battery and notifications, which Windows itself puts there.
     pub fn of_windows(&self) -> bool {
         (0x7820_AE73..=0x7820_AE76).contains(&(self.guid as u32))
