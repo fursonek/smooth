@@ -19,6 +19,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// The calendar whose days stand below those of the month.
+    Lunar { Off, Vietnamese, Chinese }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -404,6 +408,7 @@ pub struct General {
     pub search_key: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
+    pub lunar: Lunar,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
@@ -1027,6 +1032,7 @@ impl Default for General {
             search_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,
+            lunar: Lunar::Off,
             welcomed: false,
             updates: true,
         }

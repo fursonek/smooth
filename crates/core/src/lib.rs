@@ -23,6 +23,7 @@ pub mod jumps;
 pub mod keyboard;
 pub mod layout;
 pub mod looks;
+pub mod lunar;
 pub mod lyrics;
 pub mod night;
 pub mod qr;

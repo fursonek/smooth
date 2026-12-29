@@ -316,6 +316,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.size",
             "general.clock",
             "general.week_starts_monday",
+            "general.lunar",
             "general.replace_taskbar",
             "games.step_aside",
             "tools.task_manager",
@@ -507,6 +508,11 @@ fn general(l: &mut List) {
     l.amount(tr("Size"), &format!("{size}%"), (size - General::SIZE_MIN) / (General::SIZE_MAX - General::SIZE_MIN), Slide::Size);
     l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
     l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+    l.pick(
+        tr("Lunar calendar"),
+        tr("Its days stand below those of the month"),
+        picks!(cfg.general.lunar, general.lunar; tr("Off") => Lunar::Off, tr("Vietnamese") => Lunar::Vietnamese, tr("Chinese") => Lunar::Chinese),
+    );
     l.section("Windows");
     if !st.installed {
         l.button(tr("Install Smooth"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
