@@ -10,6 +10,7 @@ mod install;
 mod jobs;
 mod layout;
 mod overlay;
+mod peek;
 mod pick;
 mod render;
 mod search;

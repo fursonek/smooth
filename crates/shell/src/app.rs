@@ -252,7 +252,10 @@ pub struct App {
     /// The list whose edge it is at.
     pub edge: Option<(isize, Slot)>,
     /// The window that is shown whole while pointing at its preview.
-    pub peeked: Option<isize>,
+    pub peek: crate::peek::Peek,
+    /// The current hovered source and its flyout. Separate from the actual mirror so that
+    /// an unavailable thumbnail isn't repeatedly retried and a pending timer can't go stale.
+    pub peek_wanted: Option<(isize, isize)>,
     /// Where it is, on which input window.
     pub pointer: Option<(isize, f32, f32)>,
     /// Where the last event had it, on the desktop.
@@ -284,7 +287,7 @@ pub struct App {
     pub game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
-    visible: bool,
+    pub(crate) visible: bool,
     /// How often the computer was measured since the numbers came into view.
     looks: u32,
     /// The player whose sound moves the bars.
@@ -415,7 +418,8 @@ impl App {
             hover: None,
             edge: None,
             dropping: false,
-            peeked: None,
+            peek: Default::default(),
+            peek_wanted: None,
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
@@ -572,9 +576,9 @@ impl App {
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
         }
-        if self.peeked.is_some_and(|h| !self.peek_panel_hovered() || !self.st.wins.iter().any(|w| w.hwnd == h)) {
-            self.end_peek();
-        }
+        // The window list/geometry may change under a still pointer.
+        self.track_peek();
+        self.peek.refresh();
         let now = Instant::now();
         let mut next = None::<Instant>;
         for s in &mut self.screens {
@@ -1027,6 +1031,9 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                if !on {
+                    self.end_peek();
+                }
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
                 if on {
@@ -2085,6 +2092,7 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.end_peek();
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -2152,6 +2160,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.end_peek();
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -2308,6 +2317,7 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.end_peek();
         self.clear_tray_menu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);

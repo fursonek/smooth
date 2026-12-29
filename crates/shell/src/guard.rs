@@ -69,9 +69,6 @@ pub fn watch(pid: u32) {
             taskbar::settle();
         }
     };
-    if !running() {
-        smooth_platform::wins::peek(None);
-    }
     put_back();
     let row = end.and_then(|(code, lived)| again(code, lived, before));
     if let (Some(row), false, Ok(exe)) = (row, running(), std::env::current_exe()) {

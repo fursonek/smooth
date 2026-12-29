@@ -702,7 +702,7 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
-            peek: false,
+            peek: true,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],

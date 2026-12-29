@@ -332,20 +332,6 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
-/// Show one window as it is and the others as glass, without touching any of them. `target`: the
-/// window, and ours that stays above it; `None` ends it. Windows gives this away only by its number.
-pub fn peek(target: Option<(isize, isize)>) -> bool {
-    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    type Preview = unsafe extern "system" fn(BOOL, HWND, HWND, u32, *const RECT) -> HRESULT;
-    let (window, above) = target.unwrap_or_default();
-    unsafe {
-        // DwmpActivateLivePreview
-        let Some(entry) = GetModuleHandleW(w!("dwmapi.dll")).ok().and_then(|m| GetProcAddress(m, PCSTR(113 as _))) else { return false };
-        let preview = std::mem::transmute::<unsafe extern "system" fn() -> isize, Preview>(entry);
-        preview(target.is_some().into(), hwnd(window), hwnd(above), 3, std::ptr::null()).is_ok()
-    }
-}
-
 pub fn minimize(h: isize) {
     unsafe {
         // A program that runs as administrator does not take this from us, but it does take the command of its own menu.

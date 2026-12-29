@@ -22,6 +22,11 @@ that can be dragged to where the window should go, a program that wants you turn
 the bottom or at the top. It can hide by itself, always or only while a window reaches it: touch the edge of the screen
 and it comes out from under the pointer, spreading to both sides.
 
+Hover over an app, then rest the pointer over one of its window tiles to see the corresponding window at its desktop
+size and position. Move away to return to the previous view without taking keyboard focus; click the tile to switch for
+real. The setting is **Peek at windows** in **Settings / Apps and windows**. It is on by default for new configurations.
+Minimized windows use the last frame held by Windows when available; protected windows are not captured.
+
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.

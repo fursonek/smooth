@@ -309,19 +309,13 @@ impl App {
             }
         }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
-        match peek_change(self.peeked, self.peek_target().map(|t| t.0), self.peek_panel_hovered()) {
-            Peek::Wait => self.after(Tick::Peek, 400),
-            Peek::Switch => self.peek_now(),
-            Peek::End => self.end_peek(),
-            // Between two previews the last one stays.
-            Peek::Gap if !self.waiting(Tick::Peek) => self.after(Tick::Peek, 120),
-            Peek::Gap => {}
-            Peek::Keep => self.cancel(Tick::Peek),
-        }
+        self.track_peek();
     }
 
     pub fn peek_panel_hovered(&self) -> bool {
         self.st.cfg.bar.peek
+            && self.visible
+            && !self.dropping
             && !self.run.hands_off
             && self.shown.menu.is_none()
             && matches!(self.grab, Grab::None)
@@ -336,24 +330,40 @@ impl App {
         let (input, Slot::Pop, Some(place)) = self.hover? else { return None };
         let screen = &self.screens[self.index(input)?];
         let (spot, _) = screen.spot(Slot::Pop, place)?;
-        let (Act::Window(h) | Act::CloseWindow(h)) = &spot.act else { return None };
+        let Act::Window(h) = &spot.act else { return None };
+        let Some(Panel { what: What::Windows(group), monitor, .. }) = &self.shown.panel else { return None };
+        if *monitor != screen.m.id || self.st.owner.get(h) != Some(group) {
+            return None;
+        }
         self.st.wins.iter().any(|w| w.hwnd == *h).then_some((*h, screen.show))
+    }
+    pub fn track_peek(&mut self) {
+        let target = self.peek_target();
+        match peek_change(self.peek_wanted, target, self.peek.source().is_some()) {
+            Peek::Keep => {}
+            Peek::Wait => {
+                self.peek_wanted = target;
+                self.after(Tick::Peek, 160);
+            }
+            Peek::Switch => {
+                self.peek_wanted = target;
+                self.peek_now();
+            }
+            Peek::End => self.end_peek(),
+        }
     }
     pub fn peek_now(&mut self) {
         self.cancel(Tick::Peek);
-        if let Some(target) = self.peek_target() {
-            if wins::exists(target.0) && wins::peek(Some(target)) {
-                self.peeked = Some(target.0);
-                return;
-            }
+        if let Some((source, under)) = self.peek_target().filter(|t| Some(*t) == self.peek_wanted) {
+            self.peek.show(under, source);
+        } else {
+            self.end_peek();
         }
-        self.end_peek();
     }
     pub fn end_peek(&mut self) {
         self.cancel(Tick::Peek);
-        if self.peeked.take().is_some() {
-            wins::peek(None);
-        }
+        self.peek_wanted = None;
+        self.peek.clear();
     }
 
     /// Tell the owner of a tray icon that the pointer is on it, with every move, as the taskbar of Windows does.
@@ -1572,17 +1582,17 @@ enum Peek {
     Wait,
     Switch,
     Keep,
-    Gap,
     End,
 }
 
-fn peek_change(current: Option<isize>, target: Option<isize>, inside: bool) -> Peek {
-    match (current, target, inside) {
-        (None, Some(_), _) => Peek::Wait,
-        (Some(_), None, true) => Peek::Gap,
-        (Some(_), None, false) => Peek::End,
-        (Some(a), Some(b), _) if a != b => Peek::Switch,
-        _ => Peek::Keep,
+fn peek_change(previous: Option<(isize, isize)>, target: Option<(isize, isize)>, showing: bool) -> Peek {
+    if previous == target {
+        return Peek::Keep;
+    }
+    match (target, showing) {
+        (None, _) => Peek::End,
+        (Some(_), true) => Peek::Switch,
+        (Some(_), false) => Peek::Wait,
     }
 }
 
@@ -1634,12 +1644,16 @@ mod tests {
 
     #[test]
     fn a_whole_window_shows_after_a_rest_and_changes_at_once() {
-        assert_eq!(peek_change(None, Some(1), true), Peek::Wait);
-        assert_eq!(peek_change(Some(1), Some(1), true), Peek::Keep);
-        assert_eq!(peek_change(Some(1), None, true), Peek::Gap);
-        assert_eq!(peek_change(Some(1), Some(2), true), Peek::Switch);
-        assert_eq!(peek_change(Some(2), None, false), Peek::End);
-        assert_eq!(peek_change(None, None, true), Peek::Keep);
+        let a = Some((1, 11));
+        let b = Some((2, 11));
+        assert_eq!(peek_change(None, a, false), Peek::Wait);
+        assert_eq!(peek_change(a, a, false), Peek::Keep, "ordinary refreshes must not starve a pending timer");
+        assert_eq!(peek_change(a, b, false), Peek::Wait, "moving before the delay restarts it");
+        assert_eq!(peek_change(a, a, true), Peek::Keep);
+        assert_eq!(peek_change(a, b, true), Peek::Switch);
+        assert_eq!(peek_change(a, Some((1, 12)), true), Peek::Switch);
+        assert_eq!(peek_change(a, None, true), Peek::End, "leaving the tile cancels immediately");
+        assert_eq!(peek_change(a, None, false), Peek::End);
         assert_eq!(peek_change(None, None, false), Peek::Keep);
     }
     #[test]

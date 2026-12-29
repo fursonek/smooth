@@ -6,6 +6,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowDisplayAffinity, IsWindow};
 use windows_numerics::Matrix3x2;
 
 type Shared = unsafe extern "system" fn(HWND, HWND, u32, *const DWM_THUMBNAIL_PROPERTIES, *mut c_void, *mut *mut c_void, *mut isize) -> HRESULT;
@@ -16,6 +17,26 @@ fn shared() -> Option<Shared> {
     unsafe {
         let f = GetProcAddress(GetModuleHandleW(w!("dwmapi.dll")).ok()?, PCSTR(147 as _))?;
         Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, Shared>(f))
+    }
+}
+
+/// DWM remains the only source of these images. Never try to capture an excluded window.
+pub fn previewable(h: HWND) -> bool {
+    unsafe {
+        if !IsWindow(Some(h)).as_bool() {
+            return false;
+        }
+        let mut flags = 0u32;
+        if GetWindowDisplayAffinity(h, &mut flags).is_ok() && flags != 0 {
+            return false;
+        }
+        for attr in [DWMWA_CLOAKED, DWMWA_DISALLOW_PEEK] {
+            let mut flag = 0u32;
+            if DwmGetWindowAttribute(h, attr, &mut flag as *mut _ as _, 4).is_ok() && flag != 0 {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -193,6 +214,9 @@ impl Thumbs {
     fn add(&mut self, src: isize, at: Rect, radius: f32, rounded: bool) -> Option<Pic> {
         let win = self.win;
         let source = HWND(src as _);
+        if !previewable(source) {
+            return None;
+        }
         unsafe {
             let plain = DwmRegisterThumbnail(win, source).ok()?;
             let size = DwmQueryThumbnailSourceSize(plain).unwrap_or_default();

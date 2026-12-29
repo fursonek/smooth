@@ -22,9 +22,9 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
-            let cols = n.min(4) as f32;
+            let cols = grid_columns(ctx.w, n);
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
+            ((cols as f32 * 236.0 + 20.0).min((ctx.w - 16.0).max(1.0)), (n.div_ceil(cols) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -483,6 +483,11 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
     (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next)).then_some(p)
 }
 
+/// Keep all tile columns inside narrow/high-DPI displays.
+fn grid_columns(screen_width: f32, count: usize) -> usize {
+    (((screen_width - 36.0) / 236.0).floor() as usize).clamp(1, 4).min(count.max(1))
+}
+
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
@@ -495,10 +500,12 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
-    let rows = list.len().div_ceil(4).max(1);
+    let columns = grid_columns(ui.ctx.w, list.len());
+    let pitch = ((area.w - 20.0) / columns as f32).clamp(1.0, 236.0);
+    let rows = list.len().div_ceil(columns).max(1);
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
+        let r = rect(13.0 + (n % columns) as f32 * pitch, 13.0 + (n / columns) as f32 * step, (pitch - 6.0).max(1.0), step - 6.0);
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
@@ -530,10 +537,11 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
                 return;
             }
         }
-        // The window manager keeps the last picture of it, which covers this. One that was never open has none.
-        if let Some(id) = ui.st.owner.get(&w.hwnd) {
-            ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
-        }
+    }
+    // When DWM has no image or excludes a window, keep an icon as the fallback. Preserve
+    // the cover-art exception above for minimized media players.
+    if let Some(id) = ui.st.owner.get(&w.hwnd) {
+        ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
     }
     ui.out.thumbs.push((w.hwnd, shot));
 }
@@ -648,6 +656,18 @@ mod tests {
         assert!(preview_player(&st, "Player").is_none());
         st.players[0].can_next = true;
         assert!(preview_player(&st, "Player").is_some());
+    }
+
+    #[test]
+    fn grouped_preview_adapts_to_narrow_display() {
+        let mut st = example();
+        for hwnd in 2..=7 {
+            st.owner.insert(hwnd, "Player".into());
+            st.wins.push(Win { hwnd, ..st.wins[0].clone() });
+        }
+        let ctx = Ctx { w: 768.0, h: 960.0, monitor: 1, apps: 1 };
+        assert_eq!(grid_columns(ctx.w, 7), 3);
+        assert!(size(&st, ctx, &What::Windows("Player".into())).0 < ctx.w);
     }
 
     #[test]
