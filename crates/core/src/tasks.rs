@@ -82,6 +82,20 @@ pub fn by_use(windows: &[isize], recent: &[isize]) -> Vec<isize> {
     out
 }
 
+/// One window for each app, the first of it in `windows`, for a switcher that shows apps. A window of no known app stays on its own.
+pub fn one_per_app<'a>(windows: &[isize], app: impl Fn(isize) -> Option<&'a str>) -> Vec<isize> {
+    let mut seen = vec![];
+    let first = |w: &isize| {
+        app(*w).is_none_or(|a| {
+            !seen.contains(&a) && {
+                seen.push(a);
+                true
+            }
+        })
+    };
+    windows.iter().copied().filter(first).collect()
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -316,6 +330,17 @@ mod tests {
         used(&mut recent, video);
         used(&mut recent, game);
         assert_eq!(by_use(&[video, game, browser, notes], &recent), [game, video, browser, notes]);
+    }
+    #[test]
+    fn a_switcher_of_apps_keeps_the_window_used_last_of_each() {
+        let app = |w| match w {
+            1 | 3 => Some("editor"),
+            2 => Some("browser"),
+            _ => None,
+        };
+        // Windows of no known app stay on their own.
+        assert_eq!(one_per_app(&[3, 2, 1, 8, 9], app), [3, 2, 8, 9]);
+        assert_eq!(one_per_app(&[1, 2, 3], app), [1, 2]);
     }
     #[test]
     fn windows_that_were_never_used_keep_their_order() {

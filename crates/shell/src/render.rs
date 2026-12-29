@@ -442,7 +442,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             let mut sprites = vec![];
             for (i, s) in out.sprites.iter().enumerate() {
                 let (w, h) = ((s.r.w * scale * 1.5).ceil() as u32, (s.r.h * scale * 1.5).ceil() as u32);
-                let bgra = gfx.offscreen(w, h, scale * 1.5, |p| draw_sprite(p, &st.pal, &s.draw, p.area()))?;
+                let bgra = gfx.offscreen(w, h, scale * 1.5, |p| draw_sprite(p, &st.pal, s, p.area()))?;
                 let name = file(&format!("-{i}"));
                 os::image::save_png(&dir.join(&name), &Pixels { w, h, bgra })?;
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
@@ -504,7 +504,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
             p.stroke(r, q, 2.0, st.pal.accent);
         }
         for s in &out.sprites {
-            draw_sprite(p, &st.pal, &s.draw, s.r);
+            draw_sprite(p, &st.pal, s, s.r);
         }
         if let Some((r, c)) = out.wave {
             for i in 0..5 {

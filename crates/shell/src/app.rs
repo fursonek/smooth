@@ -1255,6 +1255,10 @@ impl App {
             self.dirty |= topic::APPS;
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
+        if !self.used.0.is_empty() {
+            self.st.see(&self.used.0);
+            self.dirty |= topic::APPS;
+        }
     }
 
     fn track(&mut self, t: Option<media::Track>) {
@@ -1739,7 +1743,8 @@ impl App {
         keys::WIN.store(on && g.win_key, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
-        keys::VOLUME.store(on && g.media_keys, Relaxed);
+        // Without the pill the volume is for Windows to show.
+        keys::VOLUME.store(on && g.media_keys && self.st.cfg.bar.pill, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
@@ -1989,7 +1994,7 @@ impl App {
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                news: self.st.cfg.bar.pill && (pointed || shot || self.news(full)),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -2085,6 +2090,8 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        // Where a panel of the pill opens when there is none: Start by the apps, the rest by the clock.
+        let stand_in = |what: &What| if *what == What::Start { Island::Apps } else { Island::Status };
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -2103,11 +2110,11 @@ impl App {
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
             if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
-                return s.island(island).or_else(|| s.island(Island::Pill));
+                return s.island(island).or_else(|| s.island(Island::Pill)).or_else(|| s.island(stand_in(&what)));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
             let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
-            let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
+            let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill))).or_else(|| s.surface(Slot::Bar(stand_in(&what))))?;
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
@@ -2346,6 +2353,13 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                let notes = &self.st.notes;
+                self.st.seen.retain(|id| notes.iter().any(|n| n.id == *id));
+                // What the app in front says is read there.
+                if let Some(app) = self.st.owner.get(&self.st.active).cloned() {
+                    self.st.see(&app);
+                }
+                self.dirty |= topic::APPS;
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
@@ -2388,7 +2402,7 @@ impl App {
                 return;
             }
         }
-        if self.st.cfg.alerts.in_pill && !self.quiet() {
+        if self.st.cfg.alerts.in_pill && self.st.cfg.bar.pill && !self.quiet() {
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
             self.dirty |= topic::NOTES;
         }
@@ -2687,7 +2701,7 @@ impl App {
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
-            (hides, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
+            (hides, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing, c.bar.pill)
         };
         if g(&was) != g(&now) {
             self.take_over();

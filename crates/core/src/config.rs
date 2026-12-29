@@ -248,6 +248,8 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
+    /// Alt+Tab shows an icon for each app, not a picture of each window.
+    pub switcher_icons: bool,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
@@ -304,6 +306,12 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    /// The pill in the middle. Without it the clock is where the home panel opens.
+    pub pill: bool,
+    /// An app says on its icon how many of its notifications nobody has seen.
+    pub badges: bool,
+    /// One click on a tray icon opens its app, as from Start.
+    pub tray_opens: bool,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub disk: DiskShows,
@@ -656,6 +664,7 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
+            switcher_icons: false,
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
@@ -702,6 +711,9 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            pill: true,
+            badges: false,
+            tray_opens: false,
             peek: false,
             disk: DiskShows::Free,
             pins: None,
@@ -822,7 +834,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.bar.badges
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.

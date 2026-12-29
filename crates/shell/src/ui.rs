@@ -2,7 +2,7 @@
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -148,6 +148,8 @@ pub struct Sprite {
     pub draw: Drawn,
     /// Grows when the pointer comes near.
     pub magnify: bool,
+    /// The number in the corner; none when it is zero.
+    pub badge: usize,
 }
 #[derive(Clone)]
 pub enum Drawn {
@@ -443,8 +445,8 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
-pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
-    match d {
+pub fn draw_sprite(p: &Painter, c: &Palette, s: &Sprite, r: Rect) {
+    match &s.draw {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
@@ -456,6 +458,15 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
                 p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
             }
         }
+    }
+    if s.badge > 0 {
+        // Inside the picture, so that it grows and hops with the icon.
+        let text = if s.badge > 99 { "99+".into() } else { s.badge.to_string() };
+        let h = (r.h * 0.46).round();
+        let w = h.max(text.len() as f32 * h * 0.38 + h * 0.5).min(r.w);
+        let b = rect(r.right() - w, r.y, w, h);
+        p.fill(b, h / 2.0, rgb(0xE5_39_35));
+        p.text(&text, b, Ui::style(h * 0.68, 700, rgb(0xFF_FF_FF), Align::Center));
     }
 }
 

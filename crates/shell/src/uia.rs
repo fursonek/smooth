@@ -153,7 +153,10 @@ pub fn publish(a: &App) {
     let chosen = match a.panel() {
         Some(What::Start) => a.st.results.get(a.st.selected).map(|h| format!("{}, {}", h.title, h.kind)),
         Some(What::Clips) => a.st.clips.get(a.st.selected).and_then(|id| a.st.stash.get(*id)).map(crate::views::clips::title),
-        Some(What::Switcher) => a.st.switch.get(a.st.selected).and_then(|h| a.st.wins.iter().find(|w| w.hwnd == *h)).map(|w| w.title.clone()),
+        Some(What::Switcher) => a.st.switch.get(a.st.selected).and_then(|h| a.st.wins.iter().find(|w| w.hwnd == *h)).map(|w| match a.st.owner.get(&w.hwnd) {
+            Some(app) if a.st.cfg.general.switcher_icons => a.st.app_name(app),
+            _ => w.title.clone(),
+        }),
         _ => None,
     };
     let chosen = chosen.unwrap_or_default();

@@ -15,6 +15,12 @@ Not released yet. This is what is in so far; more is on its way.
 - Smooth can be installed from Settings → General, so that it is in Start and under Installed apps.
 - There is a version for PCs with an ARM processor, `smooth-arm64.exe`. It updates itself like the other one.
 - Pointing at the preview of a window can show the window whole. Switch it on under Settings → Apps and windows → "Peek at windows".
+- Alt+Tab can show an icon for each app instead of a picture of each window. Switch it on under Settings → Shortcuts → "App icons only
+  in Alt+Tab".
+- An app can show the number of its new notifications on its icon, and one click on a tray icon can open its app. Switch them on under
+  Settings → Apps and windows.
+- The pill can be switched off under Settings → Islands → "Show the pill". The clock then opens the home panel, and the volume keys are
+  left to Windows. Without it there are no pop-up messages.
 - Drag a file onto an app and rest there: its window comes forward, or its windows to choose from, so that you can drop the file.
 - The pill can show every new song for a moment, also while the bar is hidden. Switch it on under Settings → Home panel → Music.
 - Windows that ask to be left out of the taskbar can be shown on the bar and in Alt+Tab, one by one, under Settings → Apps and windows.

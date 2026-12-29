@@ -1130,7 +1130,7 @@ impl App {
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
         let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
-        let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Pill)).unwrap_or_default();
+        let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Pill).or_else(|| s.island(Island::Status))).unwrap_or_default();
         At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
     }
     /// The surface that has the keyboard.
@@ -1346,6 +1346,10 @@ impl App {
                     self.windows();
                     let stacked: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).collect();
                     self.switch_all = smooth_core::tasks::by_use(&stacked, &self.recent);
+                    if self.st.cfg.general.switcher_icons {
+                        let owner = &self.st.owner;
+                        self.switch_all = smooth_core::tasks::one_per_app(&self.switch_all, |h| owner.get(&h).map(String::as_str));
+                    }
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);
@@ -1414,6 +1418,18 @@ impl App {
         self.st.switch.clear();
         self.switch_all.clear();
     }
+    /// Close what `h` stands for in the switcher: that window, or with icons every window of its app.
+    pub fn close_in_switcher(&mut self, h: isize) {
+        let all = if self.st.cfg.general.switcher_icons { self.st.windows_like(h) } else { vec![h] };
+        for w in &all {
+            wins::close(*w);
+        }
+        self.st.wins.retain(|x| !all.contains(&x.hwnd));
+        self.st.switch.retain(|x| *x != h);
+        self.switch_all.retain(|x| *x != h);
+        self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+        self.dirty |= topic::ALL;
+    }
     fn switch_key(&mut self, k: VIRTUAL_KEY) {
         let filter = !self.st.draft(Field::Filter).is_empty();
         match k {
@@ -1423,12 +1439,7 @@ impl App {
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
-                    wins::close(h);
-                    self.st.wins.retain(|x| x.hwnd != h);
-                    self.st.switch.retain(|x| *x != h);
-                    self.switch_all.retain(|x| *x != h);
-                    self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
-                    self.dirty |= topic::ALL;
+                    self.close_in_switcher(h);
                 }
                 return;
             }
@@ -1469,12 +1480,14 @@ impl App {
         let q = self.st.draft(Field::Filter).trim().to_string();
         let other = other_layout(&q);
         let st = &self.st;
-        let fits = |h: &isize| {
+        let matches = |h: &isize| {
             let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) else { return false };
             let app = st.owner.get(h).map(|o| st.app_name(o)).unwrap_or_default();
             let mistaken = |o: &str| score_exact(o, &app).or(score_exact(o, &w.title)).is_some();
             q.is_empty() || score(&q, &app).or(score_exact(&q, &w.title)).is_some() || other.as_deref().is_some_and(mistaken)
         };
+        // An icon stands for every window of its app, so any of their titles finds it.
+        let fits = |h: &isize| if st.cfg.general.switcher_icons { st.windows_like(*h).iter().any(matches) } else { matches(h) };
         let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
         self.st.switch = v;
         self.st.selected = 0;

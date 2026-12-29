@@ -1,11 +1,27 @@
-//! Alt+Tab: live pictures of every window, numbered, filtered by typing.
+//! Alt+Tab: live pictures of every window, or an icon for each app, numbered, filtered by typing.
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
-use smooth_core::rect;
+use smooth_core::{rect, Rect};
 
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;
+/// Room under each row of icons for the name of the chosen app.
+const NAME: f32 = 22.0;
+
+/// Columns and tile side for `n` app icons: one row as long as it fits, and smaller tiles before the screen is left.
+fn row(n: usize, ctx: Ctx) -> (usize, f32) {
+    let n = n.max(1);
+    let room = (ctx.w * 0.86 - 2.0 * PAD, ctx.h * 0.74 - 2.0 * PAD);
+    let mut side: f32 = 112.0;
+    loop {
+        let cols = ((room.0 / side) as usize).clamp(1, n);
+        if n.div_ceil(cols) as f32 * (side + NAME) <= room.1 || side <= 48.0 {
+            return (cols, side);
+        }
+        side -= 8.0;
+    }
+}
 
 /// Columns and tile size for `n` windows on this screen.
 fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
@@ -40,6 +56,10 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if n == 0 {
         return (380.0, 130.0 + filter);
     }
+    if st.cfg.general.switcher_icons {
+        let (cols, side) = row(n, ctx);
+        return ((cols as f32 * side + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * (side + NAME) + 2.0 * PAD + filter);
+    }
     let (cols, w, h) = grid(n, ctx);
     ((cols as f32 * w + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * h + 2.0 * PAD + filter)
 }
@@ -55,6 +75,9 @@ pub fn draw(ui: &mut Ui) {
     }
     if st.switch.is_empty() {
         return ui.empty(a, g::WINDOW, tr("No windows"), if st.draft(Field::Filter).is_empty() { "" } else { tr("Nothing matches") });
+    }
+    if st.cfg.general.switcher_icons {
+        return icons(ui, a);
     }
     let (cols, w, h) = grid(st.switch.len(), ui.ctx);
     let left = a.cx() - cols as f32 * w / 2.0;
@@ -84,6 +107,39 @@ pub fn draw(ui: &mut Ui) {
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
         }
         ui.out.thumbs.push((*hwnd, shot));
+    }
+}
+
+/// One large icon for each app, as on a Mac; only the chosen one is named.
+fn icons(ui: &mut Ui, a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let n = st.switch.len();
+    let (cols, side) = row(n, ui.ctx);
+    let left = a.cx() - cols as f32 * side / 2.0;
+    for (i, hwnd) in st.switch.iter().enumerate() {
+        let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
+        let id = st.owner.get(hwnd).cloned().unwrap_or_default();
+        let name = if id.is_empty() { win.title.clone() } else { st.app_name(&id) };
+        let (x, y) = cell(i, n, cols);
+        let r = rect(left + x * side, a.y + y * (side + NAME), side, side).inset(4.0, 4.0);
+        let on = i == st.selected;
+        if on {
+            ui.out.ring = Some((r, 20.0));
+            ui.p.fill(r, 20.0, c.card);
+        }
+        let s = ui.spot(r, &name, 20.0, Act::Window(*hwnd));
+        s.role = Role::Radio(on);
+        s.glow = None;
+        ui.picture(&IconRef::App(id), r.center(r.w * 0.7, r.h * 0.7));
+        if i < 9 {
+            ui.center(&(i + 1).to_string(), rect(r.x + r.w - 18.0, r.y + 2.0, 16.0, 16.0), 10.0, 600, c.faint);
+        }
+        if on {
+            // Wider than the tile, but never out of the panel.
+            let wide = (side * 2.0).min(a.w);
+            let x = (r.cx() - wide / 2.0).clamp(a.x, a.x + a.w - wide);
+            ui.center(&name, rect(x, r.y + r.h + 4.0, wide, NAME - 4.0), 12.0, 600, c.text);
+        }
     }
 }
 
@@ -120,6 +176,28 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         State::new(Default::default(), look)
     }
+    #[test]
+    fn with_icons_no_window_has_a_picture() {
+        let mut st = state();
+        st.cfg.general.switcher_icons = true;
+        assert_eq!(drawn(&mut st, &[(1, "a", false), (2, "b", true)]), [0; 0]);
+        let mut asked: Vec<String> = st.wanted.borrow_mut().drain().collect();
+        asked.sort();
+        assert_eq!(asked, ["a", "b"]);
+    }
+
+    #[test]
+    fn any_number_of_icons_fits_the_screen() {
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (2560.0, 1440.0)] {
+            let ctx = Ctx { apps: 0, monitor: 0, w, h };
+            assert_eq!(row(5, ctx), (5, 112.0));
+            for n in 1..60 {
+                let (cols, side) = row(n, ctx);
+                assert!(cols as f32 * side + 2.0 * PAD <= w && n.div_ceil(cols) as f32 * (side + NAME) + 2.0 * PAD <= h * 0.8, "{n} on {w}x{h}");
+            }
+        }
+    }
+
     #[test]
     fn minimized_windows_have_a_picture_too() {
         assert_eq!(drawn(&mut state(), &[(1, "", false), (2, "", true)]), [1, 2]);

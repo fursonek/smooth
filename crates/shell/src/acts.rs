@@ -170,6 +170,11 @@ impl App {
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
+                if self.panel() == Some(&What::Switcher) {
+                    self.close_in_switcher(h);
+                    self.after(Tick::Windows, 200);
+                    return;
+                }
                 wins::close(h);
                 if matches!(self.panel(), Some(What::Windows(_))) {
                     // It may ask whether to save first, so its picture stays until it is really gone.
@@ -177,9 +182,6 @@ impl App {
                     return;
                 }
                 self.st.wins.retain(|x| x.hwnd != h);
-                self.st.switch.retain(|x| *x != h);
-                self.switch_all.retain(|x| *x != h);
-                self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
                 self.dirty |= topic::ALL;
                 self.after(Tick::Windows, 200);
             }
@@ -455,6 +457,9 @@ impl App {
             }
 
             Act::Tray(i) => {
+                if self.st.cfg.bar.tray_opens && self.open_from_tray(i) {
+                    return;
+                }
                 let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());
                 if !again {
                     self.tray_click = Some((i, Instant::now()));
@@ -640,6 +645,20 @@ impl App {
             self.st.toast = None;
         }
         self.dirty |= topic::NOTES;
+    }
+    /// Bring up the app of a tray icon, or start it again, which makes most of them show their window.
+    /// Says no for an icon that is not one of an app: it gets the click itself.
+    fn open_from_tray(&mut self, i: usize) -> bool {
+        let Some(pid) = self.st.tray.get(i).map(tray::owner_pid) else { return false };
+        // The icons of Windows belong to Explorer, whose windows are something else.
+        let Some(exe) = util::process_path(pid).filter(|p| !p.to_lowercase().ends_with("\\explorer.exe")) else { return false };
+        let owner = self.st.wins.iter().find(|w| w.pid == pid).and_then(|w| self.st.owner.get(&w.hwnd)).cloned();
+        let id = owner.unwrap_or_else(|| self.st.app_of(exe));
+        if self.st.app(&id).is_none() && !self.st.owner.values().any(|o| *o == id) {
+            return false;
+        }
+        self.show(&id);
+        true
     }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.

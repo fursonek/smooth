@@ -413,6 +413,8 @@ pub struct State {
     pub names: HashMap<String, String>,
     pub active: isize,
     pub attention: HashSet<isize>,
+    /// Notifications whose app has been in front since they came.
+    pub seen: HashSet<u32>,
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
@@ -567,6 +569,7 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
+            seen: Default::default(),
             agents: None,
             tasks: vec![],
             order: vec![],
@@ -730,6 +733,13 @@ impl State {
         }
         self.names.get(id).cloned().unwrap_or_else(|| os::util::file_stem(id))
     }
+    /// Every open window of the app of `h`, and `h` alone when no app is known for it.
+    pub fn windows_like(&self, h: isize) -> Vec<isize> {
+        match self.owner.get(&h) {
+            Some(app) => self.wins.iter().map(|w| w.hwnd).filter(|w| self.owner.get(w) == Some(app)).collect(),
+            None => vec![h],
+        }
+    }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
     }
@@ -766,7 +776,7 @@ impl State {
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
-        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key) && (*i != Island::Pill || self.cfg.bar.pill))
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
@@ -888,6 +898,18 @@ impl State {
     pub fn note(&self, id: u32) -> Option<&os::notify::Note> {
         self.toast.iter().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
     }
+    /// The number on the icon of an app: its notifications since it was last in front.
+    pub fn badge(&self, app: &str) -> usize {
+        if !self.cfg.bar.badges {
+            return 0;
+        }
+        self.notes.iter().filter(|n| !self.seen.contains(&n.id) && !self.cfg.alerts.muted.contains(&n.aumid) && self.sender(n) == app).count()
+    }
+    /// The app is in front, so what it had to say has been seen. The notifications themselves stay.
+    pub fn see(&mut self, app: &str) {
+        let ids: Vec<u32> = self.notes.iter().filter(|n| self.sender(n) == app).map(|n| n.id).collect();
+        self.seen.extend(ids);
+    }
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
@@ -900,6 +922,30 @@ mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;
         st
+    }
+    #[test]
+    fn a_pill_that_is_switched_off_is_on_no_screen() {
+        let mut st = with(vec![]);
+        assert!(st.islands_on(0).any(|i| i == Island::Pill));
+        st.cfg.bar.pill = false;
+        assert!(!st.islands_on(0).any(|i| i == Island::Pill));
+        assert!(st.islands_on(0).any(|i| i == Island::Status), "the clock opens the home panel");
+    }
+    #[test]
+    fn an_app_counts_the_messages_nobody_has_seen() {
+        let mut st = with(["Mail", "Chat"].map(|id| os::apps::App { id: id.into(), name: id.into(), ..Default::default() }).into());
+        let note =
+            |id, aumid: &str| os::notify::Note { id, app: String::new(), aumid: aumid.into(), title: String::new(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None };
+        st.notes = vec![note(1, "Mail"), note(2, "Mail"), note(3, "Chat")];
+        assert_eq!((st.badge("Mail"), st.badge("Chat"), st.badge("Other")), (0, 0, 0), "switched off");
+        st.cfg.bar.badges = true;
+        assert_eq!((st.badge("Mail"), st.badge("Chat"), st.badge("Other")), (2, 1, 0));
+        st.see("Mail");
+        assert_eq!((st.badge("Mail"), st.badge("Chat")), (0, 1), "it was opened");
+        st.notes.push(note(4, "Mail"));
+        assert_eq!(st.badge("Mail"), 1, "what comes later counts again");
+        st.cfg.alerts.muted = vec!["Chat".into()];
+        assert_eq!(st.badge("Chat"), 0);
     }
     #[test]
     fn a_program_is_not_taken_for_an_app_without_one() {
