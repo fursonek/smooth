@@ -301,7 +301,9 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
         let number = value.parse::<f32>().ok();
         match (name, number) {
             ("pill-volume", Some(v)) => st.sound.volume = v,
-            ("pill-timer", Some(v)) => st.timer = Some(Timer { total: 600, ends: std::time::SystemTime::now(), paused: None, focus: false }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t }),
+            ("pill-timer", Some(v)) => {
+                st.timer = Some(Timer { total: 600, ends: std::time::SystemTime::now(), paused: None, focus: false }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t })
+            }
             ("switcher", Some(v)) => {
                 st.selected = v as usize;
                 st.switch.truncate(6);
