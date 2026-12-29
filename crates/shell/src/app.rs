@@ -15,7 +15,8 @@ use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile, Zone,
+    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Zone,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -33,10 +34,10 @@ use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
@@ -457,11 +458,7 @@ impl App {
         st.habits = store::load(&file(HABITS));
         let gemini_history: smooth_core::gemini::History = store::load_with(&file(smooth_core::gemini::HISTORY_FILE), vault::unseal);
         st.gemini.messages = gemini_history.messages;
-        let saved_key = vault::read(&file(smooth_core::gemini::KEY_FILE))
-            .ok()
-            .and_then(|b| String::from_utf8(b).ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let saved_key = vault::read(file(smooth_core::gemini::KEY_FILE)).ok().and_then(|b| String::from_utf8(b).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let (gemini_key, key_from_env) = match saved_key {
             Some(k) => (k, false),
             None => match std::env::var("GEMINI_API_KEY").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
@@ -2349,7 +2346,9 @@ impl App {
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        let gemini = if on { smooth_core::gemini::Shortcut::parse(&self.st.cfg.gemini.shortcut).map_or(0, |s| s.pack()) } else { 0 };
+        keys::GEMINI.store(gemini, Relaxed);
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks || gemini != 0) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -3632,7 +3631,7 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
-        } else if was.pill.changes != now.pill.changes {
+        } else if was.pill.changes != now.pill.changes || was.gemini.shortcut != now.gemini.shortcut {
             self.take_keys();
         }
         if !now.alerts.shots || !now.feeds.clipboard {
@@ -3873,6 +3872,25 @@ impl App {
             self.set_field(None);
         }
         self.dirty |= topic::GEMINI | topic::EDIT | topic::VIEW;
+    }
+
+    pub fn gemini_set_shortcut(&mut self, raw: &str) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            self.set(|c| c.gemini.shortcut.clear());
+            self.st.drafts.remove(&Field::GeminiShortcut);
+            self.set_field(None);
+            return;
+        }
+        let Some(sc) = smooth_core::gemini::Shortcut::parse(trimmed) else {
+            self.say(tr("Invalid shortcut"), trimmed);
+            return;
+        };
+        let formatted = sc.format();
+        self.set(|c| c.gemini.shortcut = formatted);
+        self.st.drafts.remove(&Field::GeminiShortcut);
+        self.set_field(None);
+        self.dirty |= topic::VIEW;
     }
 
     pub fn gemini_send(&mut self) {

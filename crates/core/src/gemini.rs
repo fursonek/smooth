@@ -37,6 +37,151 @@ impl History {
     }
 }
 
+/// A configurable global keyboard shortcut to toggle the Gemini chat panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+    pub vk: u16,
+}
+
+impl Shortcut {
+    pub fn parse(raw: &str) -> Option<Shortcut> {
+        let mut s = Shortcut { ctrl: false, alt: false, shift: false, win: false, vk: 0 };
+        let mut has_key = false;
+        for part in raw.split('+').map(str::trim) {
+            if part.is_empty() {
+                return None;
+            }
+            let low = part.to_ascii_lowercase();
+            match low.as_str() {
+                "ctrl" | "control" => {
+                    if s.ctrl {
+                        return None;
+                    }
+                    s.ctrl = true;
+                }
+                "alt" => {
+                    if s.alt {
+                        return None;
+                    }
+                    s.alt = true;
+                }
+                "shift" => {
+                    if s.shift {
+                        return None;
+                    }
+                    s.shift = true;
+                }
+                "win" | "super" | "meta" => {
+                    if s.win {
+                        return None;
+                    }
+                    s.win = true;
+                }
+                k => {
+                    if has_key {
+                        return None;
+                    }
+                    s.vk = parse_vk(k)?;
+                    has_key = true;
+                }
+            }
+        }
+        let is_fn = (0x70..=0x7B).contains(&s.vk);
+        (has_key && (s.ctrl || s.alt || s.win || is_fn)).then_some(s)
+    }
+
+    pub fn pack(self) -> u32 {
+        (self.vk as u32) | ((self.ctrl as u32) << 16) | ((self.alt as u32) << 17) | ((self.shift as u32) << 18) | ((self.win as u32) << 19)
+    }
+
+    pub fn unpack(bits: u32) -> Option<Shortcut> {
+        let vk = (bits & 0xFFFF) as u16;
+        if vk == 0 {
+            return None;
+        }
+        Some(Shortcut { vk, ctrl: (bits >> 16) & 1 != 0, alt: (bits >> 17) & 1 != 0, shift: (bits >> 18) & 1 != 0, win: (bits >> 19) & 1 != 0 })
+    }
+
+    pub fn format(self) -> String {
+        let mut parts: Vec<String> = Vec::with_capacity(5);
+        if self.ctrl {
+            parts.push("Ctrl".into());
+        }
+        if self.alt {
+            parts.push("Alt".into());
+        }
+        if self.shift {
+            parts.push("Shift".into());
+        }
+        if self.win {
+            parts.push("Win".into());
+        }
+        parts.push(vk_name(self.vk));
+        parts.join("+")
+    }
+}
+
+fn parse_vk(k: &str) -> Option<u16> {
+    if k.len() == 1 {
+        let b = k.as_bytes()[0];
+        if b.is_ascii_alphabetic() {
+            return Some(b.to_ascii_uppercase() as u16);
+        }
+        if b.is_ascii_digit() {
+            return Some(b as u16);
+        }
+        return None;
+    }
+    if let Some(rest) = k.strip_prefix('f') {
+        if let Ok(n) = rest.parse::<u16>() {
+            if (1..=12).contains(&n) {
+                return Some(0x70 + n - 1);
+            }
+        }
+    }
+    Some(match k {
+        "space" => 0x20,
+        "tab" => 0x09,
+        "enter" => 0x0D,
+        "esc" | "escape" => 0x1B,
+        "insert" => 0x2D,
+        "home" => 0x24,
+        "end" => 0x23,
+        "pgup" | "pageup" => 0x21,
+        "pgdn" | "pagedown" => 0x22,
+        "up" => 0x26,
+        "down" => 0x28,
+        "left" => 0x25,
+        "right" => 0x27,
+        _ => return None,
+    })
+}
+
+fn vk_name(vk: u16) -> String {
+    match vk {
+        0x30..=0x39 | 0x41..=0x5A => (vk as u8 as char).to_string(),
+        0x70..=0x7B => format!("F{}", vk - 0x70 + 1),
+        0x20 => "Space".into(),
+        0x09 => "Tab".into(),
+        0x0D => "Enter".into(),
+        0x1B => "Esc".into(),
+        0x2D => "Insert".into(),
+        0x24 => "Home".into(),
+        0x23 => "End".into(),
+        0x21 => "PgUp".into(),
+        0x22 => "PgDn".into(),
+        0x26 => "Up".into(),
+        0x28 => "Down".into(),
+        0x25 => "Left".into(),
+        0x27 => "Right".into(),
+        _ => format!("0x{vk:X}"),
+    }
+}
+
 /// Validates and trims a Gemini model ID so it is safe to embed in a request path.
 pub fn sanitize_model(model: &str) -> Option<&str> {
     let m = model.trim();
@@ -180,12 +325,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shortcut_parse_format_and_pack_round_trip() {
+        let s = Shortcut::parse("ctrl + alt + g").unwrap();
+        assert_eq!(s.format(), "Ctrl+Alt+G");
+        assert_eq!(Shortcut::unpack(s.pack()), Some(s));
+
+        let w = Shortcut::parse("super+shift+g").unwrap();
+        assert_eq!(w.format(), "Shift+Win+G");
+        assert_eq!(Shortcut::unpack(w.pack()), Some(w));
+
+        let sp = Shortcut::parse("Alt+Space").unwrap();
+        assert_eq!(sp.format(), "Alt+Space");
+        assert_eq!(sp.vk, 0x20);
+
+        let f12 = Shortcut::parse("f12").unwrap();
+        assert_eq!(f12.format(), "F12");
+        assert_eq!(f12.vk, 0x7B);
+
+        assert_eq!(Shortcut::unpack(0), None);
+        for bad in ["", "   ", "g", "shift+a", "ctrl+ctrl+a", "ctrl+a+b", "ctrl+unknown", "ctrl+"] {
+            assert_eq!(Shortcut::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
     fn sanitize_and_request_url_validate_model_ids() {
         assert_eq!(sanitize_model("  gemini-2.5-flash  "), Some("gemini-2.5-flash"));
-        assert_eq!(
-            request_url("gemini-2.5-pro").as_deref(),
-            Some("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse")
-        );
+        assert_eq!(request_url("gemini-2.5-pro").as_deref(), Some("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"));
         assert_eq!(sanitize_model("my_model.v2-preview"), Some("my_model.v2-preview"));
         assert_eq!(sanitize_model(""), None);
         assert_eq!(sanitize_model("   "), None);

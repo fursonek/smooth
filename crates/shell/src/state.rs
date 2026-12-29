@@ -190,6 +190,7 @@ pub enum Field {
     GeminiPrompt,
     GeminiKey,
     GeminiModel,
+    GeminiShortcut,
 }
 
 #[derive(Clone, Debug, PartialEq)]

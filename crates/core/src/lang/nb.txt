@@ -976,3 +976,6 @@ Browse models = Browse models
 Choose a model = Choose a model
 Invalid model ID = Invalid model ID
 Model ID from Google AI Studio = Model ID from Google AI Studio
+Shortcut = Shortcut
+Invalid shortcut = Invalid shortcut
+e.g. Ctrl+Alt+G or Win+Shift+G = e.g. Ctrl+Alt+G or Win+Shift+G

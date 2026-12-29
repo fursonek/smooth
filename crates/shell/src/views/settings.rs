@@ -481,7 +481,22 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn", "gemini.notify"],
+        Page::Ai => &[
+            "ai.t3",
+            "ai.claude",
+            "ai.codex",
+            "ai.ask_claude",
+            "ai.ask_codex",
+            "ai.orca",
+            "ai.number",
+            "ai.both",
+            "ai.count",
+            "ai.detail",
+            "ai.grouped",
+            "ai.warn",
+            "gemini.notify",
+            "gemini.shortcut",
+        ],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1168,7 +1183,7 @@ fn keys(l: &mut List) {
         l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
     }
     l.section(tr("All shortcuts"));
-    for (k, t) in [
+    let mut shortcuts: Vec<(&str, &str)> = vec![
         ("Win", tr("Start and search")),
         ("Win + 1…9", tr("Open or switch to an app on the bar")),
         ("Win + Shift + 1…9", tr("New window of that app")),
@@ -1181,7 +1196,11 @@ fn keys(l: &mut List) {
         ("Alt + Tab", tr("Switch windows")),
         ("Ctrl + ↵", tr("Open a result as administrator")),
         ("Esc", tr("Close")),
-    ] {
+    ];
+    if !cfg.gemini.shortcut.is_empty() {
+        shortcuts.push((cfg.gemini.shortcut.as_str(), "Gemini"));
+    }
+    for (k, t) in shortcuts {
         if let Some(q) = l.row(t, "", 190.0) {
             let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
             let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);
@@ -1311,6 +1330,11 @@ fn ai(l: &mut List) {
         l.button(m, "", tr("Remove"), Act::Set(Rc::new(move |c| c.gemini.remove_model(&id))));
     }
     l.field(tr("Add a model"), tr("Model ID from Google AI Studio"), Field::GeminiModel, "gemini-2.5-flash");
+    if !cfg.gemini.shortcut.is_empty() {
+        l.button(tr("Shortcut"), &cfg.gemini.shortcut, tr("Remove"), Act::Set(Rc::new(|c| c.gemini.shortcut.clear())));
+    } else {
+        l.field(tr("Shortcut"), tr("e.g. Ctrl+Alt+G or Win+Shift+G"), Field::GeminiShortcut, "Ctrl+Alt+G");
+    }
     l.toggle(tr("Notify on replies"), tr("In the pill when the Gemini panel is closed"), cfg.gemini.notify, |c| c.gemini.notify ^= true);
     let gon = cfg.bar.zone(Island::Gemini).is_some();
     let gsub = l.room(Island::Gemini);

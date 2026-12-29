@@ -1062,16 +1062,17 @@ pub struct GeminiCfg {
     pub models: Vec<String>,
     /// Show a notification in the pill when Gemini finishes replying while the panel is closed.
     pub notify: bool,
+    /// Optional global keyboard shortcut to toggle the Gemini chat panel (e.g. `Ctrl+Alt+G`).
+    pub shortcut: String,
 }
 impl Default for GeminiCfg {
     fn default() -> Self {
-        Self { model: String::new(), models: vec![], notify: true }
+        Self { model: String::new(), models: vec![], notify: true, shortcut: String::new() }
     }
 }
 impl GeminiCfg {
     pub fn active_model(&self) -> Option<&str> {
-        crate::gemini::sanitize_model(&self.model)
-            .or_else(|| self.models.iter().find_map(|m| crate::gemini::sanitize_model(m)))
+        crate::gemini::sanitize_model(&self.model).or_else(|| self.models.iter().find_map(|m| crate::gemini::sanitize_model(m)))
     }
     pub fn add_model(&mut self, raw: &str) -> bool {
         let Some(id) = crate::gemini::sanitize_model(raw) else { return false };

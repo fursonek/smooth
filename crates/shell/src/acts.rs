@@ -1097,6 +1097,7 @@ impl App {
             Field::GeminiPrompt => self.gemini_send(),
             Field::GeminiKey => self.gemini_save_key(&text),
             Field::GeminiModel => self.gemini_add_model(&text),
+            Field::GeminiShortcut => self.gemini_set_shortcut(&text),
             Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
         }
     }
