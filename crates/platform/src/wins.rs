@@ -600,6 +600,35 @@ pub fn behind_desktop() -> Vec<isize> {
     std::iter::successors(desktop, below).skip(1).take(1000).map(id).collect()
 }
 
+/// A full-screen topmost tool window (such as Snipaste or other screenshot capture overlays).
+fn is_capture_overlay(ex: WINDOW_EX_STYLE, r: RECT, q: RECT) -> bool {
+    ex.contains(WS_EX_TOPMOST | WS_EX_TOOLWINDOW) && !ex.contains(WS_EX_APPWINDOW) && !click_through(ex) && r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
+}
+
+/// The monitor covered by a full-screen topmost tool overlay (e.g. screenshot capture).
+pub fn capture_overlay(h: isize) -> Option<isize> {
+    unsafe {
+        let w = hwnd(h);
+        if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) {
+            return None;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(w, Some(&mut pid));
+        if pid == GetCurrentProcessId() {
+            return None;
+        }
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
+        let mut r = RECT::default();
+        GetWindowRect(w, &mut r).ok()?;
+        let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(m, &mut i).as_bool() {
+            return None;
+        }
+        is_capture_overlay(ex, r, i.rcMonitor).then_some(m.0 as isize)
+    }
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
@@ -622,6 +651,9 @@ pub fn fullscreen(h: isize) -> Option<isize> {
         let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         if !GetMonitorInfoW(m, &mut i).as_bool() {
+            return None;
+        }
+        if is_capture_overlay(ex, r, i.rcMonitor) {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
@@ -1110,6 +1142,9 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen, || false));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen, || false));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen, || false));
+        assert!(is_capture_overlay(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, screen, screen));
+        assert!(!is_capture_overlay(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_APPWINDOW, screen, screen));
+        assert!(!is_capture_overlay(WS_EX_TOPMOST, screen, screen));
     }
     #[test]
     fn a_game_that_keeps_its_frame_is_full_screen_when_windows_says_so() {

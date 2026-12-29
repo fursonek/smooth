@@ -2537,6 +2537,12 @@ impl App {
         if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
             self.close(false);
         }
+        if self.tray_menu.is_none() {
+            let capture = wins::capture_overlay(front);
+            for s in &mut self.screens {
+                s.make_way(if capture == Some(s.m.id) { front } else { 0 });
+            }
+        }
         self.aside();
     }
     /// Show as much of the bar on each screen as is wanted there.
