@@ -954,3 +954,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Automático
+Windows is waiting for your permission = Windows espera tu permiso
+Click to open the prompt = Haz clic para abrir el aviso

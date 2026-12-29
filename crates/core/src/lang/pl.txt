@@ -946,3 +946,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Windows is waiting for your permission = System Windows czeka na twoje zezwolenie
+Click to open the prompt = Kliknij, aby otworzyć monit

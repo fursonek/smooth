@@ -947,3 +947,5 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Windows is waiting for your permission = Windows आपकी अनुमति की प्रतीक्षा कर रहा है
+Click to open the prompt = प्रॉम्प्ट खोलने के लिए क्लिक करें

@@ -951,3 +951,5 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Windows is waiting for your permission = Τα Windows περιμένουν την άδειά σας
+Click to open the prompt = Κάντε κλικ για να ανοίξετε την προτροπή

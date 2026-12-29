@@ -952,3 +952,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Windows is waiting for your permission = Windows đang chờ quyền của bạn
+Click to open the prompt = Nhấp để mở lời nhắc

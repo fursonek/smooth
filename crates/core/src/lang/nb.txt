@@ -952,3 +952,5 @@ km/h = km/t
 20 s = 20 s
 Auto = Auto
 Every app = Alle apper
+Windows is waiting for your permission = Windows venter på tillatelsen din
+Click to open the prompt = Klikk for å åpne meldingen

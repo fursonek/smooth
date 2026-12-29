@@ -948,3 +948,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Windows is waiting for your permission = A Windows az engedélyére vár
+Click to open the prompt = Kattintson a kérés megnyitásához

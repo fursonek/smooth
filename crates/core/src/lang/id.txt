@@ -950,3 +950,5 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Windows is waiting for your permission = Windows menunggu izin Anda
+Click to open the prompt = Klik untuk membuka prompt

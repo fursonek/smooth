@@ -950,3 +950,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Windows is waiting for your permission = Windows 正在等待您的许可
+Click to open the prompt = 单击打开提示

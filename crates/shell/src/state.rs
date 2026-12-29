@@ -280,6 +280,8 @@ pub enum Act {
     EndProcess(u32),
     EndProgram(os::stats::Process),
     Window(isize),
+    /// Open the waiting administrator prompt.
+    Consent(isize),
     ShowDesktop,
     /// Go to that virtual desktop, or look at the windows of all of them when it is on show already.
     Desktop(usize),
@@ -561,6 +563,8 @@ const SILENCE: Duration = Duration::from_secs(300);
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
+    /// Windows waits for an answer to an administrator prompt.
+    Consent,
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
@@ -701,6 +705,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// The minimized window of a UAC request waiting in the background.
+    pub consent: Option<isize>,
     /// The app whose volume the pill shows, and how loud it is, if it is not that of everything.
     pub louder: Option<(String, f32)>,
     /// A new song, or one that was stopped or went on, is shown until then.
@@ -911,6 +917,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            consent: None,
             louder: None,
             song_until: None,
             told_until: None,
@@ -1310,7 +1317,9 @@ impl State {
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
         let now = Instant::now();
-        if self.volume_until.is_some_and(|t| t > now) {
+        if self.consent.is_some() {
+            Pill::Consent
+        } else if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if self.light.is_some_and(|l| l.1 > now) {
             Pill::Light
@@ -1657,6 +1666,11 @@ pub mod tests {
         // The volume belongs to whoever turns it, wherever they look.
         st.volume_until = Some(until);
         assert_eq!([st.pill(1), st.pill(2)], [Pill::Volume, Pill::Volume]);
+        // A waiting administrator prompt belongs to nobody's screen and goes first.
+        st.consent = Some(7);
+        assert_eq!([st.pill(1), st.pill(2)], [Pill::Consent, Pill::Consent]);
+        st.consent = None;
+        assert_eq!(st.pill(1), Pill::Volume);
     }
     #[test]
     fn a_stopwatch_counts_up_and_never_ends() {

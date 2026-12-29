@@ -126,7 +126,7 @@ pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
 }
 pub fn pill_height(st: &State, monitor: isize) -> f32 {
     match st.pill(monitor) {
-        Pill::Toast => 62.0,
+        Pill::Toast | Pill::Consent => 62.0,
         _ => PILL_H,
     }
 }
@@ -238,6 +238,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill(monitor) {
+            Pill::Consent => (tr("Windows is waiting for your permission").into(), Act::Consent(st.consent?)),
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
@@ -1230,6 +1231,18 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
 fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
     let c = f.c;
     match what {
+        Pill::Consent => {
+            f.gap(16.0);
+            f.icon(g::SHIELD, 17.0, c.warn);
+            f.gap(12.0);
+            let (title, sub) = (tr("Waiting for your permission"), tr("Click to open the prompt"));
+            let w = f.sh.measure(title, 13.5, 600, None).0.max(f.sh.measure(sub, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(title, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+                ui.text(sub, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+            });
+            f.gap(16.0);
+        }
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             // As round as it gets.
             (AtRest::Dot, _) => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
@@ -1603,6 +1616,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             let l = st.keyboard.layout().map_or("", |l| &l.short);
             f.add(PILL_H, |ui, r| ui.center(l, r, 14.0, 600, c.text));
         }
+        Pill::Consent => sign(f, g::SHIELD),
         Pill::Hint => sign(f, st.hint.as_ref().map_or(g::BELL, |h| h.glyph)),
         Pill::Shot => sign(f, g::CAMERA),
         Pill::Code => sign(f, g::KEY),

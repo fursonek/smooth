@@ -952,3 +952,5 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Windows is waiting for your permission = Windows กำลังรอการอนุญาตจากคุณ
+Click to open the prompt = คลิกเพื่อเปิดข้อความแจ้ง

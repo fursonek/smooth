@@ -949,3 +949,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Windows is waiting for your permission = Windows에서 사용자의 허가를 기다리고 있습니다
+Click to open the prompt = 프롬프트를 열려면 클릭하세요

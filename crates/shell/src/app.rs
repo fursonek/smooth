@@ -1683,6 +1683,7 @@ impl App {
                 self.tray_foreground(false);
                 self.replace_start();
                 self.look_at_keyboard();
+                self.look_for_consent();
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -2361,6 +2362,16 @@ impl App {
     }
 
     /// Read the list of windows and match them with apps.
+    /// Whether consent.exe waits with an unanswered elevation, for the pill to say so. Asked
+    /// apart from the windows, which never include it; a change of foreground is asked too,
+    /// since answering it is one.
+    fn look_for_consent(&mut self) {
+        let now = wins::consent_window().filter(|h| wins::is_consent(*h));
+        if self.st.consent != now {
+            self.st.consent = now;
+            self.dirty |= topic::PILL;
+        }
+    }
     pub fn windows(&mut self) {
         let (on_bar, in_switcher) = wins::all_desktops();
         let all = self.lister.list(on_bar || in_switcher);
@@ -2455,10 +2466,12 @@ impl App {
                 self.close(!self.soft);
             }
         }
+        self.look_for_consent();
         if let Some(p) = &self.passing {
             // The question of Windows about an administrator belongs to what was started, and may wait minimized.
+            // It is no task, so it is looked for apart from the windows above.
             let asks = |w: &&wins::Win| if w.minimized { wins::is_consent(w.hwnd) } else { !p.known.contains(&w.hwnd) };
-            let h = self.st.wins.iter().find(asks).map(|w| w.hwnd);
+            let h = self.st.consent.or_else(|| self.st.wins.iter().find(asks).map(|w| w.hwnd));
             if let Some(h) = h {
                 self.pass_to(h);
             }
@@ -2594,7 +2607,7 @@ impl App {
         let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
         let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
         let told = st.tells(monitor) && (code || toast);
-        level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
+        st.consent.is_some() || level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
     }
     /// Where the pointer is on the desktop, or where a finger was a moment ago. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {

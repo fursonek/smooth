@@ -956,3 +956,5 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Windows is waiting for your permission = Windows في انتظار إذنك
+Click to open the prompt = انقر لفتح المطالبة

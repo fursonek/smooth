@@ -276,9 +276,15 @@ impl App {
                 }
                 self.later(Tick::Stats, 200);
             }
-            Act::Window(h) => {
+            Act::Window(h) | Act::Consent(h) => {
                 self.close(false);
-                wins::activate(h);
+                if wins::exists(h) {
+                    wins::activate(h);
+                }
+                if self.st.consent == Some(h) && !wins::is_consent(h) {
+                    self.st.consent = None;
+                    self.dirty |= topic::PILL;
+                }
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),

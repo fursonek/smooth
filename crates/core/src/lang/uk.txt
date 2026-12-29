@@ -952,3 +952,5 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Windows is waiting for your permission = Windows чекає вашого дозволу
+Click to open the prompt = Клацніть, щоб відкрити запит

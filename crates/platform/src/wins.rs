@@ -60,6 +60,16 @@ pub fn class(h: HWND) -> String {
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
+/// The window class consent.exe waits in while an elevation asked for in the background is
+/// still unanswered. The same since Vista; `Credential Dialog Xaml Host` is the Windows Hello
+/// credential surface, not this window — checking for it meant the real request was never seen.
+pub const CONSENT_CLASS: &str = "$$$Secure UAP Dummy Window Class For Interim Dialog";
+fn is_consent_class(name: &str) -> bool {
+    name == CONSENT_CLASS
+}
+fn consent_class(h: HWND) -> bool {
+    is_consent_class(&class(h))
+}
 fn cloaked(h: HWND) -> bool {
     cloak(h) != 0
 }
@@ -123,6 +133,12 @@ fn on_taskbar(h: HWND, away: impl FnOnce() -> bool) -> Option<Option<Aside>> {
             return None;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        // The minimized request waiting for permission is not a task: consent.exe runs as
+        // SYSTEM and has no app id of its own, so it would land on the bar as an unnamed
+        // button that does nothing when clicked. It is recognized separately (`is_consent`).
+        if consent_class(h) {
+            return None;
+        }
         let forced = ex.contains(WS_EX_APPWINDOW);
         if !forced && (ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid())) {
             return None;
@@ -300,7 +316,12 @@ pub fn minimized(h: isize) -> bool {
 }
 /// Is it the question of Windows whether a program may run as administrator? Asked for in the background it waits minimized.
 pub fn is_consent(h: isize) -> bool {
-    minimized(h) && class(hwnd(h)) == "Credential Dialog Xaml Host"
+    h != 0 && minimized(h) && consent_class(hwnd(h))
+}
+/// That window, wherever it is. It never joins the task list (`on_taskbar`), so it is looked
+/// up on its own, by its class.
+pub fn consent_window() -> Option<isize> {
+    unsafe { FindWindowW(w!("$$$Secure UAP Dummy Window Class For Interim Dialog"), PCWSTR::null()).ok().filter(|h| !h.is_invalid()).map(id) }
 }
 pub fn activate(h: isize) {
     unsafe {
@@ -1033,6 +1054,17 @@ pub fn says(exe: &str, what: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_waiting_request_is_recognized_by_the_class_consent_exe_uses() {
+        assert!(is_consent_class(CONSENT_CLASS));
+        assert!(is_consent_class("$$$Secure UAP Dummy Window Class For Interim Dialog"));
+        // The class it used to be checked against is Windows Hello's, not the interim
+        // window's: with it the real request was never seen at all.
+        assert!(!is_consent_class("Credential Dialog Xaml Host"));
+        assert!(!is_consent_class(""));
+        assert!(!is_consent_class("$$$Secure UAP Dummy Window Class For Interim Dialog "));
+        assert!(!is_consent(0));
+    }
     #[test]
     fn a_banner_is_wider_than_the_notification_centre() {
         // As measured at 175 %.
