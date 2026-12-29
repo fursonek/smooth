@@ -463,6 +463,7 @@ pub struct Look {
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
+    pub roll_digits: bool,
     pub saving: Saving,
     pub album_colour: bool,
 }
@@ -1122,6 +1123,7 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             saving: Saving::Windows,
             marquee: true,
+            roll_digits: false,
             album_colour: true,
         }
     }
@@ -1632,6 +1634,8 @@ mod tests {
         c.bar.profiles.insert("a".into(), Profile { name: "Work".into(), command: "\"C:\\b.exe\" --profile=2".into(), ..Default::default() });
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        assert!(!Config::parse("[look]\nmarquee = true").look.roll_digits);
+        c.look.roll_digits = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);

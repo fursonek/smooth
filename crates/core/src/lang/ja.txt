@@ -454,6 +454,7 @@ Speed = 速さ
 Relaxed = ゆっくり
 Snappy = きびきび
 Scroll long titles = 長いタイトルをスクロールする
+Roll changing digits = 変わる桁だけをスクロール
 Colour from the album cover = ジャケットの色を反映する
 Animation effects are switched off in Windows, so everything appears at once here too. = Windows でアニメーション効果がオフになっているため、ここでも動きなしで表示されます。
 A contrast theme is switched on in Windows, so its colours are used here too. = Windows でコントラスト テーマがオンになっているため、ここでもその配色が使われます。

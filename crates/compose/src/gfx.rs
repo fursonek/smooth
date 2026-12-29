@@ -25,6 +25,8 @@ pub struct Gfx {
     pub shared: Rc<Shared>,
     /// Bumped when the graphics device is replaced; every surface must be painted again.
     generation: Cell<u64>,
+    digit_filter: std::cell::OnceCell<Option<CompositionEffectFactory>>,
+    digit_curves: RefCell<Vec<DigitCurves>>,
 }
 
 /// Painting happens on the processor: a page is a few milliseconds of work, once, and every
@@ -53,7 +55,17 @@ impl Gfx {
             let d3d = d3d_device()?;
             let device = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
             let surfaces = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&device)?;
-            Ok(Rc::new(Gfx { compositor, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
+            Ok(Rc::new(Gfx {
+                compositor,
+                shared: Rc::new(Shared::new(&factory)?),
+                factory,
+                device: RefCell::new(device),
+                d3d: RefCell::new(d3d),
+                surfaces,
+                generation: Cell::new(1),
+                digit_filter: Default::default(),
+                digit_curves: Default::default(),
+            }))
         }
     }
     /// Only what is needed to measure text.
@@ -140,7 +152,90 @@ pub struct Layer {
     painted: Cell<u64>,
 }
 
+struct DigitCurves {
+    travel: f32,
+    incoming: bool,
+    peak: f32,
+    movement: ScalarKeyFrameAnimation,
+    stretch: ScalarKeyFrameAnimation,
+    opacity: ScalarKeyFrameAnimation,
+    pulse: ScalarKeyFrameAnimation,
+}
+
+impl DigitCurves {
+    fn new(c: &Compositor, travel: f32, incoming: bool, peak: f32) -> Result<Self> {
+        let movement = c.CreateScalarKeyFrameAnimation()?;
+        let stretch = c.CreateScalarKeyFrameAnimation()?;
+        let opacity = c.CreateScalarKeyFrameAnimation()?;
+        let pulse = c.CreateScalarKeyFrameAnimation()?;
+        let linear = c.CreateLinearEasingFunction()?;
+        for i in 0..=20 {
+            let t = i as f32 / 20.;
+            let (position, scale, alpha) = smooth_motion::digit_pose(t, incoming);
+            movement.InsertKeyFrameWithEasingFunction(t, position * travel, &linear)?;
+            stretch.InsertKeyFrameWithEasingFunction(t, scale, &linear)?;
+            opacity.InsertKeyFrameWithEasingFunction(t, alpha, &linear)?;
+            pulse.InsertKeyFrameWithEasingFunction(t, peak * smooth_motion::digit_phase(t).1, &linear)?;
+        }
+        for a in [&movement, &stretch, &opacity, &pulse] {
+            a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+        }
+        Ok(Self { travel, incoming, peak, movement, stretch, opacity, pulse })
+    }
+}
+
 impl Layer {
+    /// The incoming and outgoing glyphs have separate composition transforms.
+    /// No image is rerasterized between samples.
+    pub fn roll_digit(&self, travel: f32, incoming: bool, time: std::time::Duration, delay: std::time::Duration, peak: f32) -> Result<()> {
+        use crate::glass::span;
+        let mut cache = self.gfx.digit_curves.borrow_mut();
+        let index = cache.iter().position(|a| (a.travel, a.incoming, a.peak) == (travel, incoming, peak));
+        let a = match index {
+            Some(i) => &cache[i],
+            None => {
+                // Bound the cache when switching themes and monitor scales.
+                if cache.len() == 32 {
+                    cache.remove(0);
+                }
+                cache.push(DigitCurves::new(&self.gfx.compositor, travel, incoming, peak)?);
+                cache.last().unwrap()
+            }
+        };
+        let size = self.visual.Size()?;
+        self.visual.SetCenterPoint(windows_numerics::Vector3 { X: size.X / 2., Y: size.Y / 2., Z: 0. })?;
+        for (prop, animation) in [(h!("Offset.Y"), &a.movement), (h!("Scale.Y"), &a.stretch), (h!("Opacity"), &a.opacity)] {
+            animation.SetDuration(span(time))?;
+            animation.SetDelayTime(span(delay))?;
+            self.visual.StartAnimation(prop, animation)?;
+        }
+        a.pulse.SetDuration(span(time))?;
+        a.pulse.SetDelayTime(span(delay))?;
+        self.digit_blur(&a.pulse).or_else(|_| self.visual.SetBrush(&self.brush))
+    }
+
+    /// The last blur keyframe is an exact zero. No residual softness at rest.
+    fn digit_blur(&self, pulse: &ScalarKeyFrameAnimation) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let factory = self.gfx.digit_filter.get_or_init(|| {
+            let source = CompositionEffectSourceParameter::Create(h!("digits")).ok()?;
+            let fx = crate::effect::Effect::blur(source.cast().ok()?, 0.);
+            let names: windows_collections::IIterable<HSTRING> = vec![HSTRING::from("Blur.Sigma")].into();
+            c.CreateEffectFactoryWithProperties(&fx, &names).ok()
+        });
+        let Some(factory) = factory else { return self.visual.SetBrush(&self.brush) };
+        let brush = match self.visual.Brush()?.cast::<CompositionEffectBrush>() {
+            Ok(b) => b,
+            Err(_) => {
+                let b = factory.CreateBrush()?;
+                b.SetSourceParameter(h!("digits"), &self.brush)?;
+                b
+            }
+        };
+        brush.StartAnimation(h!("Blur.Sigma"), pulse)?;
+        self.visual.SetBrush(&brush)
+    }
+
     /// Paint `w`×`h` DIPs at `scale`. The surface is reused while the size stays the same.
     pub fn paint(&self, w: f32, h: f32, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<()> {
         let px = ((w * scale).ceil().max(1.0) as i32, (h * scale).ceil().max(1.0) as i32);

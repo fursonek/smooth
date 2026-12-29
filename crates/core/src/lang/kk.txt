@@ -456,6 +456,7 @@ Speed = Жылдамдық
 Relaxed = Баяу
 Snappy = Жылдам
 Scroll long titles = Ұзын атауларды жылжыту
+Roll changing digits = Өзгеретін цифрларды айналдыру
 Colour from the album cover = Альбом мұқабасының түсі
 Animation effects are switched off in Windows, so everything appears at once here too. = Windows-та анимация өшірілген, сондықтан мұнда да бәрі бірден көрінеді.
 A contrast theme is switched on in Windows, so its colours are used here too. = Windows-та контраст тақырып қосулы, сондықтан мұнда да соның түстері қолданылады.

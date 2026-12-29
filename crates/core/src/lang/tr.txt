@@ -455,6 +455,7 @@ Speed = Hız
 Relaxed = Yavaş
 Snappy = Hızlı
 Scroll long titles = Uzun başlıkları kaydır
+Roll changing digits = Değişen rakamları kaydır
 Colour from the album cover = Rengi albüm kapağından al
 Animation effects are switched off in Windows, so everything appears at once here too. = Windows’ta animasyonlar kapalı olduğu için burada da her şey anında görünür.
 A contrast theme is switched on in Windows, so its colours are used here too. = Windows’ta bir karşıtlık teması açık olduğu için burada da onun renkleri kullanılır.

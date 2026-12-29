@@ -457,6 +457,7 @@ Speed = Vitesse
 Relaxed = Lente
 Snappy = Rapide
 Scroll long titles = Faire défiler les titres longs
+Roll changing digits = Faire défiler les chiffres qui changent
 Colour from the album cover = Couleur de la pochette d'album
 Animation effects are switched off in Windows, so everything appears at once here too. = Les effets d'animation sont désactivés dans Windows, tout s'affiche donc instantanément.
 A contrast theme is switched on in Windows, so its colours are used here too. = Un thème de contraste est activé dans Windows, ses couleurs sont donc utilisées ici aussi.

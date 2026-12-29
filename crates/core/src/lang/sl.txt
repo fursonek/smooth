@@ -457,6 +457,7 @@ Speed = Hitrost
 Relaxed = Počasna
 Snappy = Hitra
 Scroll long titles = Pomikaj dolge naslove
+Roll changing digits = Pomik številk ob spremembi
 Colour from the album cover = Barva z ovitka albuma
 Animation effects are switched off in Windows, so everything appears at once here too. = Animacije so v sistemu Windows izklopljene, zato se tudi tukaj vse prikaže takoj.
 A contrast theme is switched on in Windows, so its colours are used here too. = V sistemu Windows je vklopljena kontrastna tema, zato njene barve veljajo tudi tukaj.

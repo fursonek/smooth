@@ -455,6 +455,7 @@ Speed = Ταχύτητα
 Relaxed = Χαλαρή
 Snappy = Γρήγορη
 Scroll long titles = Κύλιση μεγάλων τίτλων
+Roll changing digits = Κύλιση ψηφίων όταν αλλάζουν
 Colour from the album cover = Χρώμα από το εξώφυλλο
 Animation effects are switched off in Windows, so everything appears at once here too. = Τα εφέ κίνησης είναι ανενεργά στα Windows, οπότε και εδώ όλα εμφανίζονται αμέσως.
 A contrast theme is switched on in Windows, so its colours are used here too. = Στα Windows είναι ενεργό ένα θέμα αντίθεσης, οπότε τα χρώματά του χρησιμοποιούνται και εδώ.

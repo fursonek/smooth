@@ -455,6 +455,7 @@ Speed = Hastighet
 Relaxed = Avslappnad
 Snappy = Rapp
 Scroll long titles = Rulla långa titlar
+Roll changing digits = Rulla siffror när de ändras
 Colour from the album cover = Färg från albumomslaget
 Animation effects are switched off in Windows, so everything appears at once here too. = Animeringseffekter är avstängda i Windows, så allt visas direkt även här.
 A contrast theme is switched on in Windows, so its colours are used here too. = Ett kontrasttema är aktiverat i Windows, så dess färger används även här.

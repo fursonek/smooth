@@ -457,6 +457,7 @@ Speed = Ātrums
 Relaxed = Lēnāks
 Snappy = Žigls
 Scroll long titles = Ritināt garus nosaukumus
+Roll changing digits = Ritināt ciparus, kad tie mainās
 Colour from the album cover = Krāsa no albuma vāka
 Animation effects are switched off in Windows, so everything appears at once here too. = Animācijas sistēmā Windows ir izslēgtas, tāpēc arī šeit viss parādās uzreiz.
 A contrast theme is switched on in Windows, so its colours are used here too. = Sistēmā Windows ir ieslēgts kontrasta motīvs, tāpēc tā krāsas tiek lietotas arī šeit.

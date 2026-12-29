@@ -460,6 +460,7 @@ Speed = سرعت
 Relaxed = آهسته
 Snappy = تند
 Scroll long titles = حرکت عنوان‌های طولانی
+Roll changing digits = پویانمایی چرخشی ارقام هنگام تغییر
 Colour from the album cover = رنگ از جلد آلبوم
 Animation effects are switched off in Windows, so everything appears at once here too. = جلوه‌های حرکتی در ویندوز خاموش است، پس اینجا هم همه‌چیز فوری ظاهر می‌شود.
 A contrast theme is switched on in Windows, so its colours are used here too. = یک طرح کنتراست در ویندوز روشن است، پس رنگ‌های آن اینجا هم به کار می‌رود.

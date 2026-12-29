@@ -456,6 +456,7 @@ Speed = ความเร็ว
 Relaxed = ช้า
 Snappy = ฉับไว
 Scroll long titles = เลื่อนชื่อที่ยาว
+Roll changing digits = เลื่อนตัวเลขเมื่อค่าเปลี่ยน
 Colour from the album cover = ใช้สีจากปกอัลบั้ม
 Animation effects are switched off in Windows, so everything appears at once here too. = เอฟเฟกต์ภาพเคลื่อนไหวปิดอยู่ใน Windows ทุกอย่างที่นี่จึงปรากฏทันทีเช่นกัน
 A contrast theme is switched on in Windows, so its colours are used here too. = Windows เปิดธีมความคมชัดสูงอยู่ จึงใช้สีของธีมนั้นที่นี่ด้วย

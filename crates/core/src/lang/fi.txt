@@ -456,6 +456,7 @@ Speed = Nopeus
 Relaxed = Verkkainen
 Snappy = Ripeä
 Scroll long titles = Vieritä pitkiä otsikoita
+Roll changing digits = Vieritä vaihtuvia numeroita
 Colour from the album cover = Väri albumin kannesta
 Animation effects are switched off in Windows, so everything appears at once here too. = Animaatiotehosteet on poistettu käytöstä Windowsissa, joten täälläkin kaikki näkyy heti.
 A contrast theme is switched on in Windows, so its colours are used here too. = Windowsissa on käytössä kontrastiteema, joten sen värejä käytetään täälläkin.

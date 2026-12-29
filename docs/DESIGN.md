@@ -94,6 +94,12 @@ To put a moving value somewhere *at once*, start an animation of a millisecond (
 and is wrong now and then: the compositor skips a value it believes to be there already, and does not know where an animation has left it.
 For the same reason a spring from a value to the same value is not started at all.
 
+With `look.roll_digits` on, DirectWrite supplies the positions in a shaped line. `shell/rolling.rs` matches each digit
+by field and place relative to the local decimal separator. Only changed digits roll. When the number of digits changes,
+`rolling/flow.rs` slides the surviving places, separators and units together and opens or closes a clip for each extra
+place. The compositor runs both movements on the same timeline. A trimmed line, reduced motion or power saving leaves
+the entire readout on the page. No timer drives the effect.
+
 If Windows is set to show no animations, or `look.animations` says so, values jump and only short fades remain.
 
 ## Painting

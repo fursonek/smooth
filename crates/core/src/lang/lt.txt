@@ -457,6 +457,7 @@ Speed = Greitis
 Relaxed = Lėtas
 Snappy = Spartus
 Scroll long titles = Slinkti ilgus pavadinimus
+Roll changing digits = Slinkti besikeičiančius skaitmenis
 Colour from the album cover = Spalva iš albumo viršelio
 Animation effects are switched off in Windows, so everything appears at once here too. = Animacijos „Windows“ sistemoje išjungtos, todėl ir čia viskas pasirodo iškart.
 A contrast theme is switched on in Windows, so its colours are used here too. = „Windows“ sistemoje įjungta kontrastinė tema, todėl jos spalvos naudojamos ir čia.

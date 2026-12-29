@@ -136,6 +136,7 @@ dependencies = [
  "smooth-motion",
  "smooth-shapes",
  "windows",
+ "windows-collections",
  "windows-core",
  "windows-numerics",
 ]

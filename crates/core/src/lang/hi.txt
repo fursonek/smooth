@@ -451,6 +451,7 @@ Speed = रफ़्तार
 Relaxed = आरामदेह
 Snappy = फुर्तीला
 Scroll long titles = लंबे शीर्षक स्क्रॉल करें
+Roll changing digits = बदलते अंकों को स्क्रॉल करें
 Colour from the album cover = एल्बम कवर से रंग
 Animation effects are switched off in Windows, so everything appears at once here too. = Windows में एनिमेशन बंद हैं, इसलिए यहाँ भी सब कुछ तुरंत दिखता है।
 A contrast theme is switched on in Windows, so its colours are used here too. = Windows में कंट्रास्ट थीम चालू है, इसलिए यहाँ भी उसी के रंग इस्तेमाल होते हैं।

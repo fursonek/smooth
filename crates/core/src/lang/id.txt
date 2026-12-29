@@ -454,6 +454,7 @@ Speed = Kecepatan
 Relaxed = Santai
 Snappy = Gesit
 Scroll long titles = Gulirkan judul panjang
+Roll changing digits = Gulir digit saat berubah
 Colour from the album cover = Warna dari sampul album
 Animation effects are switched off in Windows, so everything appears at once here too. = Efek animasi dinonaktifkan di Windows, jadi di sini pun semuanya langsung muncul.
 A contrast theme is switched on in Windows, so its colours are used here too. = Tema kontras diaktifkan di Windows, jadi warnanya juga dipakai di sini.

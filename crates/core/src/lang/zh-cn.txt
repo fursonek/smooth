@@ -454,6 +454,7 @@ Speed = 速度
 Relaxed = 舒缓
 Snappy = 快速
 Scroll long titles = 滚动显示长标题
+Roll changing digits = 滚动显示变化的数字
 Colour from the album cover = 从专辑封面提取颜色
 Animation effects are switched off in Windows, so everything appears at once here too. = Windows 已关闭动画效果，Smooth 也将直接显示内容。
 A contrast theme is switched on in Windows, so its colours are used here too. = Windows 已启用对比度主题，Smooth 也将使用其颜色。

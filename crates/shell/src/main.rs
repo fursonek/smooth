@@ -13,6 +13,7 @@ mod layout;
 mod overlay;
 mod pick;
 mod render;
+mod rolling;
 mod search;
 mod start;
 mod state;

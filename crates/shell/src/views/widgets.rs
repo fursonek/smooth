@@ -2,6 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::Align;
 use smooth_core::config::{Count, Island, Showing, Units};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
@@ -133,11 +134,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
             }
             ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
-            for (r, (l, v, col)) in a.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
+            for (r, (key, l, v, col)) in a.columns(2, 10.0).into_iter().zip([("down", tr("Download"), st.stats.down, c.accent), ("up", tr("Upload"), st.stats.up, c.good)]) {
                 ui.card(r);
                 ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
                 ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
-                ui.text(&speed(bar, v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
+                ui.number(key, &speed(bar, v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), Ui::style(15.0, 600, c.text, Align::Left));
             }
         }
         Island::Disk => {
@@ -228,7 +229,7 @@ fn lately(ui: &mut Ui, a: &mut Rect, load: f32, loads: &std::collections::VecDeq
     a.cut_top(12.0);
     ui.card(r);
     r = r.inset(14.0, 12.0);
-    ui.text(&percent(load), r.cut_left(86.0), 26.0, 600, ui.c.text);
+    ui.number("load", &percent(load), r.cut_left(86.0), Ui::style(26.0, 600, ui.c.text, Align::Left));
     curve(ui, r, loads, 60, 2.0);
 }
 fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
@@ -240,7 +241,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
     let ring = q.cut_left(56.0);
     ui.p.ring(ring.cx(), ring.cy(), 24.0, 6.0, v, load_color(&c, v), c.track);
     q.cut_left(16.0);
-    ui.text(&percent(v), rect(q.x, q.cy() - 25.0, q.w, 32.0), 26.0, 600, c.text);
+    ui.number("load", &percent(v), rect(q.x, q.cy() - 25.0, q.w, 32.0), Ui::style(26.0, 600, c.text, Align::Left));
     ui.text(what, rect(q.x, q.cy() + 7.0, q.w, 18.0), 12.5, 400, c.dim);
 }
 

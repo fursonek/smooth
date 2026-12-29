@@ -453,6 +453,7 @@ Speed = 속도
 Relaxed = 느긋하게
 Snappy = 빠르게
 Scroll long titles = 긴 제목 스크롤
+Roll changing digits = 바뀌는 숫자만 굴리기
 Colour from the album cover = 앨범 표지 색상 사용
 Animation effects are switched off in Windows, so everything appears at once here too. = Windows에서 애니메이션 효과를 꺼서 여기서도 모든 요소가 즉시 표시됩니다.
 A contrast theme is switched on in Windows, so its colours are used here too. = Windows에서 대비 테마를 켜서 여기서도 그 색을 사용합니다.

@@ -360,6 +360,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.style",
             "look.speed",
             "look.marquee",
+            "look.roll_digits",
             "look.saving",
             "look.album_colour",
         ],
@@ -618,6 +619,7 @@ fn look(l: &mut List) {
     l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
     l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
     l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
+    l.toggle(tr("Roll changing digits"), "", cfg.look.roll_digits, |c| c.look.roll_digits ^= true);
 }
 
 /// The choice of the screen that the rest of the page is about, if it is one alone. What is looked for is found among the

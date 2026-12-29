@@ -452,6 +452,7 @@ Speed = Скорость
 Relaxed = Медленная
 Snappy = Быстрая
 Scroll long titles = Прокручивать длинные заголовки
+Roll changing digits = Прокручивать меняющиеся цифры
 Colour from the album cover = Цвет обложки альбома
 Animation effects are switched off in Windows, so everything appears at once here too. = Анимация отключена в Windows, поэтому здесь элементы тоже появляются сразу
 A contrast theme is switched on in Windows, so its colours are used here too. = В Windows включена контрастная тема, поэтому здесь тоже используются её цвета

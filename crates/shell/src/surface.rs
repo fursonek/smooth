@@ -459,6 +459,7 @@ pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
+    digits: crate::rolling::Wheels,
     size: Rect,
     body: Option<Body>,
     /// The list of the day, which scrolls apart from the other one.
@@ -496,6 +497,7 @@ impl Page {
             root,
             above,
             chrome,
+            digits: Default::default(),
             size: Rect::default(),
             body: None,
             day: None,
@@ -598,10 +600,12 @@ impl Page {
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
+            ui.roll = cx.st.cfg.look.roll_digits && !cx.motion.reduced && !cx.st.saving();
             views::draw(&mut ui, w);
             out = ui.done();
         })?;
         self.out = out;
+        self.digits.sync(cx, &self.root, &self.out.digits)?;
         self.parts(cx, soft)?;
         self.sprites(cx)?;
         let (body, day) = (self.body.take(), self.day.take());

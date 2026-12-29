@@ -455,6 +455,7 @@ Speed = Kiirus
 Relaxed = Aeglane
 Snappy = Kiire
 Scroll long titles = Keri pikki pealkirju
+Roll changing digits = Numbrite kerimine muutumisel
 Colour from the album cover = Värv albumi kaanelt
 Animation effects are switched off in Windows, so everything appears at once here too. = Animatsioonid on Windowsis välja lülitatud, seega ilmub ka siin kõik kohe.
 A contrast theme is switched on in Windows, so its colours are used here too. = Windowsis on sisse lülitatud kontrastkujundus, seega kasutatakse selle värve ka siin.

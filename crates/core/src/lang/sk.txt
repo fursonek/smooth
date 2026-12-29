@@ -457,6 +457,7 @@ Speed = Rýchlosť
 Relaxed = Pomalšia
 Snappy = Svižná
 Scroll long titles = Posúvať dlhé názvy
+Roll changing digits = Posúvať meniace sa číslice
 Colour from the album cover = Farba z obalu albumu
 Animation effects are switched off in Windows, so everything appears at once here too. = Animácie sú vo Windows vypnuté, preto sa aj tu všetko zobrazí hneď.
 A contrast theme is switched on in Windows, so its colours are used here too. = Vo Windows je zapnutý kontrastný motív, preto sa jeho farby používajú aj tu.

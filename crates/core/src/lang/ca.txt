@@ -459,6 +459,7 @@ Speed = Velocitat
 Relaxed = Pausada
 Snappy = Àgil
 Scroll long titles = Desplaça els títols llargs
+Roll changing digits = Desplaça els dígits quan canvien
 Colour from the album cover = Color de la portada de l'àlbum
 Animation effects are switched off in Windows, so everything appears at once here too. = Els efectes d'animació estan desactivats a Windows, així que aquí també apareix tot de cop.
 A contrast theme is switched on in Windows, so its colours are used here too. = Hi ha un tema de contrast activat a Windows, així que aquí també se'n fan servir els colors.

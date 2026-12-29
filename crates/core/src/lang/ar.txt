@@ -460,6 +460,7 @@ Speed = السرعة
 Relaxed = متمهلة
 Snappy = سريعة
 Scroll long titles = تمرير العناوين الطويلة
+Roll changing digits = تحريك الأرقام عند تغيّرها
 Colour from the album cover = استخدام لون غلاف الألبوم
 Animation effects are switched off in Windows, so everything appears at once here too. = الحركات معطلة في Windows، لذا يظهر كل شيء فورًا هنا أيضًا.
 A contrast theme is switched on in Windows, so its colours are used here too. = نسق التباين مفعّل في Windows، لذا نستخدم ألوانه هنا أيضًا.
