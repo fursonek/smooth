@@ -332,7 +332,16 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub files: Files,
     pub tools: Tools,
+}
+
+/// Smooth Files window and runtime folder routing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Files {
+    /// Take Win+E and the Explorer tile while Smooth is the full shell. Off by default.
+    pub replace_explorer_while_running: bool,
 }
 
 /// Something of Windows another program can stand in for.
@@ -352,6 +361,10 @@ pub struct Tools {
     pub settings: String,
 }
 impl Tools {
+    /// Custom file manager from `[tools]`, if one is configured.
+    pub fn configured_file_manager(&self) -> Option<&str> {
+        self.chosen(Tool::Files)
+    }
     pub fn slot(&mut self, t: Tool) -> &mut String {
         match t {
             Tool::TaskManager => &mut self.task_manager,
@@ -1383,6 +1396,7 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             tools: section(&t, "tools"),
+            files: section(&t, "files"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
