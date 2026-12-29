@@ -200,6 +200,8 @@ const BADGE: Color = smooth_core::color::rgb(0xd92d3a);
 #[derive(Clone)]
 pub enum Drawn {
     Icon(Rc<Bitmap>, f32),
+    /// The icon of an app with several windows: once more behind itself, like a second card.
+    Stack(Rc<Bitmap>),
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
@@ -218,6 +220,7 @@ impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
+            (Drawn::Stack(a), Drawn::Stack(b)) => Rc::ptr_eq(a, b),
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
@@ -599,6 +602,11 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
+        Drawn::Stack(b) => {
+            let s = r.w * 0.86;
+            p.image_fit(b, rect(r.right() - s, r.y, s, s), 0.45);
+            p.image_fit(b, rect(r.x, r.bottom() - s, s, s), 1.0);
+        }
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         // Four drops around a point, or four squares; the same in every language.

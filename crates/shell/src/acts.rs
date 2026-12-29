@@ -147,13 +147,13 @@ impl App {
             // The menu has the keyboard at the moment.
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
 
-            Act::App(id) if at.slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.several == Several::Show && self.windows_of(&id, at.monitor).len() > 1 => {
+            Act::App(id) if self.is_icon(at.slot) && self.st.cfg.bar.several == Several::Show && self.windows_of(&id, at.monitor).len() > 1 => {
                 let w = What::Windows(id);
                 // Those that pointing has brought stay with the first click.
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    self.open(w, Some(at.monitor), Some(at.from))
+                    self.open(w, Some(at.monitor), (at.slot != Slot::Pop).then_some(at.from))
                 }
             }
             Act::App(id) => self.app(&id, at.monitor),
@@ -779,6 +779,10 @@ impl App {
 
     pub fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
+    }
+    /// Whether what is clicked there is an icon of the bar, or one of those that did not fit on it.
+    fn is_icon(&self, slot: Slot) -> bool {
+        slot == Slot::Bar(Island::Apps) || slot == Slot::Pop && matches!(self.panel(), Some(What::Widget(Island::Apps)))
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, monitor: isize) {
