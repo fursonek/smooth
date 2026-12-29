@@ -379,6 +379,7 @@ Clock and status = Часовник и състояние
 Pin icons = Закачане на икони
 Tray icons = Икони в системната област
 Hide this icon = Скриване на тази икона
+Show its text on the bar = Показване на текста ѝ в лентата
 An arrow for the other tray icons = Стрелка за другите икони в системната област
 Opens them next to the bar instead of in quick settings = Отваря ги до лентата, а не в бързите настройки
 Show on the bar = Показване на лентата

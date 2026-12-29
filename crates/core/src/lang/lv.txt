@@ -378,6 +378,7 @@ Clock and status = Pulkstenis un statuss
 Pin icons = Piespraust ikonas
 Tray icons = Paziņojumu apgabala ikonas
 Hide this icon = Paslēpt šo ikonu
+Show its text on the bar = Rādīt tās tekstu joslā
 An arrow for the other tray icons = Bultiņa citām paziņojumu apgabala ikonām
 Opens them next to the bar instead of in quick settings = Atver tās pie joslas, nevis ātrajos iestatījumos
 Show on the bar = Rādīt joslā

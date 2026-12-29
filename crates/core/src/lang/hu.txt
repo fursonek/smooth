@@ -373,6 +373,7 @@ Clock and status = Óra és állapot
 Pin icons = Ikonok kitűzése
 Tray icons = Tálcaikonok
 Hide this icon = Ikon elrejtése
+Show its text on the bar = Szövegének megjelenítése a sávon
 An arrow for the other tray icons = Nyíl a többi tálcaikonhoz
 Opens them next to the bar instead of in quick settings = A sáv mellett nyitja meg őket, nem a gyorsbeállításokban
 Show on the bar = Megjelenítés a sávon

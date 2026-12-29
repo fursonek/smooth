@@ -365,6 +365,22 @@ mod tests {
         assert_eq!(islands(&st, &sh, &mut ctx, None), original);
         st.tray[0].hidden = false;
         assert_eq!(islands(&st, &sh, &mut ctx, None), shown);
+        // What it says takes room only when asked for, and never more than so much.
+        let icon = bar::size(&st, &sh, ctx, Island::Tray).0;
+        let says = |st: &mut State, tip: &str| {
+            st.tray[0].tip = tip.into();
+            bar::size(st, &sh, ctx, Island::Tray).0
+        };
+        assert_eq!(says(&mut st, "Daily · upcoming in 27 min"), icon);
+        st.cfg.bar.toggle_tray_words("app:chat:1");
+        let short = says(&mut st, "Daily · upcoming in 27 min");
+        let long = says(&mut st, &format!("{} · upcoming in 27 min", "Daily ".repeat(50)));
+        assert!(icon < short && short < long && long <= icon + 270.0, "{icon} {short} {long}");
+        assert_eq!(says(&mut st, " "), icon);
+        st.cfg.bar.edge = Edge::Left;
+        assert_eq!(bar::size(&st, &sh, ctx, Island::Tray).0, bar::H);
+        st.cfg.bar.edge = Edge::Bottom;
+        st.cfg.bar.toggle_tray_words("app:chat:1");
         // A program can give the same number to all of its icons, one window each: one pin shows them all.
         let one = bar::size(&st, &sh, ctx, Island::Tray).0;
         st.tray.push(st.tray[0].clone());

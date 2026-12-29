@@ -379,6 +379,7 @@ Clock and status = Sat i stanje
 Pin icons = Zakači ikone
 Tray icons = Ikone sistemske palete
 Hide this icon = Sakrij ovu ikonu
+Show its text on the bar = Prikaži njen tekst na traci
 An arrow for the other tray icons = Strelica za ostale ikone sistemske palete
 Opens them next to the bar instead of in quick settings = Otvara ih uz traku umesto u brzim podešavanjima
 Show on the bar = Prikaži na traci

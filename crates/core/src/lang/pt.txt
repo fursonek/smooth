@@ -376,6 +376,7 @@ Clock and status = Relógio e status
 Pin icons = Fixar ícones
 Tray icons = Ícones da bandeja
 Hide this icon = Ocultar este ícone
+Show its text on the bar = Mostrar o texto dele na barra
 An arrow for the other tray icons = Uma seta para os outros ícones
 Opens them next to the bar instead of in quick settings = Abre-os junto à barra em vez de nas configurações rápidas
 Show on the bar = Mostrar na barra

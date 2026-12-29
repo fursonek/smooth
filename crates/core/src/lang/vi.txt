@@ -377,6 +377,7 @@ Clock and status = Đồng hồ và trạng thái
 Pin icons = Ghim biểu tượng
 Tray icons = Biểu tượng khay
 Hide this icon = Ẩn biểu tượng này
+Show its text on the bar = Hiển thị văn bản của nó trên thanh
 An arrow for the other tray icons = Mũi tên cho các biểu tượng khác
 Opens them next to the bar instead of in quick settings = Mở cạnh thanh thay vì trong cài đặt nhanh
 Show on the bar = Hiển thị trên thanh

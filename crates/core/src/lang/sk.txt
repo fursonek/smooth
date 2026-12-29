@@ -378,6 +378,7 @@ Clock and status = Hodiny a stav
 Pin icons = Pripnúť ikony
 Tray icons = Ikony v oblasti oznámení
 Hide this icon = Skryť túto ikonu
+Show its text on the bar = Zobraziť jej text na lište
 An arrow for the other tray icons = Šípka pre ostatné ikony oznámení
 Opens them next to the bar instead of in quick settings = Otvára ich pri lište, nie v rýchlych nastaveniach
 Show on the bar = Zobraziť na lište

@@ -375,6 +375,7 @@ Clock and status = 時計と状態
 Pin icons = アイコンをピン留め
 Tray icons = トレイアイコン
 Hide this icon = このアイコンを非表示
+Show its text on the bar = テキストをバーに表示
 An arrow for the other tray icons = 残りのトレイアイコンを矢印で開く
 Opens them next to the bar instead of in quick settings = クイック設定ではなくバーの横に開きます
 Show on the bar = バーに表示

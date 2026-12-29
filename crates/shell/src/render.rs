@@ -355,7 +355,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.quick.percent = true;
             What::Quick(Quick::Main)
         }
-        "tray-quick" | "tray-pins" | "tray-bar" | "tray-arrow" => {
+        "tray-quick" | "tray-pins" | "tray-bar" | "tray-arrow" | "tray-words" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -377,7 +377,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
-                "tray-bar" => {
+                "tray-bar" | "tray-words" => {
+                    if name == "tray-words" {
+                        st.tray[0].tip = "Repotting the big monstera with everybody · upcoming in 27 min".into();
+                        st.cfg.bar.toggle_tray_words("Microsoft.Windows.Explorer");
+                    }
                     for i in [Island::Wallpaper, Island::Github, Island::Ai] {
                         st.cfg.bar.put(i, None);
                     }

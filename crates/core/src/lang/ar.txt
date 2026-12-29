@@ -381,6 +381,7 @@ Clock and status = الساعة والحالة
 Pin icons = تثبيت الأيقونات
 Tray icons = أيقونات النظام
 Hide this icon = إخفاء الأيقونة
+Show its text on the bar = إظهار نصها على الشريط
 An arrow for the other tray icons = سهم لبقية أيقونات النظام
 Opens them next to the bar instead of in quick settings = يعرضها بجوار الشريط بدلًا من الإعدادات السريعة
 Show on the bar = عرض على الشريط

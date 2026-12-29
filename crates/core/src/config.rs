@@ -556,6 +556,8 @@ pub struct Bar {
     pub by_tray: Vec<String>,
     /// Those that nobody wants to see.
     pub tray_hidden: Vec<String>,
+    /// The pinned ones that have what they say next to them, not only in a bubble.
+    pub tray_words: Vec<String>,
     /// An arrow next to the pinned ones opens the others, instead of the quick settings.
     pub tray_arrow: bool,
 }
@@ -727,6 +729,20 @@ impl Bar {
             self.tray_hidden.push(key.to_owned());
         }
     }
+    /// Whether what a tray icon says stands next to it. There is only room for that on the bar.
+    pub fn has_tray_words(&self, key: &str) -> bool {
+        [&self.tray_pins, &self.tray_words].iter().all(|keys| keys.iter().any(|k| k == key))
+    }
+    pub fn toggle_tray_words(&mut self, key: &str) {
+        let on = self.has_tray_words(key);
+        self.tray_words.retain(|k| k != key);
+        if !on {
+            self.tray_words.push(key.to_owned());
+            if !self.tray_pins.iter().any(|k| k == key) {
+                self.toggle_tray_pin(key);
+            }
+        }
+    }
     /// What letting go of a dragged tray icon does to the pins. The order in the panels is up to `tray_order`.
     pub fn drop_tray(&mut self, key: &str, to: &TrayDrop) {
         match to {
@@ -759,7 +775,7 @@ impl Bar {
         self.screens.retain(|_, s| *s != OnScreen::default());
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
         self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
-        for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden] {
+        for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden, &mut self.tray_words] {
             let mut seen = std::collections::HashSet::new();
             *keys = keys.iter().map(|k| lasting(k)).filter(|k| seen.insert(k.clone())).collect();
         }
@@ -768,6 +784,16 @@ impl Bar {
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+    }
+}
+
+/// What a tray icon says, in one line, and apart from it the last piece, such as `upcoming in 27 min` after the name of an
+/// event: where there is little room the name gets shorter, and not the time.
+pub fn tray_words(tip: &str) -> (String, String) {
+    let line = tip.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.rsplit_once(" · ") {
+        Some((name, end)) if end.chars().count() <= 24 => (name.to_string(), format!(" · {end}")),
+        _ => (line, String::new()),
     }
 }
 
@@ -1183,6 +1209,7 @@ impl Default for Bar {
             tray_order: vec![],
             by_tray: vec![],
             tray_hidden: vec![],
+            tray_words: vec![],
             tray_arrow: false,
         }
     }
@@ -1673,6 +1700,23 @@ mod tests {
         assert!(b.tray_pins == ["b"] && b.tray_hidden == ["a"]);
         b.toggle_tray_pin("a");
         assert!(b.tray_pins == ["b", "a"] && b.tray_hidden.is_empty(), "whoever pins it wants to see it");
+    }
+    #[test]
+    fn a_tray_icon_says_something_on_the_bar() {
+        let mut b = Config::default().bar;
+        b.toggle_tray_hidden("a");
+        b.toggle_tray_words("a");
+        assert!(b.has_tray_words("a") && b.tray_hidden.is_empty(), "words are only seen next to a pin");
+        b.toggle_tray_pin("a");
+        assert!(!b.has_tray_words("a"));
+        b.toggle_tray_words("a");
+        assert!(b.has_tray_words("a") && b.tray_words == ["a"]);
+        b.toggle_tray_words("a");
+        assert!(!b.has_tray_words("a") && b.tray_pins == ["a"], "the icon stays");
+        assert_eq!(tray_words("Daily · Garden · upcoming in 27 min"), ("Daily · Garden".into(), " · upcoming in 27 min".into()));
+        assert_eq!(tray_words("Down: 3 MB/s\r\nUp:  1 MB/s"), ("Down: 3 MB/s Up: 1 MB/s".into(), String::new()));
+        assert_eq!(tray_words("Now · a very long name of something that goes on").1, "", "a long end may be cut");
+        assert_eq!(tray_words(" \n"), Default::default());
     }
     #[test]
     fn a_tray_icon_is_known_again_after_a_restart() {

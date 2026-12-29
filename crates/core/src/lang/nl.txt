@@ -377,6 +377,7 @@ Clock and status = Klok en status
 Pin icons = Pictogrammen vastmaken
 Tray icons = Systeemvakpictogrammen
 Hide this icon = Dit pictogram verbergen
+Show its text on the bar = Tekst ervan op de balk tonen
 An arrow for the other tray icons = Een pijl voor de overige systeemvakpictogrammen
 Opens them next to the bar instead of in quick settings = Opent ze naast de balk in plaats van in de snelle instellingen
 Show on the bar = Op de balk tonen

@@ -27,6 +27,8 @@ pub const BIN: &str = "shell:RecycleBinFolder";
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
+/// The most room for what a tray icon says.
+const TRAY_WORDS_W: f32 = 260.0;
 /// The most room for words of one's own.
 const WORDS_W: f32 = 320.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
@@ -536,7 +538,18 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     for &i in &pins[..visible] {
-        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
+        let Some((name, end)) = st.tray_words(i) else {
+            f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
+            continue;
+        };
+        let last = f.wide(&end, 12.5, 500).ceil() + 1.0;
+        let first = (f.wide(&name, 12.5, 500).ceil() + 1.0).min((TRAY_WORDS_W - last).max(40.0));
+        f.add(32.0 + first + last + 8.0, |ui, r| {
+            let mut q = r.center(r.w, 32.0);
+            super::quick::tray_button(ui, i, q, q.cut_left(32.0));
+            ui.text(&name, q.cut_left(first), 12.5, 500, ui.c.text);
+            ui.text(&end, q.cut_left(last), 12.5, 500, ui.c.dim);
+        });
     }
     if visible < pins.len() && !arrow {
         f.add(36.0, |ui, r| {
