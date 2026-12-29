@@ -784,6 +784,10 @@ impl App {
     fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
         self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
     }
+    /// Can a pinned panel of one of these islands be seen on some screen?
+    fn pinned(&self, which: impl Fn(Island) -> bool) -> bool {
+        self.visible && self.screens.iter().any(|s| s.pinned_islands().any(&which))
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         self.media_keys();
@@ -791,7 +795,8 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter), self.game, self.looks) {
+        let opened = widget.is_some_and(Island::meter) || self.pinned(Island::meter);
+        if let Some(ms) = measure_every(self.shows(Island::meter), opened, self.game, self.looks) {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
@@ -933,7 +938,11 @@ impl App {
                     _ => None,
                 };
                 let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu));
-                let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
+                let opened = |i: Island| widget == Some(i) || self.pinned(|p| p == i);
+                let (disks, card) = (opened(Island::Disk), opened(Island::Gpu));
+                // There is one list of programs. What was opened last decides what it is about.
+                let listed = widget.filter(|i| matches!(i, Island::Memory | Island::Cpu | Island::Gpu));
+                let listed = listed.or_else(|| [Island::Memory, Island::Cpu, Island::Gpu].into_iter().find(|i| self.pinned(|p| p == *i)));
                 let ask = stats::Ask {
                     disks: disks || disk,
                     disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -941,7 +950,7 @@ impl App {
                     gpu: card || gpu,
                     card: self.st.cfg.bar.card.clone(),
                     celsius: card || gpu && self.st.cfg.bar.gpu == GpuShows::Temperature,
-                    top: match widget {
+                    top: match listed {
                         Some(Island::Memory) => Some(stats::By::Memory),
                         Some(Island::Cpu) => Some(stats::By::Cpu),
                         Some(Island::Gpu) => Some(stats::By::Gpu),
@@ -2113,6 +2122,7 @@ impl App {
     }
     pub fn start_over(&mut self) {
         self.end_peek();
+        let pinned = std::mem::take(&mut self.shown.pinned);
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
         self.grab = crate::input::Grab::None;
@@ -2122,6 +2132,18 @@ impl App {
         self.st.tray_drag = None;
         self.gfx.recover();
         if self.build().is_ok() {
+            if let Some(first) = self.screens.first().map(|s| s.m.id) {
+                self.shown.pinned = pinned
+                    .into_iter()
+                    .map(|mut p| {
+                        if !self.screens.iter().any(|s| s.m.id == p.monitor) {
+                            p.monitor = first;
+                        }
+                        p
+                    })
+                    .collect();
+            }
+            self.st.pinned = self.shown.pinned.iter().map(|p| p.island).collect();
             if self.failed >= GIVE_BACK {
                 self.take_over();
             } else {
@@ -2564,11 +2586,12 @@ impl App {
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            let pinned = !full && self.shown.pinned.iter().any(|p| p.monitor == id);
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
                 used: called || panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true) || cargo || pinned || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, full),
             });
             if s.side != side {
@@ -2972,6 +2995,80 @@ impl App {
             }
         }
     }
+    /// Pin a widget panel so it stays floating on top of other windows independently of transient popovers.
+    pub fn pin_widget(&mut self, island: Island, monitor: isize) {
+        if !crate::views::widgets::pinnable(island) || self.st.pinned.contains(&island) {
+            return;
+        }
+        let monitor = if self.screen(monitor).is_some() { monitor } else { self.here() };
+        let Some(screen) = self.screen(monitor) else { return };
+        let what = What::Widget(island);
+        let pos = screen.surface(Slot::Pop).filter(|s| s.what == what).map(|s| (s.rect.x, s.rect.y)).unwrap_or_else(|| {
+            let from = screen.island(island).or_else(|| screen.island(Island::Pill)).unwrap_or_else(|| rect(screen.ctx.w / 2.0, screen.ctx.h, 0.0, 0.0));
+            let r = crate::layout::above(&self.st, screen.ctx, from, crate::views::size(&self.st, &self.gfx.shared, screen.ctx, &what), 10.0);
+            (r.x, r.y)
+        });
+        let was_open = self.panel() == Some(&what);
+        self.shown.pinned.push(crate::overlay::Pinned { island, monitor, pos });
+        self.st.pinned.insert(island);
+        if was_open {
+            // Return keyboard focus to the app the user was working in while the widget stays pinned on top.
+            self.close(true);
+        } else {
+            self.prepare(&what);
+        }
+        self.aside();
+        self.dirty |= topic::VIEW | topic::PIN;
+    }
+    pub fn unpin_widget(&mut self, island: Island) {
+        if !self.st.pinned.remove(&island) {
+            return;
+        }
+        self.shown.pinned.retain(|p| p.island != island);
+        if self.shown.dragged == Some(island) {
+            self.shown.dragged = None;
+        }
+        self.aside();
+        self.dirty |= topic::VIEW | topic::PIN;
+    }
+    pub fn move_pinned_widget(&mut self, island: Island, monitor: isize, from: Rect) {
+        let Some(screen) = self.screen(monitor) else { return };
+        let r = crate::layout::above(&self.st, screen.ctx, from, crate::views::size(&self.st, &self.gfx.shared, screen.ctx, &What::Widget(island)), 10.0);
+        if let Some(p) = self.shown.pinned.iter_mut().find(|p| p.island == island) {
+            p.monitor = monitor;
+            p.pos = (r.x, r.y);
+        }
+        self.aside();
+        self.dirty |= topic::VIEW;
+    }
+    pub fn raise_pinned_widget(&mut self, screen_idx: usize, island: Island) {
+        if let Some(k) = self.shown.pinned.iter().position(|p| p.island == island) {
+            let item = self.shown.pinned.remove(k);
+            self.shown.pinned.push(item);
+        }
+        if let Some(s) = self.screens.get_mut(screen_idx) {
+            s.raise_pinned(island);
+        }
+    }
+    pub fn drag_pinned(&mut self, fallback_screen: usize, island: Island, grip: (f32, f32), sx: i32, sy: i32) {
+        let mon = util::monitor_at(sx, sy);
+        let idx = self.screens.iter().position(|s| s.m.id == mon).unwrap_or(fallback_screen);
+        let Some(s) = self.screens.get(idx) else { return };
+        let (lx, ly) = s.desktop_point(sx, sy);
+        let sz = crate::views::size(&self.st, &self.gfx.shared, s.ctx, &What::Widget(island));
+        let pos = crate::layout::clamp_panel(s.ctx, (lx - grip.0, ly - grip.1), sz);
+        let target_mon = s.m.id;
+        if let Some(p) = self.shown.pinned.iter_mut().find(|p| p.island == island) {
+            let crossed = p.monitor != target_mon;
+            p.monitor = target_mon;
+            p.pos = pos;
+            if crossed {
+                self.aside();
+            }
+        }
+        self.dirty |= topic::VIEW;
+    }
+
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
         self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(_)))))
@@ -3606,6 +3703,8 @@ impl App {
             self.st.traffic.clear();
             self.later(Tick::Stats, 0);
         }
+        let gone: Vec<Island> = self.st.pinned.iter().copied().filter(|i| now.bar.zone(*i).is_none()).collect();
+        gone.into_iter().for_each(|i| self.unpin_widget(i));
         let shows = |c: &Config, i| c.bar.zone(i).map(|_| (c.bar.disk, c.bar.gpu, c.bar.card.clone()));
         if [Island::Disk, Island::Gpu].into_iter().any(|i| shows(&now, i).is_some() && shows(&now, i) != shows(&was, i)) {
             self.looks = 0;

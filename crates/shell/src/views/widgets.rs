@@ -38,9 +38,9 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (n.min(most) as f32 * 236.0 + 20.0, (n.div_ceil(most) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
-            Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
-            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
+            Island::Memory | Island::Cpu => (METER, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Gpu => (METER, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
+            Island::Network => (METER, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
@@ -57,9 +57,35 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
+/// Whether a widget panel supports pinning open above other windows.
+pub fn pinnable(i: Island) -> bool {
+    !matches!(i, Island::Apps | Island::Pill | Island::Status | Island::Tray | Island::Desktops | Island::ShowDesktop)
+}
+
+fn pin_button(ui: &mut Ui, r: Rect, island: Island) {
+    let pinned = ui.st.pinned.contains(&island);
+    let glyph = if pinned { g::UNPIN } else { g::PIN };
+    let label = if pinned { tr("Unpin") } else { tr("Keep on top") };
+    if pinned {
+        ui.p.fill(r, r.h / 2.0, ui.c.accent.alpha(0.18));
+        ui.p.icon(glyph, r, 14.0, ui.c.accent);
+    } else {
+        ui.p.icon(glyph, r, 14.0, ui.c.dim);
+    }
+    let s = ui.spot(r, label, r.h / 2.0, Act::PinWidget(island));
+    s.role = Role::Toggle(pinned);
+    s.tip = Some(label.into());
+}
+
+/// What the title of a panel leaves for its pin.
+const PINNED: f32 = 32.0;
+/// How wide a panel is that also has a way to the Task Manager and a text up there.
+const METER: f32 = 340.0 + PINNED;
+
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
     a.cut_top(6.0);
+    h.cut_right(PINNED);
     let w = ui.p.measure(right, 12.5, 400) + 4.0;
     ui.right(right, h.cut_right(w), 12.5, 400, ui.c.dim);
     ui.text(s, h, 15.0, 600, ui.c.text);
@@ -67,7 +93,7 @@ fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
 
 /// The same with a way to the Task Manager, for those who want to know more.
 fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
-    ui.icon_button(rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0), g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe")));
+    ui.icon_button(rect(a.right() - 26.0 - PINNED, a.y - 3.0, 30.0, 30.0), g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe")));
     let mut t = rect(a.x, a.y, a.w - 34.0, a.h);
     title(ui, &mut t, s, right);
     *a = rect(a.x, t.y, a.w, t.h);
@@ -75,13 +101,14 @@ fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
 
 pub fn draw(ui: &mut Ui, w: &What) {
     let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
+    let area = ui.p.area();
+    let mut a = area.inset(PAD, PAD);
     let i = match w {
         What::Weather => return weather(ui, a),
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
-                preview(ui, w, ui.p.area(), false, None);
+                preview(ui, w, area, false, None);
             }
             return;
         }
@@ -89,6 +116,14 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Widget(i) => *i,
         _ => return,
     };
+    if pinnable(i) && st.pinned.contains(&i) {
+        // Quiet drag affordance centered in the top padding while pinned.
+        ui.p.fill(rect(area.cx() - 16.0, 6.0, 32.0, 3.0), 1.5, c.text.alpha(0.18));
+    }
+    // It has more buttons up there, and places it among them.
+    if pinnable(i) && i != Island::ScreenTime {
+        pin_button(ui, rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0), i);
+    }
     match i {
         Island::Memory => {
             let s = &st.stats;
@@ -430,10 +465,10 @@ fn plans_height(st: &State) -> f32 {
 
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
-    let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
+    let gear = rect(a.right() - 58.0, a.y - 3.0, 30.0, 30.0);
     let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
     let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
-    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 400, ui.c.faint);
+    ui.text(what, rect(a.x + w, a.y + 1.0, (a.w - w - 64.0).max(0.0), 24.0), 12.5, 400, ui.c.faint);
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
@@ -585,7 +620,7 @@ fn github(ui: &mut Ui, mut a: Rect) {
     if !user.is_empty() {
         // Also the way to see whether the name is right, as long as there is nothing else.
         let w = ui.p.measure(user, 12.5, 400) + 16.0;
-        ui.spot(rect(a.right() + 8.0 - w, a.y, w, 24.0), tr("Open profile"), 8.0, profile.clone());
+        ui.spot(rect(a.right() + 8.0 - PINNED - w, a.y, w, 24.0), tr("Open profile"), 8.0, profile.clone());
     }
     title(ui, &mut a, "GitHub", user);
     if user.is_empty() || st.github.is_empty() {
@@ -628,6 +663,7 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     let day = today.add(st.screen_day);
     let mut h = a.cut_top(34.0);
     a.cut_top(6.0);
+    pin_button(ui, h.cut_right(30.0).center(28.0, 28.0), Island::ScreenTime);
     if st.screen_day < 0 {
         ui.icon_button(h.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Next day"), Act::ScreenDay(st.screen_day + 1));
     } else {

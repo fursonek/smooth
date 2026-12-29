@@ -63,6 +63,11 @@ pub enum Grab {
     Rim(Island, f32, f32),
     /// An island being moved, and how far from its middle it is held.
     Island(Island, f32),
+    /// A pinned widget being dragged across the screen(s).
+    Pinned {
+        island: Island,
+        grip: (f32, f32),
+    },
     /// A window hanging on the pointer by its picture.
     Window,
     /// Pressed beside the switcher, which is gone. Whoever lies there is not to get the release alone.
@@ -291,6 +296,10 @@ impl App {
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
+            Grab::Pinned { island, grip } => {
+                let (island, grip) = (*island, *grip);
+                self.drag_pinned(n, island, grip, sx, sy);
+            }
             Grab::Sheet(from, was) => {
                 let by = (was.0 + x - from.0, was.1 + y - from.1);
                 self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
@@ -694,6 +703,20 @@ impl App {
             self.grab = Grab::Scroll(slot, d);
             return self.scroll_to(n, slot, y - d);
         }
+        if let Slot::Pinned(island) = slot {
+            if self.shown.panel.is_some() && !self.panel().is_some_and(crate::overlay::in_the_middle) {
+                self.close(false);
+            }
+            self.raise_pinned_widget(n, island);
+            if place.is_none() && button == Button::Left {
+                if let Some(r) = self.screens[n].surface(slot).map(|s| s.rect) {
+                    win::capture(Some(h));
+                    self.shown.dragged = Some(island);
+                    self.grab = Grab::Pinned { island, grip: (x - r.x, y - r.y) };
+                }
+                return;
+            }
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_))) {
                 self.resume_tray_input(h);
@@ -862,6 +885,11 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Pinned { .. } => {
+                self.shown.dragged = None;
+                self.aside();
+                self.dirty |= topic::VIEW;
+            }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
             _ => {}
@@ -897,6 +925,11 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                self.dirty |= topic::VIEW;
+            }
+            Grab::Pinned { .. } => {
+                self.shown.dragged = None;
+                self.aside();
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {

@@ -521,6 +521,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Settings(page(one.unwrap_or(p))?)
             }
             Some(("widget", i)) => What::Widget(island(i)?),
+            Some(("pinned", i)) => {
+                let i = island(i)?;
+                st.pinned.insert(i);
+                What::Widget(i)
+            }
             Some(("island", i)) => What::Island(island(i)?),
             Some(("pill", mode)) => {
                 if !mode.starts_with("music") {

@@ -323,6 +323,8 @@ pub enum Act {
     NoteOpen(u32),
     /// Show a thread of T3 Code.
     Agent(String),
+    /// Pin or unpin a widget panel so it stays floating on top of other windows.
+    PinWidget(Island),
     NoteDismiss(u32),
     NotesDismiss(Vec<u32>),
     /// Show all notifications of a sender, or only the newest again.
@@ -789,6 +791,8 @@ pub struct State {
     pub told_on: Option<isize>,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Widget panels currently pinned on top of other windows.
+    pub pinned: HashSet<Island>,
     /// This is the copy that `--install` made.
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
@@ -970,6 +974,7 @@ impl State {
             told_on: None,
             claude_ready: false,
             autostart: false,
+            pinned: HashSet::new(),
             installed: false,
             settings_at: (0.0, 0.0),
         }

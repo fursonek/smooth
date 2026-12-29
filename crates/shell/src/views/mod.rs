@@ -52,6 +52,8 @@ pub mod topic {
     pub const KEYBOARD: u32 = 1 << 28;
     /// Another second on the clock of the bar.
     pub const SECOND: u32 = 1 << 29;
+    /// A panel was pinned or let go.
+    pub const PIN: u32 = 1 << 31;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -102,11 +104,15 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Gpu) => GPU,
         What::Island(I::Disk) => DISKS,
         What::Island(I::Network) => TRAFFIC,
-        What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS,
-        What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
-        What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
-        What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
-        What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS | PIN,
+        What::Island(I::Ai) => LIMITS | CLOCK,
+        What::Widget(I::Ai) => LIMITS | CLOCK | PIN,
+        What::Island(I::Github) => GITHUB,
+        What::Widget(I::Github) => GITHUB | PIN,
+        What::Island(I::ScreenTime) => SCREEN | ICONS | VIEW,
+        What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW | PIN,
+        What::Island(I::Wallpaper) => WALL | ICONS,
+        What::Widget(I::Wallpaper) => WALL | ICONS | PIN,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Player => MEDIA | SOUND | ICONS | VIEW,
