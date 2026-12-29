@@ -180,10 +180,13 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
 /// The same, moved away from the middle, but never off the screen. Also returns how far that was possible.
-pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
+pub fn aside(st: &State, ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
     let m = middle(ctx, s);
-    let within = |at: f32, room: f32| at.clamp(MARGIN, (room - MARGIN).max(MARGIN)).round();
-    let (x, y) = (within(m.x + by.0, ctx.w - m.w), within(m.y + by.1, ctx.h - m.h));
+    let x = (m.x + by.0).clamp(MARGIN, (ctx.w - m.w - MARGIN).max(MARGIN)).round();
+    let room = (ctx.h - m.h).max(2.0 * MARGIN);
+    let reserved = strip(st).min(room - MARGIN).max(MARGIN);
+    let (top, bottom) = if st.cfg.bar.edge == Edge::Top { (reserved, MARGIN) } else { (MARGIN, reserved) };
+    let y = (m.y + by.1).clamp(top, (room - bottom).max(top)).round();
     (rect(x, y, m.w, m.h), (x - m.x, y - m.y))
 }
 
@@ -460,12 +463,17 @@ mod tests {
     }
     #[test]
     fn moved_settings_stay_on_the_screen() {
-        let (ctx, _) = screen(1366.0, 768.0);
-        let (r, by) = aside(ctx, (880.0, 620.0), (0.0, 0.0));
+        let (ctx, mut st) = screen(1366.0, 768.0);
+        let (r, by) = aside(&st, ctx, (880.0, 620.0), (0.0, 0.0));
         assert_eq!((r, by), (middle(ctx, (880.0, 620.0)), (0.0, 0.0)));
-        let (r, by) = aside(ctx, (880.0, 620.0), (5000.0, -5000.0));
+        let (r, by) = aside(&st, ctx, (880.0, 620.0), (5000.0, -5000.0));
         assert_eq!((r.right(), r.y), (ctx.w - MARGIN, MARGIN));
-        assert_eq!(aside(ctx, (880.0, 620.0), by).0, r, "it is remembered as far as it got");
+        assert_eq!(aside(&st, ctx, (880.0, 620.0), by).0, r, "it is remembered as far as it got");
+        let down = aside(&st, ctx, (880.0, 620.0), (5000.0, 5000.0)).0;
+        assert!(down.bottom() <= ctx.h - strip(&st));
+        st.cfg.bar.edge = Edge::Top;
+        let up = aside(&st, ctx, (880.0, 620.0), (0.0, -5000.0)).0;
+        assert!(up.y >= strip(&st));
     }
     #[test]
     fn titles_stand_next_to_the_icons_while_there_is_room() {

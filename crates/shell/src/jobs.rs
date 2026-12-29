@@ -114,6 +114,12 @@ pub enum Msg {
     DesktopChanged,
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    Avatar(String, Option<Pixels>),
+    IconPack {
+        folder: String,
+        pack: std::io::Result<smooth_core::icon_pack::Pack>,
+        request: u64,
+    },
     /// What is in the recycle bin now.
     Recycled(String),
     ChosenTool(Tool, String),
@@ -690,6 +696,57 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
             link.send(Msg::Wallpaper(small, accent, blurred));
         }
     });
+}
+
+/// Decode before changing settings. Cancelling or choosing a broken picture
+/// leaves the current selection in place.
+pub fn choose_avatar(link: &Link) {
+    let link = link.clone();
+    thread("picture", move || {
+        if let Some(path) = crate::pick::picture() {
+            let image = os::image::load(&path, 160).ok();
+            link.send(Msg::Avatar(path, image));
+        }
+    });
+}
+
+/// Index filenames off the UI thread. Reading a folder never executes a file.
+pub fn icon_pack(link: &Link, path: Option<String>, request: u64) {
+    let link = link.clone();
+    thread("icon pack", move || {
+        if let Some(folder) = path.or_else(crate::pick::folder) {
+            let folder = pack_folder(&folder);
+            let pack = smooth_core::icon_pack::Pack::read(&folder);
+            link.send(Msg::IconPack { folder: folder.to_string_lossy().into_owned(), pack, request });
+        }
+    });
+}
+
+/// Accept Explorer's "Copy as path" and common Windows folder shortcuts.
+fn pack_folder(text: &str) -> std::path::PathBuf {
+    let text = text.trim().trim_matches('"');
+    let mut path = std::path::PathBuf::from(text);
+    for key in ["LOCALAPPDATA", "APPDATA", "USERPROFILE", "PROGRAMFILES"] {
+        let prefix = format!("%{key}%");
+        if text.get(..prefix.len()).is_some_and(|s| s.eq_ignore_ascii_case(&prefix)) {
+            if let Some(value) = std::env::var_os(key) {
+                let mut full = value;
+                full.push(&text[prefix.len()..]);
+                path = full.into();
+            }
+            break;
+        }
+    }
+    std::path::absolute(&path).unwrap_or(path)
+}
+
+#[test]
+fn copied_pack_paths_keep_spaces_and_unicode() {
+    let folder = std::env::current_dir().unwrap().join("Мои значки");
+    assert_eq!(pack_folder(&format!("  \"{}\"  ", folder.display())), folder);
+    if let Some(appdata) = std::env::var_os("LOCALAPPDATA") {
+        assert_eq!(pack_folder(r"%LocalAppData%\Icons"), std::path::PathBuf::from(appdata).join("Icons"));
+    }
 }
 
 /// Let the user choose a picture for an app.

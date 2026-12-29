@@ -2,11 +2,11 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_compose::Align;
+use smooth_compose::{Align, Painter};
 use smooth_core::agents::Phase;
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, StartButton, Status, Symbol};
+use smooth_core::config::{ActiveMark, Ai, AtRest, Bar, Count, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, StartBack, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr};
@@ -822,6 +822,43 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
     }
 }
 
+pub(super) fn active_mark(p: &Painter, style: ActiveMark, x: f32, y: f32, tint: Color) -> Rect {
+    let (w, h) = match style {
+        ActiveMark::Standard => (16.0, 3.4),
+        ActiveMark::Glow => {
+            p.glow(rect(x - 17.0, y - 8.7, 34.0, 13.0), tint.alpha(0.42));
+            (3.4, 3.4)
+        }
+        ActiveMark::Beam => {
+            p.glow(rect(x - 20.0, y - 13.5, 40.0, 17.5), tint.alpha(0.32));
+            p.glow(rect(x - 20.0, y - 3.8, 40.0, 7.6), tint.alpha(0.82));
+            (25.0, 1.6)
+        }
+        ActiveMark::Dot => (4.0, 4.0),
+    };
+    rect(x - w / 2.0, y - h / 2.0, w, h)
+}
+
+/// Keep the hit target and neighbouring icons fixed while the picture moves.
+pub(super) fn start_button(ui: &mut Ui, r: Rect, preview: bool) {
+    let bar = &ui.st.cfg.bar;
+    let b = &bar.start_style;
+    let tint = b.tint(ui.c.accent);
+    let size = b.diameter(bar.icon_size);
+    let dy = (b.offset_y as f32).clamp(size / 2.0 - 20.0, 20.0 - size / 2.0);
+    let plate = r.center(35.0, 35.0);
+    if b.glow && ui.st.contrast.is_none() {
+        ui.p.glow(r.center(41.0, 39.0), tint.alpha(0.55));
+    }
+    match if ui.st.contrast.is_some() { StartBack::Off } else { b.background } {
+        StartBack::Off => {}
+        StartBack::Glass => ui.p.fill_gradient(plate, 11.0, &[(0.0, ui.c.text.alpha(0.16)), (1.0, ui.c.text.alpha(0.065))], false),
+        StartBack::Tinted => ui.p.fill_gradient(plate, 11.0, &[(0.0, tint.alpha(0.32)), (1.0, tint.alpha(0.12))], false),
+        StartBack::Circle => ui.p.circle(r.cx(), r.cy(), 17.5, tint.alpha(0.22)),
+    }
+    ui.out.sprites.push(Sprite { key: START.into(), r: r.center(size, size).offset(0.0, dy), draw: start_icon(ui.st, bar.start_button), badge: None, magnify: !preview && b.magnify });
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
@@ -833,12 +870,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
         f.add(SLOT, |ui, r| {
             let a = r.center(36.0, 32.0);
-            let draw = match start {
-                StartButton::Squares => Drawn::Squares,
-                StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
-                _ => Drawn::Mark,
-            };
-            ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
+            start_button(ui, a, false);
             let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
             s.alt = Act::Open(What::Menu(Menu::System));
             s.pic = Some(START.into());
@@ -907,7 +939,12 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{key}"), r: rect(r.cx() - w / 2.0, dot, w, 3.4), draw: Drawn::Dot(col), badge: None, magnify: false });
+                let mark = if on && !alert && st.cfg.bar.active_mark != ActiveMark::Standard && st.contrast.is_none() {
+                    active_mark(ui.p, st.cfg.bar.active_mark, r.cx(), dot + 1.7, col)
+                } else {
+                    rect(r.cx() - w / 2.0, dot, w, 3.4)
+                };
+                ui.out.sprites.push(Sprite { key: format!("dot:{key}"), r: mark, draw: Drawn::Dot(col), badge: None, magnify: false });
             }
         });
     }

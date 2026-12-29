@@ -949,6 +949,8 @@ impl App {
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
+            Slide::StartSize => self.set(|c| c.bar.start_style.size_percent = (70.0 + 55.0 * v).round() as u8),
+            Slide::StartOffset => self.set(|c| c.bar.start_style.offset_y = (-3.0 + 6.0 * v).round() as i8),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -1387,6 +1389,18 @@ impl App {
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
+        if let Grab::Sheet(_, was) = self.grab {
+            self.key_used = true;
+            if k == VK_ESCAPE {
+                win::capture(None);
+                self.let_go();
+                self.st.settings_at = was;
+                for screen in &mut self.screens {
+                    screen.move_settings(&self.st, self.motion, was);
+                }
+            }
+            return;
+        }
         if matches!(self.grab, Grab::Start { .. }) {
             self.key_used = true;
             if k == VK_ESCAPE {

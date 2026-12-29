@@ -674,7 +674,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
-                What::Settings(_) => layout::aside(cx.ctx, s, st.settings_at).0,
+                What::Settings(_) => layout::aside(st, cx.ctx, s, st.settings_at).0,
                 What::Switcher if at_bar => layout::above(st, cx.ctx, rect(cx.ctx.w / 2.0, if bottom { cx.ctx.h } else { 0.0 }, 0.0, 0.0), s, 10.0),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 w if is_centred(w) => views::start::middle(st, cx.ctx, s),
@@ -794,7 +794,7 @@ impl Overlay {
     /// Take the settings along with the pointer, without a spring. Returns how far from the middle they are now.
     pub fn move_settings(&mut self, st: &State, motion: Motion, by: (f32, f32)) -> (f32, f32) {
         let Some(s) = self.sheet.as_mut().filter(|s| matches!(s.what, What::Settings(_))) else { return by };
-        let (r, by) = layout::aside(self.ctx, (s.rect.w, s.rect.h), by);
+        let (r, by) = layout::aside(st, self.ctx, (s.rect.w, s.rect.h), by);
         if r != s.rect {
             let what = s.what.clone();
             let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };

@@ -14,6 +14,7 @@ mod pick;
 mod render;
 mod search;
 mod start;
+mod start_motion;
 mod state;
 mod surface;
 mod take;

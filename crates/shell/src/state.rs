@@ -122,6 +122,7 @@ pub enum Menu {
 pub enum Page {
     General,
     Look,
+    StartButton,
     Bar,
     /// What the islands are and show.
     Islands,
@@ -138,8 +139,23 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::StartButton,
+        Page::Bar,
+        Page::Islands,
+        Page::Apps,
+        Page::Home,
+        Page::Quick,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -162,6 +178,7 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    Pack,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -187,6 +204,8 @@ pub enum Slide {
     Shadows,
     Corners,
     IconSize,
+    StartSize,
+    StartOffset,
     Growth,
     Recent,
     Distance,
@@ -262,6 +281,10 @@ pub enum Act {
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
+    ChooseAvatar,
+    PreviewStart,
+    ChoosePack,
+    RemovePack,
     ResetIcon(String),
     CloseApp(String),
     EndTask(String),
@@ -591,6 +614,13 @@ pub struct State {
     pub fonts: Vec<String>,
     /// The file of the picture of the account.
     pub user_picture: Option<String>,
+    pub pack: smooth_core::icon_pack::Pack,
+    pub pack_request: u64,
+    pub loaded_pack: Option<String>,
+    pub pack_matches: usize,
+    pub pack_preview: Vec<String>,
+    /// A failed decode should use the same fallback as an absent file. A pending one should not.
+    pub bad_pack_images: HashSet<String>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -815,6 +845,12 @@ impl State {
             user: String::new(),
             fonts: vec![],
             user_picture: None,
+            pack: Default::default(),
+            pack_request: 0,
+            loaded_pack: None,
+            pack_matches: 0,
+            pack_preview: Vec::new(),
+            bad_pack_images: HashSet::new(),
             apps: vec![],
             wins: vec![],
             away: vec![],
@@ -1019,10 +1055,63 @@ impl State {
             }
         }
     }
-    /// The picture for an app: the one chosen for it, or its own as long as that one is not there.
-    pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
-        self.cfg.bar.icons.get(id).and_then(|p| self.icon(p)).or_else(|| self.icon(id))
+    pub fn avatar(&self) -> Option<Rc<Bitmap>> {
+        let general = &self.cfg.general;
+        let path = if !general.avatar.is_empty() {
+            &general.avatar
+        } else if general.use_initial {
+            return None;
+        } else {
+            self.user_picture.as_ref()?
+        };
+        self.icon(&format!("avatar:{path}"))
     }
+
+    /// Recount only after an app list or folder changes, never on the paint path.
+    pub fn measure_pack(&mut self) {
+        if self.pack.is_empty() {
+            self.pack_matches = 0;
+            self.pack_preview.clear();
+            return;
+        }
+        let mut preview = Vec::new();
+        self.pack_matches = self
+            .apps
+            .iter()
+            .filter_map(|a| self.pack.find(&a.id, &a.name, &a.target))
+            .inspect(|path| {
+                if preview.len() < 3 && !preview.iter().any(|p| p == path) {
+                    preview.push((*path).to_owned());
+                }
+            })
+            .count();
+        self.pack_preview = preview;
+    }
+
+    /// A bad or missing custom picture must not erase a working app icon.
+    pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
+        let bar = &self.cfg.bar;
+        if let Some(pack) = &bar.icon_pack {
+            if let Some(icon) = pack.overrides.get(id).and_then(|path| self.icon(path)) {
+                return Some(icon);
+            }
+            let (name, target) = self.app(id).map_or_else(|| (self.names.get(id).map_or("", String::as_str), ""), |a| (a.name.as_str(), a.target.as_str()));
+            let path = self.pack.find(id, name, target).filter(|path| !self.bad_pack_images.contains(*path));
+            if let Some(path) = path {
+                if let Some(icon) = self.icon(path) {
+                    return Some(icon);
+                }
+                // Leave a cached picture visible while the pack loads. Avoid queuing a second decode.
+                let cached = self.icons.borrow();
+                return bar.icons.get(id).and_then(|p| cached.get(p)).or_else(|| cached.get(id)).cloned().flatten();
+            }
+            if bar.glass_fallback && !self.pack.is_empty() && !id.is_empty() && self.profile(id).is_none() {
+                return self.icon(&format!("{}{id}", crate::icons::GLASS)).or_else(|| bar.icons.get(id).and_then(|path| self.icon(path)));
+            }
+        }
+        bar.icons.get(id).and_then(|path| self.icon(path)).or_else(|| self.icon(id))
+    }
+
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, &n.app);
@@ -1362,6 +1451,131 @@ impl State {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    #[test]
+    fn glass_is_only_requested_for_gaps_in_an_active_pack() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let original = Bitmap::new(1, 1, vec![255, 0, 0, 255]);
+        let tile = Bitmap::new(1, 1, vec![0, 255, 0, 255]);
+        let custom = Bitmap::new(1, 1, vec![0, 0, 255, 255]);
+        let folder = std::env::temp_dir().join(format!("smooth-glass-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("Notes.png");
+        std::fs::write(&file, []).unwrap();
+        st.pack = smooth_core::icon_pack::Pack::read(&folder).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+        let path = file.to_str().unwrap().to_owned();
+        st.icons.borrow_mut().insert("Editor".into(), Some(original.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("Editor").unwrap(), &original));
+        st.cfg.bar.icon_pack = Some(Default::default());
+        assert!(st.app_icon("Notes").is_none());
+        assert!(st.wanted.borrow().contains(&path));
+        assert!(!st.wanted.borrow().contains("glass:Notes"));
+        st.icons.borrow_mut().insert(path.clone(), Some(custom.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &custom));
+        st.bad_pack_images.insert(path);
+        st.icons.borrow_mut().insert("glass:Notes".into(), Some(tile.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &tile));
+        assert!(st.app_icon("Editor").is_none());
+        assert!(st.wanted.borrow().contains("glass:Editor"));
+        st.icons.borrow_mut().insert("glass:Editor".into(), Some(tile.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("Editor").unwrap(), &tile));
+        st.cfg.bar.chosen_icons_mut().insert("Editor".into(), "manual.ico".into());
+        st.icons.borrow_mut().insert("manual.ico".into(), Some(custom.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("Editor").unwrap(), &custom));
+        st.cfg.bar.chosen_icons_mut().remove("Editor");
+        st.cfg.bar.glass_fallback = false;
+        assert!(Rc::ptr_eq(&st.app_icon("Editor").unwrap(), &original));
+        st.cfg.bar.glass_fallback = true;
+        st.cfg.bar.icon_pack = None;
+        assert!(Rc::ptr_eq(&st.app_icon("Editor").unwrap(), &original));
+    }
+
+    #[test]
+    fn icon_choices_are_reversible_and_missing_pictures_have_fallbacks() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let old = Bitmap::new(1, 1, vec![0, 0, 255, 255]);
+        let new = Bitmap::new(1, 1, vec![0, 255, 0, 255]);
+        st.icons.borrow_mut().insert("old.png".into(), Some(old.clone()));
+        st.icons.borrow_mut().insert("new.png".into(), Some(new.clone()));
+        st.cfg.bar.icons.insert("Notes".into(), "old.png".into());
+        st.cfg.bar.icon_pack = Some(Default::default());
+        st.cfg.bar.chosen_icons_mut().insert("Notes".into(), "missing.png".into());
+        assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &old));
+        st.cfg.bar.chosen_icons_mut().insert("Notes".into(), "new.png".into());
+        assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &new));
+        st.cfg.bar.icon_pack = None;
+        assert!(Rc::ptr_eq(&st.app_icon("Notes").unwrap(), &old));
+        st.cfg.general.avatar = "missing.jpg".into();
+        assert!(st.avatar().is_none());
+        st.icons.borrow_mut().insert("avatar:missing.jpg".into(), Some(new.clone()));
+        assert!(Rc::ptr_eq(&st.avatar().unwrap(), &new));
+        st.cfg.general.avatar.clear();
+        assert!(st.avatar().is_none());
+    }
+
+    #[test]
+    fn start_picture_is_independent_of_the_avatar_and_app_pack() {
+        use crate::ui::{start_icon, Drawn};
+        use smooth_core::config::StartButton;
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.bar.icons.insert(crate::views::bar::START.into(), "button.png".into());
+        st.cfg.general.avatar = "button.png".into();
+        st.cfg.bar.icon_pack = Some(Default::default());
+        assert!(matches!(start_icon(&st, StartButton::Grid), Drawn::Mark(StartButton::Grid, _)));
+        assert!(st.wanted.borrow().is_empty());
+        let key = "button.png";
+        assert!(matches!(start_icon(&st, StartButton::Picture), Drawn::Mark(..)));
+        assert!(st.wanted.borrow().contains(key));
+        st.icons.borrow_mut().insert(key.into(), None);
+        assert!(matches!(start_icon(&st, StartButton::Picture), Drawn::Mark(..)));
+        let pic = Bitmap::new(1, 1, vec![0, 255, 0, 255]);
+        st.icons.borrow_mut().insert(key.into(), Some(pic.clone()));
+        assert!(start_icon(&st, StartButton::Picture) == Drawn::Icon(pic.clone(), 1.0));
+        assert!(st.avatar().is_none());
+        assert!(matches!(start_icon(&st, StartButton::Smooth), Drawn::Mark(StartButton::Smooth, _)));
+        assert!(start_icon(&st, StartButton::Picture) == Drawn::Icon(pic, 1.0));
+        st.cfg.bar.icons.clear();
+        assert!(matches!(start_icon(&st, StartButton::Picture), Drawn::Mark(..)));
+    }
+
+    #[test]
+    fn start_can_use_windows_a_chosen_photo_or_an_initial() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let win = Bitmap::new(1, 1, vec![0, 0, 255, 255]);
+        let custom = Bitmap::new(1, 1, vec![0, 255, 0, 255]);
+        st.user_picture = Some("windows.jpg".into());
+        assert!(st.avatar().is_none());
+        assert!(st.wanted.borrow().contains("avatar:windows.jpg"));
+        st.icons.borrow_mut().insert("avatar:windows.jpg".into(), Some(win.clone()));
+        assert!(Rc::ptr_eq(&st.avatar().unwrap(), &win));
+        st.icons.borrow_mut().insert("avatar:custom.png".into(), Some(custom.clone()));
+        st.cfg.general.avatar = "custom.png".into();
+        assert!(Rc::ptr_eq(&st.avatar().unwrap(), &custom));
+        st.cfg.general.avatar.clear();
+        assert!(Rc::ptr_eq(&st.avatar().unwrap(), &win));
+        st.cfg.general.use_initial = true;
+        assert!(st.avatar().is_none());
+    }
+
+    #[test]
+    #[ignore = "requires a local Windows account picture"]
+    fn local_account_picture_loads_in_start() {
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.user_picture = os::util::account_picture();
+        assert!(st.user_picture.is_some());
+        assert!(st.avatar().is_none());
+        let key = st.wanted.borrow_mut().drain().next().unwrap();
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+        let pixels = crate::icons::load(&key, None);
+        unsafe { CoUninitialize() };
+        let p = pixels.expect("decode account picture");
+        assert!(p.w > 0 && p.h > 0);
+        st.icons.borrow_mut().insert(key, Some(Bitmap::new(p.w, p.h, p.bgra)));
+        assert!(st.avatar().is_some());
+    }
+
     fn with(apps: Vec<os::apps::App>) -> State {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;

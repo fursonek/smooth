@@ -24,6 +24,7 @@ fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
+        Page::StartButton => (g::WINDOW, tr("Start button")),
         Page::Bar => (g::BAR, tr("Bar")),
         Page::Islands => (g::ISLANDS, tr("Islands")),
         Page::Apps => (g::APPS, tr("Apps and windows")),
@@ -73,6 +74,23 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    if p == Page::StartButton && !finding {
+        // The live sample stays in the header while the settings scroll.
+        let reset = Act::Set(Rc::new(|c| c.bar.start_style = StartStyle::default()));
+        let label = tr("Reset button style");
+        ui.icon_button(head.cut_right(40.0).center(32.0, 32.0), g::REFRESH, label, reset).tip = Some(label.into());
+        head.cut_right(10.0);
+        let label = tr("Play");
+        let w = (ui.p.measure(label, 13.0, 600) + 94.0).min(250.0);
+        let mut preview = head.cut_right(w).center(w, 40.0);
+        ui.p.fill(preview, 20.0, c.well);
+        ui.spot(preview, label, 20.0, Act::PreviewStart);
+        super::bar::start_button(ui, preview.cut_left(52.0), true);
+        ui.p.icon(g::PLAY, preview.cut_left(20.0), 13.0, c.accent);
+        preview.cut_left(4.0);
+        ui.text(label, preview, 13.0, 600, c.text);
+        head.cut_right(10.0);
+    }
     ui.text(if finding { tr("Find a setting") } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -126,6 +144,174 @@ struct Find {
 type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
+    fn start_icon(&mut self) {
+        if !self.wanted(tr("Start icon"), tr("Start button")) {
+            return;
+        }
+        let row = self.a.cut_top(66.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let ui = &mut self.ui;
+        let c = ui.c;
+        let title = tr("Start icon");
+        let bar = &ui.st.cfg.bar;
+        let name = |style| match style {
+            StartButton::Smooth => "Smooth",
+            StartButton::Squares => tr("Squares"),
+            StartButton::Hidden => tr("No button"),
+            StartButton::Windows => "Windows",
+            StartButton::Grid => tr("Grid"),
+            StartButton::Bloom => tr("Bloom"),
+            StartButton::Picture => tr("Picture"),
+        };
+        let saved = bar.icons.contains_key(super::bar::START);
+        ui.p.fill(row, ROW_RADIUS, c.card);
+        let mut q = row.inset(ROW_PAD, 0.0);
+        let mut controls = q.cut_right(q.w * 0.65);
+        q.cut_right(10.0);
+        ui.text(title, rect(q.x, q.y + 9.0, q.w, 20.0), 13.5, 400, c.text);
+        ui.text(name(bar.start_button), rect(q.x, q.y + 29.0, q.w, 18.0), 12.0, 400, c.faint);
+        if saved {
+            let forget = Act::Set(Rc::new(|c| {
+                c.bar.icons.remove(super::bar::START);
+                if c.bar.start_button == StartButton::Picture {
+                    c.bar.start_button = StartButton::Smooth;
+                }
+            }));
+            let remove = ui.icon_button(controls.cut_right(36.0).center(32.0, 32.0), g::CLOSE, tr("Remove"), forget);
+            remove.tip = Some(tr("Remove").into());
+            remove.detail = title.into();
+            controls.cut_right(6.0);
+        }
+        let label = tr("Choose");
+        let w = (ui.p.measure(label, 13.0, 600) + 48.0).min(controls.w - 202.0);
+        let choose = ui.button(controls.cut_right(w).center(w, 32.0), Some(g::FOLDER), label, Kind::Normal, Act::ChooseIcon(super::bar::START.into()));
+        choose.detail = title.into();
+        choose.tip = Some(tr("Change icon…").into());
+        controls.cut_right(10.0);
+        let tray = controls.inset(0.0, 7.0);
+        ui.p.fill(tray, 12.0, c.well);
+        let choices = StartButton::ALL.iter().copied().filter(|i| *i != StartButton::Hidden && (saved || *i != StartButton::Picture));
+        let cells = tray.inset(3.0, 3.0).columns(choices.clone().count(), 3.0);
+        for (style, cell) in choices.zip(cells) {
+            let on = style == bar.start_button;
+            if on {
+                ui.p.fill(cell, 9.5, c.raised);
+                ui.p.fill(rect(cell.cx() - 5.0, cell.bottom() - 3.5, 10.0, 2.0), 1.0, c.accent);
+            }
+            let draw = crate::ui::start_icon(ui.st, style);
+            draw_sprite(ui.p, &c, &draw, cell.center(28.0, 28.0).offset(0.0, -1.0));
+            let spot = ui.spot(cell, name(style), 9.5, Act::Set(Rc::new(move |c| c.bar.start_button = style)));
+            spot.role = Role::Radio(on);
+            spot.detail = title.into();
+            spot.tip = Some(name(style).into());
+        }
+    }
+    fn active_mark(&mut self, selected: ActiveMark) {
+        if !self.wanted(tr("Active app"), tr("Glow")) {
+            return;
+        }
+        let row = self.a.cut_top(70.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let title = tr("Active app");
+        let ui = &mut self.ui;
+        let c = ui.c;
+        ui.p.fill(row, ROW_RADIUS, c.card);
+        let mut q = row.inset(ROW_PAD, 0.0);
+        let tray = q.cut_right(q.w * 0.65).inset(0.0, 7.0);
+        q.cut_right(10.0);
+        ui.text(title, q, 13.5, 400, c.text);
+        ui.p.fill(tray, 12.0, c.well);
+        let cells = tray.inset(3.0, 3.0).columns(ActiveMark::ALL.len(), 3.0);
+        for (style, cell) in ActiveMark::ALL.iter().copied().zip(cells) {
+            let label = match style {
+                ActiveMark::Standard => tr("Normal"),
+                ActiveMark::Glow => tr("Glow"),
+                ActiveMark::Beam => tr("Beam"),
+                ActiveMark::Dot => tr("Dot"),
+            };
+            let on = style == selected;
+            if on {
+                ui.p.fill(cell, 9.5, c.raised);
+            }
+            ui.center(label, rect(cell.x + 3.0, cell.y + 2.0, cell.w - 6.0, 23.0), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+            let r = super::bar::active_mark(ui.p, style, cell.cx(), cell.bottom() - 10.0, c.accent);
+            ui.p.fill(r, r.h / 2.0, c.accent);
+            let spot = ui.spot(cell, label, 9.5, Act::Set(Rc::new(move |c| c.bar.active_mark = style)));
+            spot.role = Role::Radio(on);
+            spot.detail = title.into();
+        }
+    }
+    fn icon_pack(&mut self) {
+        if !self.wanted(tr("Icon pack"), tr("Choose a folder with icons named after apps")) {
+            return;
+        }
+        let row = self.a.cut_top(110.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let ui = &mut self.ui;
+        let st = ui.st;
+        let saved = st.cfg.bar.icon_pack.as_ref();
+        let path = st.draft(Field::Pack).trim();
+        let changed = !path.is_empty() && saved.is_none_or(|p| p.folder != path);
+        ui.p.fill(row, ROW_RADIUS, ui.c.card);
+        let mut body = row.inset(ROW_PAD, 8.0);
+        let mut head = body.cut_top(44.0);
+        let title = tr("Icon pack");
+        let mut label = title.to_string();
+        let mut sub = tr("Choose a folder with icons named after apps").to_owned();
+        if let Some(pack) = saved {
+            if let Some(name) = std::path::Path::new(&pack.folder).file_name() {
+                label.push_str(&format!("  ·  {}", name.to_string_lossy()));
+            }
+            sub = if st.pack.is_empty() { tr("Could not read the icon pack").to_owned() } else { tr("Matched apps · {}").replace("{}", &format!("{} / {}", st.pack_matches, st.apps.len())) };
+            let reset = tr("Restore previous icons");
+            ui.icon_button(head.cut_right(36.0).center(32.0, 32.0), g::CLOSE, reset, Act::RemovePack).tip = Some(reset.into());
+            if !changed && !path.is_empty() {
+                let refresh = tr("Refresh");
+                ui.icon_button(head.cut_right(36.0).center(32.0, 32.0), g::REFRESH, refresh, Act::Submit(Field::Pack)).tip = Some(refresh.into());
+            }
+            head.cut_right(8.0);
+            for path in st.pack_preview.iter().rev() {
+                let r = head.cut_right(36.0).center(30.0, 30.0);
+                if let Some(icon) = st.icon(path) {
+                    ui.p.image_fit(&icon, r, 1.0);
+                }
+            }
+        }
+        ui.text(&label, head.cut_top(23.0), 13.5, 600, ui.c.text);
+        ui.text(&sub, head, 12.0, 400, ui.c.dim);
+        body.cut_top(7.0);
+        if changed {
+            let apply = tr("Apply");
+            let w = ui.p.measure(apply, 13.0, 600) + 30.0;
+            ui.button(body.cut_right(w), None, apply, Kind::Primary, Act::Submit(Field::Pack)).detail = title.into();
+            body.cut_right(8.0);
+        }
+        let choose = tr("Choose");
+        let w = ui.p.measure(choose, 13.0, 600) + 52.0;
+        ui.button(body.cut_right(w), Some(g::FOLDER), choose, Kind::Normal, Act::ChoosePack).detail = title.into();
+        body.cut_right(8.0);
+        ui.field(body, Field::Pack, tr("Paste a folder path"), None, 13.0);
+    }
+    fn avatar(&mut self, title: &str, sub: &str, clear: Option<(&str, Act)>) {
+        let label = tr("Choose");
+        let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
+        let Some(mut q) = self.row(title, sub, w + if clear.is_none() { 46.0 } else { 88.0 }) else { return };
+        if let Some((hint, act)) = clear {
+            self.ui.icon_button(q.cut_right(36.0).center(32.0, 32.0), g::CLOSE, hint, act).tip = Some(hint.into());
+            q.cut_right(6.0);
+        }
+        self.ui.button(q.cut_right(w).center(w, 32.0), None, label, Kind::Normal, Act::ChooseAvatar).detail = title.into();
+        if let Some(photo) = self.ui.st.avatar() {
+            let pic = q.cut_right(46.0).center(30.0, 30.0);
+            self.ui.p.image(&photo, pic, 15.0, 1.0);
+        }
+    }
     fn section(&mut self, s: &'static str) {
         if let Some(f) = &mut self.find {
             f.section = s;
@@ -262,6 +448,9 @@ impl List<'_, '_, '_> {
 }
 
 macro_rules! picks {
+    ($cur:expr, bar.start_style.$b:ident; $($label:expr => $val:expr),+ $(,)?) => {
+        &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.bar.start_style.$b = $val) as Change)),+]
+    };
     ($cur:expr, $a:ident . $b:ident; $($label:expr => $val:expr),+ $(,)?) => {
         &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.$a.$b = $val) as Change)),+]
     };
@@ -322,7 +511,10 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "tools.file_manager",
             "tools.settings",
         ],
+        Page::StartButton => &["bar.start_style", "bar.start_button"],
         Page::Look => &[
+            "bar.glass_fallback",
+            "bar.active_mark",
             "look.theme",
             "look.glass",
             "look.tint",
@@ -433,7 +625,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.all_apps",
             "search.apps_as",
             "search.folders",
-            "bar.start_button",
+            "general.use_initial",
         ],
         Page::Alerts => &[
             "alerts.do_not_disturb",
@@ -479,6 +671,7 @@ fn page_rows(l: &mut List, p: Page) {
     match p {
         Page::General => general(l),
         Page::Look => look(l),
+        Page::StartButton => button_page(l),
         Page::Bar => bar(l),
         Page::Islands => islands(l),
         Page::Apps => apps(l),
@@ -528,9 +721,103 @@ fn stand_ins(l: &mut List) {
     }
 }
 
+fn button_page(l: &mut List) {
+    let st = l.ui.st;
+    let b = &st.cfg.bar.start_style;
+    l.start_icon();
+    if st.cfg.general.win_key {
+        l.toggle(tr("No button"), tr("The Windows key still opens Start"), st.cfg.bar.start_button == StartButton::Hidden, |c| {
+            c.bar.start_button = if c.bar.start_button == StartButton::Hidden { StartButton::Smooth } else { StartButton::Hidden };
+        });
+    }
+    l.section(tr("Motion"));
+    if l.wanted(tr("Motion"), tr("Spin")) {
+        let r = l.a.cut_top(88.0).inset(0.0, 3.0);
+        if !l.dry {
+            let ui = &mut l.ui;
+            let c = ui.c;
+            ui.p.fill(r, ROW_RADIUS, c.card);
+            let mut rows = r.inset(5.0, 5.0);
+            for chunk in StartMotion::ALL.chunks(4) {
+                let cells = rows.cut_top(38.0).inset(0.0, 1.5).columns(4, 4.0);
+                for (&style, cell) in chunk.iter().zip(cells) {
+                    let label = match style {
+                        StartMotion::Auto => tr("Auto"),
+                        StartMotion::Turn => tr("Quarter turn"),
+                        StartMotion::Spin => tr("Spin"),
+                        StartMotion::Hop => tr("Hop"),
+                        StartMotion::Pulse => tr("Pulse"),
+                        StartMotion::Swing => tr("Swing"),
+                        StartMotion::Flip => tr("Flip"),
+                        StartMotion::Off => tr("Off"),
+                    };
+                    let on = style == b.motion;
+                    if on {
+                        ui.p.fill(cell, 10.0, c.accent.alpha(0.17));
+                    }
+                    ui.center(label, cell.inset(4.0, 0.0), 13.0, if on { 600 } else { 400 }, if on { c.accent } else { c.text });
+                    let spot = ui.spot(cell, label, 10.0, Act::Set(Rc::new(move |c| c.bar.start_style.motion = style)));
+                    spot.role = Role::Radio(on);
+                    spot.detail = tr("Motion").into();
+                }
+            }
+        }
+    }
+    if !st.moves() && st.cfg.look.animations == Animations::Windows {
+        l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
+    }
+    l.pick(tr("Speed"), "", picks!(b.speed, bar.start_style.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+    l.pick(tr("Intensity"), "", picks!(b.amount, bar.start_style.amount; tr("Subtle") => StartAmount::Subtle, tr("Normal") => StartAmount::Normal, tr("Strong") => StartAmount::Strong));
+    l.section(tr("Appearance"));
+    for (label, value, text, slide) in [
+        (tr("Size"), (b.size_percent as f32 - 70.0) / 55.0, format!("{}%", b.size_percent), Slide::StartSize),
+        (tr("Vertical offset"), (b.offset_y as f32 + 3.0) / 6.0, format!("{} px", b.offset_y), Slide::StartOffset),
+    ] {
+        l.amount(label, &text, value, slide);
+    }
+    l.pick(
+        tr("Background"),
+        "",
+        picks!(b.background, bar.start_style.background; tr("Off") => StartBack::Off, tr("Glass") => StartBack::Glass, tr("Tinted") => StartBack::Tinted, tr("Circle") => StartBack::Circle),
+    );
+    if let Some(q) = l.row(tr("Accent"), "", 324.0) {
+        let c = l.ui.c;
+        let colors = ["", "#60a5fa", "#a78bfa", "#e879f9", "#fb7185", "#ff9548", "#facc15", "#4ade80", "#22cfcf", "#f4f6ff"];
+        for (hex, r) in colors.into_iter().zip(rect(q.right() - 322.0, q.cy() - 15.0, 322.0, 30.0).columns(colors.len(), 2.0)) {
+            let col = smooth_core::color::Color::parse(hex).unwrap_or(c.accent);
+            let on = b.color == hex;
+            l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+            if hex.is_empty() {
+                l.ui.center("A", r, 11.0, 600, c.on_accent);
+            }
+            if on {
+                l.ui.p.ring(r.cx(), r.cy(), 12.5, 1.8, 1.0, c.text, c.text);
+            }
+            let label = if hex.is_empty() { tr("Automatic") } else { hex };
+            let s = l.ui.spot(r, label, 14.0, Act::Set(Rc::new(move |c| c.bar.start_style.color = hex.into())));
+            s.role = Role::Radio(on);
+            s.detail = tr("Accent").into();
+            s.tip = Some(label.into());
+        }
+    }
+    l.toggle(tr("Glow"), "", b.glow, |c| c.bar.start_style.glow ^= true);
+    l.toggle(tr("Magnify on hover"), "", b.magnify, |c| c.bar.start_style.magnify ^= true);
+}
+
 fn look(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
+    l.section(tr("Apps"));
+    if l.find.is_none() {
+        l.start_icon();
+    }
+    l.icon_pack();
+    if cfg.bar.icon_pack.is_some() {
+        l.toggle(tr("Glass for missing icons"), tr("Style the Windows icon when the pack has no match"), cfg.bar.glass_fallback, |c| c.bar.glass_fallback ^= true);
+    }
+    if cfg.bar.marks != Marks::None {
+        l.active_mark(cfg.bar.active_mark);
+    }
     l.section(tr("Glass"));
     // What would change nothing is not there, and the reason is.
     let own = st.contrast.is_none();
@@ -993,18 +1280,15 @@ fn search(l: &mut List) {
         l.toggle("Everything", tr("While that program is running, it finds the files, on all disks"), cfg.search.everything, |c| c.search.everything ^= true);
     }
     l.section(tr("Start"));
-    let look = |to: StartButton| Act::Set(Rc::new(move |c: &mut Config| c.bar.start_button = to));
-    let now = cfg.bar.start_button;
-    let mut buttons = vec![
-        (smooth_core::APP.to_string(), now == StartButton::Smooth, look(StartButton::Smooth)),
-        (tr("Squares").into(), now == StartButton::Squares, look(StartButton::Squares)),
-        // Choosing it again is the way to another one.
-        (tr("Picture…").into(), now == StartButton::Picture, Act::ChooseIcon(super::bar::START.into())),
-    ];
-    if cfg.general.win_key {
-        buttons.push((tr("No button").into(), now == StartButton::Hidden, look(StartButton::Hidden)));
+    let custom = !cfg.general.avatar.is_empty();
+    let auto = !custom && l.ui.st.user_picture.is_some();
+    let clear = custom.then(|| (tr("Remove"), Act::Set(Rc::new(|c| c.general.avatar.clear()))));
+    let sub = if auto && !cfg.general.use_initial { tr("As in Windows") } else { "" };
+    l.avatar(tr("Profile picture"), sub, clear);
+    if auto {
+        l.toggle(tr("Use initial"), "", cfg.general.use_initial, |c| c.general.use_initial ^= true);
     }
-    l.choose(tr("Start button"), if now == StartButton::Hidden && cfg.general.win_key { tr("The Windows key still opens Start") } else { "" }, &buttons);
+    l.button(tr("Start button"), "", tr("Appearance"), Act::Open(What::Settings(Page::StartButton)));
     l.toggle(tr("Use the Start menu of Windows"), if cfg.general.search_key { tr("Win+S still opens this one") } else { "" }, cfg.search.windows_start, |c| c.search.windows_start ^= true);
     // Floating panels are at their buttons, and so is Start then.
     let places = [(tr("At the pill"), StartAt::Pill), (tr("In the middle"), StartAt::Middle), (tr("At its button"), StartAt::Button)];
@@ -1315,6 +1599,8 @@ mod tests {
         // What people have put together themselves, or what is not on a page at all.
         let stays = [
             "general.name",
+            "general.avatar",
+            "bar.icon_pack",
             "general.welcomed",
             "games.exes",
             "bar.pins",

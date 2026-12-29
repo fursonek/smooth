@@ -157,7 +157,7 @@ pub fn draw(ui: &mut Ui) {
     let me = foot.cut_left((foot.w - 40.0 * buttons.len() as f32).min(260.0));
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
     let name = Some(st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&st.user);
-    match st.user_picture.as_ref().and_then(|p| st.icon(p)) {
+    match st.avatar() {
         Some(b) => ui.p.image(&b, pic, 15.0, 1.0),
         None => {
             ui.p.fill(pic, 15.0, c.accent);

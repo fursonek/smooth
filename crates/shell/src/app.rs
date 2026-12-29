@@ -1,6 +1,6 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
-use crate::icons::FACE;
+use crate::icons::{FACE, GLASS};
 use crate::jobs::{self, Link, Loader, Msg};
 use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
@@ -565,6 +565,9 @@ impl App {
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
+        if let Some(pack) = &a.st.cfg.bar.icon_pack {
+            jobs::icon_pack(&a.link, Some(pack.folder.clone()), 0);
+        }
         Ok(a)
     }
 
@@ -722,7 +725,8 @@ impl App {
         for k in wanted {
             // Remember that it is on its way, or it would be asked for with every repaint.
             if self.st.icons.borrow_mut().insert(k.clone(), None).is_none() {
-                let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
+                let id = k.strip_prefix(GLASS).unwrap_or(&k);
+                let window = self.st.tasks.iter().find(|t| t.id == id).and_then(|t| t.windows.first().copied());
                 self.to.loader.load(k, window);
             }
         }
@@ -1660,6 +1664,11 @@ impl App {
                 if st.icons.borrow().len() > 500 {
                     st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
                 }
+                if p.is_none() && st.cfg.bar.icon_pack.as_ref().is_some_and(|pack| std::path::Path::new(&k).starts_with(&pack.folder)) {
+                    st.bad_pack_images.insert(k.clone());
+                } else {
+                    st.bad_pack_images.remove(&k);
+                }
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
             }
@@ -1690,10 +1699,11 @@ impl App {
                 let new = new.filter(|a| !first || matches!(st.icons.borrow().get(&a.id), Some(None)));
                 let other: Vec<String> = gone.chain(new).map(|a| a.id.clone()).collect();
                 if !other.is_empty() {
-                    st.icons.borrow_mut().retain(|k, _| !other.contains(k));
+                    st.icons.borrow_mut().retain(|k, _| !other.contains(k) && !k.strip_prefix(GLASS).is_some_and(|id| other.iter().any(|a| a == id)));
                     self.dirty |= topic::ICONS;
                 }
                 st.apps = v;
+                st.measure_pack();
                 self.mend_pins();
                 self.windows();
                 self.refresh_search();
@@ -1708,6 +1718,8 @@ impl App {
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
                 st.icons.borrow_mut().remove(&id);
+                st.icons.borrow_mut().remove(&format!("{GLASS}{id}"));
+                st.measure_pack();
                 let bar = st.pins().contains(&id).then(|| st.pins().to_vec());
                 if st.cfg.bar.start_pins.as_ref().is_some_and(|v| v.contains(&id)) || bar.is_some() {
                     self.set(|c| {
@@ -1833,12 +1845,54 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
-            Msg::ChosenIcon(id, path) => self.set(move |c| {
-                c.bar.icons.insert(id.clone(), path.clone());
-                if id == crate::views::bar::START {
-                    c.bar.start_button = StartButton::Picture;
+            Msg::ChosenIcon(id, path) => {
+                st.icons.borrow_mut().remove(&path);
+                self.set(move |c| {
+                    if id == crate::views::bar::START {
+                        c.bar.icons.insert(id, path);
+                        c.bar.start_button = StartButton::Picture;
+                    } else {
+                        c.bar.chosen_icons_mut().insert(id, path);
+                    }
+                });
+                self.dirty |= topic::ICONS;
+            }
+            Msg::Avatar(path, Some(p)) => {
+                st.icons.borrow_mut().insert(format!("avatar:{path}"), Some(Bitmap::new(p.w, p.h, p.bgra)));
+                self.set(move |c| c.general.avatar = path);
+                self.dirty |= topic::ICONS;
+            }
+            Msg::Avatar(_, None) => self.say(tr("That did not work"), tr("Picture")),
+            Msg::IconPack { folder, pack, request } => {
+                let same = st.cfg.bar.icon_pack.as_ref().is_some_and(|p| p.folder.trim_end_matches(['/', '\\']).eq_ignore_ascii_case(folder.trim_end_matches(['/', '\\'])));
+                let startup = request == 0;
+                // A slow read cannot undo a more recent choice. A cancelled dialog still allows startup.
+                if (startup && (!same || !st.pack.is_empty())) || (!startup && request != st.pack_request) {
+                    return;
                 }
-            }),
+                let pack = match pack {
+                    Ok(p) if !p.is_empty() => p,
+                    result => {
+                        if !startup {
+                            let reason = if result.is_err() { tr("Could not read the icon pack") } else { tr("No supported icons in this folder") };
+                            self.say(tr("Icon pack"), reason);
+                        }
+                        return;
+                    }
+                };
+                st.loaded_pack = Some(folder.clone());
+                st.pack = pack;
+                st.bad_pack_images.clear();
+                st.measure_pack();
+                if !startup {
+                    st.drafts.insert(Field::Pack, TextBox::new(&folder));
+                    st.icons.borrow_mut().retain(|key, _| !key.starts_with(GLASS) && !std::path::Path::new(key).starts_with(&folder));
+                }
+                if !same {
+                    self.set(|c| c.bar.icon_pack = Some(smooth_core::config::IconPack { folder, ..Default::default() }));
+                }
+                self.dirty |= topic::ICONS | topic::APPS | topic::SEARCH | topic::EDIT;
+            }
             Msg::ChosenTool(t, path) => self.set(move |c| *c.tools.slot(t) = path.clone()),
             Msg::Kept(Ok(())) => self.say(tr("The settings are saved"), ""),
             Msg::Kept(Err(e)) => self.say(tr("That did not work"), &e),
@@ -2288,9 +2342,12 @@ impl App {
             let lately = st.closed.iter().map(String::as_str).chain(st.screen.lately()).filter(known);
             tasks.extend(smooth_core::tasks::recent(&tasks, lately, st.cfg.bar.recent.into()));
         }
-        for t in smooth_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.id.contains(":\\") && st.icons.borrow().contains_key(&t.id)) {
-            // Its picture was looked for while there was no window to ask.
-            self.to.loader.load(t.id.clone(), t.windows.first().copied());
+        for t in smooth_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.id.contains(":\\")) {
+            for key in [t.id.clone(), format!("{GLASS}{}", t.id)] {
+                if st.icons.borrow().contains_key(&key) {
+                    self.to.loader.load(key, t.windows.first().copied());
+                }
+            }
         }
         if tasks != st.tasks || list != st.wins {
             self.dirty |= topic::APPS;
@@ -2691,6 +2748,8 @@ impl App {
             What::Settings(_) => {
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
+                self.st.user_picture = util::account_picture();
+                self.st.drafts.insert(Field::Pack, TextBox::new(c.bar.icon_pack.as_ref().map_or("", |p| &p.folder)));
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
@@ -3383,7 +3442,29 @@ impl App {
             self.looks = 0;
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
+        let folder = now.bar.icon_pack.as_ref().map(|p| &p.folder);
+        // A config import or external edit can also switch the pack.
+        if was.bar.icon_pack.as_ref().map(|p| &p.folder) != folder && (folder.is_none() || self.st.loaded_pack.as_ref() != folder) {
+            self.st.pack_request += 1;
+            self.st.loaded_pack = None;
+            self.st.pack = Default::default();
+            self.st.measure_pack();
+            self.st.bad_pack_images.clear();
+            self.st.icons.borrow_mut().retain(|key, _| !key.starts_with(GLASS));
+            self.st.drafts.remove(&Field::Pack);
+            if let Some(path) = folder {
+                self.st.drafts.insert(Field::Pack, TextBox::new(path));
+                jobs::icon_pack(&self.link, Some(path.clone()), 0);
+            }
+        }
+        if was.bar.icons != now.bar.icons
+            || was.bar.icon_pack != now.bar.icon_pack
+            || was.bar.glass_fallback != now.bar.glass_fallback
+            || was.bar.start_style.magnify != now.bar.start_style.magnify
+            || was.bar.magnify != now.bar.magnify
+            || was.bar.growth != now.bar.growth
+            || was.bar.icon_size != now.bar.icon_size
+        {
             self.after(Tick::Restyle, 0);
         }
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {

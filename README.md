@@ -140,6 +140,52 @@ If a message shows twice, as a banner of Windows and in the pill, choose one of 
 switch on *Hide the banners of Windows*. To keep the banners, set *Show new ones* to *Off*. If you turn off the banners of an app in Windows itself,
 leave its notifications in the notification center on: Smooth reads them there.
 
+## Personalisation
+
+**Move Settings** by dragging the logo, page title or empty header space. Press Esc while dragging to undo
+the move. The panel keeps its position across pages during the session.
+
+**Personalise your apps** in *Settings → Appearance*. Under *Start icon*, pick Smooth, Squares, Windows, Grid or Bloom,
+or choose a PNG, ICO, JPEG, WebP or BMP file. Keep the file in place. If it becomes unavailable, the Smooth mark
+appears instead. Selecting a built-in icon keeps the last picture available. The × forgets it and leaves the file intact.
+
+In *Settings → Start button*, press *Play* to try an effect on the header sample and the bar without opening Start.
+*Auto* gives Smooth a quarter turn, flips Windows, pulses Grid, spins Bloom and makes a custom picture hop.
+Choose an effect to use it for every icon or select *Off*. The Animations setting in Appearance applies to Start too.
+The button has its own speed, intensity, size, vertical offset, backdrop, accent and glow. The accent colours the
+Smooth and Windows marks and the light behind full-colour pictures. Hover magnification follows the bar setting
+and can be disabled separately for Start. The reset arrow keeps your icon and your saved picture.
+
+When marks are enabled, use *Active app* to choose the usual indicator, a softly lit
+dot (*Glow*), a thin bar of light (*Beam*) or a plain *Dot*. Each option shows a sample in your accent colour.
+Start shows your local Windows account picture when available. Under *Settings → Start and search*, choose
+your own picture or turn on *Use initial*. The × removes a custom picture and restores the previous setting.
+
+**Icon packs** live in *Settings → Appearance*. Choose a folder or paste its path and press Enter.
+Smooth reads PNG, ICO, WebP, JPEG and BMP files in that folder and its immediate subfolders. For example,
+`Calculator.png` matches Calculator and `visual-studio-code.png` matches Visual Studio Code.
+The app ID, display name and program filename without its extension take precedence over looser matches.
+The count shows how many listed apps match a filename or alias.
+
+*Glass for missing icons* works with any active pack. When a picture is absent or unreadable, Smooth places
+the app's Windows icon on a rounded tile tinted to suit the logo. Square badges fill the tile. It draws only
+the icons you need, on a worker thread, and keeps the results in memory. No files are written into your pack.
+Turn it off to use your previous icons and Windows defaults for unmatched apps. The choice follows you
+when you switch packs.
+
+A pack can include an optional `icons.toml` in its root to map additional names or Windows app IDs to pictures
+inside it. Multiple names can share one picture.
+
+```toml
+[icons]
+"Microsoft.VisualStudioCode" = "Apps/editor.png"
+"Code" = "Apps/editor.png"
+```
+
+New apps use the current pack automatically. After editing the folder, use the refresh arrow to reread it.
+Changes made with *Change icon* take priority for the current pack. The × restores your previous choices.
+Switching or removing a pack clears its temporary overrides and leaves the original files intact.
+
 ## Your taskbar always comes back
 
 Replacing a part of the system is only acceptable if it can never leave you without one.

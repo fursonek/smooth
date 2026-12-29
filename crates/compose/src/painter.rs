@@ -277,11 +277,25 @@ impl<'a> Painter<'a> {
     fn brush(&self, col: Color) -> Option<ID2D1SolidColorBrush> {
         unsafe { self.dc.CreateSolidColorBrush(&c(col), None).ok() }
     }
+    fn stops(&self, stops: &[(f32, Color)]) -> Option<ID2D1GradientStopCollection> {
+        let s: Vec<_> = stops.iter().map(|s| D2D1_GRADIENT_STOP { position: s.0, color: c(s.1) }).collect();
+        unsafe { self.dc.cast::<ID2D1RenderTarget>().ok()?.CreateGradientStopCollection(&s, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).ok() }
+    }
     fn gradient(&self, stops: &[(f32, Color)], a: (f32, f32), b: (f32, f32)) -> Option<ID2D1LinearGradientBrush> {
         unsafe {
-            let s: Vec<_> = stops.iter().map(|s| D2D1_GRADIENT_STOP { position: s.0, color: c(s.1) }).collect();
-            let col = self.dc.cast::<ID2D1RenderTarget>().ok()?.CreateGradientStopCollection(&s, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).ok()?;
+            let col = self.stops(stops)?;
             self.dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(a.0, a.1), endPoint: v2(b.0, b.1) }, None, &col).ok()
+        }
+    }
+    /// A pool of light fading to transparent at the edge of the ellipse.
+    pub fn glow(&self, a: Rect, color: Color) {
+        let Some(stops) = self.stops(&[(0.0, color), (0.5, color.alpha(color.a * 0.34)), (1.0, color.alpha(0.0))]) else { return };
+        let center = v2(a.cx(), a.cy());
+        let brush = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center, gradientOriginOffset: v2(0.0, 0.0), radiusX: a.w / 2.0, radiusY: a.h / 2.0 };
+        unsafe {
+            if let Ok(b) = self.dc.CreateRadialGradientBrush(&brush, None, &stops) {
+                self.dc.FillEllipse(&D2D1_ELLIPSE { point: center, radiusX: brush.radiusX, radiusY: brush.radiusY }, &b);
+            }
         }
     }
     pub fn fill(&self, a: Rect, radius: f32, col: Color) {

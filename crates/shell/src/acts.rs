@@ -62,6 +62,16 @@ fn brings_nothing(a: &Act) -> bool {
 }
 
 impl App {
+    /// Play on the pinned settings sample and on the actual button, without
+    /// opening Start or stealing keyboard focus from the settings window.
+    fn preview_start(&mut self, at: At) {
+        for screen in self.screens.iter_mut().filter(|s| s.m.id == at.monitor) {
+            for slot in [at.slot, Slot::Bar(smooth_core::config::Island::Apps)] {
+                let _ = screen.with(&self.st, self.motion, slot, |cx, s| s.page.start_animation(cx, None));
+            }
+        }
+    }
+
     /// Switch something of the network on or off. Answers from before that do not count.
     fn switch(&mut self, c: net::Cmd) {
         self.switched += 1;
@@ -238,12 +248,22 @@ impl App {
                     c.bar.profiles.extend(profile.map(|p| (id, p)));
                 });
             }
+            Act::ChooseAvatar => {
+                self.close(false);
+                jobs::choose_avatar(&self.link);
+            }
+            Act::ChoosePack => {
+                self.close(false);
+                self.st.pack_request += 1;
+                jobs::icon_pack(&self.link, None, self.st.pack_request);
+            }
+            Act::RemovePack => self.set(|c| c.bar.icon_pack = None),
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
             }
             Act::ResetIcon(id) => self.set(|c| {
-                c.bar.icons.remove(&id);
+                c.bar.chosen_icons_mut().remove(&id);
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
@@ -660,7 +680,16 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
-            Act::Set(f) => self.set(|c| f(c)),
+            Act::PreviewStart => self.preview_start(at),
+            Act::Set(f) => {
+                let effect = |b: &smooth_core::config::Bar| (b.start_button, b.start_style.motion, b.start_style.speed, b.start_style.amount);
+                let old = effect(&self.st.cfg.bar);
+                self.set(|c| f(c));
+                if old != effect(&self.st.cfg.bar) && self.panel() == Some(&What::Settings(Page::StartButton)) {
+                    self.preview_start(at);
+                }
+            }
+
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
@@ -903,6 +932,13 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Pack => {
+                if !text.trim_matches('"').is_empty() {
+                    self.st.pack_request += 1;
+                    jobs::icon_pack(&self.link, Some(text), self.st.pack_request);
+                    self.set_field(None);
+                }
+            }
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

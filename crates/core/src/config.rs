@@ -19,6 +19,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Mark under the active application. Inactive windows keep their normal dots.
+    ActiveMark { Standard, Glow, Beam, Dot }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -144,6 +148,60 @@ choice!(
     Saving { Windows, Always, Never }
 );
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
+choice!(StartMotion { Auto, Turn, Spin, Hop, Pulse, Swing, Flip, Off });
+choice!(StartBack { Off, Glass, Tinted, Circle });
+choice!(StartAmount { Normal, Subtle, Strong });
+
+/// Appearance and motion are local to Start. Resetting them leaves the chosen
+/// icon, the saved picture, the app pack and the other bar islands alone.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StartStyle {
+    pub motion: StartMotion,
+    pub speed: MotionSpeed,
+    pub amount: StartAmount,
+    pub background: StartBack,
+    pub color: String,
+    pub glow: bool,
+    pub magnify: bool,
+    pub size_percent: u8,
+    pub offset_y: i8,
+}
+impl Default for StartStyle {
+    fn default() -> Self {
+        Self {
+            motion: StartMotion::Auto,
+            speed: MotionSpeed::Normal,
+            amount: StartAmount::Normal,
+            background: StartBack::Off,
+            color: String::new(),
+            glow: false,
+            magnify: true,
+            size_percent: 100,
+            offset_y: 0,
+        }
+    }
+}
+impl StartStyle {
+    pub fn effect(&self, icon: StartButton) -> StartMotion {
+        if self.motion != StartMotion::Auto {
+            return self.motion;
+        }
+        match icon {
+            StartButton::Smooth | StartButton::Squares | StartButton::Hidden => StartMotion::Turn,
+            StartButton::Windows => StartMotion::Flip,
+            StartButton::Grid => StartMotion::Pulse,
+            StartButton::Bloom => StartMotion::Spin,
+            StartButton::Picture => StartMotion::Hop,
+        }
+    }
+    pub fn tint(&self, accent: Color) -> Color {
+        Color::parse(&self.color).unwrap_or(accent)
+    }
+    pub fn diameter(&self, app_size: f32) -> f32 {
+        (app_size * self.size_percent as f32 * 0.01).clamp(12.0, 36.0)
+    }
+}
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(
@@ -156,7 +214,7 @@ choice!(
 );
 choice!(
     /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.
-    StartButton { Smooth, Squares, Picture, Hidden }
+    StartButton { Smooth, Squares, Windows, Grid, Bloom, Picture, Hidden }
 );
 choice!(StartSize { Small, Normal, Large });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Own });
@@ -388,6 +446,8 @@ fn percent<'a, D: serde::Deserializer<'a>>(d: D) -> Result<f32, D::Error> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
+    pub avatar: String,
+    pub use_initial: bool,
     /// `auto`, or the code of one of the languages in `i18n`.
     pub language: String,
     pub name: String,
@@ -520,6 +580,11 @@ pub struct Bar {
     pub profiles: BTreeMap<String, Profile>,
     /// Start follows the bar until its first edit.
     pub start_button: StartButton,
+    pub start_style: StartStyle,
+    pub active_mark: ActiveMark,
+    pub icon_pack: Option<IconPack>,
+    /// Draw an app's Windows icon on glass when the selected pack has no picture.
+    pub glass_fallback: bool,
     pub start_pins: Option<crate::start::StartPins>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
@@ -543,7 +608,23 @@ pub struct OnScreen {
     pub without: Vec<Island>,
 }
 
+/// A folder is an overlay. Changes made while trying it stay separate from the original icons.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IconPack {
+    pub folder: String,
+    pub overrides: BTreeMap<String, String>,
+}
+
 impl Bar {
+    pub fn chosen_icons(&self) -> &BTreeMap<String, String> {
+        self.icon_pack.as_ref().map_or(&self.icons, |p| &p.overrides)
+    }
+
+    pub fn chosen_icons_mut(&mut self) -> &mut BTreeMap<String, String> {
+        self.icon_pack.as_mut().map_or(&mut self.icons, |p| &mut p.overrides)
+    }
+
     pub const ALL_DRIVES: &'static str = "all";
     /// The drives the disk island is about. One that is not there may come back; until then it is the first.
     pub fn drives<'a, T>(&self, all: &'a [T], letter: impl Fn(&T) -> char) -> &'a [T] {
@@ -733,6 +814,12 @@ impl Bar {
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
+        let button = &mut self.start_style;
+        button.size_percent = button.size_percent.clamp(70, 125);
+        button.offset_y = button.offset_y.clamp(-3, 3);
+        if Color::parse(&button.color).is_none() {
+            button.color.clear();
+        }
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
     }
 }
@@ -1017,6 +1104,8 @@ impl Default for General {
     fn default() -> Self {
         Self {
             language: crate::i18n::AUTO.into(),
+            avatar: String::new(),
+            use_initial: false,
             name: String::new(),
             size: 100.0,
             replace_taskbar: true,
@@ -1101,6 +1190,10 @@ impl Default for Bar {
             always_show: vec![],
             icons: BTreeMap::new(),
             start_button: StartButton::Smooth,
+            start_style: StartStyle::default(),
+            active_mark: ActiveMark::Standard,
+            icon_pack: None,
+            glass_fallback: true,
             profiles: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
@@ -1271,6 +1364,25 @@ impl Config {
             ai: section(&t, "ai"),
             tools: section(&t, "tools"),
         };
+        // Early builds offered just a switch. A saved style always wins.
+        if let Some(bar) = t.get("bar").and_then(toml::Value::as_table) {
+            if !bar.contains_key("active_mark") && bar.get("highlight_active").and_then(toml::Value::as_bool) == Some(true) {
+                c.bar.active_mark = ActiveMark::Glow;
+            }
+        }
+        // The preview build stored the style under the key now used for the button itself.
+        if let Some(bar) = t.get("bar").and_then(toml::Value::as_table) {
+            if let Some(style) = bar.get("start_button").filter(|v| v.is_table()) {
+                c.bar.start_style = style.clone().try_into().unwrap_or_default();
+                c.bar.start_button = match bar.get("start_icon").and_then(toml::Value::as_str) {
+                    Some("custom") => StartButton::Picture,
+                    _ => bar.get("start_icon").and_then(|v| v.clone().try_into().ok()).unwrap_or_default(),
+                };
+                if let Some(p) = bar.get("start_image").and_then(toml::Value::as_str).filter(|p| !p.is_empty()) {
+                    c.bar.icons.insert("start:".into(), p.to_owned());
+                }
+            }
+        }
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
             c.bar.put(Island::ShowDesktop, Some(Zone::Right));
@@ -1488,6 +1600,97 @@ mod tests {
             assert_eq!(Config::given(t), None, "{t:?}");
         }
         assert_eq!(Config::given("[bar]\nhide = \"always\"").unwrap().bar.hide, Hide::Always);
+    }
+
+    #[test]
+    fn start_style_defaults_follow_the_icon_and_preserve_explicit_choices() {
+        let mut cfg = Config::parse("[bar]\nstart_button = 'grid'\n[bar.start_style]\nsize_percent = 250\noffset_y = -12\ncolor = 'bad value'");
+        let b = &mut cfg.bar.start_style;
+        assert_eq!((b.size_percent, b.offset_y), (125, -3));
+        assert!(b.color.is_empty() && b.magnify);
+        assert_eq!(b.diameter(32.0), 36.0);
+        assert_eq!(b.effect(StartButton::Grid), StartMotion::Pulse);
+        assert_eq!(b.effect(StartButton::Smooth), StartMotion::Turn);
+        assert_eq!(b.effect(StartButton::Picture), StartMotion::Hop);
+        b.background = StartBack::Circle;
+        b.color = "#ffd176".into();
+        b.glow = true;
+        for &motion in StartMotion::ALL {
+            cfg.bar.start_style.motion = motion;
+            if motion != StartMotion::Auto {
+                assert!(StartButton::ALL.iter().all(|i| cfg.bar.start_style.effect(*i) == motion));
+            }
+            let saved = Config::parse(&toml::to_string_pretty(&cfg).unwrap());
+            assert_eq!(saved, cfg);
+        }
+        cfg.bar.start_style = StartStyle::default();
+        assert_eq!(cfg.bar.start_button, StartButton::Grid);
+    }
+
+    #[test]
+    fn start_buttons_are_separate_from_packs_and_the_active_window_mark() {
+        let mut cfg = Config::parse("[bar]\nhighlight_active = true");
+        assert_eq!(cfg.bar.start_button, StartButton::Smooth);
+        assert!(!cfg.bar.icons.contains_key("start:"));
+        cfg.bar.icons.insert("start:".into(), "mark.png".into());
+        cfg.bar.icon_pack = Some(IconPack { folder: "Pack".into(), ..Default::default() });
+        for &style in StartButton::ALL {
+            cfg.bar.start_button = style;
+            let text = toml::to_string_pretty(&cfg).unwrap();
+            let saved = Config::parse(&text);
+            assert_eq!(saved, cfg);
+            assert_eq!(saved.bar.active_mark, ActiveMark::Glow);
+        }
+        let old = Config::parse("[bar]\nstart_button = 'unknown'\nicon_size = 29.0");
+        assert_eq!(old.bar.start_button, StartButton::Smooth);
+        assert_eq!(old.bar.icon_size, 29.0);
+    }
+
+    #[test]
+    fn active_marks_preserve_the_old_switch_and_round_trip() {
+        let parse = |s: &str| Config::parse(&format!("[bar]\n{s}")).bar.active_mark;
+        assert_eq!(parse("highlight_active = true"), ActiveMark::Glow);
+        assert_eq!(parse("highlight_active = false"), ActiveMark::Standard);
+        assert_eq!(parse("active_mark = 'dot'\nhighlight_active = true"), ActiveMark::Dot);
+        assert_eq!(parse("active_mark = 'unknown'"), ActiveMark::Standard);
+        let mut c = Config::default();
+        for &mark in ActiveMark::ALL {
+            c.bar.active_mark = mark;
+            let text = toml::to_string_pretty(&c).unwrap();
+            assert!(!text.contains("highlight_active"));
+            assert_eq!(Config::parse(&text).bar.active_mark, mark);
+        }
+    }
+
+    #[test]
+    fn personalisation_is_optional_and_can_be_undone() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.glass_fallback);
+        c.bar.glass_fallback = false;
+        assert_eq!(c.bar.active_mark, ActiveMark::Standard);
+        assert!(c.bar.icon_pack.is_none() && c.general.avatar.is_empty());
+        assert!(!c.general.use_initial);
+        c.bar.icons.insert("editor".into(), "original.png".into());
+        c.general.avatar = "portrait.jpg".into();
+        c.bar.active_mark = ActiveMark::Glow;
+        c.bar.icon_pack = Some(IconPack { folder: "Pastel".into(), ..Default::default() });
+        c.bar.chosen_icons_mut().insert("editor".into(), "temporary.ico".into());
+        let mut loaded = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(loaded, c);
+        assert_eq!(loaded.bar.chosen_icons()["editor"], "temporary.ico");
+        loaded.bar.icon_pack = None;
+        assert_eq!(loaded.bar.chosen_icons()["editor"], "original.png");
+    }
+
+    #[test]
+    fn preview_style_migrates_without_changing_the_native_button() {
+        let cfg = Config::parse("[bar]\nstart_icon = 'custom'\nstart_image = 'logo.png'\n[bar.start_button]\nmotion = 'spin'");
+        assert_eq!(cfg.bar.start_button, StartButton::Picture);
+        assert_eq!(cfg.bar.icons["start:"], "logo.png");
+        assert_eq!(cfg.bar.start_style.motion, StartMotion::Spin);
+        let native = Config::parse("[bar]\nstart_button = 'hidden'\nmarks = 'lines'");
+        assert_eq!(native.bar.start_button, StartButton::Hidden);
+        assert_eq!(native.bar.marks, Marks::Lines);
     }
 
     #[test]

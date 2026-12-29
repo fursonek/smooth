@@ -7,7 +7,7 @@ use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Engine, Island, Layout, Several, StartButton, StartSize};
+use smooth_core::config::{ActiveMark, Agents, AppsAs, AtRest, Backing, Config, Engine, Island, Layout, Several, StartBack, StartButton, StartMotion, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
@@ -44,6 +44,48 @@ pub fn run(args: &[String]) -> Result<()> {
         crate::icons::LIGHT.store(has("light"), std::sync::atomic::Ordering::Relaxed);
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        // Exercise personalisation using explicit demo assets, never the live user's settings.
+        st.cfg.bar.active_mark = match val("mark") {
+            Some("glow") => ActiveMark::Glow,
+            Some("beam") => ActiveMark::Beam,
+            Some("dot") => ActiveMark::Dot,
+            None if has("highlight") => ActiveMark::Glow,
+            _ => ActiveMark::Standard,
+        };
+        st.cfg.bar.start_button = match val("start-icon") {
+            Some("windows") => StartButton::Windows,
+            Some("grid") => StartButton::Grid,
+            Some("bloom") => StartButton::Bloom,
+            _ => StartButton::Smooth,
+        };
+        if let Some(path) = val("start-image") {
+            st.cfg.bar.icons.insert(views::bar::START.into(), path.into());
+            st.cfg.bar.start_button = StartButton::Picture;
+        }
+        let button = &mut st.cfg.bar.start_style;
+        if let Some(name) = val("effect") {
+            button.motion = StartMotion::ALL.iter().copied().find(|x| format!("{x:?}").eq_ignore_ascii_case(name)).unwrap_or_default();
+        }
+        if let Some(name) = val("plate") {
+            button.background = StartBack::ALL.iter().copied().find(|x| format!("{x:?}").eq_ignore_ascii_case(name)).unwrap_or_default();
+        }
+        button.color = val("button-color").unwrap_or("").into();
+        button.glow = has("button-glow");
+        button.size_percent = val("button-size").and_then(|s| s.parse().ok()).unwrap_or(100);
+        button.offset_y = val("button-offset").and_then(|s| s.parse().ok()).unwrap_or(0);
+        st.cfg.repair();
+        st.user_picture = val("account-picture").map(str::to_owned);
+        st.cfg.general.use_initial = has("initial");
+        if let Some(path) = val("avatar") {
+            st.cfg.general.avatar = path.to_owned();
+        }
+        if let Some(path) = val("pack") {
+            st.cfg.bar.glass_fallback = !has("native-fallback");
+            st.pack = smooth_core::icon_pack::Pack::read(std::path::Path::new(path)).map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
+            st.measure_pack();
+            st.drafts.insert(Field::Pack, TextBox::new(path));
+            st.cfg.bar.icon_pack = Some(smooth_core::config::IconPack { folder: path.to_owned(), ..Default::default() });
+        }
         if has("12h") {
             st.cfg.general.clock = smooth_core::config::Clock::H12;
         }
@@ -134,6 +176,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        "dock" => What::Island(Island::Apps),
         "bar" => return Some(vec![]),
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
