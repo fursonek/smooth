@@ -2023,8 +2023,24 @@ impl App {
         !self.st.look.transparency || self.st.contrast.is_some() || self.st.cfg.look.glass == Glass::Solid
     }
     fn wallpaper_glass(&self) -> bool {
-        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && (!util::live_glass() || self.st.saving()))
+        match self.st.cfg.look.glass {
+            Glass::Wallpaper => true,
+            Glass::Live => !util::live_glass() || self.st.saving(),
+            Glass::Liquid => self.st.pal.liquid,
+            Glass::Solid => false,
+        }
     }
+    fn liquid_windows(&self) -> bool {
+        self.st.cfg.look.liquid_windows && self.st.pal.liquid && !self.st.saving() && util::live_glass()
+    }
+
+    fn update_glass_windows(&self, behind: &[isize]) {
+        let frames: Vec<_> = in_sight(&self.st.wins, behind).filter_map(|w| wins::glass_frame(w.hwnd)).collect();
+        for screen in &self.screens {
+            screen.window_frames(&frames);
+        }
+    }
+
     pub fn restyle(&mut self) {
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
@@ -2032,14 +2048,26 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
+        self.follow_windows();
+        if self.liquid_windows() {
+            self.update_glass_windows(&wins::behind_desktop());
+        }
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
         let glass = self.wallpaper_glass();
         // The accent colour needs the main screen only.
+        let liquid = self.st.pal.liquid && !self.st.saving();
         let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
         let v = self.screens.iter().take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
-        jobs::wallpaper(&self.link, v, glass);
+        let mode = if liquid {
+            jobs::WallMode::Optical
+        } else if glass {
+            jobs::WallMode::Frost
+        } else {
+            jobs::WallMode::AccentOnly
+        };
+        jobs::wallpaper(&self.link, v, mode);
     }
 
     /// The screens that get a bar. Notes on the way which ones there are to choose from.
@@ -2287,13 +2315,17 @@ impl App {
         }
         self.reserve();
     }
-    /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
-    fn reserve(&mut self) {
+    fn follow_windows(&self) {
         let c = &self.st.cfg;
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
         // too, to leave the window in front its buttons.
         let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
-        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        wins::FOLLOW.store(self.liquid_windows() || c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+    }
+    /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
+    fn reserve(&mut self) {
+        self.follow_windows();
+        let c = &self.st.cfg;
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
@@ -2472,6 +2504,9 @@ impl App {
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
+        if self.liquid_windows() {
+            self.update_glass_windows(&behind);
+        }
         let scaled = wins::scaled();
         self.reached.clear();
         for s in &self.screens {

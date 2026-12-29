@@ -674,6 +674,16 @@ pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> 
         seen(w).is_some_and(|q| q.left < r && q.right > l && q.top < b && q.bottom > t)
     }
 }
+/// Physical frame on the current desktop. Do not copy pixels or include our overlays.
+pub fn glass_frame(h: isize) -> Option<RECT> {
+    let w = hwnd(h);
+    unsafe {
+        if pid(w) == GetCurrentProcessId() || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || cloaked(w) {
+            return None;
+        }
+    }
+    seen(w)
+}
 /// Where a window is, without the invisible edges that are there to be grabbed.
 fn seen(w: HWND) -> Option<RECT> {
     let mut q = RECT::default();

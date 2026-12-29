@@ -53,6 +53,7 @@ pub struct Frame {
     geo: CompositionRoundedRectangleGeometry,
     shape: CompositionSpriteShape,
     line: f32,
+    lens: std::cell::RefCell<Option<Layer>>,
     /// Where it stands, and until when it can be seen if it is on its way out.
     at: Cell<Option<(Rect, Option<Instant>)>>,
 }
@@ -70,9 +71,50 @@ impl Frame {
             shape.SetStrokeThickness(line)?;
         }
         visual.Shapes()?.Append(&shape)?;
-        let f = Frame { visual, geo, shape, line, at: Cell::new(None) };
+        let f = Frame { visual, geo, shape, line, lens: Default::default(), at: Cell::new(None) };
         f.color(gfx, col)?;
         Ok(f)
+    }
+    /// The fill and the outline share one moving geometry, including during a press.
+    pub fn liquid(gfx: &Gfx, area: (f32, f32), scale: f32, pal: &smooth_shapes::color::Palette) -> Result<Frame> {
+        let c = &gfx.compositor;
+        let f = Self::new(gfx, area, scale.max(1.0), pal.glow)?;
+        let fill = c.CreateLinearGradientBrush()?;
+        fill.SetStartPoint(v2(0.0, 0.0))?;
+        fill.SetEndPoint(v2(0.0, 1.0))?;
+        for (at, col) in [(0.0, Color::WHITE.alpha(0.28)), (0.42, pal.glow), (0.8, pal.glow.alpha(0.07)), (1.0, Color::WHITE.alpha(0.19))] {
+            fill.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col))?)?;
+        }
+        f.shape.SetFillBrush(&fill)?;
+        f.shape.SetStrokeBrush(&crate::glass::liquid_rim(c, pal.rim)?)?;
+        Ok(f)
+    }
+    /// A translucent second pass over the menu's own refracted pixels.
+    pub fn lens(&self, gfx: &Rc<Gfx>, base: &crate::Bitmap, shape: crate::Shape, scale: f32, pal: &smooth_shapes::color::Palette) -> Result<()> {
+        let b = crate::liquid::refract(base, shape, scale, pal, true);
+        // Shape fills cannot take a surface brush. Clip a sprite to the same
+        // geometry and bind it to the spring so the lens follows a moving row.
+        let mut slot = self.lens.borrow_mut();
+        if slot.is_none() {
+            let c = &gfx.compositor;
+            let layer = gfx.layer()?;
+            let clip = c.CreateContainerVisual()?;
+            clip.SetSize(self.visual.Size()?)?;
+            clip.SetClip(&c.CreateGeometricClipWithGeometry(&self.geo)?)?;
+            let sprite = c.CreateSpriteVisual()?;
+            sprite.SetBrush(layer.brush())?;
+            for (name, expr) in [(h!("Offset"), h!("Vector3(g.Offset.X, g.Offset.Y, 0)")), (h!("Size"), h!("g.Size"))] {
+                let animation = c.CreateExpressionAnimationWithExpression(expr)?;
+                animation.SetReferenceParameter(h!("g"), &self.geo)?;
+                sprite.StartAnimation(name, &animation)?;
+            }
+            clip.Children()?.InsertAtTop(&sprite)?;
+            self.visual.Children()?.InsertAtTop(&clip)?;
+            *slot = Some(layer);
+        }
+        let layer = slot.as_ref().unwrap();
+        layer.paint(b.w as f32, b.h as f32, 1., |p| p.raw(b.w, b.h, &b.bgra))?;
+        layer.stretch()
     }
     pub fn color(&self, gfx: &Gfx, col: Color) -> Result<()> {
         let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;

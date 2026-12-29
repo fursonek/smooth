@@ -780,13 +780,23 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, by: Maker::T3, within: vec![] }
 }
 
-fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32, source: Option<&Bitmap>) {
     let shadow = if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
     for i in (1..=14).rev().filter(|_| shadow > 0.0) {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));
     }
-    p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
+    if let Some(bg) = source {
+        let shape = smooth_compose::Shape { rect: crate::surface::px(r, p.scale), radius: radius * p.scale };
+        let b = smooth_compose::liquid::refract(bg, shape, p.scale, &st.pal, false);
+        p.image(&b, r, radius, 1.);
+        return;
+    }
+    if st.pal.liquid {
+        p.fill_gradient(r, radius, &st.pal.liquid_stops(), false);
+    } else {
+        p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
+    }
     p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);
 }
 
@@ -887,11 +897,26 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
         }
     };
     let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
-    let px = gfx.offscreen(pw, ph, scale, |p| {
-        match st.desktops.get(&ctx.monitor) {
-            Some(b) => p.image(b, p.area(), 0.0, 1.0),
-            None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
+    let background = |p: &mut Painter| match st.desktops.get(&ctx.monitor) {
+        Some(b) if st.pal.liquid => {
+            let (x, y) = if list.is_empty() {
+                match edge {
+                    Edge::Bottom => (0., h - ctx.h),
+                    Edge::Right => (w - ctx.w, 0.),
+                    _ => (0., 0.),
+                }
+            } else {
+                ((w - ctx.w) / 2., (h - ctx.h) / 2.)
+            };
+            p.image(b, rect(x, y, ctx.w, ctx.h), 0., 1.);
         }
+        Some(b) => p.image(b, p.area(), 0.0, 1.0),
+        None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
+    };
+    let source = if st.pal.liquid && !st.saving() { Some(Bitmap::new(pw, ph, gfx.offscreen(pw, ph, scale, background)?)) } else { None };
+    let px = gfx.offscreen(pw, ph, scale, |p| {
+        background(p);
+        let glass = |p: &mut Painter, st: &State, r: Rect, radius: f32| glass(p, st, r, radius, source.as_deref());
         match list.first() {
             None => {
                 let whole = st.cfg.bar.backing == Backing::Always;

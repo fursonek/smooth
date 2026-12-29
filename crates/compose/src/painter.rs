@@ -436,6 +436,14 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b, width, None) }
         }
     }
+    /// A one-pixel highlight with the light falling from the upper left.
+    pub(crate) fn glass_edge(&self, area: Rect, radius: f32, stops: &[(f32, Color)]) {
+        let a = self.at(area).inset(0.5, 0.5);
+        let q = (radius - 0.5).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
+        if let Some(b) = self.gradient(stops, (a.x, a.y), (a.right(), a.bottom())) {
+            unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b, 1.0, None) }
+        }
+    }
     pub fn circle(&self, x: f32, y: f32, radius: f32, col: Color) {
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(self.at_x(x), y), radiusX: radius, radiusY: radius }, &b) }
@@ -692,6 +700,10 @@ impl<'a> Painter<'a> {
             self.seen = s;
             unsafe { self.dc.PopAxisAlignedClip() }
         }
+    }
+    /// Clear the current axis-aligned clip to reveal the compositor underneath.
+    pub(crate) fn clear_clip(&self) {
+        unsafe { self.dc.Clear(None) }
     }
     /// Black pixels of a rounded, blurred box: the shadow texture.
     pub(crate) fn raw(&self, w: u32, h: u32, bgra: &[u8]) {

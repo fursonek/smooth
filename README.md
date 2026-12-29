@@ -86,6 +86,11 @@ you do not need can be hidden, all under *Settings → Islands*.
 
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
 and no movement when Windows is told to show no animations, or when you switch them off in Smooth alone.
+Choose **Appearance → Background → Liquid** to refract the wallpaper at the edges of the bar and panels.
+Turn on **Show windows behind the glass** to see a live blur over open windows while the rest of the glass
+keeps refracting the wallpaper. Windows supplies the blur. Smooth only tracks the window bounds.
+Power saving temporarily switches back to the wallpaper.
+The tint slider controls how much of the background shows through.
 While Windows saves energy, Smooth does too: calmer, with glass made from the wallpaper and nothing that keeps moving.
 If you use a contrast theme in Windows, Smooth takes on its colours, with plain backgrounds instead of glass and outlines around cards,
 buttons and fields.

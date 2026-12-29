@@ -132,7 +132,12 @@ choice!(
     /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
     DateShows { Day, Windows, Full, Off }
 );
-choice!(Glass { Live, Wallpaper, Solid });
+choice!(Glass { Live, Liquid, Wallpaper, Solid });
+impl Glass {
+    pub fn adapts_to_power(self) -> bool {
+        matches!(self, Self::Live | Self::Liquid)
+    }
+}
 choice!(
     /// The thin line around the glass.
     Border { Normal, Clear, Off }
@@ -449,6 +454,8 @@ pub struct Switcher {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
+    /// Show live application windows where they cover the Liquid wallpaper.
+    pub liquid_windows: bool,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
     /// How dark the shadows are, in per cent. At 0 there are none.
@@ -1111,6 +1118,7 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
+            liquid_windows: false,
             tint: 0.62,
             shadows: 100.0,
             corners: 100.0,
@@ -1842,6 +1850,20 @@ mod tests {
         }
         assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
     }
+    #[test]
+    fn liquid_is_an_opt_in_background() {
+        let c = Config::default();
+        assert_eq!(c.look.glass, Glass::Live);
+        let liquid = c.with("look.glass = 'liquid'").unwrap();
+        assert_eq!(liquid.look.glass, Glass::Liquid);
+        assert!(liquid.look.glass.adapts_to_power());
+        assert!(!liquid.look.liquid_windows);
+        let live = liquid.with("look.liquid_windows = true").unwrap();
+        assert!(live.look.liquid_windows);
+        assert_eq!(live.reset(&["look.liquid_windows"]), liquid);
+        assert_eq!(liquid.reset(&["look.glass"]), c);
+    }
+
     #[test]
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");

@@ -20,6 +20,17 @@ pub fn ui_color(c: Color) -> windows::UI::Color {
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     windows::UI::Color { A: q(c.a), R: q(c.r), G: q(c.g), B: q(c.b) }
 }
+/// Opposing glints follow the shape as it stretches. A transparent rim stays off.
+pub(crate) fn liquid_rim(c: &Compositor, (top, bottom): (Color, Color)) -> Result<CompositionLinearGradientBrush> {
+    let rim = c.CreateLinearGradientBrush()?;
+    rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+    rim.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
+    for (offset, col) in [(0.0, top), (0.32, bottom), (0.63, bottom.alpha(bottom.a * 0.45)), (0.94, top.alpha(top.a * 0.74)), (1.0, bottom)] {
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(offset, ui_color(col))?)?;
+    }
+    Ok(rim)
+}
+
 pub fn single(v: f32) -> Result<IReference<f32>> {
     PropertyValue::CreateSingle(v)?.cast()
 }
@@ -34,7 +45,15 @@ pub enum Backdrop {
     Live,
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
+    /// Optional monitor-relative frames reveal the live compositor underneath.
+    Liquid(Rc<crate::Bitmap>, f32, Option<Rc<RefCell<Vec<Rect>>>>),
     Solid,
+}
+
+impl Backdrop {
+    pub fn live(&self) -> bool {
+        matches!(self, Self::Live | Self::Liquid(_, _, Some(_)))
+    }
 }
 
 pub struct GlassStyle {
@@ -95,11 +114,23 @@ pub struct Shape {
     pub radius: f32,
 }
 
+struct Optics {
+    source: Rc<crate::Bitmap>,
+    scale: f32,
+    palette: Palette,
+    layer: crate::Layer,
+    last: Option<(Shape, Rc<crate::Bitmap>)>,
+    windows: Option<Rc<RefCell<Vec<Rect>>>>,
+    cuts: Vec<Rect>,
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
     backdrop: SpriteVisual,
+    backdrop_opacity: Cell<f32>,
+    optics: RefCell<Option<Optics>>,
     tint: SpriteVisual,
     /// Hardly a trace of white, and only while the glass is drawn anew.
     veil: SpriteVisual,
@@ -183,6 +214,8 @@ impl Glass {
             root,
             props,
             backdrop,
+            backdrop_opacity: Cell::new(1.0),
+            optics: RefCell::new(None),
             tint,
             veil,
             shadow,
@@ -219,27 +252,48 @@ impl Glass {
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
-        match &s.backdrop {
-            Backdrop::Live => {
-                if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &behind)?;
-                    self.backdrop.SetBrush(&brush)?;
-                } else {
-                    self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+        self.optics.replace(None);
+        let mut opacity = 1.0;
+        self.backdrop.SetIsVisible(true)?;
+        let mut hybrid = false;
+        if s.backdrop.live() {
+            if let Ok(behind) = c.CreateHostBackdropBrush() {
+                // Over windows the blur must cover the sharp text underneath.
+                // The tint layer above it controls how much colour comes through.
+                hybrid = matches!(s.backdrop, Backdrop::Liquid(..));
+                if p.liquid && !hybrid {
+                    opacity = if self.frost.borrow().is_some() { 0.52 } else { 0.38 };
                 }
+                // Raw blur washes colours out; put some life back.
+                let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+                let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                brush.SetSourceParameter(h!("behind"), &behind)?;
+                self.backdrop.SetBrush(&brush)?;
+            } else {
+                self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+            }
+        }
+        match &s.backdrop {
+            Backdrop::Live => {}
+            Backdrop::Liquid(source, scale, frames) => {
+                let layer = self.gfx.layer()?;
+                let windows = if hybrid { frames.clone() } else { None };
+                self.optics.replace(Some(Optics { source: source.clone(), scale: *scale, palette: *p, layer, last: None, windows, cuts: Vec::new() }));
             }
             Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
+        self.backdrop_opacity.set(opacity);
+        if !self.bare.get() {
+            self.backdrop.SetOpacity(opacity)?;
+        }
         if let Some(f) = &*self.frost.borrow() {
-            let live = matches!(s.backdrop, Backdrop::Live);
+            let live = matches!(s.backdrop, Backdrop::Live) || hybrid;
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
+                let sigma = s.shadow_reach * if p.liquid { 0.24 } else { 0.6 };
+                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, sigma))?.CreateBrush()?;
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
             }
@@ -259,15 +313,34 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        let stops = tint.ColorStops()?;
+        let plain = [(0.0, p.tint.0), (1.0, p.tint.1)];
+        let liquid;
+        let colours = if p.liquid {
+            liquid = p.liquid_stops();
+            &liquid[..]
+        } else {
+            &plain[..]
+        };
+        for &(at, col) in colours {
+            stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col))?)?;
+        }
         self.tint.SetBrush(&tint)?;
+        let optical = matches!(s.backdrop, Backdrop::Liquid(..));
+        self.tint.SetIsVisible(!optical || hybrid)?;
+        self.refract(self.target())?;
+        self.rim.SetIsVisible(!optical)?;
 
-        let rim = c.CreateLinearGradientBrush()?;
-        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
+        let rim = if p.liquid {
+            liquid_rim(c, p.rim)?
+        } else {
+            let rim = c.CreateLinearGradientBrush()?;
+            rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
+            rim
+        };
         let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
         line.SetStrokeBrush(&rim)?;
         line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
@@ -312,9 +385,59 @@ impl Glass {
         self.move_to(shape, None)
     }
 
+    /// The compositor stretches the last texture during a spring. Rebuild only on
+    /// a new destination, never on a clock tick or a repaint of the contents.
+    fn refract(&self, shape: Shape) -> Result<()> {
+        let mut optics = self.optics.borrow_mut();
+        let Some(o) = optics.as_mut() else { return Ok(()) };
+        let r = shape.rect;
+        if r.w < 1. || r.h < 1. {
+            return Ok(());
+        }
+        let same = o.last.as_ref().filter(|(s, _)| *s == shape);
+        let cuts = o.windows.as_ref().map(|frames| crate::liquid::intersections(r, &frames.borrow())).unwrap_or_default();
+        if same.is_some() && cuts == o.cuts && !o.layer.stale() {
+            return Ok(());
+        }
+        // Moving a window changes only the mask. Reuse the optical pass.
+        let b = same.map(|(_, b)| b.clone()).unwrap_or_else(|| crate::liquid::refract(&o.source, shape, o.scale, &o.palette, false));
+        o.layer.paint(b.w as f32, b.h as f32, 1., |p| {
+            if o.windows.is_some() {
+                crate::liquid::paint_windows(p, &b, &cuts, shape.radius, &o.palette);
+            } else {
+                p.raw(b.w, b.h, &b.bgra);
+            }
+        })?;
+        o.layer.stretch()?;
+        if o.windows.is_some() {
+            self.tint.SetBrush(o.layer.brush())?;
+            self.backdrop.SetIsVisible(!cuts.is_empty())?;
+        } else {
+            self.backdrop.SetBrush(o.layer.brush())?;
+        }
+        o.cuts = cuts;
+        o.last = Some((shape, b));
+        Ok(())
+    }
+
+    pub fn refresh_windows(&self) -> Result<()> {
+        self.refract(self.target())
+    }
+
+    pub fn lens_source(&self) -> Option<Rc<crate::Bitmap>> {
+        // The live brush belongs to Windows. Never paint wallpaper over live menu rows.
+        let optics = self.optics.borrow();
+        let o = optics.as_ref()?;
+        if o.windows.is_some() {
+            return None;
+        }
+        o.last.as_ref().map(|(_, b)| b.clone())
+    }
+
     /// Head for a shape. `None` jumps there.
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
         let now = Instant::now();
+        self.refract(s)?;
         let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();
         for (i, a) in vals.iter_mut().enumerate() {
@@ -382,7 +505,8 @@ impl Glass {
         if self.bare.replace(on) == on {
             return Ok(());
         }
-        let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
+        fade(&self.backdrop, None, if on { 0.0 } else { self.backdrop_opacity.get() }, time, Duration::ZERO)?;
+        let parts: [Visual; 3] = [self.shadow.cast()?, self.tint.cast()?, self.rim.cast()?];
         parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
     }
     /// It ends where windows begin, so it throws no shadow on them.
