@@ -54,7 +54,7 @@ A finished download can wait there in the same way, if you switch that on under 
 the Device Manager, files, sums (`today + 90` too), a few words with a meaning of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it. One slip of the fingers does no harm, nor does Russian typed on the English layout or the other way round.
 What you chose for the same letters before comes first. Pinned apps can be dragged into order, and onto one another to make a folder.
-Below them are all apps, as tiles or as a list with letters. Start opens out of the pill, at its button or in the middle of the screen, and the web is
+Below them are all apps, as tiles or as a list with letters. Start opens out of the pill, centered beside the bar or in the middle of the screen, and the web is
 searched with the engine you like, or with an address of your own.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete or Ctrl+W to close.
@@ -123,6 +123,7 @@ Each of these can be handed back to Windows in the settings.
 
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
+Floating Start and search stay centered on the screen along the bar, independently of the Windows button, and appear without shifting the app group sideways.
 
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen. With several monitors, *Settings for* at the top of the pages *Bar*

@@ -167,7 +167,8 @@ choice!(
     AppsAs { Grid, List }
 );
 choice!(
-    /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
+    /// Where Start opens: out of the pill, in the middle of the screen, or centered beside the bar.
+    /// `Button` retains its existing saved value for compatibility.
     StartAt { Pill, Middle, Button }
 );
 choice!(

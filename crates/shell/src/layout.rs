@@ -210,6 +210,11 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     edge.place((ctx.w, ctx.h), Seat { at, len, off: inset, deep })
 }
 
+/// Start and search stay centered along the screen edge, independently of their button.
+pub fn start_popover(st: &State, ctx: Ctx, size: (f32, f32)) -> Rect {
+    popover(st, ctx, rect(0.0, 0.0, ctx.w, ctx.h), size)
+}
+
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
@@ -443,6 +448,27 @@ mod tests {
             assert_eq!((r.w, r.h), size);
             assert_eq!(r.cx(), button.cx());
             assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);
+        }
+    }
+    #[test]
+    fn floating_start_and_search_stay_centered_and_clear_of_every_bar_edge() {
+        let sh = shared();
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (540.0, 960.0)] {
+            let (mut ctx, mut st) = screen(w, h);
+            for edge in Edge::ALL.iter().copied() {
+                st.cfg.bar.edge = edge;
+                for magnify in [false, true] {
+                    st.cfg.bar.magnify = magnify;
+                    let row = islands(&st, &sh, &mut ctx, None);
+                    for size in [(640.0, 615.0), (800.0, 478.0)] {
+                        let r = start_popover(&st, ctx, size);
+                        let seat = edge.seat((w, h), r);
+                        assert!(on_screen(ctx, r), "{edge:?}: {r:?}");
+                        assert!((seat.middle() - edge.turn((w, h)).0 / 2.0).abs() < 0.01, "{edge:?}: {r:?}");
+                        assert!(row.iter().all(|(_, island)| seat.off >= edge.seat((w, h), *island).far() + 9.99), "{edge:?}: {r:?} {row:?}");
+                    }
+                }
+            }
         }
     }
     #[test]

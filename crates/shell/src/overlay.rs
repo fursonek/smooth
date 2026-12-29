@@ -109,6 +109,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
         // Magnified apps reach above the bar.
         What::Tip(_) => layout::above(st, ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+        What::Start if floats(st, &p.what) => layout::start_popover(st, ctx, s),
         w if floats(st, w) => layout::popover(st, ctx, p.from, s),
         _ => layout::above(st, ctx, p.from, s, 10.0),
     }
@@ -813,7 +814,7 @@ impl Overlay {
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
-                        What::Switcher => foot(r),
+                        What::Start | What::Switcher => foot(r),
                         _ => edge.turn((edge.turn(p.from.center_point()).0, edge.turn(foot(r)).1)),
                     };
                     // Alt+Tab has waited already, and somebody is waiting for it.
@@ -1656,6 +1657,28 @@ mod tests {
                 st.cfg.search.start_at = at;
                 assert_eq!(floats(&st, &What::Start), floating || at != StartAt::Pill);
                 assert_eq!(floats(&st, &What::Home), floating, "the others do not care");
+            }
+        }
+    }
+    #[test]
+    fn floating_start_ignores_the_button_position_and_keeps_the_islands_in_place() {
+        let sh = Gfx::fonts().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        for edge in [Edge::Bottom, Edge::Top] {
+            let mut st = State::new(Default::default(), look);
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.floating_panels = true;
+            let mut ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+            let before = arrange(&st, &sh, &mut ctx, None, None);
+            for at in [StartAt::Pill, StartAt::Button] {
+                st.cfg.search.start_at = at;
+                for x in [80.0, 960.0, 1800.0] {
+                    let panel = Panel { what: What::Start, monitor: 0, from: rect(x, 1033.0, 36.0, 32.0) };
+                    let r = place_of(&st, &sh, ctx, &panel, None);
+                    assert_eq!(r.cx(), ctx.w / 2.0);
+                    assert_eq!(grows_from(&st, &panel.what), None);
+                    assert_eq!(arrange(&st, &sh, &mut ctx, Some(&panel), None), before);
+                }
             }
         }
     }
