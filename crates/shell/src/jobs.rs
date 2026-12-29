@@ -40,6 +40,12 @@ pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 
+/// The same request is held by the interface and the thread asking Windows to open a notification.
+pub struct NoteClick {
+    pub note: os::notify::Note,
+    pub cancelled: AtomicBool,
+}
+
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
     /// What is pinned in the Start menu of Windows, if it tells.
@@ -64,6 +70,7 @@ pub enum Msg {
     Keyboard(os::keyboard::Now),
     Desks(os::desks::Desks),
     Notes(os::notify::Event),
+    Activated(Arc<NoteClick>, os::notify::Activation, Option<isize>),
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
@@ -78,8 +85,6 @@ pub enum Msg {
     Dragged,
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
-    /// Nobody was there to hear of the click on a notification of that app.
-    Unheard(String),
     /// An app with that name could not open what was dropped on it.
     NotOpened(String),
     /// To be pinned to the bar behind that app, or first of all.

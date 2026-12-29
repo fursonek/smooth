@@ -1,4 +1,7 @@
 //! Notifications that other apps show.
+mod activate;
+pub use activate::{activate, Activation};
+
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::{Asks, Looks};
@@ -95,8 +98,6 @@ fn read(known: &[Note]) -> Option<Vec<Note>> {
 fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
     // One that has run out stays there for a while. Some are only good until Windows starts anew.
     const ALL: &CStr = c"SELECT n.Id, n.Payload, h.PrimaryId, n.ArrivalTime, CASE WHEN n.ExpiresOnReboot IN (1, 'TRUE') THEN n.BootId END, n.\"Group\" FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'toast' AND (coalesce(n.ExpiryTime, 0) = 0 OR n.ExpiryTime > ?1)";
-    // What the sender gave apart from the text, which then only says `{name}` in that place.
-    const VALUES: &CStr = c"SELECT Key, Value FROM NotificationData WHERE NotificationId = ?1";
     let mut out = vec![];
     for row in db.rows(ALL, (now + EPOCH) * SECOND)? {
         let [id, xml, sender, at, boot, group] = <[String; 6]>::try_from(row).ok()?;
@@ -105,26 +106,32 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             continue;
         }
         let id: u32 = id.parse().ok()?;
-        // Without that table there is still the text.
-        let values = if xml.contains('{') { db.rows(VALUES, id as i64).unwrap_or_default() } else { vec![] };
-        let values: Vec<(String, String)> = values.into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).map(|[k, v]| (k, v)).collect();
-        let mut lines = lines(&xml, &values);
-        let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
-        out.push(Note {
-            id,
-            app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
-            click: session(&sender, &group).map(Click::Open).or_else(|| click(&xml)),
-            aumid: sender,
-            title,
-            body: lines.join("\n"),
-            at: at.parse::<i64>().unwrap_or(0) / SECOND - EPOCH,
-            face: face(&xml),
-            source: source(&xml, &values),
-            asks: asks(&xml),
-            tray: None,
-        });
+        out.push(decode(db, id, sender, &at, &xml, &group, known));
     }
     Some(out)
+}
+
+fn decode(db: &Db, id: u32, sender: String, at: &str, xml: &str, group: &str, known: &[Note]) -> Note {
+    // What the sender gave apart from the text, which then only says `{name}` in that place.
+    const VALUES: &CStr = c"SELECT Key, Value FROM NotificationData WHERE NotificationId = ?1";
+    // Without that table there is still the text.
+    let values = if xml.contains('{') { db.rows(VALUES, id as i64).unwrap_or_default() } else { vec![] };
+    let values: Vec<(String, String)> = values.into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).map(|[k, v]| (k, v)).collect();
+    let mut lines = lines(xml, &values);
+    let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
+    Note {
+        id,
+        app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
+        click: session(&sender, group).map(Click::Open).or_else(|| click(xml)),
+        aumid: sender,
+        title,
+        body: lines.join("\n"),
+        at: at.parse::<i64>().unwrap_or(0) / SECOND - EPOCH,
+        face: face(xml),
+        source: source(xml, &values),
+        asks: asks(xml),
+        tray: None,
+    }
 }
 /// The official way, in case the other one stops working.
 fn ask(n: &UserNotification) -> Result<Note> {
@@ -156,17 +163,20 @@ fn ask(n: &UserNotification) -> Result<Note> {
     })
 }
 
-/// Tell a program which of its notifications was clicked, so that it can go to the right place, as the banners of Windows
-/// do. It is started if it does not run. `false` when it named nobody to tell.
-pub fn clicked(aumid: &str, words: &str) -> bool {
-    crate::apps::listener(aumid).is_some_and(|class| tell(&class, aumid, words).is_ok())
-}
-fn tell(class: &GUID, aumid: &str, words: &str) -> Result<()> {
+/// Looking up or starting the listener may take a while. Check the click again before sending it.
+fn tell(class: &GUID, aumid: &str, words: &str, current: impl FnOnce() -> bool) -> Activation {
     unsafe {
-        let who: INotificationActivationCallback = CoCreateInstance(class, None, CLSCTX_LOCAL_SERVER)?;
+        let Ok(who) = CoCreateInstance::<_, INotificationActivationCallback>(class, None, CLSCTX_LOCAL_SERVER) else { return Activation::Unavailable };
         // It may come to the front.
         let _ = CoAllowSetForegroundWindow(&who, None);
-        who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &[])
+        if !current() {
+            return Activation::Cancelled;
+        }
+        match who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &[]) {
+            Ok(()) => Activation::Told,
+            // Once Activate was called, an error does not prove that the app ignored it.
+            Err(_) => Activation::Cancelled,
+        }
     }
 }
 
@@ -320,7 +330,11 @@ mod tests {
     struct Ear(std::sync::mpsc::Sender<(String, String)>);
     impl INotificationActivationCallback_Impl for Ear_Impl {
         fn Activate(&self, app: &PCWSTR, words: &PCWSTR, _: *const NOTIFICATION_USER_INPUT_DATA, _: u32) -> Result<()> {
-            let _ = unsafe { self.0.send((app.to_string()?, words.to_string()?)) };
+            let words = unsafe { words.to_string()? };
+            let _ = self.0.send((unsafe { app.to_string()? }, words.clone()));
+            if words == "heard" {
+                return Err(windows::Win32::Foundation::E_ACCESSDENIED.into());
+            }
             Ok(())
         }
     }
@@ -340,14 +354,36 @@ mod tests {
         let (tx, rx) = channel();
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            assert!(tell(&class, "Some.App", "a").is_err(), "nobody listens yet");
+            assert_eq!(tell(&class, "Some.App", "a", || true), Activation::Unavailable);
             let door: IClassFactory = Door(Ear(tx).into()).into();
             let open = CoRegisterClassObject(&class, &door, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE).unwrap();
-            tell(&class, "Some.App", "action=open&chat=7").unwrap();
+            assert_eq!(tell(&class, "Some.App", "cancelled", || false), Activation::Cancelled);
+            assert_eq!(tell(&class, "Some.App", "action=open&chat=7", || true), Activation::Told);
+            assert_eq!(tell(&class, "Some.App", "heard", || true), Activation::Cancelled);
             CoRevokeClassObject(open).unwrap();
         }
         assert_eq!(rx.try_recv().unwrap(), ("Some.App".to_string(), "action=open&chat=7".to_string()));
+        assert_eq!(rx.try_recv().unwrap(), ("Some.App".to_string(), "heard".to_string()));
+        assert!(rx.try_recv().is_err());
     }
+    #[test]
+    fn a_website_keeps_the_sender_separator() {
+        let n = Note {
+            id: 1,
+            app: "Browser".into(),
+            aumid: "Browser.App".into(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: Some("test.example".into()),
+            asks: false,
+            tray: None,
+        };
+        assert_eq!(n.whole_sender(), "Browser · test.example");
+    }
+
     #[test]
     fn only_current_toasts_are_read() {
         let db = Db::open(std::path::Path::new(":memory:")).unwrap();
@@ -366,6 +402,30 @@ mod tests {
         let all = notes(&db, 1000, 500 * SECOND, std::slice::from_ref(&known)).unwrap();
         assert_eq!(all.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 4, 8], "2 has run out, 5 is no toast, 6 and 7 are from before the restart");
         assert_eq!(all[0], Note { id: 1, title: "Hi".into(), body: "there".into(), at: 900, ..known });
+        // Two same-looking toasts are separately addressable. Only the selected ID may be opened.
+        assert!(all[0].unique_in(&all));
+        assert_eq!(all[0].current(&db, 1000), Some(true));
+        // A rejected address and a toast without launch arguments both have no Click.
+        db.rows(c"UPDATE Notification SET Payload = replace(Payload, '<toast>', '<toast activationType=\"protocol\" launch=\"search:query=a\">') WHERE Id = 1", 0).unwrap();
+        let rejected = notes(&db, 1000, 500 * SECOND, &all).unwrap();
+        assert_eq!(rejected[0], all[0]);
+        assert_eq!(rejected[0].current(&db, 1000), Some(false));
+        db.rows(c"UPDATE Notification SET Payload = replace(Payload, '<toast activationType=\"protocol\" launch=\"search:query=a\">', '<toast>') WHERE Id = 1", 0).unwrap();
+        assert_eq!(all[0].current(&db, 1000), Some(true));
+        assert_eq!(all[0].current(&db, 1001), Some(false));
+        assert_eq!(Note { id: 2, ..all[0].clone() }.current(&db, 1000), Some(false));
+        assert_eq!(Note { id: 5, ..all[0].clone() }.current(&db, 1000), Some(false));
+        assert_eq!(Note { id: 42, ..all[0].clone() }.current(&db, 1000), Some(false));
+        assert_eq!(Note { aumid: "Other".into(), ..all[0].clone() }.current(&db, 1000), Some(false));
+        assert!(!Note { aumid: "Some.App\0other".into(), ..all[0].clone() }.unique_in(&all));
+        let old = all[0].clone();
+        db.rows(c"UPDATE Notification SET Payload = replace(Payload, '<toast>', '<toast launch=\"chat=7\">') WHERE Id = 1", 0).unwrap();
+        let direct = notes(&db, 1000, 500 * SECOND, &all).unwrap().remove(0);
+        assert_eq!(direct.click, Some(Click::Tell("chat=7".into())));
+        assert_eq!(old.current(&db, 1000), Some(false));
+        assert_eq!(direct.current(&db, 1000), Some(true));
+        db.rows(c"UPDATE Notification SET Payload = replace(Payload, '<toast launch=\"chat=7\">', '<toast>') WHERE Id = 1", 0).unwrap();
+        assert_eq!(direct.current(&db, 1000), Some(false));
         for sql in [
             c"CREATE TEMP TABLE NotificationData (NotificationId, Key, Value)",
             c"INSERT INTO NotificationData VALUES (1, 'who', 'Jan'), (3, 'who', 'Ola')",
@@ -373,7 +433,9 @@ mod tests {
         ] {
             db.rows(sql, 0).unwrap();
         }
+        assert_eq!(old.current(&db, 1000), Some(false));
         let all = notes(&db, 1000, 500 * SECOND, &[]).unwrap();
+        assert_eq!(all[0].current(&db, 1000), Some(true));
         assert_eq!(all.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Jan", "Ola", "{who}", "{who}"]);
     }
 

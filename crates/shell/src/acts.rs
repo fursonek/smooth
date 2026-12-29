@@ -18,6 +18,7 @@ use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
 use smooth_core::{feeds, quickadd, rect, Rect};
 use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, wallpaper, wins};
+use std::sync::{atomic::Ordering::SeqCst, Arc};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -29,6 +30,66 @@ pub struct At {
     pub from: Rect,
     pub x: f32,
     pub y: f32,
+}
+
+/// Only the latest click can fall back to launching a sender.
+#[derive(Default)]
+pub struct NoteClicks(Option<Arc<jobs::NoteClick>>);
+
+/// An app that accepted a click may still need its window brought forward.
+pub struct Unanswered {
+    sender: String,
+    front: isize,
+    tray: bool,
+}
+impl Unanswered {
+    fn should_show(&self, front: isize, windows: &[isize]) -> bool {
+        // A callback can start the app itself. Never reopen it after its window has gone.
+        self.front == front && (self.tray || !windows.is_empty() && !windows.contains(&front))
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum AfterClick {
+    Dismiss,
+    Refresh,
+    Fallback,
+    Done,
+}
+
+impl NoteClicks {
+    fn begin(&mut self, note: notify::Note) -> Option<Arc<jobs::NoteClick>> {
+        // Ignore a double click, but allow a different message through even if the service is slow.
+        if self.0.as_ref().is_some_and(|c| c.note.id == note.id && c.note.aumid == note.aumid) {
+            return None;
+        }
+        self.cancel();
+        let click = Arc::new(jobs::NoteClick { note, cancelled: Default::default() });
+        self.0 = Some(click.clone());
+        Some(click)
+    }
+    pub fn cancel(&mut self) {
+        if let Some(click) = self.0.take() {
+            click.cancelled.store(true, SeqCst);
+        }
+    }
+    pub fn check(&mut self, st: &State) {
+        if self.0.as_ref().is_some_and(|c| !st.unique_notification(&c.note)) {
+            self.cancel();
+        }
+    }
+    fn finish(&mut self, st: &State, click: &Arc<jobs::NoteClick>, result: notify::Activation) -> AfterClick {
+        // A late answer must not finish a later click, even on the very same message.
+        if self.0.take_if(|c| Arc::ptr_eq(c, click)).is_none() {
+            return AfterClick::Done;
+        }
+        match result {
+            notify::Activation::Told if st.unique_notification(&click.note) => AfterClick::Dismiss,
+            notify::Activation::Invoked => AfterClick::Refresh,
+            notify::Activation::Unavailable if st.unique_notification(&click.note) => AfterClick::Fallback,
+            notify::Activation::Cancelled | notify::Activation::Told | notify::Activation::Unavailable => AfterClick::Done,
+        }
+    }
 }
 
 /// Open an address, a file or a program, or what stands in for it. Takes a while, so call it on its own thread.
@@ -399,28 +460,7 @@ impl App {
                     self.act(Act::Url(link), at);
                 }
             }
-            Act::NoteOpen(id) => {
-                let note = self.st.note(id).cloned();
-                // After a while of focus: to the break that has begun, and to what came in the meantime.
-                let home = self.st.toast.as_ref().is_some_and(|t| t.note.id == id && t.to == To::Timer(true));
-                self.dismiss(id);
-                match note {
-                    _ if home => self.open(What::Home, Some(at.monitor), None),
-                    Some(notify::Note { click: Some(Click::Open(l)), .. }) => self.act(Act::Url(l), at),
-                    Some(notify::Note { click: Some(Click::Tell(words)), aumid, app, .. }) if !aumid.is_empty() => self.hand_over(aumid, &app, words),
-                    Some(n) if n.tray.as_ref().is_some_and(tray::balloon_clicked) => {
-                        // Not every program listens. Then its window has to do.
-                        let front = wins::foreground();
-                        let there = n.tray.as_ref().is_some_and(|i| tray::owner_pid(i) == tray::window_pid(front));
-                        if !n.aumid.is_empty() && !there {
-                            self.unanswered = Some((self.st.sender(&n), front));
-                            self.later(Tick::Answer, 1000);
-                        }
-                    }
-                    Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
-                    _ => {}
-                }
-            }
+            Act::NoteOpen(id) => self.open_note(id, at),
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
             Act::Unfold(from) => {
@@ -428,6 +468,7 @@ impl App {
                 self.dirty |= topic::NOTES;
             }
             Act::NotesClear => {
+                self.stop_note_click();
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
                 self.st.toast = None;
@@ -782,24 +823,6 @@ impl App {
             }
         }
     }
-    /// A click on a notification whose program finds the right place by itself, and comes to the front there.
-    fn hand_over(&mut self, aumid: String, app: &str, words: String) {
-        let id = self.st.sender_of(&aumid, app);
-        let front = wins::foreground();
-        self.expect();
-        self.close(false);
-        // A window that stays where it is has to be brought. A program that is only starting would open two.
-        if !self.windows_behind(&id).is_empty() {
-            self.unanswered = Some((id.clone(), front));
-            self.later(Tick::Answer, 1000);
-        }
-        let link = self.link.clone();
-        util::thread("click", move || {
-            if !notify::clicked(&aumid, &words) {
-                link.send(crate::jobs::Msg::Unheard(id));
-            }
-        });
-    }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
     pub fn show(&mut self, id: &str) {
         self.bring(id, smooth_core::tasks::to_show(&self.windows_behind(id), self.st.active));
@@ -859,6 +882,94 @@ impl App {
             self.close(true);
         }
     }
+    pub fn check_answer(&mut self) {
+        let Some(waiting) = self.unanswered.take() else { return };
+        let windows = self.windows_behind(&waiting.sender);
+        if waiting.should_show(wins::foreground(), &windows) {
+            self.bring(&waiting.sender, smooth_core::tasks::to_show(&windows, self.st.active));
+        }
+    }
+    pub fn stop_note_click(&mut self) {
+        self.note_clicks.cancel();
+        self.cancel(Tick::Opening);
+        self.unanswered = None;
+        self.cancel(Tick::Answer);
+    }
+    fn open_note(&mut self, id: u32, at: At) {
+        let Some(mut n) = self.st.click_target(id) else { return };
+        // After a while of focus: to the break that has begun, and to what came in the meantime.
+        let home = self.st.toast.as_ref().is_some_and(|t| t.note.id == id && t.to == To::Timer(true));
+        self.unanswered = None;
+        self.cancel(Tick::Answer);
+        self.hide_note(id);
+        if home {
+            self.note_clicks.cancel();
+            self.open(What::Home, Some(at.monitor), None);
+            return;
+        }
+        // Clicking the filed copy may also answer a balloon that came first.
+        if id != 0 {
+            if let Some(balloon) = self.st.click_target(0).filter(|b| b.id == id) {
+                n.tray = balloon.tray;
+                self.hide_note(0);
+            }
+        }
+        if let Some(Click::Open(url)) = &n.click {
+            self.note_clicks.cancel();
+            if self.st.unique_notification(&n) {
+                self.dismiss(n.id);
+            }
+            self.act(Act::Url(url.clone()), at);
+            return;
+        }
+        self.close(false);
+        if !self.st.unique_notification(&n) || self.st.notes_denied || self.run.hands_off {
+            self.note_clicks.cancel();
+            self.note_fallback(&n);
+            return;
+        }
+        // A callback can start the app. Only help an existing window to the front, and only after success.
+        let front = (matches!(n.click, Some(Click::Tell(_))) && !self.windows_behind(&self.st.sender(&n)).is_empty()).then(wins::foreground);
+        // Keep the original until we know who handled the click.
+        let Some(click) = self.note_clicks.begin(n) else { return };
+        wins::let_forward();
+        let link = self.link.clone();
+        self.later(Tick::Opening, 10_000);
+        util::thread("notification", move || {
+            let result = notify::activate(&click.note, &click.cancelled);
+            link.send(jobs::Msg::Activated(click, result, front));
+        });
+    }
+    pub fn note_opened(&mut self, click: Arc<jobs::NoteClick>, result: notify::Activation, front: Option<isize>) {
+        match self.note_clicks.finish(&self.st, &click, result) {
+            AfterClick::Dismiss => {
+                self.dismiss(click.note.id);
+                if let Some(front) = front {
+                    self.unanswered = Some(Unanswered { sender: self.st.sender(&click.note), front, tray: false });
+                    self.later(Tick::Answer, 1000);
+                }
+            }
+            AfterClick::Refresh => self.to.notes(notify::Cmd::Look),
+            AfterClick::Fallback => self.note_fallback(&click.note),
+            AfterClick::Done => {}
+        }
+        if self.note_clicks.0.is_none() {
+            self.cancel(Tick::Opening);
+        }
+    }
+    fn note_fallback(&mut self, n: &notify::Note) {
+        if n.tray.as_ref().is_some_and(tray::balloon_clicked) {
+            // Not every program listens. Then its window has to do.
+            let front = wins::foreground();
+            let there = n.tray.as_ref().is_some_and(|i| tray::owner_pid(i) == tray::window_pid(front));
+            if !n.aumid.is_empty() && !there {
+                self.unanswered = Some(Unanswered { sender: self.st.sender(n), front, tray: true });
+                self.later(Tick::Answer, 1000);
+            }
+        } else if !n.aumid.is_empty() {
+            self.show(&self.st.sender(n));
+        }
+    }
     fn dismiss(&mut self, id: u32) {
         // Windows may have filed the message of a tray icon under a number of its own.
         let shown = self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == 0 && id == 0);
@@ -870,6 +981,10 @@ impl App {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
+        self.note_clicks.check(&self.st);
+        self.hide_note(id);
+    }
+    fn hide_note(&mut self, id: u32) {
         if let Some(Toast { to: To::Timer(_), .. }) = self.st.toast.take_if(|t| t.note.id == id) {
             audio::ring(false);
         }
@@ -1079,5 +1194,86 @@ impl App {
         self.st.todos.retain(|t| !(t.done && t.day < today));
         let old = self.st.now - 90 * 86400;
         self.st.own.retain(|e| e.start > old);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::filed_note;
+    use crate::ui::tests::state;
+    use notify::Activation::*;
+
+    #[test]
+    fn a_callback_can_raise_a_window_but_never_restart_an_app() {
+        let waiting = Unanswered { sender: "Chat".into(), front: 8, tray: false };
+        assert!(waiting.should_show(8, &[9]));
+        assert!(!waiting.should_show(8, &[]));
+        assert!(!waiting.should_show(8, &[8, 9]));
+        assert!(!waiting.should_show(7, &[9]));
+        let tray = Unanswered { tray: true, ..waiting };
+        assert!(tray.should_show(8, &[]));
+        assert!(!tray.should_show(7, &[]));
+    }
+
+    #[test]
+    fn only_a_missing_windows_target_allows_a_second_way_to_open_the_message() {
+        let mut st = state();
+        st.notes.push(filed_note(1));
+        let mut pending = NoteClicks::default();
+        for (result, expected) in [(Told, AfterClick::Dismiss), (Invoked, AfterClick::Refresh), (Cancelled, AfterClick::Done), (Unavailable, AfterClick::Fallback)] {
+            let request = pending.begin(st.click_target(1).unwrap()).unwrap();
+            assert!(pending.begin(filed_note(1)).is_none());
+            assert_eq!(pending.finish(&st, &request, result), expected);
+            assert_eq!(pending.finish(&st, &request, Unavailable), AfterClick::Done);
+        }
+        assert_eq!(st.notes, vec![filed_note(1)]);
+    }
+
+    #[test]
+    fn a_different_notification_can_open_while_waiting_for_the_first() {
+        let mut st = state();
+        st.notes = vec![filed_note(1), filed_note(2)];
+        let mut pending = NoteClicks::default();
+        let first = pending.begin(filed_note(1)).unwrap();
+        let second = pending.begin(filed_note(2)).expect("the second click must not get lost");
+        assert!(first.cancelled.load(SeqCst));
+        assert_eq!(pending.finish(&st, &first, Unavailable), AfterClick::Done);
+        assert!(!second.cancelled.load(SeqCst));
+        assert_eq!(pending.finish(&st, &second, Invoked), AfterClick::Refresh);
+    }
+
+    #[test]
+    fn a_cancelled_click_cannot_finish_a_new_one() {
+        let mut st = state();
+        st.notes.push(filed_note(1));
+        let mut pending = NoteClicks::default();
+        let old = pending.begin(filed_note(1)).unwrap();
+        pending.cancel();
+        assert!(old.cancelled.load(SeqCst));
+        let new = pending.begin(filed_note(1)).unwrap();
+        st.notes.push(filed_note(2)); // Identical text, separate notification.
+        assert_eq!(pending.finish(&st, &old, Unavailable), AfterClick::Done);
+        pending.check(&st);
+        assert!(!new.cancelled.load(SeqCst));
+        assert_eq!(pending.finish(&st, &new, Invoked), AfterClick::Refresh);
+    }
+
+    #[test]
+    fn losing_or_replacing_the_target_stops_the_worker_and_prevents_fallback() {
+        let mut st = state();
+        let mut pending = NoteClicks::default();
+        for notes in [vec![], vec![notify::Note { click: Some(Click::Tell("chat=2".into())), ..filed_note(1) }], vec![filed_note(1), filed_note(1)]] {
+            let request = pending.begin(filed_note(1)).unwrap();
+            st.notes = notes;
+            pending.check(&st);
+            assert!(request.cancelled.load(SeqCst));
+            assert_eq!(pending.finish(&st, &request, Unavailable), AfterClick::Done);
+            // Also validate at the point of fallback if no cancellation came first.
+            let late = pending.begin(filed_note(1)).unwrap();
+            assert_eq!(pending.finish(&st, &late, Unavailable), AfterClick::Done);
+            let delivered = pending.begin(filed_note(1)).unwrap();
+            assert_eq!(pending.finish(&st, &delivered, Told), AfterClick::Done);
+        }
     }
 }

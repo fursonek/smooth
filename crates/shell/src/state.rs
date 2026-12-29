@@ -1414,6 +1414,31 @@ impl State {
     pub fn note(&self, id: u32) -> Option<&os::notify::Note> {
         self.toast.iter().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
     }
+    /// Either the tray balloon or the Windows copy can arrive first. Only the latter has the click action.
+    pub fn click_target(&self, id: u32) -> Option<os::notify::Note> {
+        let shown = self.note(id)?;
+        if shown.aumid.trim().is_empty() || id == 0 && shown.tray.is_none() {
+            return Some(shown.clone());
+        }
+        // The name used for grouping can be shared by different senders, so require the actual app id here.
+        let mut copies = self.notes.iter().filter(|n| {
+            let when = if id == 0 { n.at.abs_diff(shown.at) <= 5 } else { n.id == id && n.at == shown.at };
+            when && n.id != 0 && n.aumid == shown.aumid && n.title == shown.title && n.body == shown.body
+        });
+        let (Some(filed), None) = (copies.next(), copies.next()) else { return Some(shown.clone()) };
+        // A replacement can reuse both the number and the second. Never transfer a different destination.
+        let balloon = shown.tray.is_some() && shown.click.is_none();
+        if !balloon && shown.click != filed.click || id != 0 && (shown.source != filed.source || shown.asks != filed.asks) {
+            return Some(shown.clone());
+        }
+        let mut target = filed.clone();
+        target.tray = shown.tray.clone().or(target.tray);
+        Some(target)
+    }
+    /// Only an unchanged, filed notification can be sent to the Windows controller.
+    pub fn unique_notification(&self, n: &os::notify::Note) -> bool {
+        n.unique_in(&self.notes)
+    }
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
@@ -1555,6 +1580,107 @@ pub mod tests {
         assert_eq!(st.note(2), Some(&note(2)));
         st.notes.clear();
         assert_eq!(st.note(1), None);
+    }
+    pub fn filed_note(id: u32) -> os::notify::Note {
+        os::notify::Note {
+            id,
+            app: "Chat".into(),
+            aumid: "Vendor.Chat".into(),
+            title: "Room".into(),
+            body: "Hello".into(),
+            at: 100,
+            face: None,
+            click: Some(smooth_core::toast::Click::Tell("chat=1".into())),
+            source: None,
+            tray: None,
+            asks: false,
+        }
+    }
+    #[test]
+    fn a_click_keeps_the_tray_callback_and_the_filed_action_in_either_order() {
+        let mut st = with(vec![]);
+        let filed = filed_note(23);
+        st.notes.push(filed.clone());
+        assert_eq!(st.click_target(42), None);
+        assert_eq!(st.click_target(23), Some(filed.clone()));
+        let target = os::notify::Note { tray: Some(Default::default()), ..filed.clone() };
+        for (id, at) in [(0, 95), (0, 105), (23, 100)] {
+            let shown = os::notify::Note { id, at, click: None, ..target.clone() };
+            st.toast = Some(Toast { note: shown, until: Instant::now(), to: To::Sender });
+            assert_eq!(st.click_target(id).as_ref(), Some(&target));
+            assert!(st.unique_notification(&target));
+        }
+        st.toast.as_mut().unwrap().note = target.clone();
+        for changed in [None, Some(smooth_core::toast::Click::Tell("chat=2".into())), Some(smooth_core::toast::Click::Open("chat://two".into()))] {
+            st.notes[0].click = changed;
+            assert_eq!(st.click_target(23).as_ref(), Some(&target));
+            assert!(!st.unique_notification(&target));
+        }
+    }
+    #[test]
+    fn a_replacement_cannot_give_a_plain_toast_new_launch_arguments() {
+        let mut st = with(vec![]);
+        let shown = os::notify::Note { click: None, ..filed_note(1) };
+        st.toast = Some(Toast { note: shown.clone(), until: Instant::now(), to: To::Sender });
+        st.notes = vec![filed_note(1)];
+        assert_eq!(st.click_target(1).as_ref(), Some(&shown));
+        assert!(!st.unique_notification(&shown));
+    }
+    #[test]
+    fn a_tray_click_needs_one_recent_copy_from_the_same_app() {
+        let mut st = with(vec![os::apps::App { id: "Vendor.Chat".into(), name: "Chat".into(), ..Default::default() }]);
+        let balloon = os::notify::Note { tray: Some(Default::default()), click: None, ..filed_note(0) };
+        st.toast = Some(Toast { note: balloon.clone(), until: Instant::now(), to: To::Sender });
+        for other in [
+            os::notify::Note { aumid: "Unknown".into(), ..filed_note(1) },
+            os::notify::Note { title: "Other".into(), ..filed_note(1) },
+            os::notify::Note { body: "Other".into(), ..filed_note(1) },
+            os::notify::Note { at: 94, ..filed_note(1) },
+            os::notify::Note { at: 106, ..filed_note(1) },
+            filed_note(0),
+        ] {
+            st.notes = vec![other];
+            assert_eq!(st.click_target(0).as_ref(), Some(&balloon));
+        }
+        st.notes = vec![filed_note(1), filed_note(2)];
+        assert_eq!(st.click_target(0).as_ref(), Some(&balloon));
+        st.notes.pop();
+        st.toast.as_mut().unwrap().note.tray = None;
+        assert_eq!(st.click_target(0).unwrap().id, 0);
+        st.toast.as_mut().unwrap().note = os::notify::Note { aumid: String::new(), ..balloon };
+        st.notes[0].aumid.clear();
+        assert_eq!(st.click_target(0).unwrap().id, 0);
+        assert!(!st.unique_notification(&st.notes[0]));
+    }
+    #[test]
+    fn the_original_notification_must_still_be_present_and_unambiguous() {
+        let mut st = with(vec![]);
+        let shown = filed_note(1);
+        st.toast = Some(Toast { note: shown.clone(), until: Instant::now(), to: To::Sender });
+        for other in [
+            filed_note(2),
+            os::notify::Note { at: 101, ..filed_note(1) },
+            os::notify::Note { aumid: "Other".into(), ..filed_note(1) },
+            os::notify::Note { title: "Other".into(), ..filed_note(1) },
+            os::notify::Note { body: "Other".into(), ..filed_note(1) },
+            os::notify::Note { source: Some("other.test".into()), ..filed_note(1) },
+            os::notify::Note { asks: true, ..filed_note(1) },
+        ] {
+            st.notes = vec![other];
+            assert!(!st.unique_notification(&shown));
+            assert_eq!(st.click_target(1).as_ref(), Some(&shown));
+        }
+        st.notes = vec![filed_note(1), filed_note(2)];
+        assert!(st.unique_notification(&shown));
+        assert!(st.unique_notification(&st.notes[1]));
+        st.notes[1].id = 1;
+        assert!(!st.unique_notification(&shown));
+        st.notes[1].aumid = "Other".into();
+        assert!(st.unique_notification(&shown));
+        st.notes = vec![filed_note(0)];
+        assert!(!st.unique_notification(&st.notes[0]));
+        st.notes.clear();
+        assert!(!st.unique_notification(&shown));
     }
     #[test]
     fn news_is_told_on_one_screen_or_on_all() {
