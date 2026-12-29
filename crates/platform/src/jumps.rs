@@ -1,9 +1,11 @@
 //! Reads the lists that programs hand to the taskbar for the menu of their button.
 use crate::util::{reg_u32, take};
-use smooth_core::jumps::{file_name, Group, Jump};
+use smooth_core::jumps::{file_name, kept_name, Group, Jump};
+use smooth_core::tasks::EXPLORER;
 use std::path::Path;
 use windows::core::*;
 use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::System::Com::StructuredStorage::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Shell::Common::IObjectArray;
@@ -22,6 +24,59 @@ pub fn read(id: &str) -> Vec<Group> {
         _ => vec![],
     }
 }
+/// What was pinned to the list of that program, such as the folders of Explorer. Windows has no function that tells.
+pub fn pinned(id: &str) -> Vec<Jump> {
+    const MOST: usize = 8;
+    let list = || {
+        let dir = std::env::var_os("APPDATA")?;
+        stream(&Path::new(&dir).join(r"Microsoft\Windows\Recent\AutomaticDestinations").join(kept_name(id)), w!("DestList"))
+    };
+    let fixed = crate::stats::fixed();
+    let paths = smooth_core::jumps::pinned(&list().unwrap_or_default()).into_iter().filter_map(|p| match p.strip_prefix("knownfolder:") {
+        Some(folder) => known_folder(folder),
+        None => Some(p),
+    });
+    let there = paths.filter(|p| on_fixed(p, &fixed) && Path::new(p).exists());
+    // Explorer opens no files, but shows folders.
+    let exe = if id == EXPLORER { crate::util::explorer() } else { String::new() };
+    there.take(MOST).map(|p| Jump { label: shown_name(&p), args: if exe.is_empty() { p } else { format!("\"{p}\"") }, exe: exe.clone() }).collect()
+}
+/// Looking for something on the network or on a stick could wake it up.
+fn on_fixed(path: &str, fixed: &[char]) -> bool {
+    matches!(path.as_bytes(), [d, b':', b'\\', ..] if fixed.contains(&(d.to_ascii_uppercase() as char)))
+}
+fn known_folder(id: &str) -> Option<String> {
+    unsafe {
+        let id = CLSIDFromString(&HSTRING::from(id)).ok()?;
+        SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None).ok().map(take)
+    }
+}
+/// In the language of Windows, as Explorer writes it.
+fn shown_name(path: &str) -> String {
+    let name = || unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(path), None)?.GetDisplayName(SIGDN_NORMALDISPLAY) };
+    name().map(take).unwrap_or_else(|_| path.to_string())
+}
+/// Read from a copy in memory: Explorer writes to the file whenever it likes.
+fn stream(file: &Path, name: PCWSTR) -> Option<Vec<u8>> {
+    const MOST: u64 = 16 << 20;
+    if std::fs::metadata(file).ok()?.len() > MOST {
+        return None;
+    }
+    let b = std::fs::read(file).ok()?;
+    unsafe {
+        let copy = CreateILockBytesOnHGlobal(None, true).ok()?;
+        copy.WriteAt(0, b.as_ptr() as _, b.len() as u32, None).ok()?;
+        let all = StgOpenStorageOnILockBytes(&copy, None, STGM_READ | STGM_SHARE_EXCLUSIVE, None, None).ok()?;
+        let s = all.OpenStream(name, None, STGM_READ | STGM_SHARE_EXCLUSIVE, 0).ok()?;
+        let mut about = STATSTG::default();
+        s.Stat(&mut about, STATFLAG_NONAME).ok()?;
+        let mut out = vec![0; about.cbSize.min(MOST) as usize];
+        let mut n = 0;
+        s.Read(out.as_mut_ptr() as _, out.len() as u32, Some(&mut n)).ok().ok()?;
+        out.truncate(n as usize);
+        Some(out)
+    }
+}
 /// The files Windows itself remembers for that program, the last one first. Takes a while.
 pub fn recent(id: &str) -> Vec<String> {
     const MOST: u32 = 20;
@@ -38,10 +93,8 @@ pub fn recent(id: &str) -> Vec<String> {
             Ok((0..all.GetCount()?).filter_map(|i| path(i).ok()).collect())
         }
     };
-    // Looking for one on the network or on a stick could wake something up.
     let fixed = crate::stats::fixed();
-    let here = |f: &String| matches!(f.as_bytes(), [d, b':', b'\\', ..] if fixed.contains(&(d.to_ascii_uppercase() as char)));
-    list().unwrap_or_default().into_iter().filter(|f| here(f) && Path::new(f).is_file()).collect()
+    list().unwrap_or_default().into_iter().filter(|f| on_fixed(f, &fixed) && Path::new(f).is_file()).collect()
 }
 
 struct Reader(IStream);
@@ -130,6 +183,16 @@ fn parse(b: &[u8]) -> Vec<Group> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "shows what is on this computer"]
+    fn pinned_on_this_computer() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        for id in [EXPLORER, "Microsoft.VisualStudioCode", "nothing"] {
+            let since = std::time::Instant::now();
+            let all = pinned(id);
+            println!("{id}: {} in {:?}", all.len(), since.elapsed());
+        }
+    }
     #[test]
     fn reads_groups_of_shortcuts() {
         unsafe {

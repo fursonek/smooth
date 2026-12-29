@@ -58,7 +58,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
             let most = (((ctx.h - 480.0) / ROW) as usize).clamp(3, 12);
             for group in jumps::fit(&st.jumps, most, &["New window", tr("New window")]) {
-                let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
+                let glyph = match group.title.as_str() {
+                    "" => g::RIGHT,
+                    t if t == tr("Pinned") => g::PIN,
+                    _ => g::CLOCK,
+                };
                 if !group.title.is_empty() {
                     v.push(i(QUESTION, &group.title, Act::None));
                 }
