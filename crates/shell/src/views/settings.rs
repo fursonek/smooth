@@ -322,6 +322,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Cpu => tr("Processor"),
         Island::Gpu => tr("Graphics card"),
         Island::Disk => tr("Disks"),
+        Island::Batteries => tr("Device batteries"),
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
@@ -385,6 +386,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.right",
             "bar.meters",
             "bar.disk",
+            "bar.battery_percentages",
             "bar.drive",
             "bar.adapter",
             "bar.bits",
@@ -759,6 +761,9 @@ fn islands(l: &mut List) {
                 let sub = l.room(i);
                 l.pick(island_name(i), sub, &places)
             }
+        }
+        if i == Island::Batteries && now.is_some() {
+            l.toggle(tr("Show battery percentages"), "", cfg.bar.battery_percentages, |c| c.bar.battery_percentages ^= true);
         }
         if i == Island::Disk && now.is_some() {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));

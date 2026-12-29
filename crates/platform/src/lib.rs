@@ -7,6 +7,7 @@ pub mod apps;
 pub mod ask;
 pub mod audio;
 pub mod badges;
+pub mod batteries;
 pub mod calendars;
 pub mod clipboard;
 pub mod copilot;

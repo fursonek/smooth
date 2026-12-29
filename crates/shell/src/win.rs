@@ -71,6 +71,7 @@ pub enum Ev {
     Display,
     /// A drive was plugged in or pulled out.
     Plugged,
+    DevicesChanged,
     /// Woke up from sleep.
     Resumed,
     /// The screen went on or off, or the session was locked or unlocked.
@@ -346,6 +347,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
             // Windows tells every window about a letter that comes or goes, and about much else.
             WM_DEVICECHANGE if matches!(w.0 as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) => push(Ev::Plugged),
+            WM_DEVICECHANGE if w.0 as u32 == DBT_DEVNODES_CHANGED => push(Ev::DevicesChanged),
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
                 PBT_POWERSETTINGCHANGE => {

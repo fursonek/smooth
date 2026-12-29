@@ -704,6 +704,15 @@ impl App {
             }
             Act::Here => jobs::here(&self.link),
             Act::Set(f) => self.set(|c| f(c)),
+            Act::RefreshBatteries => {
+                self.after(Tick::Devices, 0);
+                self.after(Tick::Batteries, 0);
+            }
+            Act::DeviceSettings(kind, container) => {
+                self.expect();
+                self.close(false);
+                smooth_platform::batteries::open_settings(kind, container);
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());

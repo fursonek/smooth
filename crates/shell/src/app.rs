@@ -57,6 +57,7 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Batteries,
     Minute,
     Second,
     /// The next second on the clock of the bar.
@@ -213,8 +214,9 @@ fn replace_pictures(have: &mut HashMap<isize, Rc<Bitmap>>, new: Vec<(isize, os::
     !same
 }
 
-/// About the batteries of Bluetooth devices.
+/// Bluetooth devices and readings from receivers on the separate battery island.
 struct Devices {
+    receivers: smooth_core::batteries::Receivers,
     /// Whether Windows tells about those that come and go.
     watched: bool,
     /// One has come since they were read.
@@ -562,7 +564,7 @@ impl App {
             apps_at: None,
             apps_again: vec![],
             config_at,
-            devices: Devices { watched: false, fresh: false, next: Instant::now() },
+            devices: Devices { receivers: Default::default(), watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
@@ -1076,6 +1078,18 @@ impl App {
                 self.st.night = os::night::get();
                 self.dirty |= topic::POWER;
             }
+            Tick::Batteries => {
+                if self.showing_batteries() {
+                    if !self.st.refreshing_batteries {
+                        self.st.refreshing_batteries = true;
+                        jobs::batteries(&self.link);
+                        if self.panel() == Some(&What::Widget(Island::Batteries)) {
+                            self.dirty |= topic::BATTERIES;
+                        }
+                    }
+                    self.after(Tick::Batteries, 30_000);
+                }
+            }
             Tick::Devices => {
                 let _ = self.to.net.send(net::Cmd::Devices);
                 // A headset only tells its battery some time after it has connected.
@@ -1241,7 +1255,14 @@ impl App {
                 self.after(Tick::Display, 400);
             }
             Ev::Display => self.after(Tick::Display, 400),
-            Ev::Plugged => self.after(Tick::Drives, 500),
+            Ev::Plugged | Ev::DevicesChanged => {
+                if matches!(e, Ev::Plugged) {
+                    self.after(Tick::Drives, 500);
+                }
+                if self.showing_batteries() {
+                    self.after(Tick::Batteries, 800);
+                }
+            }
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
@@ -1250,6 +1271,9 @@ impl App {
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
                 self.device_came(3000);
+                if self.showing_batteries() {
+                    self.after(Tick::Batteries, 3000);
+                }
                 self.power();
                 self.refresh_power();
             }
@@ -1382,14 +1406,26 @@ impl App {
         self.cancel(Tick::Devices);
         self.look_at_devices();
     }
-    /// The rings for batteries hear at once who comes and goes. What is left in them is read now and then, while they are seen.
+    fn showing_batteries(&self) -> bool {
+        self.visible && !self.game && (self.panel() == Some(&What::Widget(Island::Batteries)) || self.shows(|i| i == Island::Batteries))
+    }
+
+    /// Share the Bluetooth watcher with the status rings. Only the standalone island needs HID reads.
     fn look_at_devices(&mut self) {
-        let on = self.st.cfg.status.devices && self.visible;
+        let island = self.showing_batteries();
+        if island {
+            if !self.waiting(Tick::Batteries) {
+                self.after(Tick::Batteries, 0);
+            }
+        } else {
+            self.cancel(Tick::Batteries);
+        }
+        let on = island || (self.st.cfg.status.devices && self.visible);
         if on != self.devices.watched {
             (self.devices.watched, self.devices.next) = (on, Instant::now());
             let _ = self.to.net.send(net::Cmd::WatchDevices(on));
         }
-        if on && self.shows(|i| i == Island::Status) && !self.game {
+        if island || (on && self.shows(|i| i == Island::Status) && !self.game) {
             self.at(Tick::Devices, self.devices.next);
         } else {
             self.cancel(Tick::Devices);
@@ -1632,11 +1668,24 @@ impl App {
                     self.brightness_shown(v);
                 }
             }
+            Msg::Batteries(receivers) => {
+                self.devices.receivers = receivers;
+                let readings = self.devices.receivers.merge(&st.net.devices);
+                st.refreshing_batteries = false;
+                if st.batteries != readings || self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Batteries)) {
+                    st.batteries = readings;
+                    self.dirty |= topic::BATTERIES;
+                }
+            }
             Msg::Net(mut n) => {
                 if n.switched != self.switched {
                     n.keep_switches(&st.net);
                 }
                 if st.net != n {
+                    if st.net.devices != n.devices && st.cfg.bar.zone(Island::Batteries).is_some() {
+                        st.batteries = self.devices.receivers.merge(&n.devices);
+                        self.dirty |= topic::BATTERIES;
+                    }
                     st.net = n;
                     self.dirty |= topic::NET;
                 }
@@ -2830,6 +2879,10 @@ impl App {
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
+            }
+            What::Widget(Island::Batteries) => {
+                self.after(Tick::Devices, 0);
+                self.after(Tick::Batteries, 0);
             }
             What::Widget(i) if i.meter() => {
                 self.st.top.clear();

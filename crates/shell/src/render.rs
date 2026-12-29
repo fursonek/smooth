@@ -144,6 +144,34 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-batteries" | "island-batteries" | "island-batteries-percent" | "widget-batteries" | "settings-batteries" | "batteries-empty" | "batteries-many" => {
+            use smooth_core::batteries::Battery;
+            use smooth_core::bluetooth::DeviceKind::*;
+            st.batteries = [("MCHOSE A7 V2 Ultra+", Mouse, 68, false), ("MCHOSE X9", Headphones, 85, true), ("MX Keys Mini", Keyboard, 19, false)]
+                .into_iter()
+                .map(|(name, kind, percent, charging)| Battery { name: name.into(), kind, container: 0, percent, charging })
+                .collect();
+            if name == "settings-batteries" {
+                st.cfg.bar.put(Island::Batteries, Some(smooth_core::config::Zone::Middle));
+                return Some(vec![What::Settings(Page::Islands)]);
+            }
+            if name == "batteries-empty" {
+                st.batteries.clear();
+            }
+            st.cfg.bar.battery_percentages |= name == "island-batteries-percent";
+            if matches!(name, "widget-batteries" | "batteries-many") {
+                st.batteries.insert(0, Battery { name: "DualSense".into(), kind: Gamepad, container: 0, percent: 45, charging: false });
+            }
+            if matches!(name, "island-batteries" | "island-batteries-percent") {
+                return Some(vec![What::Island(Island::Batteries)]);
+            }
+            if matches!(name, "bar-batteries" | "batteries-many") {
+                st.cfg.bar.order = vec![Island::Status, Island::Pill, Island::Apps, Island::Batteries];
+                st.code = None;
+                return Some(vec![]);
+            }
+            What::Widget(Island::Batteries)
+        }
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
             return Some(vec![]);

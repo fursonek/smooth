@@ -13,6 +13,7 @@ use smooth_platform::stats::{By, Gpu};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
+const BATTERY_ROW: f32 = 62.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
@@ -41,6 +42,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
+            Island::Batteries => (352.0, (PAD * 2.0 + 40.0 + st.batteries.len().clamp(1, 6) as f32 * BATTERY_ROW).min(max)),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
@@ -157,6 +159,24 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+        }
+        Island::Batteries => {
+            let mut head = a.cut_top(30.0);
+            let refresh = head.cut_right(30.0);
+            if st.refreshing_batteries {
+                ui.p.icon(g::CLOCK, refresh, 15.0, c.dim);
+            } else {
+                ui.icon_button(refresh, g::REFRESH, tr("Refresh"), Act::RefreshBatteries).tip = Some(tr("Refresh").into());
+            }
+            ui.text(tr("Device batteries"), head, 16.0, 600, c.text);
+            a.cut_top(10.0);
+            if st.batteries.is_empty() {
+                ui.card(a);
+                let message = if st.refreshing_batteries { tr("Refreshing…") } else { tr("No battery levels available.") };
+                ui.center(message, a.inset(10.0, 0.0), 13.0, 400, c.dim);
+            } else {
+                ui.out.body = Some((a, st.batteries.len() as f32 * BATTERY_ROW));
+            }
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
@@ -750,6 +770,38 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Batteries) {
+        let c = ui.c;
+        for b in &st.batteries {
+            let row = a.cut_top(BATTERY_ROW).inset(0.0, 3.0);
+            ui.card(row);
+            let mut r = row.inset(14.0, 0.0);
+            let col = peripheral_color(b, &c, c.accent);
+            let icon = r.cut_left(28.0);
+            ui.p.icon(device_glyph(b.kind), icon, 20.0, c.text);
+            r.cut_left(11.0);
+            ui.p.icon(g::RIGHT, r.cut_right(12.0), 11.0, c.dim);
+            r.cut_right(10.0);
+            let mut line = rect(r.x, r.y + 8.0, r.w, 22.0);
+            let level = b.level();
+            let number = line.cut_right(ui.p.measure(&level, 14.0, 600) + 4.0);
+            ui.right(&level, number, 14.0, 600, peripheral_color(b, &c, c.text));
+            if b.charging {
+                ui.p.icon(g::BOLT, line.cut_right(16.0), 13.0, col);
+            }
+            line.cut_right(6.0);
+            ui.text(&b.name, line, 13.5, 600, c.text);
+            let track = rect(r.x, r.y + 37.0, r.w, 5.0);
+            ui.p.fill(track, 2.5, c.track);
+            if b.percent > 0 {
+                ui.p.fill(rect(track.x, track.y, (track.w * b.percent as f32 / 100.0).max(5.0), track.h), 2.5, col);
+            }
+            let spot = ui.spot(row, &b.name, 16.0, Act::DeviceSettings(b.kind, b.container));
+            spot.detail = if b.charging { format!("{level}, {}", tr("Charging")) } else { level };
+            spot.tip = Some(tr("Open settings").into());
+        }
+        return;
+    }
     if *w == What::Widget(Island::Ai) {
         if st.cfg.ai.grouped {
             for g in groups(st) {
@@ -792,6 +844,33 @@ mod tests {
     use super::*;
     use crate::ui::tests::Easel;
     use smooth_core::feeds::{Day, Sky, Weather};
+
+    #[test]
+    fn batteries_scroll_and_target_the_right_device_even_with_matching_names() {
+        use smooth_core::batteries::Battery;
+        use smooth_core::bluetooth::DeviceKind;
+
+        let easel = Easel::new();
+        let mut st = example();
+        let ctx = Ctx { apps: 1, monitor: 1, w: 960.0, h: 540.0 };
+        let panel = What::Widget(Island::Batteries);
+        let header = |st: &State| easel.draw(st, ctx, size(st, ctx, &panel), |ui| draw(ui, &panel));
+        let empty = header(&st);
+        assert!(empty.body.is_none());
+        assert!(empty.spots.iter().any(|s| matches!(s.act, Act::RefreshBatteries)));
+        st.refreshing_batteries = true;
+        assert!(!header(&st).spots.iter().any(|s| matches!(s.act, Act::RefreshBatteries)));
+        st.batteries = (1..=8).map(|container| Battery { name: "X9".into(), kind: DeviceKind::Headphones, container, percent: 50, charging: false }).collect();
+        let (area, height) = header(&st).body.unwrap();
+        assert!(height > area.h);
+        let list = easel.draw(&st, ctx, (area.w, height), |ui| body(ui, &panel));
+        assert_eq!(list.spots.len(), 8);
+        for (i, row) in list.spots.iter().enumerate() {
+            assert!(matches!(row.act, Act::DeviceSettings(DeviceKind::Headphones, id) if id == i as u128 + 1));
+            assert_eq!(row.detail, st.batteries[i].level());
+            assert!(row.r.bottom() <= height);
+        }
+    }
 
     #[test]
     fn limits_fit_the_last_warning_and_scroll_only_at_the_screen_edge() {

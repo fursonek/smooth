@@ -55,6 +55,7 @@ pub enum Msg {
     /// A key has changed the brightness, or could do no more.
     Brightness(u8),
     Net(os::net::Net),
+    Batteries(smooth_core::batteries::Receivers),
     /// A Bluetooth device has connected or left.
     Device,
     Screens(Vec<os::power::Screen>),
@@ -286,6 +287,11 @@ pub fn reads(link: &Link) {
 pub fn words(link: &Link, path: String) {
     let link = link.clone();
     thread("words", move || link.send(Msg::Words(os::ocr::read(&path).map(|l| read_text(&l)).map_err(|e| e.message()))));
+}
+
+pub fn batteries(link: &Link) {
+    let link = link.clone();
+    thread("batteries", move || link.send(Msg::Batteries(os::batteries::read())));
 }
 
 /// Measures the computer when asked. `None`: nobody looks any more.

@@ -29,6 +29,38 @@ fn end(d: &IMMDevice) -> Result<End> {
         Ok(End { of: of.to_u128(), open: d.GetState()? == DEVICE_STATE_ACTIVE, driver: take(t.GetConnector(0)?.GetDeviceIdConnectedTo()?) })
     }
 }
+
+/// A headset has a microphone and sometimes several outputs. Prefer its active default output.
+pub(crate) fn output_for_container(container: GUID) -> Result<Option<String>> {
+    use windows::Win32::Storage::EnhancedStorage::PKEY_Devices_ContainerId;
+    unsafe {
+        let e = devices()?;
+        let default = e.GetDefaultAudioEndpoint(eRender, eMultimedia).and_then(|d| d.GetId()).map(take).ok();
+        let outputs = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        let endpoints = (0..outputs.GetCount()?).filter_map(|i| {
+            let d = outputs.Item(i).ok()?;
+            let value = d.OpenPropertyStore(STGM_READ).ok()?.GetValue(&PKEY_Devices_ContainerId).ok()?;
+            Some((PropVariantToGUID(&value).ok()?, take(d.GetId().ok()?)))
+        });
+        Ok(select_output(container, default.as_deref(), endpoints))
+    }
+}
+
+fn select_output(container: GUID, default: Option<&str>, endpoints: impl Iterator<Item = (GUID, String)>) -> Option<String> {
+    endpoints.filter(|(id, _)| *id == container && *id != GUID::zeroed()).min_by_key(|(_, endpoint)| Some(endpoint.as_str()) != default).map(|(_, endpoint)| endpoint)
+}
+
+#[test]
+fn device_settings_only_use_outputs_of_the_selected_device() {
+    let (a, b) = (GUID::from_u128(1), GUID::from_u128(2));
+    let outputs = || [(a, "stereo".into()), (b, "speakers".into()), (a, "chat".into()), (GUID::zeroed(), "unknown".into())].into_iter();
+    assert_eq!(select_output(a, Some("chat"), outputs()).as_deref(), Some("chat"));
+    assert_eq!(select_output(a, Some("speakers"), outputs()).as_deref(), Some("stereo"));
+    assert_eq!(select_output(b, None, outputs()).as_deref(), Some("speakers"));
+    assert_eq!(select_output(GUID::zeroed(), None, outputs()), None);
+    assert_eq!(select_output(GUID::from_u128(3), Some("chat"), outputs()), None);
+}
+
 /// All of them, also those of devices that are not connected.
 pub fn ends() -> Vec<End> {
     let all = || unsafe {

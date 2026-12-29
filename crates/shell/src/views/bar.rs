@@ -4,6 +4,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
+use smooth_core::batteries::{self, Battery};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
@@ -146,7 +147,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
-            Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            Island::Ai | Island::Batteries => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
@@ -224,6 +225,19 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                 .collect();
             all.join(comma())
         }
+        Island::Batteries if st.batteries.is_empty() => tr("No battery levels available.").into(),
+        Island::Batteries => st
+            .batteries
+            .iter()
+            .map(|b| {
+                let mut s = format!("{} {}", b.name, b.level());
+                if b.charging {
+                    s.push_str(&format!(" ({})", tr("Charging")));
+                }
+                s
+            })
+            .collect::<Vec<_>>()
+            .join(" · "),
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
@@ -254,6 +268,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Cpu => w("Processor"),
         Island::Gpu => w("Graphics card"),
         Island::Disk => w("Disks"),
+        Island::Batteries => w("Device batteries"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
@@ -431,6 +446,49 @@ pub fn battery_color(b: &smooth_platform::power::Battery, c: &Palette, rest: Col
     } else {
         rest
     }
+}
+
+pub(super) fn peripheral_color(b: &Battery, c: &Palette, rest: Color) -> Color {
+    if b.charging {
+        c.good
+    } else if b.percent <= Status::LOW {
+        device_color(b.percent, c)
+    } else {
+        rest
+    }
+}
+
+fn batteries(f: &mut Flow, all: &[Battery], percentages: bool) {
+    let c = f.c;
+    if all.is_empty() {
+        f.gap(10.0);
+        f.icon(g::BATTERY[0], 17.0, c.faint);
+        f.step(4.0);
+        f.text("—", 12.5, 400, c.dim);
+        return f.gap(10.0);
+    }
+    let shown = batteries::on_bar(all);
+    let extra = all.len() - shown.len();
+    f.gap(8.0);
+    for (i, b) in shown.iter().enumerate() {
+        if i > 0 {
+            f.gap(8.0);
+        }
+        f.add(26.0, |ui, r| {
+            ui.p.ring(r.cx(), r.cy(), 12.0, 2.0, b.percent as f32 / 100.0, peripheral_color(b, &c, c.accent), c.track);
+            ui.p.icon(device_glyph(b.kind), r, 13.0, c.text);
+        });
+        if percentages {
+            f.step(4.0);
+            let like = smooth_core::i18n::percent(100);
+            f.sized(&b.level(), &like, 12.5, 600, peripheral_color(b, &c, c.text));
+        }
+    }
+    if extra > 0 {
+        f.gap(7.0);
+        f.text(&format!("+{extra}"), 12.5, 600, c.dim);
+    }
+    f.gap(9.0);
 }
 
 pub fn device_glyph(k: DeviceKind) -> char {
@@ -628,6 +686,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
+        Island::Batteries => return batteries(f, &st.batteries, st.cfg.bar.battery_percentages),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -1699,6 +1758,25 @@ mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
     }
+
+    #[test]
+    fn batteries_open_the_list_and_describe_even_the_overflow() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        assert!(matches!(whole(&st, Island::Batteries, 0), Some((_, Act::Toggle(What::Widget(Island::Batteries))))));
+        assert_eq!(detail(&st, Island::Batteries, 0), tr("No battery levels available."));
+        st.batteries = ["A", "B", "C", "D"]
+            .into_iter()
+            .zip([10, 0, 100, 25])
+            .map(|(name, percent)| Battery { name: name.into(), kind: DeviceKind::Mouse, container: 0, percent, charging: percent == 0 })
+            .collect();
+        let description = detail(&st, Island::Batteries, 0);
+        for b in &st.batteries {
+            assert!(description.contains(&format!("{} {}", b.name, smooth_core::i18n::percent(b.percent))));
+        }
+        assert!(description.contains(tr("Charging")));
+    }
+
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

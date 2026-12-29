@@ -15,6 +15,7 @@ fn main() {
         let t = Instant::now();
         println!("== {a}");
         match a.as_str() {
+            "batteries" => println!("{:?}", batteries::read()),
             "sys" => {
                 println!("{:?}", util::system_look());
                 for m in util::monitors() {

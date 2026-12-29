@@ -385,6 +385,8 @@ pub enum Act {
     /// The weather is to be that of where the computer is.
     Here,
     Set(Change),
+    RefreshBatteries,
+    DeviceSettings(smooth_core::bluetooth::DeviceKind, u128),
     Autostart(bool),
     /// Copy this program to the user's programs and go on from there.
     Install,
@@ -663,6 +665,8 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
+    pub batteries: Vec<smooth_core::batteries::Battery>,
+    pub refreshing_batteries: bool,
     pub battery: Option<os::power::Battery>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
@@ -885,6 +889,8 @@ impl State {
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
+            batteries: vec![],
+            refreshing_batteries: false,
             battery: None,
             saver: 0,
             can_hibernate: false,

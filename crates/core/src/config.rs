@@ -220,6 +220,7 @@ pub enum Island {
     Gpu,
     Disk,
     Network,
+    Batteries,
     Ai,
     Github,
     ScreenTime,
@@ -239,6 +240,7 @@ impl Island {
         Island::Gpu,
         Island::Disk,
         Island::Network,
+        Island::Batteries,
         Island::Ai,
         Island::Github,
         Island::ScreenTime,
@@ -525,6 +527,8 @@ pub struct Bar {
     pub peek: bool,
     pub meters: Meters,
     pub disk: DiskShows,
+    /// Show percentages beside the device icons on the bar.
+    pub battery_percentages: bool,
     /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
     pub drive: String,
     /// The id of the network adapter to measure. Empty is the one that leads to the internet.
@@ -1165,6 +1169,7 @@ impl Default for Bar {
             peek: false,
             meters: Meters::Full,
             disk: DiskShows::Free,
+            battery_percentages: false,
             drive: String::new(),
             adapter: String::new(),
             bits: false,
@@ -1502,6 +1507,19 @@ mod tests {
         assert_eq!(c.reset(&["bar.pins", "bar.none", "none.at_all"]).bar.pins, None);
         assert_eq!((c.bar.zone(Island::Tray), c.reset(&["bar.order"]).bar.zone(Island::Tray)), (None, Some(Zone::Middle)));
     }
+    #[test]
+    fn device_batteries_and_percentages_are_opt_in() {
+        let mut c = Config::default();
+        assert_eq!(c.bar.zone(Island::Batteries), None);
+        assert!(!c.bar.battery_percentages);
+        c.bar.put(Island::Batteries, Some(Zone::Right));
+        c.bar.battery_percentages = true;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        let reset = c.reset(&["bar.battery_percentages"]);
+        assert!(!reset.bar.battery_percentages);
+        assert_eq!(reset.bar.zone(Island::Batteries), Some(Zone::Right));
+    }
+
     #[test]
     fn timers_of_ones_own_stay_sensible() {
         let c = Config::parse("[home]\nbreak_minutes = 999\ntimers = [0, 45]\n");
