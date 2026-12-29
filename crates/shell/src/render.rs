@@ -579,7 +579,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
 /// Somebody pays for more than one plan, all of them on the bar.
 fn many(st: &mut State) {
     let utc = os::util::now();
-    let win = |label: &str, used, left: i64, days: i64| Window { label: label.into(), used, resets_at: utc + left, length: if days == 0 { 18000 } else { days * 86400 }, worth: None };
+    let win = |label: &str, used, left: i64, days: i64| Window { label: label.into(), used, resets_at: utc + left, length: if days == 0 { 18000 } else { days * 86400 }, ..Default::default() };
     let month = |used| win("", used, 12 * 86400, 30);
     let plan = |name: &str, maker: &str, windows| Plan { id: name.into(), name: name.into(), maker: maker.into(), windows, seen: utc, ..Default::default() };
     st.accounts = vec![
@@ -1156,7 +1156,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
             })
             .collect(),
     });
-    let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length, worth: None };
+    let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length, ..Default::default() };
     let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, ..Default::default() };
     st.accounts = vec![
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),

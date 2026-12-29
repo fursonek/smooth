@@ -22,6 +22,8 @@ pub struct Window {
     pub length: i64,
     /// What all of it is worth, where the limit is on spending.
     pub worth: Option<Money>,
+    /// When this window alone was written, Unix seconds; 0 means the plan's `seen`.
+    pub seen: i64,
 }
 
 /// One account somewhere.
@@ -124,23 +126,43 @@ pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Showing> {
         .collect()
 }
 
-/// The same account can be read in more than one way: keep the newest numbers, in the order of first sight. When a limit starts over is
-/// as true as before if only an older reading says it.
+/// The same account can be read in more than one way: keep the newest numbers, in the order of first sight.
+/// Each window keeps whichever reading saw it last; when a limit starts over is as true as before if only an
+/// older reading says it, and a window only an older reading has is kept while it has not started over.
 pub fn merge(all: Vec<Plan>) -> Vec<Plan> {
+    let at = |w: &Window, fallback: i64| if w.seen > 0 { w.seen } else { fallback };
     let mut out: Vec<Plan> = vec![];
     for p in all {
         match out.iter_mut().find(|o| o.id == p.id) {
             Some(o) => {
                 let old = if p.seen > o.seen { std::mem::replace(o, p) } else { p };
-                for w in o.windows.iter_mut().filter(|w| w.resets_at == 0) {
-                    let same = old.windows.iter().find(|x| x.label == w.label && x.length == w.length && x.resets_at > o.seen);
-                    w.resets_at = same.map_or(0, |x| x.resets_at);
+                let before = o.windows.len();
+                for mut x in old.windows {
+                    x.seen = at(&x, old.seen);
+                    match o.windows.iter_mut().find(|w| (w.label.as_str(), w.length, w.worth.is_some()) == (x.label.as_str(), x.length, x.worth.is_some())) {
+                        Some(w) => {
+                            let (seen, stale) = if x.seen > at(w, o.seen) { (x.seen, std::mem::replace(w, x)) } else { (at(w, o.seen), x) };
+                            if w.resets_at == 0 && stale.resets_at > seen {
+                                w.resets_at = stale.resets_at;
+                            }
+                        }
+                        None if x.resets_at > o.seen => o.windows.push(x),
+                        None => {}
+                    }
+                }
+                if o.windows.len() > before {
+                    order_windows(&mut o.windows);
                 }
             }
             None => out.push(p),
         }
     }
     out
+}
+
+/// Limits on everything first, the shortest at the top.
+pub(super) fn order_windows(windows: &mut [Window]) {
+    windows.sort_by(|a, b| (!a.label.is_empty(), a.length, &a.label).cmp(&(!b.label.is_empty(), b.length, &b.label)));
 }
 
 /// Claude and Codex first, accounts of one service together, and otherwise the way they were found.
@@ -199,7 +221,7 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let limits = v.get("rate_limits")?;
     let win = |k: &str, length: i64| {
         let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: percentage(w, &["used_percentage"])?, resets_at: secs(num(w, &["resets_at"])?), length, worth: None })
+        Some(Window { used: percentage(w, &["used_percentage"])?, resets_at: secs(num(w, &["resets_at"])?), length, ..Default::default() })
     };
     let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, ..Default::default() })
@@ -271,7 +293,7 @@ pub fn claude_app(json: &str, now: i64) -> Option<Plan> {
     let (seen, last) = v.get("samples")?.as_array()?.iter().filter_map(|s| Some((secs(num(s, &["t"])? / 1000.0), s.get("u")?))).max_by_key(|s| s.0)?;
     let win = |k: &str, length: i64| {
         let used = num(last, &[k])?.clamp(0.0, 100.0) as f32;
-        Some(Window { label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length, worth: None })
+        Some(Window { used: if now - seen >= length { 0.0 } else { used }, length, ..Default::default() })
     };
     let windows: Vec<_> = [win("fh", 5 * 3600), win("sd", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, ..Default::default() })
@@ -296,7 +318,7 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
             let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))).unwrap_or(0);
-            windows.push(Window { label: String::new(), used: percentage(w, &["used_percent", "usedPercent"])?, resets_at, length: long, worth: None });
+            windows.push(Window { used: percentage(w, &["used_percent", "usedPercent"])?, resets_at, length: long, ..Default::default() });
         }
         (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, ..Default::default() })
     })
@@ -321,7 +343,7 @@ pub fn t3(json: &str) -> Option<Plan> {
                 used: percentage(w, &["usedPercent"])?,
                 resets_at: w.get("resetsAt").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["windowDurationMins"])),
-                worth: None,
+                ..Default::default()
             })
         })
         .collect();
@@ -377,6 +399,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
                 resets_at: w.get("resets_at").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["minutes"])),
                 worth: of.and_then(|o| Money::new(o, w.get("currency")?.as_str()?)),
+                ..Default::default()
             })
         };
         let windows: Vec<_> = v.get("windows").and_then(Value::as_array).into_iter().flatten().filter_map(one).collect();

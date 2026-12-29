@@ -42,7 +42,7 @@ fn reading<'a>(key: &'a str, series: &Value) -> Option<Reading<'a>> {
         Some((moment(p.get(0)?)?, used.clamp(0.0, 100.0) as f32, p.get(2).and_then(moment).unwrap_or(0)))
     })?;
     let length = num(series, &["windowMinutes"]).map_or(usual, |m| length(Some(m)));
-    Some(Reading { provider, account: (host, account), seen, window: Window { label, used, resets_at, length, worth: None } })
+    Some(Reading { provider, account: (host, account), seen, window: Window { label, used, resets_at, length, seen, ..Default::default() } })
 }
 
 /// Of each provider only the account that was read last: the others are from before somebody else signed in.
@@ -73,18 +73,17 @@ pub fn orca(json: &str) -> Vec<Plan> {
             None => out.push(Plan { id, name, maker, windows: vec![w], seen: last.seen, ..Default::default() }),
         }
     }
-    // Limits on everything first, the shortest at the top.
-    out.iter_mut().for_each(|p| p.windows.sort_by(|a, b| (!a.label.is_empty(), a.length, &a.label).cmp(&(!b.label.is_empty(), b.length, &b.label))));
+    out.iter_mut().for_each(|p| super::order_windows(&mut p.windows));
     out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{codex, merge};
+    use super::super::{claude, codex, merge};
     use super::*;
 
-    fn win(label: &str, used: f32, resets_at: i64, length: i64) -> Window {
-        Window { label: label.into(), used, resets_at, length, worth: None }
+    fn win(label: &str, used: f32, resets_at: i64, length: i64, seen: i64) -> Window {
+        Window { label: label.into(), used, resets_at, length, seen, ..Default::default() }
     }
     #[test]
     fn reads_what_orca_keeps() {
@@ -102,17 +101,30 @@ mod tests {
         );
         let told: Vec<_> = p.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen)).collect();
         assert_eq!(told, [("claude", "Claude", "Claude", 20), ("antigravity:gemini", "Gemini", "Antigravity", 120), ("antigravity:3p", "Claude & GPT", "Antigravity", 120)]);
-        assert_eq!(p[0].windows, [win("", 7.0, 800, 5 * 3600), win("", 41.0, 900, 7 * DAY), win("Fable", 1.0, 900, 7 * DAY)]);
-        assert_eq!(p[1].windows, [win("", 34.5, 2000, 5 * 3600), win("", 12.0, 8000, 7 * DAY)]);
+        assert_eq!(p[0].windows, [win("", 7.0, 800, 5 * 3600, 20), win("", 41.0, 900, 7 * DAY, 20), win("Fable", 1.0, 900, 7 * DAY, 10)]);
+        assert_eq!(p[1].windows, [win("", 34.5, 2000, 5 * 3600, 120), win("", 12.0, 8000, 7 * DAY, 100)]);
         for bad in ["", "{}", r#"{"series":[]}"#, r#"{"series":{"too|few|parts":{"points":[[1,2,3]]}}}"#, r#"{"series":{"local|claude|a|weekly":{"points":[[1,"NaN",900],[]]}}}"#] {
             assert!(orca(bad).is_empty(), "{bad}");
         }
     }
     #[test]
     fn it_is_the_same_account_as_elsewhere() {
+        // Orca has only the weekly window; a live 5h window from Codex stays until it starts over.
         let here = orca(r#"{"series":{"local|codex|default|weekly":{"windowMinutes":10080,"points":[[200,25,9000]]}}}"#);
-        let session = codex(r#"{"timestamp":100,"payload":{"type":"token_count","rate_limits":{"secondary":{"used_percent":10,"window_minutes":10080,"resets_at":9000}}}}"#, 100).unwrap();
-        let all = merge([vec![session], here].concat());
-        assert_eq!((all.len(), all[0].id.as_str(), all[0].seen, all[0].windows[0].used), (1, "codex", 200, 25.0));
+        let session = |resets| {
+            codex(&format!(r#"{{"timestamp":100,"payload":{{"type":"token_count","rate_limits":{{"primary":{{"used_percent":40,"resets_at":{resets}}},"secondary":{{"used_percent":10,"resets_at":9000}}}}}}}}"#), 100).unwrap()
+        };
+        for both in [vec![session(500), here[0].clone()], vec![here[0].clone(), session(500)]] {
+            let all = merge(both);
+            assert_eq!((all.len(), all[0].seen, &all[0].windows[..]), (1, 200, &[win("", 40.0, 500, 5 * 3600, 100), win("", 25.0, 9000, 7 * DAY, 200)][..]));
+        }
+        assert_eq!(merge(vec![session(150), here[0].clone()])[0].windows, [win("", 25.0, 9000, 7 * DAY, 200)]);
+
+        // A stale weekly series in Orca does not beat a fresher weekly reading just because 5h is new.
+        let orca_claude = orca(r#"{"series":{"local|claude|me|5h":{"points":[[1000,30,5000]]},"local|claude|me|weekly":{"points":[[100,10,90000]]}}}"#);
+        let code_claude = claude(r#"{"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":5000},"seven_day":{"used_percentage":55,"resets_at":90000}}}"#, 800).unwrap();
+        for both in [vec![code_claude.clone(), orca_claude[0].clone()], vec![orca_claude[0].clone(), code_claude]] {
+            assert_eq!(merge(both)[0].windows, [win("", 30.0, 5000, 5 * 3600, 1000), win("", 55.0, 90000, 7 * DAY, 800)]);
+        }
     }
 }
