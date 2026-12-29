@@ -342,6 +342,7 @@ impl App {
                 }
                 self.dirty |= topic::NET;
             }
+            Act::RefreshBatteries => self.refresh_batteries(),
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Airplane(on) => {
                 self.st.net.airplane = Some(on);

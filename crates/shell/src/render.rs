@@ -102,6 +102,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        "receivers" | "receivers3" | "receivers4" | "receivers5" | "receiver-card" => {
+            use os::receivers::{Level, Receiver};
+            st.receivers = vec![
+                Receiver { name: "ATK YOGO 75 Pro", kind: DeviceKind::Keyboard, level: Some(Level { percent: 84, charging: false }) },
+                Receiver { name: "Rapoo MT760", kind: DeviceKind::Mouse, level: Some(Level { percent: 54, charging: false }) },
+            ];
+            st.net.devices.clear();
+            let samples = [("Headphones", DeviceKind::Headphones, 80), ("Keyboard", DeviceKind::Keyboard, 17), ("Speaker", DeviceKind::Speaker, 34)];
+            let count = match name {
+                "receivers" => 0,
+                "receivers3" => 1,
+                "receivers5" => 3,
+                _ => 2,
+            };
+            for (name, kind, v) in samples.into_iter().take(count) {
+                st.net.devices.push(os::net::Bluetooth { name: name.into(), kind, battery: Some(v), connected: true, ..Default::default() });
+            }
+            if name == "receiver-card" {
+                What::Widget(Island::Receivers)
+            } else {
+                What::Island(Island::Receivers)
+            }
+        }
         "bar" => return Some(vec![]),
         "bar-strip" | "bar-windows-strip" => {
             pick(st, name.strip_suffix("-strip")?);

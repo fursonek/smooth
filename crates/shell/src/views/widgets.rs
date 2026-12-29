@@ -11,6 +11,11 @@ use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
+const DEVICE_ROW: f32 = 64.0;
+fn device_height(st: &State) -> f32 {
+    DEVICE_ROW * batteries(st).len().max(1) as f32 - 6.0
+}
+
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
@@ -27,6 +32,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
+            Island::Receivers => (355.0, (PAD * 2.0 + 34.0 + device_height(st)).min(max)),
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
@@ -68,6 +74,20 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
+        Island::Receivers => {
+            let label = super::settings::island_name(i);
+            let x = a.x + ui.p.measure(label, 15.0, 600) + 5.0;
+            let y = a.y;
+            title(ui, &mut a, label, &batteries(st).len().to_string());
+            if st.refreshing_batteries {
+                ui.text(tr("Refreshing…"), rect(x + 6.0, y, (a.right() - x - 34.0).max(0.0), 24.0), 12.0, 400, c.dim);
+            } else {
+                let refresh = ui.icon_button(rect(x, y - 3.0, 30.0, 30.0), g::REFRESH, tr("Refresh"), Act::RefreshBatteries);
+                refresh.tip = Some(tr("Refresh").to_string());
+            }
+            a.cut_top(4.0);
+            ui.out.body = Some((a, device_height(st)));
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
@@ -541,6 +561,30 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Receivers) {
+        let devices = batteries(st);
+        if devices.is_empty() {
+            ui.center(tr("Not connected"), a, 13.0, 400, ui.c.dim);
+        }
+        for (n, d) in devices.iter().enumerate() {
+            if n > 0 {
+                a.cut_top(6.0);
+            }
+            let r = a.cut_top(DEVICE_ROW - 6.0);
+            ui.card(r);
+            let mut q = r.inset(13.0, 8.0);
+            d.ring(ui, q.cut_left(34.0), 15.0);
+            q.cut_left(11.0);
+            let value = d.value();
+            let w = ui.p.measure(&value, 16.0, 600).max(48.0) + 6.0;
+            ui.right(&value, q.cut_right(w), 16.0, 600, if d.percent.is_some() { ui.c.text } else { ui.c.dim });
+            let via = if d.wireless { "2.4 GHz" } else { "Bluetooth" };
+            let status = if d.charging { format!("{via} · {}", tr("Charging")) } else { via.to_owned() };
+            ui.text(d.name, q.cut_top(23.0), 13.5, 600, ui.c.text);
+            ui.text(&status, q, 12.0, 400, ui.c.dim);
+        }
+        return;
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         let now = utc(st);
@@ -592,6 +636,26 @@ mod tests {
         st.cfg.ai.accounts.insert("5".into(), Seat::Hidden);
         assert_eq!(plans(&st).count(), 4);
         assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + plans_height(&st));
+    }
+
+    #[test]
+    fn battery_counts_and_scrolling() {
+        let mut st = example();
+        let panel = What::Widget(Island::Receivers);
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 500.0 };
+        assert!(batteries(&st).is_empty());
+        st.net.devices.push(smooth_platform::net::Bluetooth::default());
+        for n in 1..=10 {
+            st.net.devices.push(smooth_platform::net::Bluetooth { connected: true, battery: Some(55), ..Default::default() });
+            assert_eq!(batteries(&st).len(), n);
+            assert_eq!(battery_layout(n).0, n < 4);
+            assert_eq!(size(&st, ctx, &panel).1, (64.0 + 64.0 * n as f32).min(410.0));
+        }
+        assert!(battery_layout(4).1 < battery_layout(3).1);
+        st.net.devices[1].name = "DJI Mic 3 TX".into();
+        assert_eq!(batteries(&st)[0].glyph(), g::MIC);
+        st.net.devices[1].battery = None;
+        assert_eq!(batteries(&st)[0].value(), "—");
     }
 
     fn example() -> State {

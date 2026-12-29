@@ -158,8 +158,12 @@ method writes (あ or A) has to be asked of the other window; that waits 100 ms 
 Windows keeps the battery of a headset, and of anything with the battery service of Bluetooth, as a property of a device that its driver has made.
 Reading it asks nothing of the device itself. `core/bluetooth.rs` finds out which device that belongs to: both carry the same container number, and only
 without one the names decide. It is read when the quick settings open. While there are rings on the bar, Windows also tells when a device comes or
-goes, and the levels are read then and every ten minutes. Without the rings nothing listens. What makers send in their own way, mostly
-to a receiver in a USB port, is not known to Windows and not shown.
+goes, and the levels are read then and every ten minutes. Without the rings nothing listens. The optional device battery island also watches Bluetooth and reads three specific HID receivers.
+The ATK YOGO 75 Pro is queried about every ten seconds. Missing replies clear its level. The Rapoo MT760
+only sends reports while moving, so readings expire after 90 seconds or five seconds on manual refresh.
+The generic Evision keyboard is queried only while idle. An unanswered receiver alone never creates a row.
+The HID transport and protocols are adapted from [BatteryHub v2.9](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/v2.9/src)
+under GPL-3.0-or-later. No companion application is needed.
 
 ## Handing on the keyboard
 
