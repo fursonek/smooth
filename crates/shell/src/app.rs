@@ -1979,6 +1979,9 @@ impl App {
         let zero = util::zero_digit(smooth_core::i18n::language_code()).unwrap_or(smooth_core::i18n::zero());
         let week = std::mem::replace(&mut self.st.week, util::first_day());
         if self.gfx.shared.set_locale(smooth_core::i18n::tag(), zero) || week != self.st.week {
+            if let Some(to) = &self.to.keyboard {
+                let _ = to.send(keyboard::Ask::Look(wins::foreground()));
+            }
             self.dirty |= topic::ALL;
         }
     }
