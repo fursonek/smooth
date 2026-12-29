@@ -88,6 +88,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
+        Menu::Trash => vec![i(g::WINDOW, tr("Open"), Act::Url("shell:RecycleBinFolder".into())), None, bad(g::DELETE, tr("Empty Recycle Bin"), Act::EmptyBin)],
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {

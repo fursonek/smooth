@@ -417,7 +417,8 @@ impl Bar {
         let there = |i: Island| self.zone(i).is_some() && on(&i);
         match role {
             BarKind::Bar => self.islands().filter(|i| on(i)).collect(),
-            BarKind::Dock => [Island::Apps, Island::ShowDesktop].into_iter().filter(|i| there(*i)).collect(),
+            // One piece, which has the button for the desktop in it as well.
+            BarKind::Dock => Some(Island::Apps).filter(|i| there(*i)).into_iter().collect(),
             // The places are fixed: Start, the pill, the icons of programs, the figures and the clock at the end.
             BarKind::Menubar => {
                 let mine = [Island::Status, Island::Apps, Island::Pill, Island::Tray, Island::ShowDesktop];

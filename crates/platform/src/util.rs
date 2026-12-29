@@ -338,6 +338,11 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
 pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
+/// Empty the recycle bin of every drive. Windows asks whether that is meant, and shows how far it is.
+pub fn empty_bin() {
+    // It says so itself when something goes wrong, and an empty one is no fault.
+    let _ = unsafe { SHEmptyRecycleBinW(None, None, 0) };
+}
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     unsafe {

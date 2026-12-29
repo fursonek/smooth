@@ -68,6 +68,8 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    /// The recycle bin on a dock.
+    Trash,
     Power,
     /// The languages to choose from.
     Language,
@@ -192,6 +194,7 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    EmptyBin,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),

@@ -16,7 +16,7 @@ pub fn strip(st: &State, role: BarKind) -> f32 {
     match role {
         // Flush with the edge, and no higher than what is on it.
         BarKind::Menubar => bar::MENU_H,
-        _ => st.cfg.bar.distance + bar::PILL_H + 4.0,
+        _ => st.cfg.bar.distance + bar::resting(st, role, Island::Pill) + 4.0,
     }
 }
 
@@ -48,8 +48,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - side * 2.0 - others);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
+        let (least, room) = (bar::beside_apps(st, *ctx), ctx.w - side * 2.0 - others);
+        ctx.apps = fit_apps(n, bar::slot(st, role), least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -79,10 +79,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         placed = grow(&placed, i, s.0, hold, ctx.w, GAP, side);
     }
     let bottom = bar.edge_of(role) == Edge::Bottom;
-    let middle = if role == BarKind::Menubar { bar::MENU_H / 2.0 } else { bar::PILL_H / 2.0 };
+    let middle = bar::resting(st, role, Island::Pill) / 2.0;
     let line = if bottom { ctx.h - margin - middle } else { margin + middle };
     let place = |p: Placed<Island>| {
-        let rest = bar::resting(role, p.kind);
+        let rest = bar::resting(st, role, p.kind);
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st, role),
@@ -150,7 +150,7 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let pill = st.cfg.bar.distance_of(ctx.role) + bar::resting(ctx.role, Island::Pill);
+    let pill = st.cfg.bar.distance_of(ctx.role) + bar::resting(st, ctx.role, Island::Pill);
     let y = if st.cfg.bar.edge_of(ctx.role) == Edge::Bottom { from.y.min(ctx.h - pill + 3.0) - gap - s.1 } else { from.bottom().max(pill - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
@@ -478,6 +478,7 @@ mod tests {
             let there = islands(&st, &sh, &mut ctx, None);
             let has = |i: Island| there.iter().any(|t| t.0 == i);
             assert_eq!(has(Island::Apps), role == BarKind::Dock);
+            assert!(role == BarKind::Menubar || there.len() == 1, "a dock is one piece");
             assert_eq!(has(Island::Menu) && has(Island::Status) && has(Island::Tray), role == BarKind::Menubar);
             assert_eq!(no_room(&st, &sh, ctx), [], "{role:?}");
             if role == BarKind::Menubar {

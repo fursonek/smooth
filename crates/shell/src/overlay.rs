@@ -404,7 +404,7 @@ impl Overlay {
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let h = st.cfg.bar.distance_of(self.ctx.role) + views::bar::resting(self.ctx.role, Island::Pill);
+        let h = st.cfg.bar.distance_of(self.ctx.role) + views::bar::resting(st, self.ctx.role, Island::Pill);
         let (m, h) = (&self.m, (h * self.scale).round() as i32);
         match self.edge {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
@@ -461,7 +461,7 @@ impl Overlay {
         if self.side != Side::Gone {
             for (i, s) in &self.bar {
                 // A panel, a message that is higher than the strip and what hangs on the pointer have glass of their own.
-                let flat = matches!(s.what, What::Island(_)) && s.rect.h <= views::bar::PILL_H && held != Some(*i);
+                let flat = matches!(s.what, What::Island(_)) && s.rect.h <= views::bar::resting(st, self.ctx.role, Island::Pill) && held != Some(*i);
                 s.glass.bare(whole && flat, time)?;
             }
         }
@@ -539,7 +539,7 @@ impl Overlay {
         let bottom = self.edge == Edge::Bottom;
         // What is on the menu bar is as high as its strip already.
         if self.whole(st) && role != BarKind::Menubar {
-            for (_, r) in places.iter_mut().filter(|p| p.1.h <= views::bar::PILL_H) {
+            for (_, r) in places.iter_mut().filter(|p| p.1.h <= views::bar::resting(st, role, Island::Pill)) {
                 r.y += if bottom { layout::sink(st) } else { -layout::sink(st) };
             }
         }
@@ -1003,7 +1003,7 @@ impl Overlay {
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
-        let far = (68.0 + st.cfg.bar.distance) * self.scale;
+        let far = (22.0 + views::bar::resting(st, self.ctx.role, Island::Pill) + st.cfg.bar.distance) * self.scale;
         let dy = if self.edge == Edge::Bottom { far } else { -far };
         // The pill alone comes out from below itself.
         let far = |r: Rect| if self.alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };

@@ -170,6 +170,8 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            // Windows asks first, and that waits for an answer.
+            Act::EmptyBin => drop(std::thread::spawn(smooth_platform::util::empty_bin)),
             Act::CloseWindow(h) => {
                 if self.panel() == Some(&What::Switcher) {
                     self.close_in_switcher(h);

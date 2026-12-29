@@ -719,6 +719,10 @@ impl App {
                 let was_day = self.st.now.div_euclid(86_400);
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
+                // Its icon tells whether there is something in it. The one from before stays until then.
+                if self.st.cfg.bar.menubar {
+                    self.to.loader.load(crate::views::bar::TRASH.into(), None);
+                }
                 if self.st.now.div_euclid(86_400) != was_day {
                     self.dirty |= topic::GITHUB;
                     if !self.st.cfg.feeds.github.is_empty() {
@@ -1669,7 +1673,12 @@ impl App {
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
         self.st.bars = self.screens.iter().filter(|s| s.ctx.role != BarKind::Dock).map(|s| s.m.id).collect();
-        let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
+        let px = match self.screens.iter().any(|s| s.scale > 1.55) {
+            // Those on a dock are bigger.
+            _ if self.st.cfg.bar.menubar => 128,
+            true => 96,
+            false => 64,
+        };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
@@ -2058,7 +2067,7 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer().0)
     }
     fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.distance_of(s.ctx.role)) * s.scale)
+        self.depth(s).is_some_and(|d| (d as f32) < (26.0 + crate::views::bar::resting(&self.st, s.ctx.role, Island::Pill) + self.st.cfg.bar.distance_of(s.ctx.role)) * s.scale)
     }
 
     fn power(&mut self) -> bool {

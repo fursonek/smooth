@@ -18,14 +18,45 @@ pub const PILL_H: f32 = 46.0;
 /// Everything on the menu bar, which is no higher than this.
 pub const MENU_H: f32 = 30.0;
 /// How high an island is while nothing is open on it.
-pub fn resting(role: BarKind, i: Island) -> f32 {
+pub fn resting(st: &State, role: BarKind, i: Island) -> f32 {
     match (role, i) {
         (BarKind::Menubar, _) => MENU_H,
+        // Room for the dots below the icons.
+        (BarKind::Dock, _) => icon_side(st, role) + 18.0,
         (_, Island::Pill) => PILL_H,
         _ => H,
     }
 }
 pub const SLOT: f32 = 42.0;
+/// The recycle bin, by the name Windows has for it. Also what its icon is kept under.
+pub const TRASH: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+/// The line on a dock between the apps and what else is there.
+const DIVIDER: f32 = 15.0;
+/// How big the icons of apps are: on a dock they are the main thing, and bigger.
+pub fn icon_side(st: &State, role: BarKind) -> f32 {
+    match role {
+        BarKind::Dock => (st.cfg.bar.icon_size * 1.7).round(),
+        _ => st.cfg.bar.icon_size,
+    }
+}
+/// The width an app takes.
+pub fn slot(st: &State, role: BarKind) -> f32 {
+    match role {
+        BarKind::Dock => icon_side(st, role) + 8.0,
+        _ => SLOT,
+    }
+}
+/// What is on the island of the apps beside them: Start on a bar, the other end of a dock.
+pub fn beside_apps(st: &State, ctx: Ctx) -> f32 {
+    let slot = slot(st, ctx.role);
+    10.0 + match ctx.role {
+        BarKind::Dock => DIVIDER + if desktop_on_dock(st, ctx) { 2.0 * slot } else { slot },
+        _ => slot,
+    }
+}
+fn desktop_on_dock(st: &State, ctx: Ctx) -> bool {
+    st.cfg.bar.zone(Island::ShowDesktop).is_some() && st.cfg.bar.is_on(Island::ShowDesktop, st.key(ctx.monitor))
+}
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -75,7 +106,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st, ctx.role) } else { resting(ctx.role, i) };
+    let h = if i == Island::Pill { pill_height(st, ctx.role) } else { resting(st, ctx.role, i) };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
@@ -83,7 +114,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 pub fn pill_height(st: &State, role: BarKind) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
-        _ => resting(role, Island::Pill),
+        _ => resting(st, role, Island::Pill),
     }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
@@ -637,11 +668,14 @@ fn places(r: Rect, icon: f32, edge: Edge) -> (Rect, f32) {
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    let icon = st.cfg.bar.icon_size;
+    let dock = ctx.role == BarKind::Dock;
+    let (icon, slot) = (icon_side(st, ctx.role), slot(st, ctx.role));
+    // The part of an app that takes clicks.
+    let (wide, high) = if dock { (slot - 2.0, icon + 8.0) } else { (38.0, 34.0) };
     f.gap(5.0);
     // On a dock Start is left to the menu bar.
-    if ctx.role != BarKind::Dock {
-        f.add(SLOT, |ui, r| {
+    if !dock {
+        f.add(slot, |ui, r| {
             let a = r.center(36.0, 32.0);
             ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true, badge: 0 });
             let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
@@ -652,14 +686,14 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let s = ui.spot(r.center(wide, high), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = st.cfg.bar.labels.then(|| name.clone());
+            s.tip = (st.cfg.bar.labels || dock).then(|| name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
             let (icon, dot) = places(r, icon, st.cfg.bar.edge_of(ctx.role));
@@ -669,7 +703,10 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true, badge: st.badge(&t.id) });
             if !t.windows.is_empty() {
-                let w = if on {
+                let w = if dock {
+                    // A dock only tells that an app runs.
+                    4.0
+                } else if on {
                     16.0
                 } else if t.windows.len() > 1 {
                     9.0
@@ -678,20 +715,44 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 };
                 let col = if alert {
                     c.warn
+                } else if dock {
+                    c.dim
                 } else if on {
                     c.accent
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, dot, w, 3.4), draw: Drawn::Dot(col), magnify: false, badge: 0 });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, dot, w, if dock { 4.0 } else { 3.4 }), draw: Drawn::Dot(col), magnify: false, badge: 0 });
             }
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+        });
+    }
+    if dock {
+        f.add(DIVIDER, |ui, r| ui.p.fill(r.center(1.0, icon * 0.8), 0.0, c.faint.alpha(0.5)));
+        if desktop_on_dock(st, ctx) {
+            f.add(slot, |ui, r| {
+                ui.p.icon(g::SCREEN, r, icon * 0.6, c.text);
+                let name = super::settings::island_name(Island::ShowDesktop);
+                ui.spot(r.center(wide, high), name, 11.0, Act::ShowDesktop).tip = Some(name.into());
+            });
+        }
+        f.add(slot, |ui, r| {
+            let name = tr("Recycle Bin");
+            let s = ui.spot(r.center(wide, high), name, 11.0, Act::Url("shell:RecycleBinFolder".into()));
+            s.alt = Act::Open(What::Menu(Menu::Trash));
+            s.tip = Some(name.into());
+            s.pic = Some(TRASH.into());
+            let draw = match st.icon(TRASH) {
+                Some(b) => Drawn::Icon(b, 1.0),
+                None => Drawn::Letter(name.into()),
+            };
+            ui.out.sprites.push(Sprite { key: TRASH.into(), r: places(r, icon, Edge::Bottom).0, draw, magnify: true, badge: 0 });
         });
     }
     f.gap(5.0);
