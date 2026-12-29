@@ -346,8 +346,8 @@ impl App {
             }
 
             Act::Join(link) => {
-                if self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Event(_))) {
-                    self.dismiss(0);
+                if let Some(id) = self.st.toast.as_ref().filter(|t| matches!(t.to, To::Event(_))).map(|t| t.note.id) {
+                    self.dismiss(id);
                 }
                 self.act(Act::Url(link), at);
             }
@@ -454,7 +454,7 @@ impl App {
             }
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
-                self.st.notes.clear();
+                self.st.clear_notes();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
@@ -916,12 +916,16 @@ impl App {
         // Windows may have filed the message of a tray icon under a number of its own.
         let shown = self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == 0 && id == 0);
         if let Some(filed) = shown.and_then(|c| self.st.notes.iter().find(|n| self.st.same_message(c, n))).map(|n| n.id) {
-            self.to.notes(notify::Cmd::Remove(filed));
-            self.st.notes.retain(|n| n.id != filed);
+            if !State::is_own_note(filed) {
+                self.to.notes(notify::Cmd::Remove(filed));
+            }
+            self.st.remove_note(filed);
         }
         if id != 0 {
-            self.to.notes(notify::Cmd::Remove(id));
-            self.st.notes.retain(|n| n.id != id);
+            if !State::is_own_note(id) {
+                self.to.notes(notify::Cmd::Remove(id));
+            }
+            self.st.remove_note(id);
         }
         if let Some(Toast { to: To::Timer(_), .. }) = self.st.toast.take_if(|t| t.note.id == id) {
             audio::ring(false);

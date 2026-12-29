@@ -464,6 +464,9 @@ impl Timer {
     }
 }
 
+/// High bit reserved for Smooth's own notifications so they never collide with Windows notification IDs or ephemeral `0`.
+pub const OWN_NOTE: u32 = 1 << 31;
+
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
 pub struct Toast {
@@ -692,6 +695,8 @@ pub struct State {
     pub top: Vec<os::stats::Process>,
 
     pub notes: Vec<os::notify::Note>,
+    own_notes: Vec<os::notify::Note>,
+    next_own_note: u32,
     pub notes_denied: bool,
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
@@ -905,6 +910,8 @@ impl State {
             adapters: vec![],
             top: vec![],
             notes: vec![],
+            own_notes: vec![],
+            next_own_note: 1,
             notes_denied: false,
             unfolded: None,
             toast: None,
@@ -1495,6 +1502,32 @@ impl State {
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
+    pub fn is_own_note(id: u32) -> bool {
+        id & OWN_NOTE != 0
+    }
+    pub fn push_own_note(&mut self, mut n: os::notify::Note) -> os::notify::Note {
+        n.id = OWN_NOTE | (self.next_own_note & !OWN_NOTE);
+        self.next_own_note = self.next_own_note.wrapping_add(1);
+        self.own_notes.push(n.clone());
+        self.notes.push(n.clone());
+        self.notes.sort_by_key(|x| std::cmp::Reverse((x.at, x.id)));
+        n
+    }
+    pub fn set_windows_notes(&mut self, mut v: Vec<os::notify::Note>) {
+        v.extend(self.own_notes.iter().cloned());
+        v.sort_by_key(|x| std::cmp::Reverse((x.at, x.id)));
+        self.notes = v;
+    }
+    pub fn remove_note(&mut self, id: u32) {
+        if Self::is_own_note(id) {
+            self.own_notes.retain(|n| n.id != id);
+        }
+        self.notes.retain(|n| n.id != id);
+    }
+    pub fn clear_notes(&mut self) {
+        self.own_notes.clear();
+        self.notes.clear();
+    }
 }
 
 #[cfg(test)]
@@ -1645,6 +1678,41 @@ pub mod tests {
         assert_eq!(st.note(2), Some(&note(2)));
         st.notes.clear();
         assert_eq!(st.note(1), None);
+    }
+    #[test]
+    fn own_notes_survive_windows_refreshes_and_dismiss_cleanly() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let note = |id, at, title: &str| os::notify::Note {
+            id,
+            app: smooth_core::APP.into(),
+            aumid: String::new(),
+            title: title.into(),
+            body: String::new(),
+            at,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        let r1 = st.push_own_note(note(0, 200, "Standup"));
+        let r2 = st.push_own_note(note(0, 100, "Lunch"));
+        assert!(State::is_own_note(r1.id) && State::is_own_note(r2.id));
+        assert_ne!(r1.id, r2.id);
+
+        st.set_windows_notes(vec![note(5, 300, "Newest"), note(6, 150, "Middle")]);
+        assert_eq!(st.notes.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Newest", "Standup", "Middle", "Lunch"]);
+
+        st.remove_note(r1.id);
+        assert_eq!(st.notes.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Newest", "Middle", "Lunch"]);
+
+        st.set_windows_notes(vec![]);
+        assert_eq!(st.notes.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Lunch"]);
+
+        st.clear_notes();
+        assert!(st.notes.is_empty());
+        st.set_windows_notes(vec![]);
+        assert!(st.notes.is_empty());
     }
     #[test]
     fn news_is_told_on_one_screen_or_on_all() {
