@@ -179,10 +179,14 @@ fn plain_hour(say: Say, low: &[String], at: usize, beside_day: bool, today: Date
     (h < 24).then_some((h * 60 + half.map_or(0, |_| 30), end - at))
 }
 
+/// A short form right after a joiner of its own language: "on sat", "w pt". "à mon frère" has nothing to do with Monday.
+fn joined(say: Say, low: &[String], at: usize) -> bool {
+    say.iter().any(|w| w.short.contains(&low[at].as_str()) && ends_with(&[*w], |w| &w.joiners, &low[..at]) > 0)
+}
 /// A short form is a day after a joiner ("on sat", "w pt"), or when it is not the first word and nothing but a time follows
 /// it ("Dentist sat 3pm"). Never right after "the".
 fn means_day(say: Say, low: &[String], at: usize, n: usize) -> bool {
-    if ends_with(say, |w| &w.joiners, &low[..at]) > 0 {
+    if joined(say, low, at) {
         return true;
     }
     let rest = at + n;
@@ -331,7 +335,7 @@ fn day_at(say: Say, low: &[String], at: usize, today: Date) -> Option<(Option<Da
         // "Tuesday, January 5" is one day. A short form can also be a name: "Dinner with Sam Jan 5".
         let next = at + n + phrase(say, |w| &w.date_joiners, low, at + n).unwrap_or(0);
         if let Some((d, more)) = date_at(say, low, next, today, true) {
-            if !short || d.is_some_and(|d| d.weekday() == wd) || ends_with(say, |w| &w.joiners, &low[..at]) > 0 {
+            if !short || d.is_some_and(|d| d.weekday() == wd) || joined(say, low, at) {
                 return Some((d, next + more - at, true));
             }
         }
@@ -706,6 +710,11 @@ mod tests {
             ("fr", "déjeuner 13h", "déjeuner", 0, Some(780)),
             ("fr", "Appeler Luc après-demain", "Appeler Luc", 2, None),
             ("fr", "Dîner samedi 20 h", "Dîner", 2, Some(1200)),
+            // "mon" is Monday in English, "à" stands before a day in French. Together they are no day.
+            ("fr", "Téléphoner à mon frère", "Téléphoner à mon frère", 0, None),
+            ("fr", "Passer à mon bureau demain à 15h", "Passer à mon bureau", 1, Some(900)),
+            ("fr", "Dentiste le mar à 15h", "Dentiste", 5, Some(900)),
+            ("fr", "Dentist on mon", "Dentist", 4, None),
             ("es", "Dentista mañana a las 15:30", "Dentista", 1, Some(930)),
             ("es", "Dentista pasado mañana a las 9", "Dentista", 2, Some(540)),
             ("es", "Comer el sábado 14:00", "Comer", 2, Some(840)),
@@ -970,6 +979,7 @@ mod tests {
             ("hu", "Fogorvos 2028. január 5.", "Fogorvos", "2028-01-05", None),
             ("hu", "Fogorvos május 5. Annával", "Fogorvos Annával", "2027-05-05", None),
             ("fr", "Dîner avec Sam 5 janvier", "Dîner avec Sam", "2027-01-05", None),
+            ("de", "Geschenk für Sun 5. Januar", "Geschenk für Sun", "2027-01-05", None),
             ("de", "Zahnarzt 5. Jan um 15 Uhr", "Zahnarzt", "2027-01-05", Some(900)),
             ("ru", "Стоматолог 5 января 2028г.", "Стоматолог", "2028-01-05", None),
             ("vi", "Nha sĩ thứ ba ngày 5 tháng 1", "Nha sĩ", "2027-01-05", None),
