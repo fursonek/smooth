@@ -451,6 +451,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.engine",
             "search.files",
             "search.everything",
+            "search.everything_sort",
             "search.windows_start",
             "search.start_at",
             "search.start_size",
@@ -1048,7 +1049,33 @@ fn search(l: &mut List) {
     }
     l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
     if cfg.search.files {
-        l.toggle("Everything", tr("Uses Everything search syntax while it runs; Windows Search is the fallback"), cfg.search.everything, |c| c.search.everything ^= true);
+        l.toggle("Everything", tr("While that program is running, it finds the files, on all disks"), cfg.search.everything, |c| c.search.everything ^= true);
+        if cfg.search.everything {
+            let sort_label = match cfg.search.everything_sort {
+                EverythingSort::DateModified => "Date modified (newest first)",
+                EverythingSort::RunCount => "Run count (most used first)",
+                EverythingSort::Name => "Name (A to Z)",
+                EverythingSort::Path => "Path (A to Z)",
+                EverythingSort::Size => "Size (largest first)",
+                EverythingSort::DateCreated => "Date created (newest first)",
+                EverythingSort::DateAccessed => "Date accessed (newest first)",
+                EverythingSort::DateRun => "Date run (most recent first)",
+            };
+            let widest = [
+                "Date modified (newest first)",
+                "Run count (most used first)",
+                "Name (A to Z)",
+                "Path (A to Z)",
+                "Size (largest first)",
+                "Date created (newest first)",
+                "Date accessed (newest first)",
+                "Date run (most recent first)",
+            ]
+            .iter()
+            .map(|label| l.ui.p.measure(label, 13.0, 600))
+            .fold(0.0, f32::max);
+            l.select("Sort file results", "Run count requires Run History in Everything", sort_label, widest, Menu::EverythingSort);
+        }
     }
     l.section(tr("Start"));
     let look = |to: StartButton| Act::Set(Rc::new(move |c: &mut Config| c.bar.start_button = to));

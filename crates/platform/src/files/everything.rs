@@ -12,7 +12,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const IS_DB_LOADED: usize = 401;
 const QUERY2W: usize = 18;
 const FULL_PATH_AND_NAME: u32 = 4;
-const DATE_MODIFIED_DESCENDING: u32 = 14;
 const TIMEOUT_MS: u32 = 500;
 
 // Each search has a thread and a window of its own.
@@ -39,7 +38,7 @@ fn send(h: HWND, msg: u32, w: usize, l: isize) -> bool {
 }
 
 /// `None`: it does not run or does not answer, so the index of Windows has to do. That nothing was found is an answer too.
-pub fn search(query: &str, max: usize) -> Option<Vec<Hit>> {
+pub fn search(query: &str, max: usize, sort: u32) -> Option<Vec<Hit>> {
     unsafe {
         let server = [w!("EVERYTHING_TASKBAR_NOTIFICATION"), w!("EVERYTHING_TASKBAR_NOTIFICATION_(1.5a)")]
             .into_iter()
@@ -52,7 +51,7 @@ pub fn search(query: &str, max: usize) -> Option<Vec<Hit>> {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(receive), hInstance: instance, lpszClassName: class, ..Default::default() });
         });
         let h = CreateWindowExW(Default::default(), class, None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(instance), None).ok()?;
-        let hits = request(server, h, query, max);
+        let hits = request(server, h, query, max, sort);
         let _ = DestroyWindow(h);
         hits
     }
@@ -65,7 +64,8 @@ fn query_filter(query: &str) -> Option<String> {
     if query.is_empty() || query.contains('\0') {
         return None;
     }
-    let mut filter = format!("({query})");
+    // Everything uses angle brackets, not parentheses, to group search terms.
+    let mut filter = format!("<{query}>");
     for path in OF_NO_USE {
         let path = path.trim_matches('\\');
         filter.push_str(&format!(" !path:\"{path}\""));
@@ -73,14 +73,14 @@ fn query_filter(query: &str) -> Option<String> {
     Some(filter)
 }
 
-fn request(server: HWND, h: HWND, query: &str, max: usize) -> Option<Vec<Hit>> {
+fn request(server: HWND, h: HWND, query: &str, max: usize, sort: u32) -> Option<Vec<Hit>> {
     if max == 0 || query.trim().is_empty() {
         return Some(vec![]);
     }
     let filter = query_filter(query)?;
     // QUERY2W uses 32-bit handles even on Win64. Echo the reply window as the query ID.
     let id = h.0 as u32;
-    let header = [id, id, 0, 0, u32::try_from(max).ok()?, FULL_PATH_AND_NAME, DATE_MODIFIED_DESCENDING];
+    let header = [id, id, 0, 0, u32::try_from(max).ok()?, FULL_PATH_AND_NAME, sort];
     let mut bytes: Vec<u8> = header.into_iter().flat_map(u32::to_le_bytes).collect();
     bytes.extend(filter.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
     let data = COPYDATASTRUCT { dwData: QUERY2W, cbData: bytes.len().try_into().ok()?, lpData: bytes.as_mut_ptr().cast() };
@@ -146,9 +146,9 @@ mod tests {
 
     #[test]
     fn preserves_everything_query_syntax_and_groups_exclusions() {
-        let query = r#"*.pdf | (ext:docx !draft) path:"C:\Projects\Reports""#;
+        let query = r#"*.pdf | <ext:docx !draft> path:"C:\Projects\Reports""#;
         let filter = query_filter(query).unwrap();
-        assert!(filter.starts_with(&format!("({query}) ")));
+        assert!(filter.starts_with(&format!("<{query}> ")));
         assert!(filter.contains(r#"!path:"appdata""#));
         assert!(filter.contains(r#"!path:"start menu""#));
         assert!(filter.contains(r#"!path:"node_modules""#));
@@ -160,7 +160,7 @@ mod tests {
     fn rejects_empty_and_nul_queries_without_rewriting_valid_syntax() {
         assert_eq!(query_filter("  "), None);
         assert_eq!(query_filter("name\0ext:pdf"), None);
-        assert!(query_filter("  *.pdf  ").unwrap().starts_with("(*.pdf) "));
+        assert!(query_filter("  *.pdf  ").unwrap().starts_with("<*.pdf> "));
     }
 
     #[test]

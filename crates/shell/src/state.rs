@@ -105,6 +105,8 @@ pub enum Menu {
     AtRest,
     /// What the web is searched with.
     Engine,
+    /// How Everything orders file search results.
+    EverythingSort,
     /// The drives the disk island can be about.
     Drive,
     /// The network adapters to measure.

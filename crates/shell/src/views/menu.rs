@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine, EverythingSort};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -229,6 +229,26 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let now = st.cfg.search.engine;
             let line = |e: Engine, label: &str| i(if now == e { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.engine = e)));
             Engine::KNOWN.iter().map(|k| line(k.0, k.1)).chain([None, line(Engine::Own, tr("Another one"))]).collect()
+        }
+        Menu::EverythingSort => {
+            let now = st.cfg.search.everything_sort;
+            let options = [
+                (EverythingSort::DateModified, "Date modified (newest first)"),
+                (EverythingSort::RunCount, "Run count (most used first)"),
+                (EverythingSort::Name, "Name (A to Z)"),
+                (EverythingSort::Path, "Path (A to Z)"),
+                (EverythingSort::Size, "Size (largest first)"),
+                (EverythingSort::DateCreated, "Date created (newest first)"),
+                (EverythingSort::DateAccessed, "Date accessed (newest first)"),
+                (EverythingSort::DateRun, "Date run (most recent first)"),
+            ];
+            options
+                .iter()
+                .map(|(sort, label)| {
+                    let sort = *sort;
+                    i(if now == sort { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.everything_sort = sort)))
+                })
+                .collect()
         }
         Menu::System => {
             let tools = ["Installed apps", "Power options", "Event Viewer", "About this PC", "Device Manager", "Network connections", "Disk Management", "Computer Management"];
