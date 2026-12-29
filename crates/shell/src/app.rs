@@ -164,6 +164,7 @@ const TOLD: Duration = Duration::from_millis(3500);
 const LOOK: u64 = 6 * 60 * 60_000;
 
 const CONFIG: &str = "config.toml";
+const HISTORY: &str = "usage-history.json";
 const TODOS: &str = "todos.json";
 const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
@@ -190,6 +191,7 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    pub history: bool,
     pub habits: bool,
 }
 
@@ -450,6 +452,7 @@ impl App {
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
         st.contrast = util::contrast();
+        st.history = store::load(&file(HISTORY));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -1877,6 +1880,7 @@ impl App {
                 }
             }
             Msg::Limits(accounts, found) => {
+                let recorded = st.history.record(util::now(), &accounts, found.codex_since);
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
@@ -1884,6 +1888,14 @@ impl App {
                 if st.accounts != accounts || st.found != found {
                     (st.accounts, st.found) = (accounts, found);
                     self.dirty |= topic::LIMITS;
+                }
+                if st.selected_limit().is_none() {
+                    st.history_open = None;
+                }
+                if recorded {
+                    self.unsaved.history = true;
+                    self.dirty |= topic::LIMITS;
+                    self.after(Tick::Save, 400);
                 }
                 self.limits();
             }
@@ -2705,6 +2717,9 @@ impl App {
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         let fresh = self.panel() != Some(&what);
+        if fresh {
+            self.st.history_open = None;
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.cover();
@@ -2858,6 +2873,7 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        self.st.history_open = None;
         self.cover();
         match p.what {
             What::Switcher => self.clear_switch(),
@@ -3666,6 +3682,9 @@ impl App {
         if u.stash {
             ok &= serde_json::to_vec(&st.stash).is_ok_and(|b| to.write(file(STASH), b, vault::seal).is_ok());
         }
+        if u.history {
+            ok &= to.save(file(HISTORY), &st.history).is_ok();
+        }
         if u.screen {
             ok &= to.save(file(SCREEN), &st.screen).is_ok();
         }
@@ -3688,6 +3707,7 @@ impl App {
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
+            Some(HISTORY) => u.history = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);

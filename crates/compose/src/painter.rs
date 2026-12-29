@@ -511,8 +511,18 @@ impl<'a> Painter<'a> {
         }
         let step = a.w / (values.len() - 1) as f32;
         let p = |i: usize| (self.at_x(a.x + i as f32 * step), a.bottom() - values[i].clamp(0.0, 1.0) * a.h);
+        self.chart_path(a, values.len(), p, width, col, fill);
+    }
+    /// Positions and heights in the unit square. Preserve the time between observations.
+    pub fn timed_chart(&self, a: Rect, points: &[(f32, f32)], width: f32, col: Color) {
+        if points.len() < 2 {
+            return;
+        }
+        self.chart_path(a, points.len(), |i| (self.at_x(a.x + points[i].0 * a.w), a.bottom() - points[i].1 * a.h), width, col, true);
+    }
+    fn chart_path(&self, a: Rect, len: usize, p: impl Fn(usize) -> (f32, f32), width: f32, col: Color, fill: bool) {
         let curve = |s: &ID2D1GeometrySink| unsafe {
-            for i in 1..values.len() {
+            for i in 1..len {
                 let (p0, p1) = (p(i - 1), p(i));
                 let mx = (p0.0 + p1.0) / 2.0;
                 s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(mx, p0.1), point2: v2(mx, p1.1), point3: v2(p1.0, p1.1) });
@@ -523,7 +533,7 @@ impl<'a> Painter<'a> {
                 s.BeginFigure(v2(p(0).0, a.bottom()), D2D1_FIGURE_BEGIN_FILLED);
                 s.AddLine(v2(p(0).0, p(0).1));
                 curve(s);
-                s.AddLine(v2(p(values.len() - 1).0, a.bottom()));
+                s.AddLine(v2(p(len - 1).0, a.bottom()));
                 s.EndFigure(D2D1_FIGURE_END_CLOSED);
             });
             if let (Some(g), Some(b)) = (g, self.gradient(&[(0.0, col.alpha(col.a * 0.35)), (1.0, col.alpha(0.0))], (a.x, a.y), (a.x, a.bottom()))) {

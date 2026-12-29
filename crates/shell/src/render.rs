@@ -432,6 +432,86 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Vpn)
         }
         "sound" => What::Quick(Quick::Sound),
+        "history-grouped" => {
+            st.cfg.ai.grouped = true;
+            What::Widget(Island::Ai)
+        }
+        "history"
+        | "history-week"
+        | "history-codex"
+        | "history-zoom"
+        | "history-zoom-today"
+        | "history-zoom-new"
+        | "history-partial"
+        | "history-no-reset"
+        | "history-warning"
+        | "history-gemini"
+        | "history-gemini-zoom"
+        | "history-short"
+        | "history-first"
+        | "history-hover"
+        | "history-reset" => {
+            let now = os::util::now();
+            let mut plan = st.accounts[0].clone();
+            let zoom = matches!(name, "history-zoom" | "history-zoom-today" | "history-zoom-new" | "history-gemini-zoom");
+            let weekly = zoom || matches!(name, "history-week" | "history-codex" | "history-partial");
+            if zoom || name == "history-codex" {
+                plan.windows.remove(0);
+                if name == "history-gemini-zoom" {
+                    plan.maker = "Gemini".into();
+                    plan.windows[0].label = "Week".into();
+                } else {
+                    plan.maker = "Codex".into();
+                }
+            } else if name == "history-gemini" || name == "history-first" {
+                plan.maker = "Gemini".into();
+            }
+            plan.id = plan.maker.to_lowercase();
+            plan.name = plan.maker.clone();
+            let w = plan.windows.last_mut().filter(|_| weekly);
+            let w = if let Some(w) = w { w } else { &mut plan.windows[0] };
+            let duration = if matches!(name, "history-short" | "history-zoom-new") {
+                34
+            } else if name == "history-partial" {
+                2 * 86400
+            } else if zoom {
+                18 * 3600
+            } else if weekly {
+                5 * 86400
+            } else {
+                3 * 3600
+            };
+            w.resets_at = match name {
+                "history-reset" => now - 1,
+                "history-no-reset" => 0,
+                "history-partial" => now + 3 * 86400,
+                "history-zoom-today" => now + 3 * 3600,
+                _ => now + w.length - duration,
+            };
+            let key = w.key();
+            let mut v = vec![0., 3., 5., 5., 9., 10., 10., 18., 22., 24., 25., 25., 25., 27., 30., 36., 41., 42., 42., 46., 53., 55., 58.];
+            if name == "history-gemini" {
+                v = vec![14.5, 14.5, 14.5];
+            } else if name == "history-week" {
+                v = vec![75., 75., 77., 77., 79., 79., 80., 81.];
+            } else if matches!(name, "history-short" | "history-zoom-new") {
+                v = vec![12., 13., 15.];
+            }
+            if name == "history-first" {
+                v = vec![5.];
+            }
+            if name == "history-warning" {
+                v.extend([63., 82., 86., 98., 100.]);
+            }
+            for (i, &used) in v.iter().enumerate() {
+                plan.seen = now - duration * (v.len() - 1 - i) as i64 / (v.len() - 1).max(1) as i64;
+                plan.windows.iter_mut().find(|w| w.key() == key).unwrap().used = used;
+                st.history.record(now, std::slice::from_ref(&plan), None);
+            }
+            st.history_open = Some(HistoryView { account: plan.id.clone(), window: key, recent: zoom, hover: (name == "history-hover").then_some(now - duration * 58 / 100) });
+            st.accounts = vec![plan];
+            What::Widget(Island::Ai)
+        }
         "player-lyrics" => {
             sing(st);
             st.tab = Tab::Lyrics;
