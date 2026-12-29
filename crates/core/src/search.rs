@@ -107,9 +107,8 @@ fn rank(query: &str, name: &str, slips: bool) -> Option<i32> {
 
 /// Whether each word of `query` is somewhere in one of the texts.
 pub fn mentions(query: &str, texts: &[&str]) -> bool {
-    let low = |s: &str| s.chars().map(fold).collect::<String>();
-    let texts: Vec<String> = texts.iter().map(|t| low(t)).collect();
-    query.split_whitespace().all(|w| texts.iter().any(|t| t.contains(&low(w))))
+    let texts: Vec<String> = texts.iter().map(|t| plain(t)).collect();
+    query.split_whitespace().map(plain).all(|w| texts.iter().any(|t| t.contains(&w)))
 }
 
 fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option<i32> {
@@ -271,6 +270,9 @@ mod tests {
         let row = ["Automatyczne ukrywanie", "Hide by itself", "Dotknij krawędzi"];
         assert!(["ukryw", "HIDE", "krawedzi hide", " "].iter().all(|q| mentions(q, &row)));
         assert!(!mentions("hide clock", &row));
+        for (typed, text) in [("grösse", "Größe"), ("grosse", "Größe"), ("schliessen", "Fenster schließen"), ("größe", "Groesse, Grösse"), ("kich thuoc", "Ki\u{301}ch thu\u{31b}o\u{301}c")] {
+            assert!(mentions(typed, &[text]), "{typed}");
+        }
     }
     #[test]
     fn ranks() {
