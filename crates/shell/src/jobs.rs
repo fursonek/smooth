@@ -143,7 +143,6 @@ pub enum Msg {
     GeminiChunk(u64, String),
     GeminiDone(u64),
     GeminiError(u64, String),
-    GeminiModels(Vec<smooth_core::gemini::ModelInfo>),
 }
 
 /// A way back to the interface's thread, which it wakes up.
@@ -177,25 +176,14 @@ impl Link {
     }
 }
 
-/// Fetches the list of active Gemini models available for the user's API key.
-pub fn gemini_models(link: &Link, api_key: String) {
-    let link = link.clone();
-    thread("gemini-models", move || {
-        let headers = [("x-goog-api-key", api_key.as_str())];
-        if let Ok(body) = os::web::get_with_headers(smooth_core::gemini::MODELS_URL, &headers, 2 << 20) {
-            let models = smooth_core::gemini::parse_models(&body);
-            if !models.is_empty() {
-                link.send(Msg::GeminiModels(models));
-            }
-        }
-    });
-}
-
 /// Streams a reply from the Gemini API and sends deltas back as they arrive.
 pub fn gemini_ask(link: &Link, turn: u64, cancel: Arc<AtomicBool>, api_key: String, model: String, messages: Vec<smooth_core::gemini::Message>) {
     let link = link.clone();
     thread("gemini", move || {
-        let url = smooth_core::gemini::request_url(&model);
+        let Some(url) = smooth_core::gemini::request_url(&model) else {
+            link.send(Msg::GeminiError(turn, "Invalid model ID".into()));
+            return;
+        };
         let body = smooth_core::gemini::request_body(&messages);
         let headers = [("x-goog-api-key", api_key.as_str())];
         let mut parser = smooth_core::gemini::SseParser::new();

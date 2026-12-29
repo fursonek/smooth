@@ -1265,7 +1265,13 @@ impl App {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Settings(_) => Some(Field::Find),
-            What::Widget(Island::Gemini) => Some(if self.st.gemini.has_key { Field::GeminiPrompt } else { Field::GeminiKey }),
+            What::Widget(Island::Gemini) => Some(if !self.st.gemini.has_key {
+                Field::GeminiKey
+            } else if self.st.cfg.gemini.active_model().is_none() {
+                Field::GeminiModel
+            } else {
+                Field::GeminiPrompt
+            }),
             _ => None,
         }
     }

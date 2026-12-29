@@ -189,6 +189,7 @@ pub enum Field {
     Find,
     GeminiPrompt,
     GeminiKey,
+    GeminiModel,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -504,7 +505,6 @@ pub enum To {
 #[derive(Clone, Debug, Default)]
 pub struct GeminiState {
     pub messages: Vec<smooth_core::gemini::Message>,
-    pub models: Vec<smooth_core::gemini::ModelInfo>,
     pub has_key: bool,
     pub key_from_env: bool,
     pub show_key: bool,

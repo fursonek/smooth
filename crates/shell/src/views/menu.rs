@@ -315,25 +315,22 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             super::settings::details().map(line).into()
         }
         Menu::GeminiModel => {
-            let now = &st.cfg.gemini.model;
-            if !st.gemini.models.is_empty() {
-                st.gemini
-                    .models
-                    .iter()
-                    .map(|m| {
-                        let to = m.id.clone();
-                        i(if *now == m.id { g::CHECK } else { NONE }, &m.name, Act::Set(std::rc::Rc::new(move |c| c.gemini.model = to.clone())))
-                    })
-                    .collect()
-            } else {
-                smooth_core::gemini::MODELS
-                    .iter()
-                    .map(|(id, label)| {
-                        let to = (*id).to_string();
-                        i(if now == id { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.gemini.model = to.clone())))
-                    })
-                    .collect()
+            let active = st.cfg.gemini.active_model();
+            let mut v: Vec<Option<Item>> = st
+                .cfg
+                .gemini
+                .models
+                .iter()
+                .map(|m| {
+                    let to = m.clone();
+                    i(if active == Some(m.as_str()) { g::CHECK } else { NONE }, m, Act::Set(std::rc::Rc::new(move |c| c.gemini.model = to.clone())))
+                })
+                .collect();
+            if !v.is_empty() {
+                v.push(None);
             }
+            v.push(i(g::ADD, tr("Add a model…"), Act::Open(What::Settings(Page::Ai))));
+            v
         }
         Menu::Power => {
             let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];

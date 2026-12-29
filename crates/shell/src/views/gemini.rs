@@ -3,7 +3,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::{Align, TextStyle};
-use smooth_core::gemini::{model_label, short_model_label, Message, Role};
+use smooth_core::gemini::{Message, Role};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 
@@ -83,16 +83,19 @@ pub fn draw(ui: &mut Ui) {
         ui.icon_button(clear_btn, g::DELETE, tip, Act::GeminiClear).tip = Some(tip.into());
     }
 
-    head.cut_right(6.0);
-    let short_model = short_model_label(&st.cfg.gemini.model, &st.gemini.models);
-    let mw = (ui.p.measure(short_model, 12.0, 600) + 34.0).min(head.w * 0.6).max(64.0);
-    let pill_r = head.cut_right(mw).center(mw, 28.0);
-    ui.plate(pill_r, 10.0, c.well);
-    let mut inner = pill_r.inset(10.0, 0.0);
-    ui.p.icon(g::DOWN, inner.cut_right(12.0), 10.0, c.dim);
-    inner.cut_right(4.0);
-    ui.text(short_model, inner, 12.0, 600, c.text);
-    ui.spot(pill_r, tr("Model"), 10.0, Act::Open(What::Menu(Menu::GeminiModel))).tip = Some(model_label(&st.cfg.gemini.model, &st.gemini.models).into());
+    if st.gemini.has_key {
+        if let Some(model) = st.cfg.gemini.active_model() {
+            head.cut_right(6.0);
+            let mw = (ui.p.measure(model, 12.0, 600) + 34.0).min(head.w * 0.6).max(64.0);
+            let pill_r = head.cut_right(mw).center(mw, 28.0);
+            ui.plate(pill_r, 10.0, c.well);
+            let mut inner = pill_r.inset(10.0, 0.0);
+            ui.p.icon(g::DOWN, inner.cut_right(12.0), 10.0, c.dim);
+            inner.cut_right(4.0);
+            ui.text(model, inner, 12.0, 600, c.text);
+            ui.spot(pill_r, tr("Model"), 10.0, Act::Open(What::Menu(Menu::GeminiModel))).tip = Some(model.into());
+        }
+    }
 
     head.cut_right(8.0);
     ui.text("Gemini", head, 15.0, 600, c.text);
@@ -123,6 +126,28 @@ pub fn draw(ui: &mut Ui) {
         return;
     }
 
+    let Some(active_model) = st.cfg.gemini.active_model() else {
+        let mut box_a = a.center(a.w, 224.0);
+        super::marks::draw(ui.p, "gemini", box_a.cut_top(40.0).center(34.0, 34.0), c.accent);
+        box_a.cut_top(8.0);
+        ui.center(tr("Choose a model"), box_a.cut_top(24.0), 15.0, 600, c.text);
+        ui.center(tr("Model ID from Google AI Studio"), box_a.cut_top(20.0), 12.5, 400, c.dim);
+        box_a.cut_top(16.0);
+
+        let mut row = box_a.cut_top(COMPOSER_H);
+        let save_w = (ui.p.measure(tr("Save"), 13.0, 600) + 28.0).max(68.0);
+        let save_r = row.cut_right(save_w);
+        row.cut_right(8.0);
+        ui.field(row, Field::GeminiModel, "gemini-2.5-flash", None, 13.5);
+        ui.button(save_r, None, tr("Save"), Kind::Primary, Act::Submit(Field::GeminiModel));
+
+        box_a.cut_top(14.0);
+        let link_w = (ui.p.measure(tr("Browse models"), 12.5, 600) + 34.0).min(box_a.w);
+        let link_r = box_a.cut_top(34.0).center(link_w, 34.0);
+        ui.button(link_r, Some(g::LINK), tr("Browse models"), Kind::Normal, Act::Url("https://ai.google.dev/gemini-api/docs/models".into()));
+        return;
+    };
+
     let mut composer = a.cut_bottom(COMPOSER_H);
     a.cut_bottom(10.0);
     let action_r = composer.cut_right(COMPOSER_H);
@@ -145,7 +170,7 @@ pub fn draw(ui: &mut Ui) {
         super::marks::draw(ui.p, "gemini", center.cut_top(36.0).center(30.0, 30.0), c.accent.alpha(0.85));
         center.cut_top(8.0);
         ui.center(tr("Ask Gemini anything"), center.cut_top(22.0), 14.0, 600, c.text);
-        ui.center(model_label(&st.cfg.gemini.model, &st.gemini.models), center.cut_top(18.0), 12.0, 400, c.faint);
+        ui.center(active_model, center.cut_top(18.0), 12.0, 400, c.faint);
         return;
     }
 

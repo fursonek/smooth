@@ -198,7 +198,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(_) if settings::finding(st) => ("settings".into(), "find".into()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
-        What::Widget(I::Gemini) => ("gemini".into(), st.gemini.has_key.to_string()),
+        What::Widget(I::Gemini) => ("gemini".into(), format!("{}-{}", st.gemini.has_key, st.cfg.gemini.active_model().is_some())),
         What::Tip(_) => ("tip".into(), String::new()),
         w => (format!("{w:?}"), String::new()),
     };

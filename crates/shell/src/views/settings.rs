@@ -481,7 +481,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn", "gemini.model", "gemini.notify"],
+        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn", "gemini.notify"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1301,13 +1301,16 @@ fn ai(l: &mut List) {
         l.field(tr("API key"), tr("Saved encrypted on this PC"), Field::GeminiKey, tr("Paste API key"));
         l.button(tr("Get an API key"), "aistudio.google.com", tr("Open"), Act::Url("https://aistudio.google.com/apikey".into()));
     }
-    let cur_model = smooth_core::gemini::model_label(&cfg.gemini.model, &st.gemini.models);
-    let widest = if !st.gemini.models.is_empty() {
-        st.gemini.models.iter().map(|m| l.ui.p.measure(&m.name, 13.0, 600)).fold(0.0, f32::max)
-    } else {
-        smooth_core::gemini::MODELS.iter().map(|(_, n)| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max)
-    };
-    l.select(tr("Model"), "", cur_model, widest, Menu::GeminiModel);
+    if cfg.gemini.models.len() > 1 {
+        let active = cfg.gemini.active_model().unwrap_or("");
+        let widest = cfg.gemini.models.iter().map(|m| l.ui.p.measure(m, 13.0, 600)).fold(0.0, f32::max);
+        l.select(tr("Model"), "", active, widest, Menu::GeminiModel);
+    }
+    for m in &cfg.gemini.models {
+        let id = m.clone();
+        l.button(m, "", tr("Remove"), Act::Set(Rc::new(move |c| c.gemini.remove_model(&id))));
+    }
+    l.field(tr("Add a model"), tr("Model ID from Google AI Studio"), Field::GeminiModel, "gemini-2.5-flash");
     l.toggle(tr("Notify on replies"), tr("In the pill when the Gemini panel is closed"), cfg.gemini.notify, |c| c.gemini.notify ^= true);
     let gon = cfg.bar.zone(Island::Gemini).is_some();
     let gsub = l.room(Island::Gemini);
@@ -1478,6 +1481,8 @@ mod tests {
             "feeds.calendars",
             "ai.sources",
             "ai.accounts",
+            "gemini.model",
+            "gemini.models",
         ];
         let on_pages = reset(Page::About).1;
         let mut all: Vec<&str> = on_pages.iter().chain(&stays).copied().collect();

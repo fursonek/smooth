@@ -2,25 +2,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const DEFAULT_MODEL: &str = "gemini-flash-latest";
-pub const MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200";
-pub const MODELS: &[(&str, &str)] = &[
-    ("gemini-flash-latest", "Gemini Flash (Latest)"),
-    ("gemini-pro-latest", "Gemini Pro (Latest)"),
-    ("gemini-3.8-flash", "Gemini 3.8 Flash"),
-    ("gemini-3.5-flash", "Gemini 3.5 Flash"),
-    ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
-    ("gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview"),
-    ("gemini-4-neon", "Gemini 4 Neon"),
-    ("gemini-4-carbon", "Gemini 4 Carbon"),
-    ("gemini-helium", "Gemini Helium"),
-];
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModelInfo {
-    pub id: String,
-    pub name: String,
-}
 pub const MAX_MESSAGES: usize = 100;
 pub const KEY_FILE: &str = "gemini.key";
 pub const HISTORY_FILE: &str = "gemini.json";
@@ -56,152 +37,14 @@ impl History {
     }
 }
 
-pub fn model_name(id: &str) -> &str {
-    let id = id.trim();
-    if let Some((_, name)) = MODELS.iter().find(|(m, _)| *m == id) {
-        name
-    } else if !id.is_empty() {
-        id
-    } else {
-        MODELS[0].1
-    }
-}
-
-pub fn short_model_name(id: &str) -> &str {
-    let name = model_name(id);
-    name.strip_prefix("Gemini ").unwrap_or(name)
-}
-
-pub fn model_label<'a>(id: &'a str, fetched: &'a [ModelInfo]) -> &'a str {
-    let trimmed = id.trim();
-    if let Some(m) = fetched.iter().find(|m| m.id == trimmed) {
-        return m.name.as_str();
-    }
-    model_name(trimmed)
-}
-
-pub fn short_model_label<'a>(id: &'a str, fetched: &'a [ModelInfo]) -> &'a str {
-    let name = model_label(id, fetched);
-    name.strip_prefix("Gemini ").unwrap_or(name)
-}
-
-fn is_non_chat_model(id: &str) -> bool {
-    ["embedding", "imagen", "veo", "tts", "image", "audio", "robotics", "computer-use", "live", "decision", "aqa", "customtools"]
-        .iter()
-        .any(|kw| id.contains(kw))
-}
-
-fn is_legacy_or_snapshot(id: &str) -> bool {
-    if id.starts_with("gemini-1.") || id.starts_with("gemini-2.0") {
-        return true;
-    }
-    // Pinned numeric revisions such as -001, -002, -003.
-    if let Some((_, tail)) = id.rsplit_once('-') {
-        if tail.len() == 3 && tail.bytes().all(|b| b.is_ascii_digit()) {
-            return true;
-        }
-    }
-    // Date-pinned snapshots such as -09-2025, -2025-05, -05-20.
-    let parts: Vec<&str> = id.split('-').collect();
-    if parts.len() >= 2 {
-        let last = parts[parts.len() - 1];
-        let prev = parts[parts.len() - 2];
-        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-        if (last.len() == 4 && digits(last) && prev.len() == 2 && digits(prev))
-            || (last.len() == 2 && digits(last) && prev.len() == 4 && digits(prev))
-            || (last.len() == 2 && digits(last) && prev.len() == 2 && digits(prev))
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// Extracts a sortable leading version number (major, minor) from `gemini-<ver>-...`.
-fn model_version(id: &str) -> (u32, u32) {
-    let rest = id.strip_prefix("gemini-").unwrap_or("");
-    let tok = rest.split('-').next().unwrap_or("");
-    let mut nums = tok.split('.');
-    let major = nums.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
-    let minor = nums.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
-    (major, minor)
-}
-
-fn model_sort_key(m: &ModelInfo) -> (u8, std::cmp::Reverse<(u32, u32)>, &str) {
-    let tier = match m.id.as_str() {
-        "gemini-flash-latest" => 0,
-        "gemini-pro-latest" => 1,
-        id if id.ends_with("-latest") => 2,
-        _ => 3,
-    };
-    (tier, std::cmp::Reverse(model_version(&m.id)), m.id.as_str())
-}
-
-/// Parses the response from `GET /v1beta/models` into active chat-capable Gemini models.
-pub fn parse_models(body: &[u8]) -> Vec<ModelInfo> {
-    let Ok(v) = serde_json::from_slice::<Value>(body) else {
-        return Vec::new();
-    };
-    let Some(list) = v.get("models").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut all_chat = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for item in list {
-        let Some(raw_name) = item.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        let id = raw_name.strip_prefix("models/").unwrap_or(raw_name).trim();
-        let id_low = id.to_ascii_lowercase();
-        if !id_low.starts_with("gemini-") || is_non_chat_model(&id_low) {
-            continue;
-        }
-        let supports_gen = item
-            .get("supportedGenerationMethods")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| arr.iter().any(|m| m.as_str() == Some("generateContent")));
-        if !supports_gen || !seen.insert(id.to_string()) {
-            continue;
-        }
-        let name = item
-            .get("displayName")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(id)
-            .to_string();
-        all_chat.push(ModelInfo { id: id.to_string(), name });
-    }
-    let mut filtered: Vec<ModelInfo> = all_chat.iter().filter(|m| !is_legacy_or_snapshot(&m.id.to_ascii_lowercase())).cloned().collect();
-    let mut out = if filtered.is_empty() { all_chat } else { std::mem::take(&mut filtered) };
-    out.sort_by(|a, b| model_sort_key(a).cmp(&model_sort_key(b)));
-    out
-}
-
-pub fn preferred_model(models: &[ModelInfo]) -> Option<&str> {
-    if let Some(m) = models.iter().find(|m| m.id == "gemini-flash-latest") {
-        return Some(m.id.as_str());
-    }
-    if let Some(m) = models.iter().find(|m| {
-        let low = m.id.to_ascii_lowercase();
-        low.contains("flash") && !low.contains("lite")
-    }) {
-        return Some(m.id.as_str());
-    }
-    models.first().map(|m| m.id.as_str())
-}
-
-pub fn sanitize_model(model: &str) -> &str {
+/// Validates and trims a Gemini model ID so it is safe to embed in a request path.
+pub fn sanitize_model(model: &str) -> Option<&str> {
     let m = model.trim();
-    if !m.is_empty() && m.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_')) {
-        m
-    } else {
-        DEFAULT_MODEL
-    }
+    (!m.is_empty() && m.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))).then_some(m)
 }
 
-pub fn request_url(model: &str) -> String {
-    format!("https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse", sanitize_model(model))
+pub fn request_url(model: &str) -> Option<String> {
+    sanitize_model(model).map(|m| format!("https://generativelanguage.googleapis.com/v1beta/models/{m}:streamGenerateContent?alt=sse"))
 }
 
 /// Builds the JSON request body for `streamGenerateContent`.
@@ -337,50 +180,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn url_sanitizes_model_name() {
-        assert_eq!(request_url("gemini-3.8-flash"), "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse");
-        assert_eq!(request_url("  gemini-3.5-flash-lite  "), "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse");
-        assert_eq!(request_url(""), "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:streamGenerateContent?alt=sse");
-        assert_eq!(request_url("../evil?key=x"), "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:streamGenerateContent?alt=sse");
-        assert_eq!(short_model_name("gemini-flash-latest"), "Flash (Latest)");
-        assert_eq!(model_name("custom-model"), "custom-model");
-        assert_eq!(model_name(""), "Gemini Flash (Latest)");
-    }
-
-    #[test]
-    fn parse_models_filters_and_sorts_newest_first() {
-        let payload = serde_json::json!({
-            "models": [
-                { "name": "models/gemini-2.0-flash", "displayName": "Gemini 2.0 Flash", "supportedGenerationMethods": ["generateContent"] },
-                { "name": "models/gemini-1.5-pro", "displayName": "Gemini 1.5 Pro", "supportedGenerationMethods": ["generateContent"] },
-                { "name": "models/gemini-2.5-flash-001", "displayName": "Gemini 2.5 Flash 001", "supportedGenerationMethods": ["generateContent"] },
-                { "name": "models/gemini-2.5-flash-preview-09-2025", "displayName": "Gemini 2.5 Flash Sep", "supportedGenerationMethods": ["generateContent"] },
-                { "name": "models/gemini-embedding-001", "displayName": "Embedding", "supportedGenerationMethods": ["embedContent"] },
-                { "name": "models/gemini-2.5-flash-tts", "displayName": "TTS", "supportedGenerationMethods": ["generateContent"] },
-                { "name": "models/gemini-3.5-flash-lite", "displayName": "Gemini 3.5 Flash-Lite", "supportedGenerationMethods": ["generateContent"] },
-                { "name": "models/gemini-3.8-flash", "displayName": "Gemini 3.8 Flash", "supportedGenerationMethods": ["generateContent"] },
-                { "name": "models/gemini-4-neon", "displayName": "Gemini 4 Neon", "supportedGenerationMethods": ["generateContent"] },
-                { "name": "models/gemini-pro-latest", "displayName": "Gemini Pro Latest", "supportedGenerationMethods": ["generateContent"] },
-                { "name": "models/gemini-flash-latest", "displayName": "Gemini Flash Latest", "supportedGenerationMethods": ["generateContent"] },
-                { "name": "models/gemini-2.5-pro", "displayName": "Gemini 2.5 Pro", "supportedGenerationMethods": ["generateContent"] }
-            ]
-        });
-        let got = parse_models(payload.to_string().as_bytes());
-        let ids: Vec<&str> = got.iter().map(|m| m.id.as_str()).collect();
+    fn sanitize_and_request_url_validate_model_ids() {
+        assert_eq!(sanitize_model("  gemini-2.5-flash  "), Some("gemini-2.5-flash"));
         assert_eq!(
-            ids,
-            vec![
-                "gemini-flash-latest",
-                "gemini-pro-latest",
-                "gemini-4-neon",
-                "gemini-3.8-flash",
-                "gemini-3.5-flash-lite",
-                "gemini-2.5-pro"
-            ]
+            request_url("gemini-2.5-pro").as_deref(),
+            Some("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse")
         );
-        assert_eq!(preferred_model(&got), Some("gemini-flash-latest"));
-        assert_eq!(short_model_label("gemini-3.8-flash", &got), "3.8 Flash");
-        assert_eq!(model_label("gemini-4-neon", &got), "Gemini 4 Neon");
+        assert_eq!(sanitize_model("my_model.v2-preview"), Some("my_model.v2-preview"));
+        assert_eq!(sanitize_model(""), None);
+        assert_eq!(sanitize_model("   "), None);
+        assert_eq!(sanitize_model("gemini flash"), None);
+        assert_eq!(request_url("../evil?key=x"), None);
     }
 
     #[test]

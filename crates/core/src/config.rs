@@ -1056,13 +1056,37 @@ pub struct Feeds {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeminiCfg {
+    /// Active Gemini model ID configured by the user.
     pub model: String,
+    /// User's favorite Gemini model IDs shown in the chat switcher.
+    pub models: Vec<String>,
     /// Show a notification in the pill when Gemini finishes replying while the panel is closed.
     pub notify: bool,
 }
 impl Default for GeminiCfg {
     fn default() -> Self {
-        Self { model: crate::gemini::DEFAULT_MODEL.into(), notify: true }
+        Self { model: String::new(), models: vec![], notify: true }
+    }
+}
+impl GeminiCfg {
+    pub fn active_model(&self) -> Option<&str> {
+        crate::gemini::sanitize_model(&self.model)
+            .or_else(|| self.models.iter().find_map(|m| crate::gemini::sanitize_model(m)))
+    }
+    pub fn add_model(&mut self, raw: &str) -> bool {
+        let Some(id) = crate::gemini::sanitize_model(raw) else { return false };
+        let id = id.to_string();
+        if !self.models.iter().any(|m| m == &id) {
+            self.models.push(id.clone());
+        }
+        self.model = id;
+        true
+    }
+    pub fn remove_model(&mut self, id: &str) {
+        self.models.retain(|m| m != id);
+        if self.model == id {
+            self.model = self.models.first().cloned().unwrap_or_default();
+        }
     }
 }
 
@@ -1508,6 +1532,27 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gemini_cfg_manages_user_favorite_models() {
+        let mut g = GeminiCfg::default();
+        assert_eq!(g.active_model(), None);
+        assert!(!g.add_model("bad model/id"));
+        assert!(g.add_model("  gemini-2.5-flash  "));
+        assert_eq!(g.active_model(), Some("gemini-2.5-flash"));
+        assert!(g.add_model("gemini-2.5-pro"));
+        assert_eq!(g.models, ["gemini-2.5-flash", "gemini-2.5-pro"]);
+        assert_eq!(g.active_model(), Some("gemini-2.5-pro"));
+        // Adding duplicate selects it without duplicating.
+        assert!(g.add_model("gemini-2.5-flash"));
+        assert_eq!(g.models, ["gemini-2.5-flash", "gemini-2.5-pro"]);
+        assert_eq!(g.active_model(), Some("gemini-2.5-flash"));
+        // Removing active falls back to the next remaining model.
+        g.remove_model("gemini-2.5-flash");
+        assert_eq!(g.models, ["gemini-2.5-pro"]);
+        assert_eq!(g.active_model(), Some("gemini-2.5-pro"));
+        g.remove_model("gemini-2.5-pro");
+        assert_eq!(g.active_model(), None);
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();

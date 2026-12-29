@@ -627,9 +627,6 @@ impl App {
         }
         a.look_at_keyboard();
         a.look_for_drives();
-        if a.st.gemini.has_key {
-            jobs::gemini_models(&a.link, a.gemini_key.clone());
-        }
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -2061,17 +2058,6 @@ impl App {
                     self.dirty |= topic::GEMINI;
                 }
             }
-            Msg::GeminiModels(models) => {
-                if !models.is_empty() {
-                    if !models.iter().any(|m| m.id == self.st.cfg.gemini.model) {
-                        if let Some(best) = smooth_core::gemini::preferred_model(&models).map(str::to_string) {
-                            self.set(|c| c.gemini.model = best);
-                        }
-                    }
-                    self.st.gemini.models = models;
-                    self.dirty |= topic::GEMINI | topic::VIEW;
-                }
-            }
         }
     }
 
@@ -2936,11 +2922,14 @@ impl App {
                     self.st.toast = None;
                     self.dirty |= topic::NOTES | topic::PILL;
                 }
-                let f = if self.st.gemini.has_key { Field::GeminiPrompt } else { Field::GeminiKey };
+                let f = if !self.st.gemini.has_key {
+                    Field::GeminiKey
+                } else if self.st.cfg.gemini.active_model().is_none() {
+                    Field::GeminiModel
+                } else {
+                    Field::GeminiPrompt
+                };
                 self.set_field(Some(f));
-                if self.st.gemini.has_key && self.st.gemini.models.is_empty() {
-                    jobs::gemini_models(&self.link, self.gemini_key.clone());
-                }
                 self.gemini_scroll = true;
                 self.dirty |= topic::GEMINI;
             }
@@ -3072,9 +3061,6 @@ impl App {
         match what {
             What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
-            What::Menu(Menu::GeminiModel) if self.st.gemini.has_key && self.st.gemini.models.is_empty() => {
-                jobs::gemini_models(&self.link, self.gemini_key.clone());
-            }
             _ => {}
         }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
@@ -3839,15 +3825,14 @@ impl App {
         self.st.gemini.has_key = true;
         self.st.gemini.key_from_env = false;
         self.st.gemini.show_key = false;
-        self.st.gemini.models.clear();
         self.st.drafts.remove(&Field::GeminiKey);
         if self.st.cfg.bar.zone(Island::Gemini).is_none() {
             self.set(|c| c.bar.put(Island::Gemini, Some(Zone::Middle)));
         }
         if self.panel() == Some(&What::Widget(Island::Gemini)) {
-            self.set_field(Some(Field::GeminiPrompt));
+            let next = if self.st.cfg.gemini.active_model().is_none() { Field::GeminiModel } else { Field::GeminiPrompt };
+            self.set_field(Some(next));
         }
-        jobs::gemini_models(&self.link, self.gemini_key.clone());
         self.dirty |= topic::GEMINI | topic::EDIT | topic::VIEW;
     }
 
@@ -3866,15 +3851,35 @@ impl App {
             }
         }
         self.st.gemini.show_key = false;
-        self.st.gemini.models.clear();
-        if self.st.gemini.has_key {
-            jobs::gemini_models(&self.link, self.gemini_key.clone());
-        }
         self.dirty |= topic::GEMINI | topic::VIEW;
+    }
+
+    pub fn gemini_add_model(&mut self, raw: &str) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Some(id) = smooth_core::gemini::sanitize_model(trimmed).map(str::to_string) else {
+            self.say(tr("Invalid model ID"), trimmed);
+            return;
+        };
+        self.set(|c| {
+            c.gemini.add_model(&id);
+        });
+        self.st.drafts.remove(&Field::GeminiModel);
+        if self.panel() == Some(&What::Widget(Island::Gemini)) {
+            self.set_field(Some(Field::GeminiPrompt));
+        } else {
+            self.set_field(None);
+        }
+        self.dirty |= topic::GEMINI | topic::EDIT | topic::VIEW;
     }
 
     pub fn gemini_send(&mut self) {
         let prompt = self.st.draft(Field::GeminiPrompt).trim().to_string();
+        let Some(model) = self.st.cfg.gemini.active_model().map(str::to_string) else {
+            return;
+        };
         if prompt.is_empty() || !self.st.gemini.has_key || self.st.gemini.busy {
             return;
         }
@@ -3897,7 +3902,7 @@ impl App {
         self.after(Tick::Save, 500);
         self.gemini_scroll = true;
         self.dirty |= topic::GEMINI | topic::EDIT;
-        jobs::gemini_ask(&self.link, turn, cancel, self.gemini_key.clone(), self.st.cfg.gemini.model.clone(), for_api);
+        jobs::gemini_ask(&self.link, turn, cancel, self.gemini_key.clone(), model, for_api);
     }
 
     pub fn gemini_stop(&mut self) {

@@ -41,16 +41,7 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
-    fetch_with_headers(url, &[], limit, so_far)
-}
-
-/// Fetches an HTTPS URL with custom request headers (for example API keys that must not appear in the URL).
-pub fn get_with_headers(url: &str, headers: &[(&str, &str)], limit: usize) -> Result<Vec<u8>> {
-    fetch_with_headers(url, headers, limit, |_| {})
-}
-
-fn fetch_with_headers(url: &str, headers: &[(&str, &str)], limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -73,19 +64,7 @@ fn fetch_with_headers(url: &str, headers: &[(&str, &str)], limit: usize, mut so_
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        let hdrs_wide = if headers.is_empty() {
-            None
-        } else {
-            let mut hdrs = String::new();
-            for (k, v) in headers {
-                hdrs.push_str(k);
-                hdrs.push_str(": ");
-                hdrs.push_str(v);
-                hdrs.push_str("\r\n");
-            }
-            Some(hdrs.encode_utf16().collect::<Vec<u16>>())
-        };
-        WinHttpSendRequest(r.0, hdrs_wide.as_deref(), None, 0, 0, 0)?;
+        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
@@ -228,7 +207,6 @@ mod tests {
     #[test]
     fn only_https_is_fetched() {
         assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
-        assert!(get_with_headers("http://example.com/a", &[("x-test", "1")], 10).is_err());
         assert!(fetch("", 10, |_| {}).is_err());
     }
     #[test]
