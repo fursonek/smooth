@@ -3316,6 +3316,10 @@ impl App {
             return;
         }
         self.dirty |= topic::APPS | topic::PILL;
+        // The last one on the list has been answered, or is done.
+        if self.st.busy_agents().is_empty() && self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Agents)) {
+            self.leave_menu();
+        }
         // What was there at the first look is no news.
         if !known {
             return;

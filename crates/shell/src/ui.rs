@@ -78,6 +78,7 @@ pub mod g {
     pub const BAR: char = '\u{E90E}';
     pub const ISLANDS: char = '\u{F246}';
     pub const INFO: char = '\u{E946}';
+    pub const HELP: char = '\u{E897}';
     pub const LINK: char = '\u{E71B}';
     pub const SHIELD: char = '\u{EA18}';
     pub const PICTURE: char = '\u{E8B9}';

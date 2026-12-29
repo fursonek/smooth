@@ -3,6 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::agents::Phase;
 use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
@@ -281,6 +282,26 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend([i(g::TASK_VIEW, tr("Task View"), Act::TaskView), None, i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands)))]);
             v
         }
+        Menu::Agents => {
+            let mut v = vec![];
+            for all in st.all_agents().iter().filter(|all| !all.is_empty()) {
+                if !v.is_empty() {
+                    v.push(None);
+                }
+                v.push(says(QUESTION, super::bar::how_many(all)));
+                v.extend(all.iter().map(|a| {
+                    let glyph = match a.phase {
+                        Phase::Question => g::HELP,
+                        Phase::Approval => g::SHIELD,
+                        _ => g::CODE,
+                    };
+                    // Two of them can have the same title.
+                    let name = [a.title.as_str(), &a.project].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
+                    i(glyph, &name, Act::Agent(a.id.clone()))
+                }));
+            }
+            v
+        }
         Menu::Drive => {
             let bar = &st.cfg.bar;
             let line = |to: String, label: &str, now| i(if now { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.bar.drive = to.clone())));
@@ -492,6 +513,35 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn agents_that_wait_come_first_and_each_leads_to_itself() {
+        use smooth_core::agents::{Agent, Maker};
+        use smooth_core::config::Agents;
+        let agent = |id: &str, project: &str, phase, by| Agent { id: id.into(), title: "Fix the tests".into(), project: project.into(), run: String::new(), phase, by, within: vec![] };
+        let mut st = crate::ui::tests::state();
+        (st.cfg.alerts.agents, st.cfg.alerts.copilot) = (Agents::All, Agents::Needed);
+        st.agents = Some(vec![
+            agent("works", "smooth", Phase::Working, Maker::T3),
+            agent("done", "smooth", Phase::Done, Maker::T3),
+            agent("asks", "garden", Phase::Question, Maker::T3),
+            agent("unasked", "smooth", Phase::Working, Maker::Copilot),
+            agent("wants", "", Phase::Approval, Maker::Copilot),
+        ]);
+        let list = |st: &State| {
+            let all = items(st, crate::ui::tests::screen(1080.0), &Menu::Agents);
+            let line = |i: Item| match i.act {
+                Act::Agent(id) => format!("{id}: {}", i.label),
+                _ => i.label,
+            };
+            all.into_iter().map(|i| i.map_or("-".into(), line)).collect::<Vec<_>>()
+        };
+        let waiting = ["2 agents wait for you", "asks: Fix the tests · garden", "wants: Fix the tests"];
+        assert_eq!(list(&st), [&waiting[..], &["-", "1 agent at work", "works: Fix the tests · smooth"]].concat());
+        st.agents.as_mut().unwrap().retain(|a| !a.phase.waits());
+        assert_eq!(list(&st), ["1 agent at work", "works: Fix the tests · smooth"]);
+        st.agents = None;
+        assert!(list(&st).is_empty());
+    }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

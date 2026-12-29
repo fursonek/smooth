@@ -486,6 +486,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-bin" => What::Menu(Menu::RecycleBin),
         "menu-rest" => What::Menu(Menu::AtRest),
         "menu-desktops" => What::Menu(Menu::Desktops),
+        "menu-agents" => {
+            st.cfg.alerts.agents = Agents::All;
+            let other = Agent { project: "Garden".into(), ..agent("Release notes", Phase::Approval) };
+            st.agents = Some(vec![agent("Release notes", Phase::Working), agent("Dark theme for the settings", Phase::Question), other]);
+            What::Menu(Menu::Agents)
+        }
         "menu-program" => What::Menu(Menu::Program(st.top.get(1)?.clone())),
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
         "menu-reset" => What::Menu(Menu::Reset(Page::Look)),

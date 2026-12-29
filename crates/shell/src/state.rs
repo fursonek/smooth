@@ -123,6 +123,8 @@ pub enum Menu {
     Tray(Option<u32>, String),
     /// The virtual desktops.
     Desktops,
+    /// The agents that wait or work, when the pill is about more than one.
+    Agents,
     /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
     Program(os::stats::Process),
     End(os::stats::Process),
@@ -1414,12 +1416,17 @@ impl State {
     pub fn program(&self, a: &Agent) -> Option<&os::apps::App> {
         self.app_by(a.by).or_else(|| self.app(self.owner.get(&self.window(a)?.hwnd)?))
     }
-    /// The agents that wait for the user, or else those at work, if that is of interest.
-    pub fn busy_agents(&self) -> Vec<&Agent> {
+    /// The agents that wait for the user, and those at work, if that is of interest.
+    pub fn all_agents(&self) -> [Vec<&Agent>; 2] {
         let all = || self.agents.iter().flatten();
-        let waiting: Vec<_> = all().filter(|a| a.phase.waits()).collect();
+        let working = all().filter(|a| a.phase == Phase::Working && self.cfg.alerts.of(a.by) == Agents::All);
+        [all().filter(|a| a.phase.waits()).collect(), working.collect()]
+    }
+    /// Those the pill is about: at work only while none waits.
+    pub fn busy_agents(&self) -> Vec<&Agent> {
+        let [waiting, working] = self.all_agents();
         if waiting.is_empty() {
-            all().filter(|a| a.phase == Phase::Working && self.cfg.alerts.of(a.by) == Agents::All).collect()
+            working
         } else {
             waiting
         }

@@ -3,7 +3,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
-use smooth_core::agents::{Maker, Phase};
+use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
@@ -239,11 +239,18 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     match i {
         Island::Pill => Some(match st.pill(monitor) {
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
-            Pill::Agents => match st.busy_agents()[..] {
-                [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
-                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
-            },
+            Pill::Agents => {
+                let label = match st.busy_agents()[..] {
+                    [a] => pair(&a.title, doing(a.phase)),
+                    ref all => how_many(all),
+                };
+                // It may be about the one that waits while others are at work. They are worth a list too.
+                let act = match st.all_agents().concat()[..] {
+                    [a] => Act::Agent(a.id.clone()),
+                    _ => Act::Open(What::Menu(Menu::Agents)),
+                };
+                (label, act)
+            }
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
@@ -1143,6 +1150,15 @@ pub fn doing(p: Phase) -> &'static str {
         Phase::Working | Phase::Idle => tr("At work"),
     }
 }
+/// Several agents in a few words. They all wait, or none of them does.
+pub fn how_many(all: &[&Agent]) -> String {
+    let n = all.len() as u64;
+    if all.iter().any(|a| a.phase.waits()) {
+        plural(n, "agent waits for you", "agents wait for you")
+    } else {
+        plural(n, "agent at work", "agents at work")
+    }
+}
 pub fn greeting(st: &State) -> String {
     let hello = match minutes(st.now) / 60 {
         5..=11 => tr("Good morning"),
@@ -1263,12 +1279,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 None => ui.p.icon(g::CODE, r, 16.0, c.dim),
             });
             f.gap(10.0);
-            let n = list.len() as u64;
-            let title = match n {
-                1 => a.title.clone(),
-                _ if waits => plural(n, "agent waits for you", "agents wait for you"),
-                _ => plural(n, "agent at work", "agents at work"),
-            };
+            let n = list.len();
+            let title = if n == 1 { a.title.clone() } else { how_many(&list) };
             let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
             f.add(w.clamp(60.0, 230.0), |ui, r| {
                 if n > 1 {
@@ -1704,6 +1716,24 @@ mod tests {
         use super::*;
         let st = State::new(Default::default(), plain());
         assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
+    }
+    #[test]
+    fn the_pill_leads_to_one_agent_and_lists_several() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        let agent = |id: &str, phase| Agent { id: id.into(), title: id.into(), project: String::new(), run: String::new(), phase, by: Maker::T3, within: vec![] };
+        st.cfg.alerts.agents = smooth_core::config::Agents::All;
+        st.agents = Some(vec![agent("a", Phase::Question)]);
+        assert!(matches!(whole(&st, Island::Pill, 0), Some((_, Act::Agent(id))) if id == "a"), "the only one there is");
+        let lists = |st: &State, says: &str| matches!(whole(st, Island::Pill, 0), Some((label, Act::Open(What::Menu(Menu::Agents)))) if label.contains(says));
+        st.agents.as_mut().unwrap().push(agent("b", Phase::Working));
+        assert!(lists(&st, "a"), "one waits, another one works");
+        st.agents.as_mut().unwrap().push(agent("c", Phase::Approval));
+        assert!(lists(&st, "2 agents wait for you"));
+        // Work that is not told about is no reason for a list.
+        st.agents.as_mut().unwrap().pop();
+        st.cfg.alerts.agents = smooth_core::config::Agents::Needed;
+        assert!(matches!(whole(&st, Island::Pill, 0), Some((_, Act::Agent(id))) if id == "a"));
     }
 
     #[test]

@@ -505,6 +505,10 @@ OpenCode keeps its sessions in `~/.local/share/opencode/opencode.db`, which is r
 says itself how it goes; before that its last message tells. A run nobody has heard of for a while counts as over. What it needs permission for is only
 in its memory, so its own notifications are not held back. OpenChamber lets OpenCode do the work, so its sessions are among them.
 
+The pill tells about one agent by its title and about several by their number. A click leads to the only one that waits or works, or else lists them,
+those that wait first (`Menu::Agents`). So one that waits while others work is on a list as well. The list has what the pill knows already, titles and
+projects, so nothing more is read for it. It closes when nobody on it waits or works any more.
+
 Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
 `wpndatabase.db`. Everything is read from there: it is opened read-only, with the SQLite that comes with Windows, and only when its size or time, or that
 of its write-ahead log, has changed (`core/looks.rs`). Windows tells when something is written to that folder, so in between there is only one look a minute, for
