@@ -313,6 +313,13 @@ goes by a list of its own that nobody can read, so the two may disagree. `wins.r
 `core/tasks.rs` decides: it stays out unless its app is in `always_show`. The same goes for windows that let clicks through. Tool windows and
 windows that belong to another one are never offered.
 
+## Other programs
+
+`core/api.rs` lists the methods with their parameters, checks requests, and speaks JSON-RPC and the Model Context Protocol; it is the only place that knows either.
+`platform/pipe.rs` carries lines over a named pipe that exists only while the setting is on, and whose only visitor may be its owner. `shell/api.rs` answers on the
+thread of the interface. `smooth --mcp` and `smooth --api` are clients of the same pipe. Whatever cannot be taken back, or could give a program more rights than it has, is
+not on the list.
+
 ## Hiding
 
 What a screen shows of the bar is one of four things (`Side` in `shell/overlay.rs`): all of it, only the pill, only a panel in the middle

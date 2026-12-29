@@ -237,6 +237,9 @@ impl KeptTimer {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Todo {
+    /// 0 in files from before there were any.
+    #[serde(default)]
+    pub id: u64,
     pub text: String,
     #[serde(default)]
     pub done: bool,
@@ -245,8 +248,31 @@ pub struct Todo {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OwnEvent {
+    #[serde(default)]
+    pub id: u64,
     pub title: String,
     pub start: i64,
+}
+
+/// A new id, given the time in milliseconds and all that must not come again: those in use, and the last one
+/// given out. So a program that remembers something that was removed cannot hit something else with it.
+pub fn fresh_id(now: i64, taken: impl Iterator<Item = u64>) -> u64 {
+    taken.max().map_or(0, |m| m + 1).max(now.max(1) as u64)
+}
+/// Gives an id to everything that has none, or shares one. Returns whether there was any.
+pub fn give_ids<'a>(now: i64, all: impl Iterator<Item = &'a mut u64>) -> bool {
+    let mut all: Vec<_> = all.collect();
+    let mut next = fresh_id(now, all.iter().map(|i| **i));
+    let mut seen = std::collections::HashSet::from([0]);
+    let mut any = false;
+    for id in &mut all {
+        if !seen.insert(**id) {
+            **id = next;
+            next += 1;
+            any = true;
+        }
+    }
+    any
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -376,7 +402,7 @@ mod tests {
         std::fs::write(&p, "{oops").unwrap();
         let v: Vec<Todo> = load(&p);
         assert!(v.is_empty() && p.with_extension("bad").exists());
-        save(&p, &vec![Todo { text: "x".into(), done: true, day: Date::new(2026, 1, 2) }]).unwrap();
+        save(&p, &vec![Todo { id: 1, text: "x".into(), done: true, day: Date::new(2026, 1, 2) }]).unwrap();
         assert_eq!(load::<Vec<Todo>>(&p).len(), 1);
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(p.with_extension("bad"));
@@ -445,6 +471,16 @@ mod tests {
         tidy(&dir);
         assert!(!dir.join("a.json.1.0.tmp").exists() && dir.join("b.json.2.0.tmp").exists() && p.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn ids() {
+        let old: Todo = serde_json::from_str(r#"{"text": "x", "done": false, "day": {"y": 2026, "m": 1, "d": 2}}"#).unwrap();
+        assert_eq!(old.id, 0);
+        let mut v = [0, 5, 5, 2000, 0];
+        assert!(give_ids(1000, v.iter_mut()));
+        assert_eq!(v, [2001, 5, 2002, 2000, 2003]);
+        assert!(!give_ids(1000, v.iter_mut()));
+        assert_eq!((fresh_id(1000, v.into_iter()), fresh_id(9000, v.into_iter()), fresh_id(0, [].into_iter())), (2004, 9000, 1));
     }
     #[test]
     fn reads_what_editors_write() {

@@ -781,7 +781,7 @@ mod tests {
     fn every_event_of_a_full_day_can_be_reached() {
         let easel = Easel::new();
         let mut st = state();
-        st.own = (8..15).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
+        st.own = (8..15).map(|h| smooth_core::store::OwnEvent { id: 0, title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
         let ctx = screen(1080.0);
         let (list, total) = easel.draw(&st, ctx, size(&st, ctx), draw).day.unwrap();
         assert_eq!((list.h, total), (4.0 * EVENT, 7.0 * EVENT));
@@ -813,7 +813,7 @@ mod tests {
         let mut st = state();
         // Six weeks, and more on that day than is ever shown.
         st.day = smooth_core::date::Date::new(2026, 8, 14);
-        st.own = (8..14).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
+        st.own = (8..14).map(|h| smooth_core::store::OwnEvent { id: 0, title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
         st.track = Some(smooth_platform::media::Track {
             app: String::new(),
             title: "Song".into(),
