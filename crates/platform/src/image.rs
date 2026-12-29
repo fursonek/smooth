@@ -207,6 +207,17 @@ pub fn from_hicon(icon: HICON) -> Option<Pixels> {
         Some(p)
     }
 }
+fn exchange(p: &Pixels) -> Pixels {
+    let mut out = p.clone();
+    for q in out.bgra.as_chunks_mut::<4>().0 {
+        let (most, least) = (q[0].max(q[1]).max(q[2]) as i32, q[0].min(q[1]).min(q[2]) as i32);
+        let a = (q[3] as i32).max(most);
+        for c in &mut q[..3] {
+            *c = (*c as i32 + a - most - least) as u8;
+        }
+    }
+    out
+}
 /// An icon drawn in black for a light taskbar, with light and dark exchanged; `None` for any other. Colours stay.
 pub fn for_dark(p: &Pixels) -> Option<Pixels> {
     let (mut all, mut dark, mut light, mut seen) = (0u32, 0, 0, 0);
@@ -222,15 +233,24 @@ pub fn for_dark(p: &Pixels) -> Option<Pixels> {
     if dark * 2 < all || light * 10 > all || tile || all == 0 {
         return None;
     }
-    let mut out = p.clone();
-    for q in out.bgra.as_chunks_mut::<4>().0 {
-        let (most, least) = (q[0].max(q[1]).max(q[2]) as i32, q[0].min(q[1]).min(q[2]) as i32);
-        let a = (q[3] as i32).max(most);
-        for c in &mut q[..3] {
-            *c = (*c as i32 + a - most - least) as u8;
-        }
+    Some(exchange(p))
+}
+/// An icon drawn in white for a dark taskbar, with light and dark exchanged; `None` for any other. Colours stay.
+pub fn for_light(p: &Pixels) -> Option<Pixels> {
+    let (mut all, mut dark, mut light, mut colored) = (0u32, 0, 0, 0);
+    for q in p.bgra.as_chunks::<4>().0 {
+        let (a, most, least) = (q[3] as u32, q[0].max(q[1]).max(q[2]) as u32, q[0].min(q[1]).min(q[2]) as u32);
+        all += a;
+        dark += if most * 3 < a { a } else { 0 };
+        light += if least * 5 > a * 3 { a } else { 0 };
+        colored += if (most - least) * 6 > a { a } else { 0 };
     }
-    Some(out)
+    // Dark on white can be seen already, and so can colours on a white tile. A tile fills most of the square.
+    let tile = all / 255 * 10 > p.w * p.h * 7 && (dark + colored) * 20 > all;
+    if light * 2 < all || dark * 10 > all || colored * 5 > all * 2 || tile || all == 0 {
+        return None;
+    }
+    Some(exchange(p))
 }
 /// Trim transparent margins, so icons from different sources end up the same size.
 pub fn trim(p: Pixels) -> Pixels {
@@ -318,6 +338,26 @@ mod tests {
         assert!(for_dark(&icon(&[red, [255, 120, 0, 255], black])).is_none());
         assert!(for_dark(&icon(&[black, black, black, red])).is_none(), "a coloured drawing on a black tile");
         assert!(for_dark(&icon(&[clear, clear])).is_none() && for_dark(&icon(&[])).is_none());
+    }
+    #[test]
+    fn white_icons_turn_dark_and_others_stay() {
+        let icon = |v: &[[u8; 4]]| Pixels { w: v.len() as u32, h: 1, bgra: v.concat() };
+        let (black, red, white, clear) = ([0, 0, 0, 255], [0, 0, 255, 255], [255; 4], [0; 4]);
+        let dim = for_light(&icon(&[white, white, white, red, clear, clear, [100; 4], [235, 235, 235, 255]])).unwrap();
+        assert_eq!(dim.bgra.as_chunks::<4>().0, [black, black, black, red, clear, clear, [0, 0, 0, 100], [20, 20, 20, 255]]);
+        assert!(for_light(&icon(&[white, white, black])).is_none(), "a black drawing on white");
+        assert!(for_light(&icon(&[red, [255, 120, 0, 255], white])).is_none());
+        assert!(for_light(&icon(&[white, white, white, red])).is_none(), "a coloured drawing on a white tile");
+        assert!(for_light(&icon(&[clear, clear])).is_none() && for_light(&icon(&[])).is_none());
+        // A filled white rounded-square tile with a coloured centre stays untouched.
+        let mut tile = Pixels { w: 16, h: 16, bgra: vec![0; 16 * 16 * 4] };
+        for y in 1..15 {
+            for x in 1..15 {
+                let c = if (6..10).contains(&x) && (6..10).contains(&y) { [244, 133, 66, 255] } else { [250, 250, 250, 255] };
+                tile.bgra[(y * 16 + x) * 4..][..4].copy_from_slice(&c);
+            }
+        }
+        assert!(for_light(&tile).is_none(), "a white app tile with a coloured logo");
     }
     #[test]
     fn blur_keeps_brightness() {

@@ -2267,13 +2267,13 @@ impl App {
         }
     }
 
-    /// Programs draw them for the taskbar of Windows, and some only in black.
+    /// Programs draw them for the taskbar of Windows, sometimes only in black or only in white.
     fn tray_pictures(&self) {
         let mut icons = self.st.icons.borrow_mut();
         icons.retain(|k, _| !k.starts_with("tray:"));
         for (i, t) in self.st.tray.iter().enumerate() {
             let b = t.image.as_ref().map(|p| {
-                let lit = self.st.pal.dark.then(|| os::image::for_dark(p)).flatten();
+                let lit = if self.st.pal.dark { os::image::for_dark(p) } else { os::image::for_light(p) };
                 Bitmap::new(p.w, p.h, lit.map_or_else(|| p.bgra.clone(), |l| l.bgra))
             });
             icons.insert(format!("tray:{i}"), b);
