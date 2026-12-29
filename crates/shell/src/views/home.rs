@@ -47,6 +47,8 @@ fn weeks(st: &State) -> usize {
 /// What there is room for.
 struct Parts {
     media: bool,
+    /// How many of the other players are listed under the music.
+    others: usize,
     timer: bool,
     /// How tall the list under the tabs is.
     list: Option<f32>,
@@ -56,7 +58,7 @@ impl Parts {
     fn height(&self, st: &State, weeks: usize) -> f32 {
         let mut y = PAD + 50.0 + 12.0;
         if self.media {
-            y += 116.0 + 10.0;
+            y += 116.0 + others_height(self.others) + 10.0;
         }
         if self.timer {
             y += 52.0 + 10.0;
@@ -71,11 +73,27 @@ impl Parts {
         y
     }
 }
+/// The other players, under the music.
+fn others_height(n: usize) -> f32 {
+    n as f32 * (super::players::ROW + super::players::GAP)
+}
+fn others(ui: &mut Ui, a: &mut Rect, n: usize) {
+    for p in super::players::others(ui.st).into_iter().take(n) {
+        a.cut_top(super::players::GAP);
+        super::players::row(ui, a.cut_top(super::players::ROW), p);
+    }
+}
 /// The field for a new event is at the very end. To keep it in reach on a low screen the day shows fewer events and the
 /// list gets shorter. What is above the calendar leaves only for the whole month, and is back when that is closed.
 fn parts(st: &State, ctx: Ctx) -> Parts {
     let (h, room) = (&st.cfg.home, crate::layout::room(st, ctx));
-    let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, list: tab(st).map(|_| SHORT), events: 1 };
+    let media = h.media && st.track.is_some();
+    let others = if media { super::players::others(st).len() } else { 0 };
+    let mut p = Parts { media, others, timer: h.timer, list: tab(st).map(|_| SHORT), events: 1 };
+    let tallest = if h.calendar && st.month { 6 } else { weeks(st) };
+    while p.others > 0 && p.height(st, tallest) > room {
+        p.others -= 1;
+    }
     if h.calendar && st.month {
         // As for the longest month, so that nothing comes and goes from one to the next.
         let leaving: [fn(&mut Parts); 3] = [|p| p.list = None, |p| p.timer = false, |p| p.media = false];
@@ -109,11 +127,12 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 pub fn player_size(st: &State) -> (f32, f32) {
-    (W, PAD * 2.0 + 116.0 + if tab(st) == Some(Tab::Lyrics) { 10.0 + LIST } else { 0.0 })
+    (W, PAD * 2.0 + 116.0 + others_height(super::players::others(st).len()) + if tab(st) == Some(Tab::Lyrics) { 10.0 + LIST } else { 0.0 })
 }
 pub fn draw_player(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     media(ui, a.cut_top(116.0));
+    others(ui, &mut a, usize::MAX);
     a.cut_top(10.0);
     if tab(ui.st) == Some(Tab::Lyrics) {
         match rows(ui.st, Tab::Lyrics) {
@@ -157,6 +176,7 @@ pub fn draw(ui: &mut Ui) {
 
     if parts.media {
         media(ui, a.cut_top(116.0));
+        others(ui, &mut a, parts.others);
         a.cut_top(10.0);
     }
     if parts.timer {

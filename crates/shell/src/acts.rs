@@ -313,6 +313,13 @@ impl App {
                 }
             }
             Act::CloseWindow(h) => self.close_window(h),
+            Act::Song(key) => {
+                let _ = self.to.media.send(media::Cmd::Pick(key));
+                let w = if self.st.cfg.pill.player { What::Player } else { What::Home };
+                if ![What::Player, What::Home].iter().any(|w| self.is_open(w, at.monitor)) {
+                    self.open(w, Some(at.monitor), None);
+                }
+            }
 
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {

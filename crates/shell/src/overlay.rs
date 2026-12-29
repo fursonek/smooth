@@ -724,6 +724,14 @@ impl Overlay {
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
+        // What else plays lies under the pill. Pointed at, the cards are laid out in a panel instead.
+        if let Some((_, s)) = self.bar.iter().find(|b| b.0 == Island::Pill) {
+            let laid_out = !matches!(s.what, What::Island(_)) || panel.as_ref().is_some_and(|p| p.what == What::Players);
+            let cards = if laid_out || s.glass.is_bare() || edge.upright() { vec![] } else { views::players::cards(st, cx.ctx.monitor) };
+            let step = if edge == Edge::Bottom { -views::players::STEP } else { views::players::STEP };
+            note(s.glass.cards(&cards, (step * self.scale).round(), (views::players::INSET * self.scale).round(), motion.panel()));
+        }
+
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating =
             |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &places), ..p });
@@ -1028,6 +1036,10 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
+        for r in self.bar.iter().filter(|b| self.side.shows(b.0)).filter_map(|b| self.cards(st, b.0, &b.1)) {
+            let q = px(r, k);
+            v.push((q.x as i32, q.y as i32, q.right() as i32, q.bottom() as i32, (r.h.min(24.0) * k) as i32));
+        }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, (s.rect.w, s.rect.h)) * k) as i32));
@@ -1041,6 +1053,17 @@ impl Overlay {
             win::region(self.input, (bounds.0, bounds.1), &v);
             self.region = v;
         }
+    }
+
+    /// The place of the cards under the pill. They are part of it, also while they are laid out: the pointer
+    /// that called for that may still be there.
+    fn cards(&self, st: &State, i: Island, s: &Surface) -> Option<Rect> {
+        if i != Island::Pill || !matches!(s.what, What::Island(_)) || s.glass.is_bare() || self.edge.upright() {
+            return None;
+        }
+        let (r, n) = (s.rect, views::players::cards(st, self.ctx.monitor).len() as f32);
+        let (step, inset) = (views::players::STEP * n, views::players::INSET);
+        (n > 0.0).then(|| rect(r.x + inset, if self.edge == Edge::Bottom { r.y - step } else { r.y }, r.w - inset * 2.0, r.h + step))
     }
 
     /// The part between the middle of an island and the edge of the screen. It belongs to the island
@@ -1139,7 +1162,7 @@ impl Overlay {
             let f = self.surface(s)?;
             let below = || {
                 let What::Island(i) = f.what else { return None };
-                if !self.to_the_edge(st, i, f.rect).contains(x, y) {
+                if !self.to_the_edge(st, i, f.rect).contains(x, y) && !self.cards(st, i, f).is_some_and(|r| r.contains(x, y)) {
                     return None;
                 }
                 // Out in the corner it is the button next to it that is meant.

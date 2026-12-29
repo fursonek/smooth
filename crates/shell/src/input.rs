@@ -515,6 +515,12 @@ impl App {
         self.tray_hover.to(icon, x, y, place);
     }
 
+    /// Pointing at the pill while several things play.
+    fn over_stack(&self, hit: Option<(isize, Slot, Option<Place>)>) -> bool {
+        let Some((w, slot @ Slot::Bar(Island::Pill), _)) = hit else { return false };
+        self.st.stacked() && self.index(w).is_some_and(|n| self.is_island(n, slot) && self.st.pill(self.screens[n].m.id) == Pill::Media)
+    }
+
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
@@ -533,25 +539,31 @@ impl App {
         };
         // The pictures of its windows are what one points at an app for.
         let rest = if calling { 1000 } else { [450, 250][windows.is_some() as usize] };
+        let stack = self.over_stack(hit);
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
+            let players = self.panel() == Some(&What::Players);
+            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || players && s == Slot::Bar(Island::Pill) || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
-                (Some(_), Some(What::Windows(_))) => {
+                (Some(_), Some(What::Windows(_) | What::Players)) => {
+                    self.cancel(Tick::Unhover);
+                    self.after(Tick::Tip, 60);
+                }
+                (_, Some(What::Windows(_))) if stack => {
                     self.cancel(Tick::Unhover);
                     self.after(Tick::Tip, 60);
                 }
                 _ if over_it => self.cancel(Tick::Unhover),
                 _ => self.after(Tick::Unhover, 260),
             }
-            if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
+            if windows.is_none() && !stack && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+        } else if (windows.is_some() || stack) && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }
@@ -608,6 +620,9 @@ impl App {
                 }
                 return;
             }
+        }
+        if self.over_stack(self.hover) && (self.soft || self.shown.panel.is_none()) {
+            return self.open_soft(What::Players, mon, self.screens[n].island(Island::Pill).unwrap_or(r));
         }
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);

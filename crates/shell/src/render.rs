@@ -205,6 +205,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Home
             }
         }
+        "players" | "home-players" | "pill-stack" | "pill-stack-three" => {
+            (st.code, st.timer) = (None, None);
+            let front = st.track.clone().unwrap();
+            let paint = |b: [u8; 3]| Arc::new(Pixels { w: 64, h: 64, bgra: (0..64 * 64).flat_map(|i| [b[0], b[1], (b[2] as i32 - i / 64) as u8, 255]).collect() });
+            let rest = [("Harbour lights, a very long film about boats", "Slow Television", true, paint([70, 90, 220])), ("Morning news", "", name.ends_with("three"), paint([90, 190, 90]))];
+            let player = |key, app: &str, playing| os::media::Player { key, app: app.into(), playing, can_play_pause: true, can_prev: key != 2, can_next: true };
+            let mut songs = vec![os::media::Song { player: player(1, &front.app, true), title: front.title, artist: front.artist, cover: front.cover, front: true }];
+            for (i, (title, artist, on, cover)) in rest.into_iter().enumerate() {
+                songs.push(os::media::Song { player: player(i as u64 + 2, "MSEdge", on), title: title.into(), artist: artist.into(), cover: Some(cover), front: false });
+            }
+            st.songs = songs
+                .into_iter()
+                .map(|song| {
+                    let cover = song.cover.clone().map(|p| (p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), smooth_core::color::accent(&p.rgba())));
+                    Playing { song, cover }
+                })
+                .collect();
+            match name {
+                "players" => What::Players,
+                "home-players" => What::Home,
+                _ => What::Island(Island::Pill),
+            }
+        }
         "calendar" => What::Calendar,
         "month" => {
             st.month = true;
@@ -781,10 +804,22 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+    glass_on(p, st, r, radius, &[]);
+}
+/// With cards of these colours looking out from below it.
+fn glass_on(p: &mut Painter, st: &State, r: Rect, radius: f32, cards: &[Color]) {
     let shadow = if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
     for i in (1..=14).rev().filter(|_| shadow > 0.0) {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));
+    }
+    let up = st.cfg.bar.edge == Edge::Bottom;
+    for (i, c) in cards.iter().enumerate().rev() {
+        let (inset, step) = (views::players::INSET * (i + 1) as f32, views::players::STEP * (i + 1) as f32);
+        let card = rect(r.x + inset, if up { r.y - step } else { r.y + step }, r.w - 2.0 * inset, r.h);
+        let (near, far) = (c.mix(Color::BLACK, 0.6), *c);
+        p.fill_gradient(card, radius, &if up { [(0.0, far), (0.3, near)] } else { [(0.7, near), (1.0, far)] }, false);
+        p.stroke(card, radius, 1.0, Color::WHITE.alpha(0.16));
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
     p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);
@@ -887,6 +922,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
         }
     };
     let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+    let cards = |w: &What| if *w == What::Island(Island::Pill) && !edge.upright() { views::players::cards(st, ctx.monitor) } else { vec![] };
     let px = gfx.offscreen(pw, ph, scale, |p| {
         match st.desktops.get(&ctx.monitor) {
             Some(b) => p.image(b, p.area(), 0.0, 1.0),
@@ -910,7 +946,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
                     if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
-                        glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
+                        glass_on(p, st, r, views::radius(st, &what, (r.w, r.h)), &cards(&what));
                     }
                     view(p, st, ctx, &what, r, 0.0);
                 }
@@ -922,7 +958,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(st, x, (r.w, r.h)));
+                glass_on(p, st, r, views::radius(st, x, (r.w, r.h)), &cards(x));
                 view(p, st, ctx, x, r, scroll);
                 if let Some(f) = st.start_folder().filter(|_| *x == What::Start) {
                     let sheet = What::StartFolder(f.id);

@@ -49,6 +49,8 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    /// Everything that plays, one by one.
+    Players,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -234,6 +236,12 @@ impl Act {
     }
 }
 
+/// One of the players, with its cover ready to be drawn and the colour of that.
+pub struct Playing {
+    pub song: os::media::Song,
+    pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+}
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -293,6 +301,8 @@ pub enum Act {
     Eject(u32),
     CloseWindow(isize),
     Media(os::media::Cmd),
+    /// One of several players: follow it, and show it large.
+    Song(u64),
     Timer(i64),
     Focus,
     TimerPause,
@@ -658,6 +668,7 @@ pub struct State {
     /// Since when it has been silent.
     pub silent: Option<Instant>,
     pub players: Vec<os::media::Player>,
+    pub songs: Vec<Playing>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
@@ -871,6 +882,7 @@ impl State {
             agents: None,
             tasks: vec![],
             jumps: vec![],
+            songs: vec![],
             in_tray: false,
             order: vec![],
             taskbar_pins: vec![],
@@ -1306,6 +1318,10 @@ impl State {
     pub fn card(&self, monitor: isize) -> Option<Corner> {
         let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
         Some(self.cfg.alerts.card).filter(|c| there && *c != Corner::Off)
+    }
+    /// Several things play at once.
+    pub fn stacked(&self) -> bool {
+        self.songs.iter().filter(|p| p.song.player.playing).count() > 1
     }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {

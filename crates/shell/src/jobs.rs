@@ -48,6 +48,8 @@ pub enum Msg {
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
+    /// What each of them plays.
+    Playlist(Vec<os::media::Song>),
     /// Recordings of the song with that key; `None` if nobody answered.
     Songs(String, Option<Vec<Song>>),
     Levels([f32; os::audio::BANDS]),
