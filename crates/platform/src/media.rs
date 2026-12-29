@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
+use windows::Media::MediaPlaybackAutoRepeatMode as Mode;
 use windows::Storage::Streams::*;
 use windows_future::{AsyncStatus, IAsyncOperation};
 
@@ -27,6 +28,9 @@ pub struct Track {
     pub can_next: bool,
     pub can_prev: bool,
     pub can_seek: bool,
+    /// What is on, if the player says so and lets it be changed.
+    pub shuffle: Option<bool>,
+    pub repeat: Option<Repeat>,
     /// Its place among all that offer something to play, and how many these are.
     pub source: Option<usize>,
     pub sources: usize,
@@ -50,8 +54,38 @@ impl PartialEq for Track {
         same_cover
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek)
+            && (self.shuffle, self.repeat) == (o.shuffle, o.repeat)
             && (self.source, self.sources) == (o.source, o.sources)
             && (self.now() - o.now()).abs() < 1.5
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Repeat {
+    Off,
+    /// The whole list.
+    All,
+    /// The same song again.
+    One,
+}
+impl Repeat {
+    /// What one more press of the button turns it into.
+    pub fn next(self) -> Repeat {
+        match self {
+            Repeat::Off => Repeat::All,
+            Repeat::All => Repeat::One,
+            Repeat::One => Repeat::Off,
+        }
+    }
+    fn from_windows(m: Mode) -> Option<Repeat> {
+        [Repeat::Off, Repeat::All, Repeat::One].into_iter().find(|r| r.to_windows() == m)
+    }
+    fn to_windows(self) -> Mode {
+        match self {
+            Repeat::Off => Mode::None,
+            Repeat::All => Mode::List,
+            Repeat::One => Mode::Track,
+        }
     }
 }
 
@@ -67,6 +101,8 @@ pub enum Cmd {
     Next,
     Prev,
     Seek(f64),
+    Shuffle(bool),
+    Repeat(Repeat),
     /// Follow the one in this place.
     Source(usize),
     Players,
@@ -303,6 +339,9 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        // A player that does not say what is on gets no button either.
+        shuffle: if c.IsShuffleEnabled()? { i.IsShuffleActive().and_then(|v| v.Value()).ok() } else { None },
+        repeat: if c.IsRepeatEnabled()? { i.AutoRepeatMode().and_then(|v| v.Value()).ok().and_then(Repeat::from_windows) } else { None },
         source: place(all, s, &name(s), name),
         sources: all.len(),
     })
@@ -397,6 +436,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Some(Cmd::Next) => s.TrySkipNextAsync().map(|_| ()),
                     Some(Cmd::Prev) => s.TrySkipPreviousAsync().map(|_| ()),
                     Some(Cmd::Seek(t)) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
+                    Some(Cmd::Shuffle(on)) => s.TryChangeShuffleActiveAsync(on).map(|_| ()),
+                    Some(Cmd::Repeat(r)) => s.TryChangeAutoRepeatModeAsync(r.to_windows()).map(|_| ()),
                     _ => Ok(()),
                 };
                 if !(news.song || again || song.0.is_empty()) && song.2.is_none() {
@@ -456,6 +497,13 @@ mod tests {
         assert_eq!(place(&all, &(7, "songs"), "songs", name), Some(2));
         assert_eq!(place(&all, &(7, "browser"), "browser", name), None);
         assert_eq!(place(&all, &(7, "radio"), "radio", name), None);
+    }
+    #[test]
+    fn repeat_goes_round() {
+        assert_eq!([Repeat::Off, Repeat::All, Repeat::One].map(Repeat::next), [Repeat::All, Repeat::One, Repeat::Off]);
+        for r in [Repeat::Off, Repeat::All, Repeat::One] {
+            assert_eq!(Repeat::from_windows(r.to_windows()), Some(r));
+        }
     }
     #[test]
     fn news_come_together_and_wishes_at_once() {

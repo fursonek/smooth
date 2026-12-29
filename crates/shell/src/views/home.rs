@@ -337,10 +337,33 @@ fn media(ui: &mut Ui, r: Rect) {
             s.value = v;
         }
     }
-    use smooth_platform::media::Cmd;
-    transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
-    keys.cut_left(18.0);
+    use smooth_platform::media::{Cmd, Repeat};
+    // Shuffle before the three and repeat after them, where the player offers them. Like those they keep their order.
+    let [before, after] = [t.shuffle.is_some(), t.repeat.is_some()].map(|has| if has { 28.0 } else { 0.0 });
+    let group = keys.cut_left(before + 128.0 + after);
+    let mut row = group;
+    let (left, middle, right) = (row.cut_left(before), row.cut_left(128.0), row);
+    if let Some(on) = t.shuffle {
+        let r = ui.fixed(rect(left.x, left.y + 2.0, 28.0, 28.0), group);
+        mode_key(ui, r, g::SHUFFLE, tr("Shuffle"), on, Cmd::Shuffle(!on));
+    }
+    transport_keys(ui, ui.fixed(middle, group), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    if let Some(now) = t.repeat {
+        let r = ui.fixed(rect(right.x, right.y + 2.0, 28.0, 28.0), group);
+        let (glyph, label) = if now == Repeat::One { (g::REPEAT_ONE, tr("Repeat one song")) } else { (g::REPEAT, tr("Repeat")) };
+        mode_key(ui, r, glyph, label, now != Repeat::Off, Cmd::Repeat(now.next()));
+    }
+    // Closer to the volume with more keys, so that its line stays long enough to aim at.
+    keys.cut_left(if before + after > 0.0 { 8.0 } else { 18.0 });
     loudness(ui, keys, &t.app);
+}
+
+/// Shuffle or repeat. What is on lies on a disc, as the button of the lyrics does.
+fn mode_key(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: bool, cmd: smooth_platform::media::Cmd) {
+    if on {
+        ui.p.fill(r, 14.0, music_color(ui.st).alpha(0.3));
+    }
+    ui.icon_button(r, glyph, label, Act::Media(cmd)).role = Role::Toggle(on);
 }
 
 /// The volume of the program that plays, not of the computer.
@@ -725,6 +748,22 @@ mod tests {
     }
 
     #[test]
+    fn shuffle_and_repeat_show_only_for_a_player_that_offers_them() {
+        use smooth_platform::media::{Cmd, Repeat};
+        let (easel, mut st) = (Easel::new(), state());
+        st.track = Some(crate::state::tests::track("player", true));
+        let keys = |st: &State| {
+            let spots = easel.draw(st, screen(1080.0), player_size(st), draw_player).spots.into_iter();
+            spots.filter(|s| matches!(s.act, Act::Media(Cmd::Shuffle(_) | Cmd::Repeat(_)))).map(|s| (s.act, s.role, s.label)).collect::<Vec<_>>()
+        };
+        assert!(keys(&st).is_empty());
+        let t = st.track.as_mut().unwrap();
+        (t.shuffle, t.repeat) = (Some(false), Some(Repeat::One));
+        let [shuffle, repeat] = &keys(&st)[..] else { panic!("both buttons") };
+        assert!(matches!(shuffle, (Act::Media(Cmd::Shuffle(true)), Role::Toggle(false), _)));
+        assert!(matches!(repeat, (Act::Media(Cmd::Repeat(Repeat::Off)), Role::Toggle(true), l) if l == "Repeat one song"));
+    }
+    #[test]
     fn many_notifications_do_not_push_the_button_to_clear_them_out_of_sight() {
         let easel = Easel::new();
         let mut st = state();
@@ -826,6 +865,8 @@ mod tests {
             can_next: false,
             can_prev: false,
             can_seek: false,
+            shuffle: None,
+            repeat: None,
             source: Some(0),
             sources: 1,
         });

@@ -974,6 +974,8 @@ mod tests {
             can_next: true,
             can_prev: true,
             can_seek: false,
+            shuffle: None,
+            repeat: None,
             sources: 1,
             source: None,
         });
