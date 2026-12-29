@@ -60,6 +60,10 @@ choice!(
     SwitcherAt { Middle, Bar }
 );
 choice!(
+    /// Where the clipboard list (Win+V) opens.
+    ClipsAt { Bar, Cursor }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -418,6 +422,8 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Where Win+V opens: at the pill, or next to the text cursor / pointer.
+    pub clips_at: ClipsAt,
     /// Win+S opens our search, not that of Windows.
     pub search_key: bool,
     pub clock: Clock,
@@ -1096,6 +1102,7 @@ impl Default for General {
             alt_tab: true,
             media_keys: true,
             clips_key: true,
+            clips_at: ClipsAt::Bar,
             search_key: true,
             clock: Clock::Auto,
             week: Week::Auto,

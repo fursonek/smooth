@@ -949,3 +949,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Where Win+V opens = Win+V가 열리는 위치
+At the cursor = 커서 위치

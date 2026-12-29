@@ -1033,7 +1033,7 @@ impl App {
             Tick::Reveal => {
                 // A window may have come into the corner by now.
                 self.look_around();
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                if let Some(s) = self.screens.iter().find(|s| s.has_bar && s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -2042,18 +2042,19 @@ impl App {
         jobs::wallpaper(&self.link, v, glass);
     }
 
-    /// The screens that get a bar. Notes on the way which ones there are to choose from.
-    fn monitors(&mut self) -> Vec<util::Monitor> {
+    /// All screens, paired with whether each gets a bar. Barless screens still keep a hidden host for cursor-anchored popups.
+    fn monitors(&mut self) -> Vec<(util::Monitor, bool)> {
         let all = util::monitors();
         let displays = Display::list(&all, &util::monitor_names());
         if self.st.displays != displays {
             self.st.displays = displays;
             self.dirty = topic::ALL;
         }
-        match self.run.screens {
-            0 => self.with_bar(&self.st.cfg).into_iter().map(|n| all[n].clone()).collect(),
-            bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
-        }
+        let bars = match self.run.screens {
+            0 => self.with_bar(&self.st.cfg),
+            bits => (0..all.len()).filter(|n| bits >> n & 1 == 1).collect(),
+        };
+        all.into_iter().enumerate().map(|(n, m)| (m, bars.contains(&n))).collect()
     }
     fn with_bar(&self, c: &Config) -> Vec<usize> {
         c.bar.bars(&self.st.displays.iter().map(|d| d.key.as_str()).collect::<Vec<_>>())
@@ -2062,16 +2063,16 @@ impl App {
         self.screens.clear();
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
-        for m in self.monitors() {
+        for (m, has_bar) in self.monitors() {
             let game = self.game && taken(full.as_slice(), m.id);
-            self.screens.push(Overlay::new(&self.gfx, &self.st, &m, full == Some(m.id), game)?);
+            self.screens.push(Overlay::new(&self.gfx, &self.st, &m, full == Some(m.id), game, has_bar)?);
         }
         for s in &self.screens {
             crate::drop::accept(s.input);
         }
-        self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
+        self.st.bars = self.screens.iter().filter(|s| s.has_bar).map(|s| s.m.id).collect();
+        self.st.monitor = self.st.bars.first().copied().unwrap_or_else(|| self.screens.first().map_or(0, |s| s.m.id));
         self.st.main = self.st.monitor;
-        self.st.bars = self.screens.iter().map(|s| s.m.id).collect();
         // The one that told may be gone.
         self.st.told_on = None;
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
@@ -2088,7 +2089,7 @@ impl App {
     fn rebuild(&mut self) {
         let same = {
             let now = self.monitors();
-            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
+            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|((a, bar), b)| *a == b.m && *bar == b.has_bar)
         };
         if same {
             if self.gfx.recover() {
@@ -2293,10 +2294,10 @@ impl App {
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
         // too, to leave the window in front its buttons.
         let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
-        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| s.has_bar && follow(self.st.hide_on(s.m.id))), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
-            s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
+            s.reserve(&self.st, on && s.has_bar && self.st.hide_on(s.m.id) == Hide::Never);
         }
     }
 
@@ -2474,7 +2475,7 @@ impl App {
         let behind = wins::behind_desktop();
         let scaled = wins::scaled();
         self.reached.clear();
-        for s in &self.screens {
+        for s in self.screens.iter().filter(|s| s.has_bar) {
             let reaches = |w: &wins::Win| wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
             if self.st.hide_on(s.m.id) == Hide::Covered && in_sight(&self.st.wins, &behind).any(reaches) {
                 self.reached.push(s.m.id);
@@ -2543,6 +2544,14 @@ impl App {
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
+            if !self.screens[n].has_bar {
+                let want = if self.shown.panel.as_ref().is_some_and(|p| p.monitor == id) || self.shown.menu.as_ref().is_some_and(|p| p.monitor == id) { Side::Panel } else { Side::Gone };
+                self.screens[n].keep_off(&self.st, true);
+                if self.screens[n].side != want {
+                    self.screens[n].step_aside(&self.st, self.motion, want, None);
+                }
+                continue;
+            }
             let full = if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) };
             if self.screens[n].keep_off(&self.st, full) {
                 self.dirty |= topic::CLOCK;
@@ -2659,10 +2668,10 @@ impl App {
     pub fn here(&self) -> isize {
         let (x, y) = util::cursor();
         let m = util::monitor_at(x, y);
-        if self.screens.iter().any(|s| s.m.id == m) {
+        if self.screens.iter().any(|s| s.has_bar && s.m.id == m) {
             m
         } else {
-            self.st.monitor
+            self.screens.iter().find(|s| s.has_bar).map_or(self.st.monitor, |s| s.m.id)
         }
     }
     pub fn screen(&self, id: isize) -> Option<&Overlay> {
@@ -2708,6 +2717,9 @@ impl App {
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.cover();
+        if self.screen(monitor).is_some_and(|s| !s.has_bar) {
+            self.aside();
+        }
         // Before the keyboard: a hidden window cannot have it.
         self.leave_to_game();
         self.passing = None;
@@ -2859,6 +2871,9 @@ impl App {
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
         self.cover();
+        if self.screen(p.monitor).is_some_and(|s| !s.has_bar) {
+            self.aside();
+        }
         match p.what {
             What::Switcher => self.clear_switch(),
             What::Start => self.theirs.closed(),

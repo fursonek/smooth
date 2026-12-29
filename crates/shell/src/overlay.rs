@@ -11,7 +11,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use smooth_core::color::Color;
-use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
+use smooth_core::config::{Backing, ClipsAt, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -63,9 +63,9 @@ pub struct Cargo {
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     panel_owner(w).filter(|_| !floats(st, w))
 }
-/// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
+/// Whether a panel that could grow out of an island opens beside the bar instead. Start and Win+V can do so on their own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill || *w == What::Clips && st.cfg.general.clips_at == ClipsAt::Cursor)
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -107,6 +107,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         What::StartFolder(_) => p.from.center(s.0, s.1),
         What::Note => p.from,
         What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
+        What::Clips if st.cfg.general.clips_at == ClipsAt::Cursor => layout::at(st, ctx, p.from.x, p.from.y, s),
         // Magnified apps reach above the bar.
         What::Tip(_) => layout::above(st, ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
         w if floats(st, w) => layout::popover(st, ctx, p.from, s),
@@ -211,6 +212,7 @@ fn ask_again(tries: &mut u8, lost: bool) -> bool {
 
 pub struct Overlay {
     pub m: Monitor,
+    pub has_bar: bool,
     pub scale: f32,
     pub ctx: Ctx,
     pub show: isize,
@@ -282,14 +284,15 @@ pub struct Overlay {
 
 impl Overlay {
     /// `covered`: something is full screen there, so it starts out of sight. `game`: as after `vanish`.
-    pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor, covered: bool, game: bool) -> Result<Overlay> {
+    /// `has_bar`: false keeps a hidden barless host so cursor-anchored popups (Win+V) still open on that screen.
+    pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor, covered: bool, game: bool, has_bar: bool) -> Result<Overlay> {
         let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
-        Self::inside(gfx, st, m, show, input, covered, game).inspect_err(|_| {
+        Self::inside(gfx, st, m, (show, input), covered, game, has_bar).inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
         })
     }
-    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize, covered: bool, game: bool) -> Result<Overlay> {
+    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, (show, input): (isize, isize), covered: bool, game: bool, has_bar: bool) -> Result<Overlay> {
         let (scale, edge) = (m.scale * st.cfg.general.size / 100.0, st.cfg.bar.edge);
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
@@ -312,6 +315,7 @@ impl Overlay {
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
+            has_bar,
             scale,
             show,
             reach: if edge.upright() { m.w } else { m.h },
@@ -350,17 +354,17 @@ impl Overlay {
             shot_flight: None,
             held: None,
             region: vec![],
-            side: if covered { Side::Gone } else { Side::Here },
+            side: if !has_bar || covered { Side::Gone } else { Side::Here },
             alone: false,
             unseen: false,
-            kept_off: covered,
+            kept_off: !has_bar || covered,
             covers: false,
             spared: 0,
             guest: 0,
             hide_at: None,
-            out: false,
+            out: !has_bar || covered,
         };
-        if !covered {
+        if has_bar && !covered {
             win::visible(show, true);
         }
         if !game {
@@ -489,7 +493,7 @@ impl Overlay {
             Backing::Filled => self.filled,
             Backing::Always => !self.kept_off,
         };
-        wanted && self.side == Side::Here
+        self.has_bar && wanted && self.side == Side::Here
     }
     /// All that is kept free for the bar, in pixels: exactly as deep as `reserve` has it, or a line of the desktop would show.
     /// `over`: so much larger on all sides but the one towards the windows.
@@ -504,7 +508,7 @@ impl Overlay {
     /// Live glass is blurred together with what lies around it, but only as far as there is glass in the same window. The
     /// islands would get brighter or darker whenever something opens above them, so a point of it lies there at all times.
     fn feel(&self, st: &State) -> Result<()> {
-        let live = matches!(self.style.backdrop, Backdrop::Live) && self.side == Side::Here;
+        let live = self.has_bar && matches!(self.style.backdrop, Backdrop::Live) && self.side == Side::Here;
         if live {
             let (all, off) = (self.whole_screen(), (layout::strip(st) + REACH - 2.0) * self.scale);
             let r = self.edge.place(all, Seat { at: self.edge.turn(all).0 / 2.0, off, ..Default::default() });
@@ -547,6 +551,9 @@ impl Overlay {
 
     /// Leave a thin line where the bar went, or take it away. The window stays with it.
     fn trace(&mut self, st: &State, motion: Motion) -> Result<()> {
+        if !self.has_bar {
+            return Ok(());
+        }
         let (wanted, time) = (st.cfg.bar.line && !self.kept_off, motion.popover());
         if self.side == Side::Gone {
             if !wanted {
@@ -585,9 +592,9 @@ impl Overlay {
         let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
         // On a screen where its island is left out, a panel floats.
         let owner = |w: &What| grows_from(st, w).filter(|o| st.islands_on(self.m.id).any(|i| i == *o));
-        let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
+        let grown = if self.has_bar { panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what)))) } else { None };
         let edge = self.edge;
-        let mut places = arrange(st, &sh, &mut self.ctx, panel.as_ref(), grown);
+        let mut places = if self.has_bar { arrange(st, &sh, &mut self.ctx, panel.as_ref(), grown) } else { vec![] };
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if let Some(what @ What::Quick(Quick::Tray | Quick::Main)) = panel.as_ref().map(|p| &p.what) {
             if let Some(x) = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == *what).map(|s| s.rect.x) {
@@ -812,6 +819,7 @@ impl Overlay {
                     }
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
+                        What::Clips if st.cfg.general.clips_at == ClipsAt::Cursor => (p.from.x.clamp(r.x, r.right()), p.from.y.clamp(r.y, r.bottom())),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         What::Switcher => foot(r),
                         _ => edge.turn((edge.turn(p.from.center_point()).0, edge.turn(foot(r)).1)),
@@ -1273,6 +1281,7 @@ impl Overlay {
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     /// Returns whether that is news.
     pub fn keep_off(&mut self, st: &State, on: bool) -> bool {
+        let on = on || !self.has_bar;
         let news = std::mem::replace(&mut self.kept_off, on) != on;
         if news {
             self.mask(st);
@@ -1658,6 +1667,16 @@ mod tests {
                 assert_eq!(floats(&st, &What::Home), floating, "the others do not care");
             }
         }
+    }
+    #[test]
+    fn cursor_clips_never_grow_from_pill() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.bar.floating_panels = false;
+        st.cfg.general.clips_at = ClipsAt::Cursor;
+        assert_eq!(grows_from(&st, &What::Clips), None);
+        st.cfg.general.clips_at = ClipsAt::Bar;
+        assert_eq!(grows_from(&st, &What::Clips), Some(Island::Pill));
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

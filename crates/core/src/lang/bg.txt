@@ -954,3 +954,5 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Every app = Всички приложения
+Where Win+V opens = Къде се отваря Win+V
+At the cursor = До курсора

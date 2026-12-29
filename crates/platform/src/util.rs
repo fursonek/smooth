@@ -408,6 +408,32 @@ pub fn cursor() -> (i32, i32) {
     }
     (p.x, p.y)
 }
+/// Caret position of the foreground text field if Windows exposes one inside the window bounds;
+/// otherwise the mouse pointer.
+pub fn caret_or_cursor() -> (i32, i32) {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.is_invalid() {
+            let tid = GetWindowThreadProcessId(fg, None);
+            if tid != 0 {
+                let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+                if GetGUIThreadInfo(tid, &mut info).is_ok() && !info.hwndCaret.is_invalid() {
+                    let r = info.rcCaret;
+                    if r.right > r.left || r.bottom > r.top {
+                        let mut pt = POINT { x: r.left, y: r.bottom };
+                        if ClientToScreen(info.hwndCaret, &mut pt).as_bool() {
+                            let mut wr = RECT::default();
+                            if GetWindowRect(fg, &mut wr).is_ok() && pt.x >= wr.left - 8 && pt.x <= wr.right + 8 && pt.y >= wr.top - 8 && pt.y <= wr.bottom + 8 {
+                                return (pt.x, pt.y);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    cursor()
+}
 /// Whether a key was pressed since this was last asked, whoever has the keyboard.
 pub fn pressed(k: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(k.0 as i32) != 0 }

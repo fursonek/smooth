@@ -947,3 +947,5 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Where Win+V opens = Win+V कहाँ खुले
+At the cursor = कर्सर के पास

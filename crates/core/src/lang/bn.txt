@@ -950,3 +950,5 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Where Win+V opens = Win+V কোথায় খুলবে
+At the cursor = কার্সারের কাছে
