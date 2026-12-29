@@ -97,6 +97,98 @@ pub fn other_layout(query: &str) -> Option<String> {
     query.chars().map(|c| if same(c) { Some(c) } else { from.chars().zip(to.chars()).find(|x| x.0 == c).map(|x| x.1) }).collect()
 }
 
+/// A Russian letter as Latin letters, the way a name borrowed into English is usually written. `simple` is the shorter
+/// reading (`щ` as `sch`, `х` as `h`) that some names follow instead.
+fn russian_latin(c: char, simple: bool) -> Option<&'static str> {
+    let pick = |common: &'static str, short: &'static str| if simple { short } else { common };
+    Some(match c {
+        'а' => "a",
+        'б' => "b",
+        'в' => "v",
+        'г' => "g",
+        'д' => "d",
+        'е' => "e",
+        'ё' => pick("yo", "e"),
+        'ж' => "zh",
+        'з' => "z",
+        'и' => "i",
+        'й' => pick("y", "i"),
+        'к' => "k",
+        'л' => "l",
+        'м' => "m",
+        'н' => "n",
+        'о' => "o",
+        'п' => "p",
+        'р' => "r",
+        'с' => "s",
+        'т' => "t",
+        'у' => "u",
+        'ф' => "f",
+        'х' => pick("kh", "h"),
+        'ц' => pick("ts", "c"),
+        'ч' => "ch",
+        'ш' => "sh",
+        'щ' => pick("shch", "sch"),
+        'ъ' | 'ь' => "",
+        'ы' => pick("y", "i"),
+        'э' => "e",
+        'ю' => pick("yu", "iu"),
+        'я' => pick("ya", "ia"),
+        _ => return None,
+    })
+}
+
+/// The ways a Russian text can be written in Latin letters. Empty for a text without Russian letters.
+fn russian_readings(text: &str) -> Vec<String> {
+    if !text.chars().any(|c| ('\u{400}'..='\u{52f}').contains(&c)) {
+        return vec![];
+    }
+    let mut out: Vec<String> = vec![];
+    for simple in [false, true] {
+        let mut reading = String::with_capacity(text.len());
+        let mut written = false;
+        for c in text.chars().flat_map(char::to_lowercase) {
+            match russian_latin(c, simple) {
+                Some(l) => {
+                    reading.push_str(l);
+                    written = true;
+                }
+                None => reading.push(c),
+            }
+        }
+        if written && !out.contains(&reading) {
+            out.push(reading);
+        }
+    }
+    out
+}
+
+/// A query prepared to find the same name written in Russian or Latin letters: `кило` for `Kilo`.
+pub struct Reading<'a> {
+    query: &'a str,
+    latin: Vec<String>,
+}
+impl<'a> Reading<'a> {
+    /// Prepares `query`, reading its Russian letters once for every name that is asked about.
+    pub fn new(query: &'a str) -> Self {
+        Self { query, latin: russian_readings(query) }
+    }
+    /// How well `name` is the same word as the query in the other alphabet. `None` when it is not, or when neither
+    /// text gains a Latin reading. What was typed directly is what `score` answers, not this.
+    pub fn score(&self, name: &str) -> Option<i32> {
+        let names = russian_readings(name);
+        let mut best: Option<i32> = None;
+        for q in std::iter::once(self.query).chain(self.latin.iter().map(String::as_str)) {
+            for n in std::iter::once(name).chain(names.iter().map(String::as_str)) {
+                if q != self.query || n != name {
+                    best = best.max(rank(q, n, false));
+                }
+            }
+        }
+        best
+    }
+}
+
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere, each may have one slip.
 pub fn score(query: &str, name: &str) -> Option<i32> {
     rank(query, name, true)
@@ -282,6 +374,10 @@ mod tests {
     fn best<'a>(q: &str, names: &[&'a str]) -> Option<&'a str> {
         names.iter().filter_map(|n| score(q, n).map(|s| (s, *n))).max_by_key(|x| x.0).map(|x| x.1)
     }
+    fn best_reading<'a>(q: &str, names: &[&'a str]) -> Option<&'a str> {
+        let q = Reading::new(q);
+        names.iter().filter_map(|n| q.score(n).map(|s| (s, *n))).max_by_key(|x| x.0).map(|x| x.1)
+    }
     #[test]
     fn settings_are_found_by_any_of_their_texts() {
         let row = ["Automatyczne ukrywanie", "Hide by itself", "Dotknij krawędzi"];
@@ -303,6 +399,42 @@ mod tests {
         assert_eq!(best("qqq", &apps), None);
         assert_eq!(best("", &apps), None);
         assert!(score("steam", "Steam") > score("steam", "Steam Support Center"));
+    }
+    #[test]
+    fn russian_and_latin_spellings_of_a_name_find_each_other() {
+        assert_eq!(score("кило", "Kilo"), None);
+        assert_eq!(Reading::new("кило").score("Kilo"), score("kilo", "Kilo"));
+        assert_eq!(best_reading("кило", &["Kilo", "Notepad"]), Some("Kilo"));
+        assert_eq!(best_reading("kilo", &["Кило", "Notepad"]), Some("Кило"));
+        assert_eq!(best_reading("блокнот", &["Блокнот", "Kilo"]), Some("Блокнот"));
+        assert_eq!(best_reading("КИЛ", &["Kilo", "Notepad"]), Some("Kilo"));
+        assert_eq!(best_reading("кило desk", &["Kilo Desktop", "Notepad"]), Some("Kilo Desktop"));
+        assert_eq!(best_reading("схема", &["Skhema", "Notepad"]), Some("Skhema"));
+        assert_eq!(best_reading("схема", &["Shema", "Notepad"]), Some("Shema"));
+        assert_eq!(best_reading("кило", &["Notepad", "Calculator"]), None);
+    }
+    #[test]
+    fn both_readings_of_the_letters_that_have_two_are_found() {
+        for (typed, name) in [
+            ("ёлка", "Yolka"),
+            ("ёлка", "Elka"),
+            ("май", "May"),
+            ("май", "Mai"),
+            ("цирк", "Tsirk"),
+            ("цирк", "Cirk"),
+            ("щит", "Shchit"),
+            ("щит", "Schit"),
+            ("сыр", "Syr"),
+            ("сыр", "Sir"),
+            ("юла", "Yula"),
+            ("юла", "Iula"),
+            ("яма", "Yama"),
+            ("яма", "Iama"),
+            ("подъезд", "Podezd"),
+            ("соль", "Sol"),
+        ] {
+            assert_eq!(best_reading(typed, &[name]), Some(name), "{typed} → {name}");
+        }
     }
     #[test]
     fn accents_need_not_be_typed() {
