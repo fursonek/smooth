@@ -32,6 +32,10 @@ pub struct Track {
     pub sources: usize,
 }
 impl Track {
+    /// A video in a chat, say: it comes from nobody and leads nowhere. Windows takes it for a player like any other.
+    pub fn is_clip(&self) -> bool {
+        self.artist.is_empty() && !self.can_next && !self.can_prev
+    }
     pub fn now(&self) -> f64 {
         let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() } else { 0.0 };
         if self.duration > 0.0 {
@@ -308,6 +312,13 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
     })
 }
 
+/// Like `Track::is_clip`, for one that is not followed yet.
+fn is_clip(s: &Session) -> bool {
+    let leads = || s.GetPlaybackInfo()?.Controls().and_then(|c| Ok(c.IsNextEnabled()? || c.IsPreviousEnabled()?));
+    let artist = || answer(s.TryGetMediaPropertiesAsync())?.Artist();
+    !leads().unwrap_or(false) && artist().is_ok_and(|a: windows::core::HSTRING| a.is_empty())
+}
+
 pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
@@ -334,6 +345,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut players = Vec::new();
         let mut sequence = 0;
         let mut all: Vec<Session> = vec![];
+        // What is followed is no more than a clip. When it ends, the music from before comes back.
+        let mut clip = false;
         loop {
             if news.sessions {
                 all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
@@ -370,7 +383,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             let turn = other.is_some();
             picked = other.or(picked);
             let quiet = QUIET.lock().unwrap().clone();
-            if news.sessions || turn || watch.is_none() || news.players && !quiet.is_empty() {
+            if news.sessions || turn || watch.is_none() || news.players && (!quiet.is_empty() || clip) {
                 let of = |app: &str| all.iter().find(|s| name(s) == app).cloned();
                 let before = watch.as_ref().map(|w| name(&w.session)).unwrap_or_default();
                 let chosen = picked.as_ref().and_then(|(s, app)| Some(all[place(&all, s, app, name)?].clone())).or_else(|| {
@@ -378,7 +391,10 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     let id = name(&current);
                     let app = follow(&id, &before, &players, &quiet);
                     if app == id {
-                        Some(current)
+                        // Music that is paused comes before a clip that was just played somewhere.
+                        let playing = current.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+                        let music = if !playing && is_clip(&current) { all.iter().find(|s| !is_clip(s)).cloned() } else { None };
+                        Some(music.unwrap_or(current))
                     } else {
                         of(app)
                     }
@@ -419,6 +435,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 song = Default::default();
             }
             let now = watch.as_ref().and_then(|w| read(&w.session, &song, &all).ok()).filter(|t| !t.title.is_empty());
+            clip = now.as_ref().is_some_and(|t| t.is_clip());
+            // Once it is over there is nothing to come back to.
+            let now = now.filter(|t| t.playing || !t.is_clip() || picked.as_ref().is_some_and(|p| p.1 == t.app));
             if now != last {
                 last = now.clone();
                 post(now);
@@ -435,6 +454,27 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_clip_comes_from_nobody_and_leads_nowhere() {
+        let track = |artist: &str, can_next: bool| Track {
+            app: "x".into(),
+            title: "x".into(),
+            artist: artist.into(),
+            cover: None,
+            playing: false,
+            position: 0.0,
+            duration: 0.0,
+            at: Instant::now(),
+            can_next,
+            can_prev: false,
+            can_seek: false,
+            source: None,
+            sources: 1,
+        };
+        assert!(track("", false).is_clip());
+        assert!(!track("Somebody", false).is_clip(), "a radio station has no next");
+        assert!(!track("", true).is_clip(), "a file in a playlist can have no artist");
+    }
     #[test]
     fn a_quiet_player_leaves_the_place_to_another() {
         let player = |app: &str, playing| Player { key: 0, app: app.into(), playing, can_play_pause: true, can_prev: true, can_next: true };
