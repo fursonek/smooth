@@ -1246,7 +1246,7 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
-            Ev::Drop(h, load, at, files, text) => self.dropped(h, load, at, files, text),
+            Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
@@ -1650,6 +1650,7 @@ impl App {
                 };
             }
             Msg::Copied(c) => self.copied(c),
+            Msg::Brought(all, text) => self.brought(all, text),
             Msg::Downloaded(d) => self.downloaded(d),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),

@@ -90,8 +90,8 @@ pub enum Ev {
     Call(Call),
     /// Something dragged over a window, at a point of the desktop; `None` when it leaves.
     Drag(isize, crate::drop::Load, Option<(i32, i32)>),
-    /// Let go there: files, or else text.
-    Drop(isize, crate::drop::Load, (i32, i32), Vec<String>, Option<String>),
+    /// Let go there: files, or else pictures that are none yet, or else text.
+    Drop(isize, crate::drop::Load, (i32, i32), Vec<String>, Vec<Vec<u8>>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
 }

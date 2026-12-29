@@ -115,6 +115,17 @@ impl App {
             self.offer(id, p);
         }
     }
+    /// Pictures were dropped on the bar. If none of them could be read, the text that came along is better than nothing.
+    pub fn brought(&mut self, all: Vec<Copied>, text: Option<String>) {
+        if all.is_empty() {
+            if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
+                self.keep(StashKind::Text(t));
+            }
+        }
+        for c in all {
+            self.keep_as(c.kind, c.picture);
+        }
+    }
     /// A download is complete: offer it, to be opened or dragged away.
     pub fn downloaded(&mut self, d: smooth_platform::downloads::Download) {
         if !self.st.cfg.alerts.downloads || self.quiet() || !self.st.cfg.alerts.in_pill {

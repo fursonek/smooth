@@ -146,6 +146,7 @@ Not released yet. This is what is in so far; more is on its way.
 - A button in the panels of memory, processor, graphics card, disks and network opens the Task Manager.
 - A recycle bin at the end of the apps: click to open it, drop files on it, empty it from its menu. (Settings → Apps and windows, off)
 - A page of the settings, or all of them, can be put back to how they were at first. What you pinned, hid or named stays.
+- Drag a picture from a web page or a mail onto the pill: the stash keeps the picture, ready to be dragged on, and no longer only its address.
 
 ### Better
 
