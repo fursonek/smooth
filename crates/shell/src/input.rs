@@ -1881,7 +1881,20 @@ impl App {
             VK_G => "ms-gamebar:".into(),
             VK_I => "ms-settings:".into(),
             VK_P => util::system("DisplaySwitch.exe"),
-            VK_E => util::files(),
+            VK_E => {
+                if let Some(home) = util::home().map(std::path::PathBuf::from) {
+                    if let smooth_core::files::Destination::Smooth { folder, select } = self.folder_destination(smooth_core::files::FolderSource::WinE, home, None, true) {
+                        self.close(false);
+                        self.open_files_at(folder, select, || {
+                            util::thread("open", || {
+                                util::run("explorer.exe", "", false);
+                            });
+                        });
+                        return;
+                    }
+                }
+                util::files()
+            }
             VK_R => return self.run_dialog(),
             VK_D | VK_M => return self.show_desktop(),
             _ => return,

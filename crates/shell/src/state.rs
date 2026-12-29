@@ -377,6 +377,8 @@ pub enum Act {
     /// As administrator?
     Terminal(bool),
     Url(String),
+    /// A filesystem folder hit from Smooth search; routing may send it to Smooth Files.
+    Folder(String),
     Reveal(String),
     /// Take a file off the list of those opened last. The file itself stays.
     Unlist(String),
@@ -397,6 +399,7 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    ShowFiles,
     Quit,
     RestartExplorer,
 }
