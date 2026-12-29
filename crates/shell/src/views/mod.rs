@@ -164,7 +164,12 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill(monitor) {
-                Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
+                // Live sessions (calls, streams) report zero duration and update their title mid-session; key by app so updates stay in place.
+                Pill::Media => match &st.track {
+                    Some(t) if t.duration <= 0.0 => format!("live:{}", t.app),
+                    Some(t) => format!("m:{}", t.title),
+                    None => "m:".into(),
+                },
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
                 Pill::Hint => st.hint.as_ref().map_or(String::new(), |h| format!("h{}{}", h.what, h.how)),
@@ -332,5 +337,39 @@ mod tests {
         assert_eq!((change(&plain, &words), change(&words, &pill(&st, 1))), (Change::Content, Change::Content));
         st.track.as_mut().unwrap().position = 1.5;
         assert_eq!(change(&words, &pill(&st, 2)), Change::InPlace);
+    }
+
+    #[test]
+    fn live_media_updates_in_place() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let pill = |st: &State| key(st, &What::Island(smooth_core::config::Island::Pill), 0);
+
+        let mut track = crate::state::tests::track("Chrome", true);
+        track.duration = 0.0;
+        track.title = "Meet - abc".into();
+        st.track = Some(track);
+        let live_a = pill(&st);
+
+        st.track.as_mut().unwrap().title = "Meet - abc (muted)".into();
+        let live_b = pill(&st);
+        assert_eq!(change(&live_a, &live_b), Change::InPlace);
+
+        st.track.as_mut().unwrap().app = "Discord".into();
+        let other_live = pill(&st);
+        assert_eq!(change(&live_b, &other_live), Change::Page);
+
+        st.track.as_mut().unwrap().duration = 200.0;
+        let finite_a = pill(&st);
+        assert_eq!(change(&other_live, &finite_a), Change::Page);
+
+        st.track.as_mut().unwrap().title = "Northern Lights".into();
+        let finite_b = pill(&st);
+        assert_eq!(change(&finite_a, &finite_b), Change::Page);
+
+        st.track = None;
+        let ended = pill(&st);
+        assert_eq!(change(&finite_b, &ended), Change::Page);
+        assert_eq!(change(&live_b, &ended), Change::Page);
     }
 }
