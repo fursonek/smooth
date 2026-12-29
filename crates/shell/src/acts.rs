@@ -274,6 +274,12 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::Snap(h) => {
+                self.close(false);
+                let group = self.st.snaps.iter().find(|s| s.windows.iter().any(|w| w.0 == h));
+                let windows: Vec<isize> = group.map(|s| s.windows.iter().map(|w| w.0).collect()).unwrap_or_default();
+                wins::raise_group(&windows, h);
+            }
             Act::ShowDesktop => self.show_desktop(),
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
             Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
