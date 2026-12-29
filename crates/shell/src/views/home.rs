@@ -620,24 +620,32 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
             } else {
                 c.text
             };
-            // The day of the second calendar goes between the number and the dots, so that the month needs no more room.
-            let other = second.get(week * 7 + i);
-            let (number, dots) = if other.is_some() { (rect(q.x, q.y + 1.0, q.w, 19.0), q.bottom() - 4.0) } else { (rect(q.x, q.y - 1.0, q.w, q.h - 4.0), q.bottom() - 6.5) };
-            ui.center(&d.d.to_string(), number, 13.5, 600, col);
-            if let Some(o) = other {
-                let col = match o.marked() {
-                    _ if on || col == c.faint => col,
-                    true => c.accent,
-                    false => c.dim,
+            let mut number = rect(q.x, q.y - 1.0, q.w, q.h - 4.0);
+            let mut dots = q.bottom() - 6.5;
+            let mut detail = String::new();
+            // The day of the second calendar goes between the two, so that the month needs no more room.
+            if let Some(o) = second.get(week * 7 + i) {
+                number.y -= 4.5;
+                dots += 2.5;
+                let (short, full) = o.texts();
+                let color = if on || col == c.faint {
+                    col
+                } else if o.marked() {
+                    c.accent
+                } else {
+                    c.dim
                 };
-                ui.center(&o.short(), rect(r.x, q.y + 18.0, r.w, 12.0), 9.0, 400, col);
+                ui.center(&short, rect(r.x, q.y + 18.0, r.w, 12.0), 9.0, 400, color);
+                detail = full;
             }
+            ui.center(&d.d.to_string(), number, 13.5, 600, col);
             let n = st.count(d, 3);
             for k in 0..n {
                 ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, dots, 1.7, if on { c.on_accent } else { c.accent });
             }
-            let name = other.map_or_else(|| long_date(d), |o| format!("{}, {}: {}", long_date(d), tr("Second calendar"), o.long()));
-            ui.spot(q, &name, 12.0, Act::Day(d)).role = Role::Radio(on);
+            let spot = ui.spot(q, &long_date(d), 12.0, Act::Day(d));
+            spot.role = Role::Radio(on);
+            spot.detail = detail;
         }
     }
     a.cut_top(8.0);

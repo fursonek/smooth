@@ -521,7 +521,7 @@ fn general(l: &mut List) {
     let calendars = second_calendars();
     let label = calendars.iter().find(|x| x.0 == cfg.general.second_calendar).map_or("", |x| x.1);
     let widest = calendars.iter().map(|x| l.ui.p.measure(x.1, 13.0, 600)).fold(0.0, f32::max);
-    l.select(tr("Second calendar"), tr("Its days stand below those of the month"), label, widest, Menu::Calendars);
+    l.select(tr("Second calendar"), tr("Such as lunar days, below those of the month"), label, widest, Menu::Calendars);
     l.section("Windows");
     if !st.installed {
         l.button(tr("Install Smooth"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
