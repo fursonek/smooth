@@ -293,6 +293,13 @@ fn without_icon(windows: impl IntoIterator<Item = isize>, icons: &[Icon], pid: i
     windows.into_iter().filter(|w| !known.contains(&pid(*w))).collect()
 }
 
+/// All windows of the program that has this one. The window of an icon is often not the one that listens (FortiClient makes
+/// a new one for every icon, and another adds it).
+fn of_program(windows: Vec<isize>, w: isize, pid: impl Fn(isize) -> u32) -> Vec<isize> {
+    let program = pid(w);
+    windows.into_iter().filter(|x| program != 0 && pid(*x) == program).collect()
+}
+
 /// How often each window was asked for its icon. Most programs never had one, so there has to be an end to it. What is new
 /// since is asked like any other.
 #[derive(Default)]
@@ -469,6 +476,8 @@ const CALL: usize = 2;
 /// Looking whether we are in front takes next to nothing, and an icon that comes while we are not may never come again.
 const FRONT: usize = 3;
 const FRONT_MS: u32 = 200;
+/// We are in front again.
+const BACK: usize = 4;
 /// Not every program hears the first call, above all while Windows is still starting. Seconds between the ones after it.
 const CALLS: [u32; 3] = [3, 12, 40];
 
@@ -521,7 +530,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let Some(r) = parse(bytes) else { return through };
                 let mut ok = through;
                 let mut events = vec![];
-                let mut ask = vec![];
+                let mut ask = None;
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
                     let image = |i| image::from_hicon(HICON(i as _));
@@ -540,7 +549,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
                             if host.asked.again(r.hwnd) {
-                                ask.push(r.hwnd);
+                                ask = Some(r.hwnd);
                             }
                         }
                         None => {}
@@ -555,7 +564,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 for (p, e) in events {
                     p(e);
                 }
-                call(ask);
+                if let Some(w) = ask {
+                    call(of_program(owners(), w, window_pid));
+                }
                 ok
             }
             WM_TIMER if w.0 == CALL => {
@@ -580,18 +591,24 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 if first() == Some(h) {
-                    let windows = owners();
-                    let ask = HOST.with_borrow_mut(|host| {
-                        let host = host.as_mut()?;
-                        // One that is only just starting does not listen yet: the last of the calls is made once more.
-                        if let Some(n) = once_more(host.calls) {
-                            host.calls = n;
-                            SetTimer(Some(h), CALL, CALLS[0] * 1000, None);
-                        }
-                        Some(host.asked.missing(windows, &host.icons, window_pid))
-                    });
-                    call(ask.unwrap_or_default());
+                    // It may come again right away. Asking each time would use up the tries, so wait until it is over.
+                    SetTimer(Some(h), BACK, 1000, None);
                 }
+                LRESULT(0)
+            }
+            WM_TIMER if w.0 == BACK => {
+                let _ = KillTimer(Some(h), BACK);
+                let windows = owners();
+                let ask = HOST.with_borrow_mut(|host| {
+                    let host = host.as_mut()?;
+                    // One that is only just starting does not listen yet: the last of the calls is made once more.
+                    if let Some(n) = once_more(host.calls) {
+                        host.calls = n;
+                        SetTimer(Some(h), CALL, CALLS[0] * 1000, None);
+                    }
+                    Some(host.asked.missing(windows, &host.icons, window_pid))
+                });
+                call(ask.unwrap_or_default());
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -928,6 +945,12 @@ mod tests {
         let icon = Icon { hwnd: 2, ..Default::default() };
         assert_eq!(without_icon(1..=5, &[icon], owner), [3, 4]);
         assert_eq!(without_icon(1..=5, &[], owner), [1, 2, 3, 4]);
+    }
+    #[test]
+    fn the_whole_program_is_asked_for_an_icon_we_missed() {
+        let pid = |w: isize| if w < 10 { 0 } else { w as u32 / 10 };
+        assert_eq!(of_program(vec![10, 11, 20, 12, 3], 11, pid), [10, 11, 12]);
+        assert!(of_program(vec![10, 3], 4, pid).is_empty(), "its window has gone");
     }
     #[test]
     fn after_explorer_was_in_front_there_is_one_more_call() {
