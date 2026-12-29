@@ -276,6 +276,8 @@ pub enum Act {
     TaskView,
     EmptyRecycleBin,
     CloseWindow(isize),
+    /// Bring back the snap group of this window, with this one in front.
+    Snap(isize),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -618,6 +620,8 @@ pub struct State {
     pub tasks: Vec<Task>,
     /// What the app whose menu is open offers in it.
     pub jumps: Vec<Group>,
+    /// The snap groups, looked for whenever the windows change.
+    pub snaps: Vec<os::wins::Snap>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
@@ -832,6 +836,7 @@ impl State {
             agents: None,
             tasks: vec![],
             jumps: vec![],
+            snaps: vec![],
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
@@ -1188,6 +1193,15 @@ impl State {
         } else {
             own
         }
+    }
+    /// The snap groups an app button of that screen is in, each with its window there.
+    pub fn snaps_on(&self, id: &str, monitor: isize) -> Vec<(&os::wins::Snap, isize)> {
+        let own = self.windows_on(id, monitor);
+        self.snaps
+            .iter()
+            .filter(|s| s.windows.iter().all(|(h, _)| self.wins.iter().any(|w| w.hwnd == *h)))
+            .filter_map(|s| Some((s, s.windows.iter().find(|(h, _)| own.iter().any(|w| w.hwnd == *h))?.0)))
+            .collect()
     }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {

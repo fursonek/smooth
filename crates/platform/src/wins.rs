@@ -3,7 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text};
 use crate::Post;
 use smooth_core::config::Profile;
-use smooth_core::layout::land;
+use smooth_core::layout::{land, snap_groups, still_a_group, Seen};
 use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -435,6 +435,102 @@ pub fn peek(target: Option<(isize, isize)>) -> bool {
     }
 }
 
+/// Windows snapped side by side that fill a screen together, the group Windows shows as one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snap {
+    /// The work area of their screen.
+    pub work: Rect,
+    /// Each window and what is seen of it, front to back.
+    pub windows: Vec<(isize, Rect)>,
+}
+/// The snap groups among these windows. Windows tells no one which windows it groups, so a group
+/// is told by its shape: snapped windows of one screen that fill it without a gap. A minimised window
+/// is snapped no more, so a group of `before` stays while the rest of it has not moved. None while
+/// the user has asked Windows not to show snapped windows over the taskbar.
+pub fn snaps(list: &[Win], before: &[Snap]) -> Vec<Snap> {
+    let shown = crate::util::reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "EnableTaskGroups");
+    if shown == Some(0) {
+        return vec![];
+    }
+    let mut out: Vec<Snap> = vec![];
+    let mut seen: Vec<(isize, Rect)> = vec![];
+    let mut monitors: Vec<isize> = list.iter().map(|w| w.monitor).collect();
+    monitors.sort_unstable();
+    monitors.dedup();
+    for m in monitors {
+        unsafe {
+            let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if !GetMonitorInfoW(HMONITOR(m as _), &mut i).as_bool() {
+                continue;
+            }
+            let snapped: Vec<(isize, Rect)> = list
+                .iter()
+                .filter(|w| w.monitor == m && !w.minimized && !cloaked(hwnd(w.hwnd)) && IsWindowArranged(hwnd(w.hwnd)).as_bool())
+                .filter_map(|w| {
+                    let mut r = RECT::default();
+                    DwmGetWindowAttribute(hwnd(w.hwnd), DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+                    Some((w.hwnd, from(r)))
+                })
+                .collect();
+            seen.extend_from_slice(&snapped);
+            if snapped.len() < 2 {
+                continue;
+            }
+            let rects: Vec<Rect> = snapped.iter().map(|s| s.1).collect();
+            let work = from(i.rcWork);
+            for g in snap_groups(work, &rects) {
+                out.push(Snap { work, windows: g.into_iter().map(|k| snapped[k]).collect() });
+            }
+        }
+    }
+    for s in before {
+        let taken = s.windows.iter().any(|(h, _)| out.iter().any(|o| o.windows.iter().any(|w| w.0 == *h)));
+        let now = |h: isize| match list.iter().find(|w| w.hwnd == h) {
+            None => Seen::Gone,
+            Some(w) if w.minimized => Seen::Minimised,
+            Some(_) => seen.iter().find(|x| x.0 == h).map_or(Seen::Loose, |x| Seen::Snapped(x.1)),
+        };
+        if !taken && still_a_group(&s.windows, now) {
+            out.push(s.clone());
+        }
+    }
+    out
+}
+/// Bring back a snap group all at once, with `focus` in front and holding the keyboard. The others
+/// come up without taking it, so they do not flash past one by one.
+pub fn raise_group(windows: &[isize], focus: isize) {
+    unsafe {
+        let others: Vec<HWND> = windows.iter().filter(|w| **w != focus).map(|w| hwnd(*w)).collect();
+        for &w in &others {
+            if IsIconic(w).as_bool() {
+                let _ = ShowWindowAsync(w, SW_SHOWNOACTIVATE);
+            }
+        }
+        // Windows lets nobody but the program in front put a window on top, but anyone may make one
+        // stay on top and then not. Done to all of them in one go, they come up together, `focus` last
+        // and so in front. One that was kept on top already stays as it was.
+        let mut all: Vec<HWND> = others;
+        all.push(hwnd(focus));
+        all.retain(|&w| !WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST));
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        for band in [HWND_TOPMOST, HWND_NOTOPMOST] {
+            // In one go if Windows lets us; a program that runs as administrator spoils the batch, so
+            // then each on its own, without waiting for one that hangs.
+            let batch = BeginDeferWindowPos(all.len() as i32).ok().and_then(|mut d| {
+                for &w in &all {
+                    d = DeferWindowPos(d, w, Some(band), 0, 0, 0, 0, flags).ok()?;
+                }
+                EndDeferWindowPos(d).ok()
+            });
+            if batch.is_none() {
+                for &w in &all {
+                    let _ = SetWindowPos(w, Some(band), 0, 0, 0, 0, flags | SWP_ASYNCWINDOWPOS);
+                }
+            }
+        }
+    }
+    activate(focus);
+}
 pub fn minimize(h: isize) {
     unsafe {
         // A program that runs as administrator does not take this from us, but it does take the command of its own menu.

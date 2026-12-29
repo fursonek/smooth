@@ -326,6 +326,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Switcher
         }
         "windows" => What::Windows("Notes".into()),
+        "windows-snapped" => {
+            let work = rect(0.0, 0.0, 1920.0, 1032.0);
+            st.snaps = vec![os::wins::Snap { work, windows: vec![(61, rect(0.0, 0.0, 960.0, 1032.0)), (41, rect(960.0, 0.0, 960.0, 1032.0))] }];
+            What::Windows("Notes".into())
+        }
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
             st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
