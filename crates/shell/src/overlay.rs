@@ -771,12 +771,13 @@ impl Overlay {
     }
     /// Drop the thumbnail composition device after a display or graphics reset and refresh any open preview.
     pub fn recover_thumbs(&mut self) {
-        self.thumbs.recover();
         self.thumbs_for.clear();
         let list = self.wanted_pictures();
         if list.is_empty() {
+            self.thumbs.recover();
             self.thumbs_at = None;
         } else {
+            self.thumbs.reset_device();
             self.thumbs_for = list;
             self.thumbs_at = Some(Instant::now());
         }
