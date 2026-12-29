@@ -606,6 +606,8 @@ pub struct State {
     pub week: usize,
     /// While a contrast theme is on in Windows, its colours are the ones to use.
     pub contrast: Option<Contrast>,
+    /// Windows smooths text with the colours of the pixels.
+    pub cleartype: bool,
     pub pal: Palette,
     /// Taken from the wallpaper.
     pub accent: Color,
@@ -848,6 +850,7 @@ impl State {
             rtl: false,
             week: 0,
             contrast: None,
+            cleartype: false,
             accent,
             now,
             user: String::new(),

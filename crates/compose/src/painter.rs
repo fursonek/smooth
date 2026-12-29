@@ -2,7 +2,7 @@
 //! All coordinates are device-independent pixels.
 use crate::gfx::Gfx;
 use crate::reading::{reads_rtl, shown};
-use smooth_shapes::color::Color;
+use smooth_shapes::color::{lift, Color};
 use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -333,6 +333,8 @@ pub struct Painter<'a> {
     mirrored: bool,
     /// Texts keep the digits they have.
     verbatim: Cell<bool>,
+    /// See `Gfx::set_ground`.
+    ground: Option<Color>,
 }
 
 fn c(v: Color) -> D2D1_COLOR_F {
@@ -351,12 +353,16 @@ impl<'a> Painter<'a> {
             dc.SetTransform(&base);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
-        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], mirrored: false, verbatim: Cell::new(false) }
+        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], mirrored: false, verbatim: Cell::new(false), ground: None }
     }
     /// Lay everything out from right to left. Who draws goes on counting from the left; only here it is turned around.
     /// Pictures, rings and the letters themselves stay as they are.
     pub fn mirror(&mut self, on: bool) {
         self.mirrored = on;
+    }
+    /// What will be behind the picture, if that is one colour. Without it text is smoothed in greys, which fits any ground.
+    pub fn ground(&mut self, col: Option<Color>) {
+        self.ground = col;
     }
     pub fn mirrored(&self) -> bool {
         self.mirrored
@@ -568,7 +574,7 @@ impl<'a> Painter<'a> {
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             // The marks above and below Arabic letters may stick out of a line; its sides are kept by the ellipsis.
             let clip = if rtl && !t.wrap { D2D1_DRAW_TEXT_OPTIONS_NONE } else { D2D1_DRAW_TEXT_OPTIONS_CLIP };
-            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | clip);
+            self.letters(&l, (a.x, a.y), &b, t.color, clip);
         }
     }
     /// What somebody has typed or copied: whole, with the digits it has, and from the side where the layout begins. It is laid
@@ -580,7 +586,59 @@ impl<'a> Painter<'a> {
             let _ = l.SetMaxHeight(at.h);
             // As in `text`, what sticks out on the left is cut off, and nothing on the right.
             let clip = if rtl || l.SetMaxWidth(w + 1000.0).is_err() { D2D1_DRAW_TEXT_OPTIONS_NONE } else { D2D1_DRAW_TEXT_OPTIONS_CLIP };
-            self.dc.DrawTextLayout(v2(at.x, at.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | clip);
+            self.letters(&l, (at.x, at.y), &b, col, clip);
+        }
+    }
+    fn letters(&self, l: &IDWriteTextLayout, at: (f32, f32), b: &ID2D1SolidColorBrush, col: Color, clip: D2D1_DRAW_TEXT_OPTIONS) {
+        let options = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | clip;
+        // What does not stand out from the ground, such as the words on a button in the accent colour, has something else behind it.
+        let ground = self.ground.filter(|g| g.mix(col.alpha(1.0), col.a).contrast(*g) >= 2.0);
+        if ground.is_none_or(|g| self.cleartype(l, at, col, g, options).is_err()) {
+            unsafe { self.dc.DrawTextLayout(v2(at.0, at.1), l, b, options) }
+        }
+    }
+    /// ClearType needs to know what is behind a letter, and a surface that lets the glass through does not. So the letters are drawn on the
+    /// colour of the glass elsewhere, and lifted off it.
+    fn cleartype(&self, l: &IDWriteTextLayout, at: (f32, f32), col: Color, ground: Color, options: D2D1_DRAW_TEXT_OPTIONS) -> Result<()> {
+        unsafe {
+            let (o, w, h) = (l.GetOverhangMetrics()?, l.GetMaxWidth(), l.GetMaxHeight());
+            // Where there is ink, and what of it can be seen. The colours of an edge reach a little further.
+            let (x, y) = ((at.0 - o.left).max(self.seen.x), (at.1 - o.top).max(self.seen.y));
+            let (right, bottom) = ((at.0 + w + o.right).min(self.seen.right()), (at.1 + h + o.bottom).min(self.seen.bottom()));
+            if x >= right || y >= bottom {
+                return Ok(());
+            }
+            let k = self.scale;
+            let (left, top) = ((self.base.M31 + x * k).floor() - 2.0, (self.base.M32 + y * k).floor() - 2.0);
+            let (w, h) = (((self.base.M31 + right * k).ceil() + 2.0 - left) as u32, ((self.base.M32 + bottom * k).ceil() + 2.0 - top) as u32);
+            let bytes = |c: Color| [c.b, c.g, c.r].map(|v| (v * 255.0).round() as u8);
+            let (under, full) = (bytes(ground), bytes(ground.mix(col.alpha(1.0), col.a)));
+            let bgra = self.gfx.desk(w, h, |d| {
+                d.dc.BeginDraw();
+                d.dc.SetTransform(&Matrix3x2 { M31: self.base.M31 - left, M32: self.base.M32 - top, ..self.base });
+                d.dc.Clear(Some(&c(ground)));
+                let ink = d.dc.CreateSolidColorBrush(&c(col), None);
+                if let Ok(ink) = &ink {
+                    d.dc.DrawTextLayout(v2(at.0, at.1), l, ink, options);
+                }
+                d.dc.EndDraw(None, None)?;
+                ink?;
+                d.read.CopyFromBitmap(None, &d.target, Some(&D2D_RECT_U { left: 0, top: 0, right: w, bottom: h }))?;
+                let m = d.read.Map(D2D1_MAP_OPTIONS_READ)?;
+                let mut out = Vec::with_capacity((w * h * 4) as usize);
+                for y in 0..h as usize {
+                    let line = std::slice::from_raw_parts(m.bits.add(y * m.pitch as usize), w as usize * 4);
+                    out.extend(line.as_chunks::<4>().0.iter().flat_map(|p| lift([p[0], p[1], p[2]], under, full, col.a)));
+                }
+                d.read.Unmap()?;
+                Ok(out)
+            })?;
+            let img = self.upload(&Bitmap { w, h, bgra, gpu: RefCell::new(None) }).ok_or_else(Error::empty)?;
+            // Pixel for pixel, or the colours of the edges would run.
+            self.dc.SetTransform(&Matrix3x2::identity());
+            self.dc.DrawBitmap(&img, Some(&r(rect(left, top, w as f32, h as f32))), 1.0, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None);
+            self.dc.SetTransform(&self.base);
+            Ok(())
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
@@ -675,6 +733,7 @@ impl<'a> Painter<'a> {
         // Things may stick out of `r`, so only the outer limits count.
         p.seen = self.seen.offset(-r.x, -r.y);
         p.mirrored = self.mirrored;
+        p.ground = self.ground;
         draw(&mut p);
         drop(p);
         unsafe { self.dc.SetTransform(&self.base) }

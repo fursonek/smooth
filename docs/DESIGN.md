@@ -55,6 +55,10 @@ cheapest that still looks like glass) and *solid* (also used when Windows is tol
 Windows 10 there is no *live*, and the wallpaper stands in. From there to Windows 11 it needs a call without documentation
 (`util::see_behind`).
 
+Text is smoothed in greys, because ClearType has to know what is behind a letter and a painted surface does not. Behind solid glass there is only
+one colour (`Palette::ground`). If Windows uses ClearType, text is drawn on that colour elsewhere and lifted off it again (`Painter::cleartype`),
+so the surface stays as transparent as before and what lights up below the text still shows.
+
 While power is saved (`State::saving`, by default while Windows saves energy), the wallpaper takes the place of live glass, the springs are
 the calm ones, and nothing moves without end: no sound wave, no title that scrolls by. Windows says when that begins and ends; nobody asks it.
 

@@ -450,6 +450,7 @@ impl App {
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
         st.contrast = util::contrast();
+        st.cleartype = util::cleartype();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -1229,9 +1230,9 @@ impl App {
                 if std::mem::replace(&mut self.st.all_dark, dark) != dark {
                     self.dirty |= topic::POWER;
                 }
-                let (look, contrast) = (util::system_look(), util::contrast());
-                if (look, contrast) != (self.st.look, self.st.contrast) {
-                    (self.st.look, self.st.contrast) = (look, contrast);
+                let (look, contrast, cleartype) = (util::system_look(), util::contrast(), util::cleartype());
+                if (look, contrast, cleartype) != (self.st.look, self.st.contrast, self.st.cleartype) {
+                    (self.st.look, self.st.contrast, self.st.cleartype) = (look, contrast, cleartype);
                     self.look();
                     self.restyle();
                     self.wallpaper();
@@ -2028,6 +2029,7 @@ impl App {
     pub fn restyle(&mut self) {
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
+        self.gfx.set_ground((solid && self.st.cleartype).then(|| self.st.pal.ground()));
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
