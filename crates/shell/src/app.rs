@@ -2479,11 +2479,12 @@ impl App {
             if self.st.hide_on(s.m.id) == Hide::Covered && in_sight(&self.st.wins, &behind).any(reaches) {
                 self.reached.push(s.m.id);
             }
-            // What is in front on that screen decides, not only what has the keyboard.
-            let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
+            // Only treat a screen as covered when the active foreground window itself is full screen there.
+            // Checking background `top` windows hid the bar and blocked edge-reveal on the desktop
+            // when a fullscreen app was open behind it.
             if self.xbox
                 || scaled.contains(&s.m.id)
-                || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::lies_over(h, s.input))
+                || Some(front).filter(|h| !behind.contains(h)).is_some_and(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::lies_over(h, s.input))
             {
                 covered.push(s.m.id);
             }
