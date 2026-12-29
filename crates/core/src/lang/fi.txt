@@ -266,6 +266,7 @@ Run as administrator = Suorita järjestelmänvalvojana
 Open by its tray icon = Avaa ilmaisinalueen kuvakkeella
 Unpin from the bar = Irrota palkista
 Pin to the bar = Kiinnitä palkkiin
+Move to screen… = Siirrä näytölle…
 Pin to Start = Kiinnitä aloitusvalikkoon
 Folder = Kansio
 File = Tiedosto

@@ -164,10 +164,32 @@ pub fn arguments(own: &str, files: &[String]) -> String {
     own.into_iter().chain(quoted).collect::<Vec<_>>().join(" ")
 }
 
-/// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
-pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
-    let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
-    own.filter(|t| !t.windows.is_empty() || pins && t.pinned).collect()
+/// The pins of several bars as one list, in which those of each bar keep their order as far as the bars agree.
+pub fn together<'a>(bars: impl Iterator<Item = &'a [String]>) -> Vec<String> {
+    let mut all: Vec<String> = vec![];
+    for pins in bars {
+        for (i, p) in pins.iter().enumerate().filter(|(_, p)| !p.is_empty()) {
+            if !all.contains(p) {
+                let place = |q: &String| all.iter().position(|a| a == q);
+                let before = pins[..i].iter().rev().find_map(place).map(|n| n + 1);
+                let at = before.or_else(|| pins[i + 1..].iter().find_map(place)).unwrap_or(all.len());
+                all.insert(at, p.clone());
+            }
+        }
+    }
+    all
+}
+
+/// `tasks` for the bar that shows all of them, without what is only pinned on another.
+pub fn all_but(tasks: &[Task], pins: &[String]) -> Vec<Task> {
+    let here = tasks.iter().map(|t| Task { pinned: pins.contains(&t.id), ..t.clone() });
+    here.zip(tasks).filter(|(t, was)| !t.windows.is_empty() || t.pinned == was.pinned).map(|t| t.0).collect()
+}
+
+/// What is left of `tasks` for a screen that shows only its own windows and `pins`, those of its bar.
+pub fn only(tasks: &[Task], pins: &[String], here: impl Fn(isize) -> bool) -> Vec<Task> {
+    let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: pins.contains(&t.id) });
+    own.filter(|t| !t.windows.is_empty() || t.pinned).collect()
 }
 
 /// An icon for every window, where the one of its app was. `opened`: the windows as they came, so that a click does not
@@ -594,11 +616,35 @@ mod tests {
     fn a_screen_with_only_its_own_windows() {
         let w = [(1, "x".to_string()), (2, "b".into()), (3, "y".into()), (4, "x".into())];
         let all = arrange(&mut vec![], &s(&["a", "b"]), &w, &[]);
-        let there = only(&all, false, |h| h == 3 || h == 4);
+        let there = only(&all, &[], |h| h == 3 || h == 4);
         assert_eq!(ids(&there), "xy");
         assert_eq!(there[0].windows, [4], "not the one on the other screen");
-        let main = only(&all, true, |h| h == 1);
+        let main = only(&all, &s(&["a", "b"]), |h| h == 1);
         assert_eq!((ids(&main).as_str(), main[1].windows.len()), ("abx", 0), "pins stay, without a mark");
+    }
+    #[test]
+    fn a_bar_with_pins_of_its_own() {
+        let (main, there) = (s(&["a", "b"]), s(&["b", "c", "x"]));
+        let w = [(1, "x".to_string()), (2, "a".into())];
+        let all = arrange(&mut vec![], &together([&main[..], &there].into_iter()), &w, &[]);
+        assert_eq!(ids(&all), "abcx");
+        let second = only(&all, &there, |h| h == 2);
+        assert_eq!(ids(&second), "abcx");
+        assert_eq!(second.iter().map(|t| t.pinned).collect::<Vec<_>>(), [false, true, true, true], "open here, but pinned on the other");
+        let mut whole = all_but(&all, &main);
+        assert_eq!(ids(&whole), "abx", "not what is only pinned there");
+        assert!(!whole[2].pinned);
+        // Apps that were open lately are neither pinned nor open.
+        whole.push(Task { id: "r".into(), ..Default::default() });
+        assert_eq!(ids(&all_but(&whole, &main)), "abxr");
+    }
+    #[test]
+    fn pins_of_several_bars_keep_their_order() {
+        let all = |bars: &[&[&str]]| together(bars.iter().map(|b| s(b)).collect::<Vec<_>>().iter().map(|b| &b[..])).concat();
+        assert_eq!(all(&[&["a", "b"], &["a", "x", "b"]]), "axb");
+        assert_eq!(all(&[&["a", "b"], &["x", "b"], &["y"]]), "axby");
+        assert_eq!(all(&[&["a", "b"], &["b", "a"]]), "ab", "the main one decides");
+        assert_eq!(all(&[&[], &["x", "x"]]), "x");
     }
     #[test]
     fn a_helper_belongs_to_its_app() {

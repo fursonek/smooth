@@ -266,6 +266,7 @@ Run as administrator = Als administrator uitvoeren
 Open by its tray icon = Openen via het systeemvakpictogram
 Unpin from the bar = Losmaken van de balk
 Pin to the bar = Vastmaken aan de balk
+Move to screen… = Naar scherm verplaatsen…
 Pin to Start = Vastmaken aan Start
 Folder = Map
 File = Bestand

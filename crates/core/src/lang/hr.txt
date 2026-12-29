@@ -268,6 +268,7 @@ Run as administrator = Pokreni kao administrator
 Open by its tray icon = Otvori ikonom u području obavijesti
 Unpin from the bar = Otkvači s trake
 Pin to the bar = Prikvači na traku
+Move to screen… = Premjesti na zaslon…
 Pin to Start = Prikvači na Start
 Folder = Mapa
 File = Datoteka

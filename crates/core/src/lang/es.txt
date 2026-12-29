@@ -268,6 +268,7 @@ Run as administrator = Ejecutar como administrador
 Open by its tray icon = Abrir con su icono de la bandeja
 Unpin from the bar = Desanclar de la barra
 Pin to the bar = Anclar a la barra
+Move to screen… = Mover a la pantalla…
 Pin to Start = Anclar a Inicio
 Folder = Carpeta
 File = Archivo

@@ -260,6 +260,7 @@ Run as administrator = Esegui come amministratore
 Open by its tray icon = Apri con la sua icona di notifica
 Unpin from the bar = Rimuovi dalla barra
 Pin to the bar = Aggiungi alla barra
+Move to screen… = Sposta sullo schermo…
 Pin to Start = Aggiungi a Start
 Folder = Cartella
 File = File

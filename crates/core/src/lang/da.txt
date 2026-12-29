@@ -265,6 +265,7 @@ Run as administrator = Kør som administrator
 Open by its tray icon = Åbn med bakkeikonet
 Unpin from the bar = Frigør fra linjen
 Pin to the bar = Fastgør til linjen
+Move to screen… = Flyt til skærm…
 Pin to Start = Fastgør til Start
 Folder = Mappe
 File = Fil

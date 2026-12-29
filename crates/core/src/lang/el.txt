@@ -265,6 +265,7 @@ Run as administrator = Εκτέλεση ως διαχειριστής
 Open by its tray icon = Άνοιγμα από το εικονίδιο ειδοποιήσεων
 Unpin from the bar = Ξεκαρφίτσωμα από τη γραμμή
 Pin to the bar = Καρφίτσωμα στη γραμμή
+Move to screen… = Μετακίνηση σε οθόνη…
 Pin to Start = Καρφίτσωμα στην Έναρξη
 Folder = Φάκελος
 File = Αρχείο

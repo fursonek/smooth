@@ -266,6 +266,7 @@ Run as administrator = Chạy với quyền quản trị viên
 Open by its tray icon = Mở bằng biểu tượng khay
 Unpin from the bar = Bỏ ghim khỏi thanh
 Pin to the bar = Ghim vào thanh
+Move to screen… = Chuyển sang màn hình…
 Pin to Start = Ghim vào Start
 Folder = Thư mục
 File = Tệp

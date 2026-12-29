@@ -265,6 +265,7 @@ Run as administrator = Käivita administraatorina
 Open by its tray icon = Ava salveikooni kaudu
 Unpin from the bar = Vabasta ribalt
 Pin to the bar = Kinnita ribale
+Move to screen… = Teisalda ekraanile…
 Pin to Start = Kinnita menüüsse Start
 Folder = Kaust
 File = Fail

@@ -107,10 +107,10 @@ fn app_actions(st: &State, id: &str, app: Option<&App>) -> [Vec<(char, &'static 
     let mut v = vec![];
     let pinned = st.pins().iter().any(|p| p == id);
     let start = st.cfg.bar.start_pins.as_ref().map_or(pinned, |pins| pins.contains(id));
-    // One that is hidden from the bar is not there, pinned or not.
-    let bar = pinned && !st.cfg.bar.hidden_apps.iter().any(|h| h == id);
+    // That of the screen Start is on. One that is hidden from the bar is not there, pinned or not.
+    let bar = st.pins_on(st.monitor).iter().any(|p| p == id) && !st.cfg.bar.hidden_apps.iter().any(|h| h == id);
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
-    v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
+    v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into(), st.monitor)) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into(), st.monitor)) });
     let gone = match app.map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
         // Steam asks by itself, and the list of Windows has a button of its own.
@@ -294,6 +294,20 @@ mod tests {
         st.cfg.bar.hidden_apps.push("notion".into());
         assert_eq!(bar(&st), Some("Pin to the bar"));
         assert_eq!(with_app(&st, "notion")[1][0].1, "Unpin from Start", "there it still is");
+    }
+    #[test]
+    fn start_pins_to_the_bar_of_its_screen() {
+        let mut st = state();
+        (st.main, st.monitor, st.bars) = (1, 2, vec![1, 2]);
+        st.displays = [(1, "desk"), (2, "tv")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into() }).to_vec();
+        st.cfg.bar.pins = Some(vec!["notion".into()]);
+        let bar = |st: &State| with_app(st, "notion")[1].last().map(|a| a.1);
+        assert_eq!(bar(&st), Some("Unpin from the bar"), "both bars are the same");
+        st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
+        assert_eq!(bar(&st), Some("Pin to the bar"));
+        st.cfg.bar.set_pins(Some("tv"), vec!["notion".into()]);
+        assert_eq!(bar(&st), Some("Unpin from the bar"));
+        assert_eq!(with_app(&st, "notion")[1][0].1, "Unpin from Start", "Start goes by the main bar");
     }
     #[test]
     fn a_slip_finds_an_app_but_ends_no_session() {

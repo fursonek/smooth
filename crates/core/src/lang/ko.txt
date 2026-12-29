@@ -263,6 +263,7 @@ Run as administrator = 관리자 권한으로 실행
 Open by its tray icon = 트레이 아이콘으로 열기
 Unpin from the bar = 바에서 고정 해제
 Pin to the bar = 바에 고정
+Move to screen… = 화면으로 이동…
 Pin to Start = 시작 화면에 고정
 Folder = 폴더
 File = 파일

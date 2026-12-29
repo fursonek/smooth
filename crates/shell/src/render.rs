@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
+use smooth_core::config::{Agents, AppsAs, AppsOn, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
@@ -144,6 +144,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        // The bar of a second screen, which shows only its own apps.
+        "bar-second" | "menu-second" | "menu-pin-to" => {
+            let id = |n: usize| st.apps[n].id.clone();
+            let (here, pinned) = ([id(0), id(2), id(6)], vec![id(1), id(3)]);
+            (st.main, st.bars, st.cfg.bar.apps_on) = (2, vec![2, 1], AppsOn::Own);
+            st.displays = [(2, "Desk"), (1, "TV")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into() }).to_vec();
+            for w in st.wins.iter_mut().filter(|w| !here.contains(&w.aumid)) {
+                w.monitor = 2;
+            }
+            let paint = pinned[1].clone();
+            st.cfg.bar.set_pins(Some("TV"), pinned);
+            match name {
+                "menu-second" => What::Menu(Menu::App(paint)),
+                "menu-pin-to" => What::Menu(Menu::PinTo(paint)),
+                _ => return Some(vec![]),
+            }
+        }
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
             return Some(vec![]);

@@ -266,6 +266,7 @@ Run as administrator = Әкімші ретінде іске қосу
 Open by its tray icon = Трей белгішесі арқылы ашу
 Unpin from the bar = Тақтадан босату
 Pin to the bar = Тақтаға бекіту
+Move to screen… = Экранға жылжыту…
 Pin to Start = «Бастау» мәзіріне бекіту
 Folder = Қалта
 File = Файл

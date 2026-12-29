@@ -50,7 +50,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
     match m {
         Menu::App(id) => {
-            let t = st.tasks.iter().find(|t| t.id == *id);
+            let pinned = st.apps_on(ctx.monitor).iter().any(|t| t.id == *id && t.pinned);
             let windows = st.windows_on(id, ctx.monitor).len();
             let open = windows > 0;
             let game = id.starts_with("steam:");
@@ -85,7 +85,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
             v.push(None);
-            v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            v.push(if pinned { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone(), ctx.monitor)) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone(), ctx.monitor)) });
+            if pinned && !st.pin_screens().is_empty() {
+                // What dragging does, for the keyboard.
+                v.push(i(g::SCREEN, tr("Move to screen…"), Act::Open(What::Menu(Menu::PinTo(id.clone())))));
+            }
             v.push(i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())));
             if st.cfg.bar.icons.contains_key(id) {
                 v.push(i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())));
@@ -108,6 +112,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::CLOSE, tr("Close window"), Act::CloseWindow(*window)));
             }
             v
+        }
+        Menu::PinTo(id) => {
+            let line = |d: &&Display| if d.monitor == ctx.monitor { i(g::CHECK, &d.name, Act::None) } else { i(NONE, &d.name, Act::MovePin(id.clone(), ctx.monitor, d.monitor)) };
+            st.pin_screens().iter().map(line).collect()
         }
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
@@ -492,6 +500,22 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pin_can_go_to_any_screen_with_pins_of_its_own() {
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(1080.0);
+        let (here, there) = (ctx.monitor, ctx.monitor + 1);
+        (st.main, st.bars) = (here, vec![here, there]);
+        st.displays = [(here, "Desk"), (there, "TV")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into() }).to_vec();
+        (st.cfg.bar.pins, st.tasks) = (Some(vec!["a".into()]), vec![smooth_core::tasks::Task { id: "a".into(), pinned: true, ..Default::default() }]);
+        let offers = |st: &State, id: &str| items(st, ctx, &Menu::App(id.into())).iter().flatten().any(|i| matches!(&i.act, Act::Open(What::Menu(Menu::PinTo(_)))));
+        assert!(!offers(&st, "a"), "every bar has the same pins");
+        st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
+        assert!(offers(&st, "a") && !offers(&st, "b"), "only what is pinned can move");
+        let list: Vec<_> = items(&st, ctx, &Menu::PinTo("a".into())).into_iter().flatten().collect();
+        assert_eq!(list.iter().map(|i| (i.label.as_str(), i.glyph == g::CHECK)).collect::<Vec<_>>(), [("Desk", true), ("TV", false)]);
+        assert!(matches!(&list[1].act, Act::MovePin(id, from, to) if id == "a" && (*from, *to) == (here, there)));
+    }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

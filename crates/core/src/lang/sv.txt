@@ -265,6 +265,7 @@ Run as administrator = Kör som administratör
 Open by its tray icon = Öppna med ikonen i systemfältet
 Unpin from the bar = Ta bort från fältet
 Pin to the bar = Fäst i fältet
+Move to screen… = Flytta till skärm…
 Pin to Start = Fäst på Start
 Folder = Mapp
 File = Fil

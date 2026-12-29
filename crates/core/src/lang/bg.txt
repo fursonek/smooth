@@ -268,6 +268,7 @@ Run as administrator = Изпълнение като администратор
 Open by its tray icon = Отваряне с иконата в системната област
 Unpin from the bar = Откачане от лентата
 Pin to the bar = Закачане на лентата
+Move to screen… = Преместване на екран…
 Pin to Start = Закачане в „Старт“
 Folder = Папка
 File = Файл

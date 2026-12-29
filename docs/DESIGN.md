@@ -44,6 +44,9 @@ What differs between screens is in `bar.screens`, by the path of the device (`ut
 change with a restart. Only the difference is kept, so whatever is set for all of them still reaches every screen. A screen
 on its own follows the settings for all, and when none of those connected should have a bar, the main one has it.
 
+Pins go by the same path, in `bar.screen_pins`, as they stay when settings start over. `bar.pins` are those of the main screen, whichever that is,
+and of all of them while every bar shows every app. `State::order` is one for all bars: what is pinned anywhere is in it, and each bar takes out its own.
+
 ## Glass
 
 A `Glass` is a backdrop, a tint, a rim, a shadow and content. All of them are tied by expressions to **five numbers in one property

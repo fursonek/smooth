@@ -49,8 +49,9 @@ fn brings_nothing(a: &Act) -> bool {
     matches!(
         a,
         Act::None
-            | Act::Pin(_)
-            | Act::Unpin(_)
+            | Act::Pin(..)
+            | Act::Unpin(..)
+            | Act::MovePin(..)
             | Act::StartPin(..)
             | Act::ResetIcon(_)
             | Act::HideApp(_)
@@ -182,23 +183,24 @@ impl App {
             }
             Act::Document(id, file) => self.open_files(id, vec![file]),
             Act::NewWindow(id) => self.launch(id, false),
-            Act::Pin(id) => {
-                let mut v = self.st.pins().to_vec();
+            Act::Pin(id, monitor) => {
+                let (mut v, on) = (self.st.pins_on(monitor).to_vec(), self.st.pins_of(monitor).map(str::to_owned));
                 if !v.contains(&id) {
                     v.push(id.clone());
                 }
                 let profile = self.st.profile(&id).cloned();
                 self.set(|c| {
-                    c.bar.pins = Some(v);
+                    c.bar.set_pins(on.as_deref(), v);
                     c.bar.hidden_apps.retain(|h| *h != id);
                     c.bar.profiles.extend(profile.map(|p| (id, p)));
                 });
             }
-            Act::Unpin(id) => {
-                let mut v = self.st.pins().to_vec();
+            Act::Unpin(id, monitor) => {
+                let (mut v, on) = (self.st.pins_on(monitor).to_vec(), self.st.pins_of(monitor).map(str::to_owned));
                 v.retain(|p| *p != id);
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| c.bar.set_pins(on.as_deref(), v));
             }
+            Act::MovePin(id, from, to) => self.move_pin(id, from, to),
             Act::StartPin(id, on) => {
                 self.arrange(|p| p.set_pin(&id, on));
             }
