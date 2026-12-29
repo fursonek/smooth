@@ -73,6 +73,8 @@ pub enum Ev {
     Plugged,
     /// Woke up from sleep.
     Resumed,
+    /// The system clock or time zone changed.
+    TimeChange,
     /// The screen went on or off, or the session was locked or unlocked.
     Visible(bool),
     Power,
@@ -344,6 +346,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             // Another contrast theme, after the setting itself.
             WM_SYSCOLORCHANGE => push(Ev::Settings(0)),
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
+            WM_TIMECHANGE => push(Ev::TimeChange),
             // Windows tells every window about a letter that comes or goes, and about much else.
             WM_DEVICECHANGE if matches!(w.0 as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) => push(Ev::Plugged),
             WM_POWERBROADCAST => match w.0 as u32 {

@@ -247,6 +247,14 @@ pub struct Todo {
 pub struct OwnEvent {
     pub title: String,
     pub start: i64,
+    /// `None` for legacy entries saved before this field existed (midnight meant all-day).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_day: Option<bool>,
+}
+impl OwnEvent {
+    pub fn is_all_day(&self) -> bool {
+        self.all_day.unwrap_or_else(|| crate::date::minutes(self.start) == 0)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -498,5 +506,18 @@ mod tests {
         s.add(d, "Edge", 60);
         assert_eq!((s.total(d), s.top(d, 1)), (210, vec![("Edge".into(), 120)]));
         assert_eq!(s.days.len(), 1);
+    }
+    #[test]
+    fn own_event_distinguishes_legacy_and_explicit_midnight() {
+        let d = Date::new(2026, 12, 24);
+        let legacy_midnight: OwnEvent = serde_json::from_str(&format!(r#"{{"title":"Holiday","start":{}}}"#, d.at(0))).unwrap();
+        let legacy_timed: OwnEvent = serde_json::from_str(&format!(r#"{{"title":"Call","start":{}}}"#, d.at(9 * 60))).unwrap();
+        assert!(legacy_midnight.is_all_day());
+        assert!(!legacy_timed.is_all_day());
+
+        let explicit_midnight = OwnEvent { title: "Deploy".into(), start: d.at(0), all_day: Some(false) };
+        let explicit_all_day = OwnEvent { title: "Trip".into(), start: d.at(0), all_day: Some(true) };
+        assert!(!explicit_midnight.is_all_day());
+        assert!(explicit_all_day.is_all_day());
     }
 }

@@ -1016,7 +1016,7 @@ impl App {
                         self.todos_changed();
                     }
                     (_, m) => {
-                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
+                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)), all_day: Some(m.is_none()) });
                         self.events_changed();
                         if f == Field::Todo {
                             self.st.day = day;

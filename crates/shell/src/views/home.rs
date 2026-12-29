@@ -678,10 +678,8 @@ pub fn day(ui: &mut Ui) {
     let list = st.agenda(st.day);
     let times: Vec<(bool, String)> = list
         .iter()
-        .map(|(start, end, _, _, own, _)| match part(*start, *end, st.day) {
+        .map(|(start, end, _, _, _, _)| match part(*start, *end, st.day) {
             Part::Whole => (true, tr("All day").into()),
-            // One of your own without a time is kept at midnight.
-            Part::From(0) if own.is_some() => (true, tr("All day").into()),
             Part::From(m) => (false, st.clock(m)),
             Part::Until(m) => (false, format!("– {}", st.clock(m))),
         })
@@ -781,7 +779,7 @@ mod tests {
     fn every_event_of_a_full_day_can_be_reached() {
         let easel = Easel::new();
         let mut st = state();
-        st.own = (8..15).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
+        st.own = (8..15).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60), all_day: None }).collect();
         let ctx = screen(1080.0);
         let (list, total) = easel.draw(&st, ctx, size(&st, ctx), draw).day.unwrap();
         assert_eq!((list.h, total), (4.0 * EVENT, 7.0 * EVENT));
@@ -813,7 +811,7 @@ mod tests {
         let mut st = state();
         // Six weeks, and more on that day than is ever shown.
         st.day = smooth_core::date::Date::new(2026, 8, 14);
-        st.own = (8..14).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
+        st.own = (8..14).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60), all_day: None }).collect();
         st.track = Some(smooth_platform::media::Track {
             app: String::new(),
             title: "Song".into(),

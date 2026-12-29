@@ -30,7 +30,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -39,6 +39,27 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Milliseconds until the next whole minute, plus a short margin so `local_now()` has crossed it.
+fn ms_until_next_minute(now_secs: i64, subsec_millis: u32) -> u64 {
+    let secs_left = (60 - now_secs.rem_euclid(60)) as u64;
+    secs_left * 1000 - (subsec_millis as u64).min(999) + 20
+}
+
+fn next_due_reminder(st: &State, last: i64, now: i64, reminded: &HashSet<(i64, String)>, include_own: bool) -> Option<(i64, String, String, Option<String>)> {
+    let before = st.cfg.home.remind_minutes * 60;
+    if before == 0 {
+        return None;
+    }
+    let events = st.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str(), e.place.as_str(), e.link.as_deref()));
+    let own = include_own.then(|| st.own.iter().filter(|e| !e.is_all_day()).map(|e| (e.start, e.title.as_str(), "", None))).into_iter().flatten();
+    let (start, title, place, link) = events
+        .chain(own)
+        .filter(|(start, title, _, _)| (smooth_core::date::soon(*start, before, last, now) || smooth_core::date::soon(*start, 0, last, now)) && !reminded.iter().any(|(s, t)| s == start && t == title))
+        .min_by_key(|(start, title, _, link)| (*start, link.is_none(), *title))?;
+    let body = [&st.clock(smooth_core::date::minutes(start)), place].join("  ").trim_end().to_owned();
+    Some((start, title.to_owned(), body, link.map(str::to_owned)))
+}
 
 /// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
 fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u64> {
@@ -406,6 +427,12 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Last local timestamp checked by `Tick::Minute`.
+    reminded_at: i64,
+    /// Last local timestamp checked for external calendar events.
+    calendars_reminded_at: i64,
+    /// Events already reminded as `(start, title)`, preventing duplicates on DST fallback or sync.
+    reminded: HashSet<(i64, String)>,
     quit: bool,
 }
 
@@ -473,6 +500,7 @@ impl App {
             let link = link.clone();
             store::Writer::new(move |p| link.send(Msg::NotSaved(p.to_path_buf())))
         };
+        let start_now = st.now;
         let mut a = App {
             gfx,
             st,
@@ -565,6 +593,9 @@ impl App {
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            reminded_at: start_now,
+            calendars_reminded_at: start_now,
+            reminded: HashSet::new(),
             quit: false,
         };
         a.tidy();
@@ -896,9 +927,10 @@ impl App {
         match t {
             Tick::StartGroup => self.arm_start_group(),
             Tick::Minute => {
-                let was = std::mem::replace(&mut self.st.now, util::local_now());
-                let was_day = was.div_euclid(86_400);
-                self.remind(was);
+                self.st.now = util::local_now();
+                let was_day = self.reminded_at.div_euclid(86_400);
+                let last = std::mem::replace(&mut self.reminded_at, self.st.now);
+                self.remind_between(last, self.st.now, true);
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 if self.st.now.div_euclid(86_400) != was_day {
                     self.dirty |= topic::GITHUB;
@@ -910,7 +942,8 @@ impl App {
                 self.look_at_keyboard();
                 self.screen_time();
                 self.expire_clips();
-                self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
+                let into = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis());
+                self.after(Tick::Minute, ms_until_next_minute(self.st.now, into));
             }
             Tick::Clock => {
                 self.st.now = util::local_now();
@@ -1093,7 +1126,7 @@ impl App {
                 let urls = self.st.cfg.feeds.calendars.clone();
                 if !urls.is_empty() {
                     jobs::calendars(&self.link, urls);
-                    self.after(Tick::Calendars, 30 * 60_000);
+                    self.after(Tick::Calendars, 10 * 60_000);
                 }
             }
             Tick::Github => {
@@ -1241,6 +1274,15 @@ impl App {
                 self.after(Tick::Display, 400);
             }
             Ev::Display => self.after(Tick::Display, 400),
+            Ev::TimeChange => {
+                self.after(Tick::Minute, 0);
+                if self.waiting(Tick::Clock) {
+                    self.after(Tick::Clock, 0);
+                }
+                if !self.st.cfg.feeds.calendars.is_empty() {
+                    self.later(Tick::Calendars, 1000);
+                }
+            }
             Ev::Plugged => self.after(Tick::Drives, 500),
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
@@ -1869,6 +1911,10 @@ impl App {
             Msg::Events(_, v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
+                let now = util::local_now();
+                self.st.now = now;
+                let last = std::mem::replace(&mut self.calendars_reminded_at, now);
+                self.remind_between(last, now, false);
             }
             Msg::Github(_, v) => {
                 if st.github != v {
@@ -3435,18 +3481,17 @@ impl App {
     }
 
     /// Tell about what will begin, for whoever wants that.
-    fn remind(&mut self, last: i64) {
-        let (st, before) = (&self.st, self.st.cfg.home.remind_minutes * 60);
-        if before == 0 || self.shared() {
+    fn remind_between(&mut self, last: i64, now: i64, include_own: bool) {
+        self.reminded.retain(|(start, _)| *start > now - 86_400);
+        if self.shared() {
             return;
         }
-        let events = st.events.iter().filter(|e| !e.all_day).map(|e| (e.start, &e.title, e.place.as_str(), &e.link));
-        // Without a time they are kept at midnight.
-        let own = st.own.iter().filter(|e| smooth_core::date::minutes(e.start) != 0).map(|e| (e.start, &e.title, "", &None));
-        let due = events.chain(own).filter(|e| smooth_core::date::soon(e.0, before, last, st.now)).min_by_key(|e| e.0);
-        let Some((title, link, when)) = due.map(|(start, title, place, link)| (title.clone(), link.clone(), [&st.clock(smooth_core::date::minutes(start)), place].join("  "))) else { return };
+        let Some((start, title, body, link)) = next_due_reminder(&self.st, last, now, &self.reminded, include_own) else {
+            return;
+        };
+        self.reminded.insert((start, title.clone()));
         let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
-        self.say_long(&title, when.trim_end(), To::Event(link));
+        self.say_long(&title, &body, To::Event(link));
     }
     /// Say something that somebody who has just left the desk should still find.
     fn say_long(&mut self, title: &str, body: &str, to: To) {
@@ -3863,5 +3908,77 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn ms_until_next_minute_eliminates_subsecond_drift() {
+        assert_eq!(ms_until_next_minute(15, 800), 44_220);
+        assert_eq!(ms_until_next_minute(0, 25), 59_995);
+        assert_eq!(ms_until_next_minute(59, 995), 25);
+        assert_eq!(ms_until_next_minute(59, 0), 1020);
+    }
+
+    #[test]
+    fn reminder_survives_external_st_now_updates() {
+        let mut st = State::new(Config::default(), util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.home.remind_minutes = 10;
+        let start = smooth_core::date::Date::new(2026, 12, 24).at(15 * 60);
+        let before = 600;
+        st.events.push(smooth_core::ics::Event { start, end: start + 1800, all_day: false, title: "Sync".into(), place: "Room 2".into(), link: None });
+        // Simulate Tick::Clock / Home / Calendar / Clips advancing st.now right at the reminder second.
+        st.now = start - before;
+        let got = next_due_reminder(&st, start - before - 60, st.now, &HashSet::new(), true);
+        assert_eq!(got.map(|(_, t, _, _)| t), Some("Sync".into()));
+    }
+
+    #[test]
+    fn reminder_deduplicates_dst_fallback_and_calendar_sync() {
+        let mut st = State::new(Config::default(), util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.home.remind_minutes = 10;
+        let start = smooth_core::date::Date::new(2026, 10, 25).at(2 * 60 + 30);
+        st.events.push(smooth_core::ics::Event { start, end: start + 1800, all_day: false, title: "On-call".into(), place: String::new(), link: None });
+        st.own.push(smooth_core::store::OwnEvent { start: start + 60, title: "Local".into(), all_day: Some(false) });
+
+        // Calendar sync (`include_own = false`) catches the ICS event but ignores own events.
+        let mut reminded = HashSet::new();
+        let first = next_due_reminder(&st, start - 660, start - 540, &reminded, false).unwrap();
+        assert_eq!(first.1, "On-call");
+        reminded.insert((first.0, first.1.clone()));
+
+        // Replaying the same window (DST fallback or repeated sync) does not duplicate it.
+        assert_eq!(next_due_reminder(&st, start - 660, start - 540, &reminded, false), None);
+        // Own event is still picked up on Tick::Minute (`include_own = true`).
+        let second = next_due_reminder(&st, start - 660, start - 540, &reminded, true).unwrap();
+        assert_eq!(second.1, "Local");
+    }
+
+    #[test]
+    fn reminder_falls_back_to_start_if_lead_window_was_missed() {
+        let mut st = State::new(Config::default(), util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.home.remind_minutes = 10;
+        let start = smooth_core::date::Date::new(2026, 12, 24).at(14 * 60);
+        st.events.push(smooth_core::ics::Event { start, end: start + 1800, all_day: false, title: "Late added".into(), place: String::new(), link: None });
+
+        // Lead time (13:50) already passed before the event existed; fires at start (14:00).
+        assert_eq!(next_due_reminder(&st, start - 60, start, &HashSet::new(), true).map(|(_, t, _, _)| t), Some("Late added".into()));
+        // If it was already reminded at lead time, it does not fire again at start.
+        let reminded = HashSet::from([(start, "Late added".into())]);
+        assert_eq!(next_due_reminder(&st, start - 60, start, &reminded, true), None);
+    }
+
+    #[test]
+    fn midnight_own_event_reminds_only_when_not_all_day() {
+        let mut st = State::new(Config::default(), util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.home.remind_minutes = 10;
+        let midnight = smooth_core::date::Date::new(2026, 12, 25).at(0);
+
+        st.own = vec![smooth_core::store::OwnEvent { start: midnight, title: "Legacy".into(), all_day: None }];
+        assert_eq!(next_due_reminder(&st, midnight - 660, midnight - 600, &HashSet::new(), true), None);
+
+        st.own = vec![smooth_core::store::OwnEvent { start: midnight, title: "Holiday".into(), all_day: Some(true) }];
+        assert_eq!(next_due_reminder(&st, midnight - 660, midnight - 600, &HashSet::new(), true), None);
+
+        st.own = vec![smooth_core::store::OwnEvent { start: midnight, title: "Deploy".into(), all_day: Some(false) }];
+        assert_eq!(next_due_reminder(&st, midnight - 660, midnight - 600, &HashSet::new(), true).map(|(_, t, _, _)| t), Some("Deploy".into()));
     }
 }
