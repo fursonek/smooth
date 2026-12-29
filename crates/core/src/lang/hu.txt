@@ -464,6 +464,7 @@ Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”,
 Do not disturb = Ne zavarjanak
 New ones wait quietly in the home panel = Az újak csendben várnak a kezdőpanelen
 Show in the pill = Megjelenítés a pirulában
+Show at the top right = Megjelenítés jobbra fent
 For how long = Mennyi ideig
 Offer login codes = Bejelentkezési kódok felajánlása
 A code from a message is one click from the clipboard = Egy üzenetben kapott kód egy kattintásra van a vágólaptól

@@ -465,6 +465,7 @@ Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”,
 Do not disturb = 勿扰模式
 New ones wait quietly in the home panel = 新通知会静默收进主页面板
 Show in the pill = 在胶囊中显示
+Show at the top right = 在右上角显示
 For how long = 显示时长
 Offer login codes = 提取登录验证码
 A code from a message is one click from the clipboard = 点击即可复制消息中的验证码

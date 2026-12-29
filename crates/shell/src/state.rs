@@ -43,6 +43,8 @@ pub enum What {
     Windows(String),
     /// One of them, taken from there by the pointer.
     Carried(isize),
+    /// The message that has just come, beside a menu bar.
+    Banner,
     Menu(Menu),
     Tip(String),
     Settings(Page),
@@ -796,7 +798,7 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.cfg.bar.menubar);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
@@ -824,6 +826,10 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    /// The message to show in the corner. Without a menu bar the pill says it.
+    pub fn banner(&self) -> Option<&Toast> {
+        self.toast.as_ref().filter(|t| self.cfg.bar.menubar && t.until > Instant::now())
     }
     /// Between two songs Windows reports a pause, or nothing at all, for a moment. Whether that is worth waiting for: the
     /// pill would show something else in between. `open`: somebody is looking at the button, which must answer at once.

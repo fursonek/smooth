@@ -467,6 +467,7 @@ Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”,
 Do not disturb = Không làm phiền
 New ones wait quietly in the home panel = Thông báo mới sẽ lặng lẽ chờ trong bảng chính
 Show in the pill = Hiện ở nút trung tâm
+Show at the top right = Hiện ở góc trên bên phải
 For how long = Trong bao lâu
 Offer login codes = Đề xuất mã đăng nhập
 A code from a message is one click from the clipboard = Nhấp một lần để sao chép mã từ tin nhắn vào bảng tạm

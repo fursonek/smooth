@@ -771,6 +771,12 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
+                // Nobody likes a message to leave while it is being read.
+                if matches!(self.hover, Some((_, Slot::Banner, _))) {
+                    if let Some(t) = self.st.toast.as_mut().filter(|t| t.until <= now) {
+                        t.until = now + Duration::from_secs(1);
+                    }
+                }
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
                 }
@@ -2432,10 +2438,13 @@ impl App {
                 self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
                 self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
                 self.dirty |= topic::PILL;
-                return;
+                // Without the pill the message itself is the only place for the code.
+                if self.st.cfg.bar.pill || !self.st.cfg.bar.menubar {
+                    return;
+                }
             }
         }
-        if self.st.cfg.alerts.in_pill && self.st.cfg.bar.pill && !self.quiet() {
+        if self.st.cfg.alerts.in_pill && (self.st.cfg.bar.pill || self.st.cfg.bar.menubar) && !self.quiet() {
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
             self.dirty |= topic::NOTES;
         }

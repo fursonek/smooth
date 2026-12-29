@@ -470,7 +470,7 @@ fn islands(l: &mut List) {
         return;
     }
     l.section(tr("On the bar"));
-    l.toggle(tr("Show the pill"), tr("Without it, click the clock; no pop-up messages"), cfg.bar.pill, |c| c.bar.pill ^= true);
+    l.toggle(tr("Show the pill"), if cfg.bar.menubar { "" } else { tr("Without it, click the clock; no pop-up messages") }, cfg.bar.pill, |c| c.bar.pill ^= true);
     if !cfg.bar.locked {
         l.note(tr("Drag islands along the bar to arrange them."));
     }
@@ -659,7 +659,7 @@ fn alerts(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("Notifications"));
     l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
-    l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+    l.toggle(if cfg.bar.menubar { tr("Show at the top right") } else { tr("Show in the pill") }, "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
     l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);

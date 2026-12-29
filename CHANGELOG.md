@@ -23,7 +23,7 @@ Not released yet. This is what is in so far; more is on its way.
   left to Windows. Without it there are no pop-up messages.
 - A menu bar at the top and a dock at the bottom, as on a Mac. Switch it on under Settings → Bar → "Menu bar and dock". The menu bar
   holds Start, the name of the app in front, the icons of other programs, the figures and the clock. The dock has bigger icons with a space between them that you can set, and
-  the recycle bin at its end.
+  the recycle bin at its end. Messages come in at the top right.
 - Drag a file onto an app and rest there: its window comes forward, or its windows to choose from, so that you can drop the file.
 - The pill can show every new song for a moment, also while the bar is hidden. Switch it on under Settings → Home panel → Music.
 - Windows that ask to be left out of the taskbar can be shown on the bar and in Alt+Tab, one by one, under Settings → Apps and windows.

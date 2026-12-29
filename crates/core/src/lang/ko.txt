@@ -464,6 +464,7 @@ Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”,
 Do not disturb = 방해 금지
 New ones wait quietly in the home panel = 새 알림은 홈 패널에 조용히 쌓입니다.
 Show in the pill = 캡슐에 표시
+Show at the top right = 오른쪽 위에 표시
 For how long = 표시 시간
 Offer login codes = 로그인 코드 제안
 A code from a message is one click from the clipboard = 메시지의 코드를 한 번 클릭해 클립보드에 복사할 수 있습니다.

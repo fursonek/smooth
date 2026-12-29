@@ -463,6 +463,7 @@ Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”,
 Do not disturb = Ne pas déranger
 New ones wait quietly in the home panel = Les nouvelles attendent discrètement dans l'Accueil
 Show in the pill = Afficher dans la pilule
+Show at the top right = Afficher en haut à droite
 For how long = Durée d'affichage
 Offer login codes = Proposer les codes de connexion
 A code from a message is one click from the clipboard = Copiez un code reçu en un clic dans le presse-papiers

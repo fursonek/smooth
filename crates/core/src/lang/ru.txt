@@ -463,6 +463,7 @@ Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”,
 Do not disturb = Не беспокоить
 New ones wait quietly in the home panel = Новые уведомления остаются в главной панели без звука
 Show in the pill = Показывать в капсуле
+Show at the top right = Показывать справа вверху
 For how long = Длительность показа
 Offer login codes = Предлагать коды входа
 A code from a message is one click from the clipboard = Код из сообщения можно скопировать одним нажатием

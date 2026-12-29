@@ -462,6 +462,7 @@ Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”,
 Do not disturb = Nerušit
 New ones wait quietly in the home panel = Nová oznámení budou ztlumena a zůstanou jen v domovském panelu
 Show in the pill = Zobrazovat v pilulce
+Show at the top right = Zobrazovat vpravo nahoře
 For how long = Jak dlouho
 Offer login codes = Nabízet přihlašovací kódy
 A code from a message is one click from the clipboard = Kód ze zprávy zkopírujete jedním kliknutím

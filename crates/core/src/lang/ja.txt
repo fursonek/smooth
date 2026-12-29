@@ -465,6 +465,7 @@ Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”,
 Do not disturb = 応答不可
 New ones wait quietly in the home panel = 新しい通知はホームパネルに静かに届きます
 Show in the pill = ピルに表示する
+Show at the top right = 右上に表示
 For how long = 表示時間
 Offer login codes = ログインコードを提示する
 A code from a message is one click from the clipboard = メッセージ内のコードをワンクリックでコピーできます
