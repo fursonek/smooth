@@ -3,7 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text};
 use crate::Post;
 use smooth_core::config::Profile;
-use smooth_core::layout::{follow_room, land, Sides};
+use smooth_core::layout::{follow_room, half_at, land, Sides};
 use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -412,7 +412,10 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
         }
         let k = dpi(to) / dpi(was);
         let [l, t, r, b] = edges;
-        let seen = land(((place.w - l - r) * k, (place.h - t - b) * k), (x as f32, y as f32), from(new.rcWork));
+        let work = from(new.rcWork);
+        let seen = land(((place.w - l - r) * k, (place.h - t - b) * k), (x as f32, y as f32), work);
+        // Thrown at the very edge of the screen, it takes that half instead of its own size.
+        let seen = if maximized { seen } else { half_at(work, (x as f32, y as f32), 14.0 * dpi(to) / 96.0).unwrap_or(seen) };
         let place = rect(seen.x - l * k, seen.y - t * k, seen.w + (l + r) * k, seen.h + (t + b) * k);
         Some(Landing { monitor: id_of(to), seen: if maximized { from(new.rcWork) } else { seen }, place, maximized })
     }

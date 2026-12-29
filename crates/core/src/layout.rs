@@ -211,6 +211,27 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
     rect(within(at.0 - w / 2.0, work.x, work.right() - w), within(at.1 - h / 2.0, work.y, work.bottom() - h), w, h)
 }
 
+/// The left or right half of an area: the same halves `Win` and the arrow keys give a window.
+pub fn half(area: Rect, left: bool) -> Rect {
+    let w = (area.w / 2.0).floor().max(1.0);
+    rect(if left { area.x } else { area.x + area.w - w }, area.y, w, area.h)
+}
+
+/// The half of `work` a window dropped at `at` goes to, when that is within `edge` of its left
+/// or right side: thrown at the edge, it takes that side, as with `Win+Left` and `Win+Right`.
+pub fn half_at(work: Rect, at: (f32, f32), edge: f32) -> Option<Rect> {
+    if !(at.1 >= work.y && at.1 < work.bottom()) {
+        return None;
+    }
+    if at.0 - work.x < edge {
+        Some(half(work, true))
+    } else if work.right() - 1.0 - at.0 < edge {
+        Some(half(work, false))
+    } else {
+        None
+    }
+}
+
 /// Tight bounding box `(x, y, w, h)` covering `boxes`, clamped to `0..w` and `0..h`.
 /// Empty input yields `(0, 0, 1, 1)` so an input window stays tiny and never spans the screen.
 pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32, i32, i32, i32) {
@@ -327,6 +348,18 @@ mod tests {
         assert_eq!(land((800.0, 600.0), (-1919.0, 361.0), work), rect(-1920.0, 360.0, 800.0, 600.0));
         assert_eq!(land((800.0, 600.0), (-1.0, 1399.0), work), rect(-800.0, 800.0, 800.0, 600.0));
         assert_eq!(land((2560.0, 1400.0), (-5.0, 900.0), work), work);
+    }
+    #[test]
+    fn a_window_dropped_at_an_edge_takes_that_half() {
+        let work = rect(-1920.0, 360.0, 1920.0, 1040.0);
+        assert_eq!(half_at(work, (-1919.0, 880.0), 14.0), Some(rect(-1920.0, 360.0, 960.0, 1040.0)));
+        assert_eq!(half_at(work, (-1.0, 880.0), 14.0), Some(rect(-960.0, 360.0, 960.0, 1040.0)));
+        // An odd width leaves the spare pixel to the left half, as `Win+Left` does.
+        assert_eq!(half(rect(0.0, 0.0, 1921.0, 100.0), false), rect(961.0, 0.0, 960.0, 100.0));
+        // In the middle, or past the top or bottom of the screen: no half.
+        assert_eq!(half_at(work, (-960.0, 880.0), 14.0), None);
+        assert_eq!(half_at(work, (-1919.0, 300.0), 14.0), None);
+        assert_eq!(half_at(work, (-1919.0, 1400.0), 14.0), None);
     }
     fn it(k: char, w: f32) -> Item<char> {
         Item { kind: k, w }
