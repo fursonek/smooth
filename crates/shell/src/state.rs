@@ -256,13 +256,13 @@ pub struct Hit {
 #[derive(Clone, Debug)]
 pub struct Timer {
     pub total: i64,
-    pub ends: Instant,
+    pub ends: std::time::SystemTime,
     pub paused: Option<Duration>,
     pub focus: bool,
 }
 impl Timer {
     pub fn left(&self) -> Duration {
-        self.paused.unwrap_or_else(|| self.ends.saturating_duration_since(Instant::now()))
+        self.paused.unwrap_or_else(|| self.ends.duration_since(std::time::SystemTime::now()).unwrap_or(Duration::ZERO))
     }
 }
 

@@ -232,7 +232,7 @@ fn timer(ui: &mut Ui, r: Rect) {
         let ring = a.cut_left(34.0);
         ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, left / t.total.max(1) as f32, c.accent, c.track);
         a.cut_left(10.0);
-        ui.text(&countdown(left.ceil() as i64), a.cut_left(86.0), 20.0, 600, c.text);
+        ui.text(&countdown(left.ceil() as i64), a.cut_left(124.0), 20.0, 600, c.text);
         ui.icon_button(a.cut_right(34.0), g::CLOSE, tr("End"), Act::TimerStop);
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };

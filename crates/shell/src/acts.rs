@@ -154,15 +154,17 @@ impl App {
             Act::TimerPause => {
                 if let Some(t) = &mut self.st.timer {
                     match t.paused.take() {
-                        Some(left) => t.ends = Instant::now() + left,
+                        Some(left) => t.ends = std::time::SystemTime::now() + left,
                         None => t.paused = Some(t.left()),
                     }
                 }
+                self.keep_timer();
                 self.cancel(Tick::Second);
                 self.dirty |= topic::TIMER;
             }
             Act::TimerStop => {
                 self.st.timer = None;
+                self.keep_timer();
                 self.cancel(Tick::Second);
                 self.dirty |= topic::TIMER;
             }
@@ -476,7 +478,9 @@ impl App {
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {
-        self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
+        self.st.timer = Some(Timer { total: secs, ends: std::time::SystemTime::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
+        self.st.drafts.remove(&Field::Timer);
+        self.keep_timer();
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
         if self.panel() == Some(&What::Start) {

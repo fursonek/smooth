@@ -272,7 +272,7 @@ pub fn duration(text: &str) -> Option<i64> {
 fn length(say: Say, text: &str) -> Option<i64> {
     let t = text.trim().to_lowercase();
     if let Ok(m) = t.parse::<i64>() {
-        return (1..=1440).contains(&m).then(|| m * 60);
+        return (1..=MAX_SECS / 60).contains(&m).then(|| m * 60);
     }
     if t.contains(':') {
         let parts: Vec<i64> = t.split(':').map(|p| p.trim().parse::<i64>().ok()).collect::<Option<_>>()?;
@@ -281,7 +281,7 @@ fn length(say: Say, text: &str) -> Option<i64> {
             [h, m, s] if *h >= 0 && *m >= 0 && *s >= 0 => h.checked_mul(3600)?.checked_add(m.checked_mul(60)?)?.checked_add(*s)?,
             _ => return None,
         };
-        return (v > 0 && v <= DAY_MAX).then_some(v);
+        return (v > 0 && v <= MAX_SECS).then_some(v);
     }
     let (mut total, mut num) = (0i64, String::new());
     let mut unit = String::new();
@@ -300,7 +300,7 @@ fn length(say: Say, text: &str) -> Option<i64> {
         };
         last_k = k;
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
-        if !(0.0..=DAY_MAX as f64).contains(&secs) {
+        if !(0.0..=MAX_SECS as f64).contains(&secs) {
             return None;
         }
         total = total.checked_add(secs as i64)?;
@@ -329,9 +329,9 @@ fn length(say: Say, text: &str) -> Option<i64> {
         }
     }
     flush(&mut num, &mut unit)?;
-    (total > 0 && total <= DAY_MAX).then_some(total)
+    (total > 0 && total <= MAX_SECS).then_some(total)
 }
-const DAY_MAX: i64 = 86_400;
+const MAX_SECS: i64 = 100 * 365 * 86_400;
 
 #[cfg(test)]
 mod tests {
@@ -511,6 +511,8 @@ mod tests {
             ("1h 30", 5400),
             ("1h 30m 15s", 5415),
             ("5m 30", 330),
+            ("1000:10:00", 3_600_600),
+            ("1000h 10m", 3_600_600),
         ] {
             assert_eq!(length(&some(), s).unwrap_or(0), v, "{s}");
         }

@@ -2015,10 +2015,11 @@ impl App {
         let kept = file("timer.json");
         if kept.exists() {
             let t: KeptTimer = store::load(&kept);
-            let _ = std::fs::remove_file(kept);
             if let Some(ms) = t.now(util::now()) {
                 let left = Duration::from_millis(ms as u64);
-                self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus });
+                self.st.timer = Some(Timer { total: t.total, ends: std::time::SystemTime::now() + left, paused: t.paused.then_some(left), focus: t.focus });
+            } else {
+                let _ = std::fs::remove_file(kept);
             }
         }
         let was = self.memory.clone();
@@ -2083,19 +2084,21 @@ impl App {
             self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
         }
     }
-    /// A timer goes on in the next copy.
-    fn keep_timer(&self) {
+    /// A timer goes on across sleep, logoff, restart, and shutdown.
+    pub(crate) fn keep_timer(&self) {
+        let path = file("timer.json");
         if let Some(t) = &self.st.timer {
             let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
-            let _ = store::save(&file("timer.json"), &t);
+            let _ = store::save(&path, &t);
+        } else {
+            let _ = std::fs::remove_file(path);
         }
     }
 
     fn timer_done(&mut self) {
         let Some(t) = self.st.timer.take() else { return };
-        unsafe {
-            let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
-        }
+        self.keep_timer();
+        play_timer_chime();
         let len = smooth_core::i18n::exact(t.total);
         self.say(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &len);
         self.dirty |= topic::TIMER;
@@ -2319,4 +2322,51 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
     }
+}
+
+/// Plays a minimalist modern 3-note warm bell chime (C5 -> E5 -> G5) asynchronously via winmm.
+fn play_timer_chime() {
+    #[link(name = "winmm")]
+    extern "system" {
+        fn PlaySoundW(psz_sound: *const u8, hmod: usize, fdw_sound: u32) -> i32;
+    }
+    util::thread("chime", move || {
+        const SR: u32 = 44_100;
+        const DUR_MS: u32 = 1_350;
+        let samples = (SR * DUR_MS / 1000) as usize;
+        let data_len = (samples * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // Mono
+        wav.extend_from_slice(&SR.to_le_bytes());
+        wav.extend_from_slice(&(SR * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        // Minimalist warm triad: C5 (523.25 Hz), E5 (659.25 Hz), G5 (783.99 Hz)
+        let notes: [(f32, f32, f32); 3] = [(0.0, 523.25, 0.55), (0.16, 659.25, 0.55), (0.32, 783.99, 0.95)];
+        for i in 0..samples {
+            let t = i as f32 / SR as f32;
+            let mut v = 0.0f32;
+            for &(start, freq, decay) in &notes {
+                if t >= start {
+                    let dt = t - start;
+                    let env = (1.0 - (-dt / 0.008).exp()) * (-dt / (decay * 0.45)).exp();
+                    let tone = (std::f32::consts::TAU * freq * dt).sin() + 0.18 * (std::f32::consts::TAU * freq * 2.0 * dt).sin();
+                    v += tone * env * 0.28;
+                }
+            }
+            let s = (v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+        unsafe {
+            // SND_MEMORY (0x4) | SND_SYNC (0x0) | SND_NODEFAULT (0x2)
+            PlaySoundW(wav.as_ptr(), 0, 0x0004 | 0x0002);
+        }
+    });
 }
