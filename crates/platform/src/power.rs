@@ -1,8 +1,10 @@
 //! Battery, power modes and plans, screen brightness.
 use crate::Post;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
@@ -169,6 +171,8 @@ pub struct Screen {
 pub enum Cmd {
     Refresh,
     Set(isize, f32),
+    /// Keep brightness fresh while someone is looking at quick settings.
+    Watch(bool),
 }
 
 const QUERY: u32 = 0x23_0498;
@@ -215,22 +219,40 @@ fn panel(set: Option<f32>) -> Option<f32> {
     }
 }
 /// A monitor on a cable, through DDC/CI. Each call takes tens of milliseconds.
-fn external(m: isize, set: Option<f32>) -> Option<f32> {
+fn external(m: isize, set: Option<f32>, ranges: &mut HashMap<isize, (u32, u32)>) -> Option<f32> {
     unsafe {
-        let m = HMONITOR(m as _);
+        let hm = HMONITOR(m as _);
         let mut n = 0;
-        GetNumberOfPhysicalMonitorsFromHMONITOR(m, &mut n).ok()?;
+        GetNumberOfPhysicalMonitorsFromHMONITOR(hm, &mut n).ok()?;
         let mut v = vec![PHYSICAL_MONITOR::default(); n as usize];
-        GetPhysicalMonitorsFromHMONITOR(m, &mut v).ok()?;
+        GetPhysicalMonitorsFromHMONITOR(hm, &mut v).ok()?;
+        let single = v.len() == 1;
         let mut out = None;
         for p in &v {
             let h = p.hPhysicalMonitor;
-            let (mut lo, mut now, mut hi) = (0, 0, 0);
-            if GetMonitorBrightness(h, &mut lo, &mut now, &mut hi) != 0 && hi > lo {
-                out = Some((now.saturating_sub(lo)) as f32 / (hi - lo) as f32);
-                if let Some(x) = set {
-                    SetMonitorBrightness(h, lo + ((hi - lo) as f32 * x).round() as u32);
-                    out = set;
+            if let Some(x) = set {
+                let range = if single { ranges.get(&m).copied() } else { None }.or_else(|| {
+                    let (mut lo, mut now, mut hi) = (0, 0, 0);
+                    (GetMonitorBrightness(h, &mut lo, &mut now, &mut hi) != 0 && hi > lo).then_some((lo, hi)).inspect(|&r| {
+                        if single {
+                            ranges.insert(m, r);
+                        }
+                    })
+                });
+                if let Some((lo, hi)) = range {
+                    if SetMonitorBrightness(h, lo + ((hi - lo) as f32 * x).round() as u32) != 0 {
+                        out = Some(x);
+                    } else if single {
+                        ranges.remove(&m);
+                    }
+                }
+            } else {
+                let (mut lo, mut now, mut hi) = (0, 0, 0);
+                if GetMonitorBrightness(h, &mut lo, &mut now, &mut hi) != 0 && hi > lo {
+                    if single {
+                        ranges.insert(m, (lo, hi));
+                    }
+                    out = Some((now.saturating_sub(lo)) as f32 / (hi - lo) as f32);
                 }
             }
         }
@@ -376,21 +398,55 @@ fn hdr(m: isize, set: Option<f32>) -> Option<f32> {
 }
 
 /// The laptop panel is asked as such first; everything else only by way of its own cable, never by way of the panel.
-fn level(m: isize, own: Option<isize>, set: Option<f32>) -> Option<f32> {
-    (own == Some(m)).then(|| panel(set)).flatten().or_else(|| hdr(m, set)).or_else(|| external(m, set))
+fn level(m: isize, own: Option<isize>, set: Option<f32>, ranges: &mut HashMap<isize, (u32, u32)>) -> Option<f32> {
+    (own == Some(m)).then(|| panel(set)).flatten().or_else(|| hdr(m, set)).or_else(|| external(m, set, ranges))
+}
+
+const WATCH_EVERY: Duration = Duration::from_millis(1000);
+const SETTLE: Duration = Duration::from_millis(1500);
+
+fn watch_wait(watch: bool, last_set: Option<Instant>, now: Instant) -> Option<Duration> {
+    if !watch {
+        return None;
+    }
+    let settle = last_set.map_or(Duration::ZERO, |t| SETTLE.saturating_sub(now.saturating_duration_since(t)));
+    Some(WATCH_EVERY.max(settle))
+}
+
+fn screens_changed(prev: &[Screen], next: &[Screen]) -> bool {
+    prev.len() != next.len() || prev.iter().zip(next).any(|(a, b)| a.monitor != b.monitor || (a.level - b.level).abs() > 0.004)
 }
 
 pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
     let (tx, rx) = channel::<Cmd>();
     crate::util::thread("brightness", move || {
         let mut screens: Vec<Screen> = vec![];
+        let mut posted: Vec<Screen> = vec![];
+        let mut ranges: HashMap<isize, (u32, u32)> = HashMap::new();
+        let mut watch = false;
+        let mut last_set: Option<Instant> = None;
         let own = |all: &[crate::util::Monitor]| own_panel(all, built_in_names().as_deref());
-        while let Ok(first) = rx.recv() {
+        loop {
+            let (mut force, mut poll, mut set) = (false, false, vec![]);
+            let first = match watch_wait(watch, last_set, Instant::now()) {
+                Some(wait) => match rx.recv_timeout(wait) {
+                    Ok(c) => Some(c),
+                    Err(RecvTimeoutError::Timeout) => {
+                        poll = true;
+                        None
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                },
+                None => match rx.recv() {
+                    Ok(c) => Some(c),
+                    Err(_) => break,
+                },
+            };
             // A dragged slider sends many values; only the last one for each screen matters.
-            let (mut look, mut set) = (false, vec![]);
-            for c in std::iter::once(first).chain(rx.try_iter()) {
+            for c in first.into_iter().chain(rx.try_iter()) {
                 match c {
-                    Cmd::Refresh => look = true,
+                    Cmd::Refresh => force = true,
+                    Cmd::Watch(w) => watch = w,
                     Cmd::Set(m, v) => {
                         set.retain(|s: &(isize, f32)| s.0 != m);
                         set.push((m, v.clamp(0.0, 1.0)));
@@ -398,18 +454,28 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
                 }
             }
             let mine = if set.is_empty() { None } else { own(&crate::util::monitors()) };
+            let wrote = !set.is_empty();
             for (m, v) in set {
-                if level(m, mine, Some(v)).is_some() {
-                    if let Some(s) = screens.iter_mut().find(|s| s.monitor == m) {
-                        s.level = v;
+                if level(m, mine, Some(v), &mut ranges).is_some() {
+                    for list in [&mut screens, &mut posted] {
+                        if let Some(s) = list.iter_mut().find(|s| s.monitor == m) {
+                            s.level = v;
+                        }
                     }
                 }
             }
-            if look {
+            if wrote {
+                last_set = Some(Instant::now());
+            }
+            if force || poll {
                 let all = crate::util::monitors();
                 let mine = own(&all);
-                screens = all.iter().filter_map(|m| level(m.id, mine, None).map(|level| Screen { monitor: m.id, level })).collect();
-                post(screens.clone());
+                screens = all.iter().filter_map(|m| level(m.id, mine, None, &mut ranges).map(|level| Screen { monitor: m.id, level })).collect();
+                ranges.retain(|id, _| all.iter().any(|m| m.id == *id));
+                if force || screens_changed(&posted, &screens) {
+                    posted = screens.clone();
+                    post(screens.clone());
+                }
             }
         }
     });
@@ -455,5 +521,23 @@ mod tests {
     #[test]
     fn structures_have_the_size_windows_expects() {
         assert_eq!((size_of::<ColorInfo>(), size_of::<SetWhite>()), (36, 28));
+    }
+    #[test]
+    fn watch_wait_blocks_when_off_and_respects_settle_cooldown() {
+        let now = Instant::now();
+        assert_eq!(watch_wait(false, None, now), None);
+        assert_eq!(watch_wait(false, Some(now), now), None);
+        assert_eq!(watch_wait(true, None, now), Some(WATCH_EVERY));
+        assert_eq!(watch_wait(true, Some(now), now), Some(SETTLE));
+        assert_eq!(watch_wait(true, Some(now), now + Duration::from_millis(800)), Some(WATCH_EVERY));
+        assert_eq!(watch_wait(true, Some(now), now + Duration::from_millis(2000)), Some(WATCH_EVERY));
+    }
+    #[test]
+    fn screens_changed_detects_percent_step_and_ignores_tiny_drift() {
+        let s = |monitor, level| Screen { monitor, level };
+        assert!(!screens_changed(&[s(1, 0.50)], &[s(1, 0.502)]));
+        assert!(screens_changed(&[s(1, 0.50)], &[s(1, 0.51)]));
+        assert!(screens_changed(&[s(1, 0.50)], &[s(2, 0.50)]));
+        assert!(screens_changed(&[s(1, 0.50)], &[]));
     }
 }

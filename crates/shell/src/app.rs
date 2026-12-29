@@ -2176,6 +2176,7 @@ impl App {
         self.st.mixer = false;
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
+        let _ = self.to.light.send(power::Cmd::Watch(matches!(w, What::Quick(Quick::Main))));
         match w {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
@@ -2256,6 +2257,7 @@ impl App {
             self.set(|c| c.general.welcomed = true);
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
+        let _ = self.to.light.send(power::Cmd::Watch(false));
         self.watch(None);
         self.show_focus(None);
         self.soft = false;
