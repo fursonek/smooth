@@ -184,8 +184,20 @@ pub fn draw(ui: &mut Ui) {
         }
         let rows = rows(st, on);
         if on == Tab::Notes && rows > 0 {
-            ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+            ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Normal, Act::NotesClear);
             list.cut_bottom(6.0);
+        }
+        if on == Tab::Stash && rows > 0 {
+            let row = list.cut_bottom(28.0);
+            list.cut_bottom(6.0);
+            if st.stash.items.iter().any(|i| !i.pinned) {
+                if let [more, clear] = row.center(row.w.min(340.0), 28.0).columns(2, 8.0)[..] {
+                    ui.button(more, None, tr("Show everything"), Kind::Normal, Act::Open(What::Clips));
+                    ui.button(clear, None, tr("Clear everything"), Kind::Normal, Act::StashClear);
+                }
+            } else {
+                ui.button(row.center(170.0, 28.0), None, tr("Show everything"), Kind::Normal, Act::Open(What::Clips));
+            }
         }
         if rows == 0 {
             match on {
@@ -200,8 +212,7 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Lyrics => no_words(ui, list),
             }
         } else {
-            let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            ui.out.body = Some((list, rows as f32 * row_height(on)));
         }
     }
     if st.cfg.home.calendar {
@@ -496,9 +507,6 @@ pub fn body(ui: &mut Ui) {
                     ui.text(&sub, rect(r.x, r.y + 24.0, r.w, 16.0), 11.5, 400, c.dim);
                 }
             }
-            let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
-            ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
-            ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
             for (i, t) in st.todos.iter().enumerate() {
@@ -707,6 +715,32 @@ mod tests {
         let (list, total) = out.body.unwrap();
         assert!(clear(&out).unwrap().y >= list.bottom());
         assert!(clear(&easel.draw(&st, ctx, (list.w, total), body)).is_none(), "one is enough");
+    }
+    #[test]
+    fn many_stash_items_do_not_push_the_clear_button_out_of_sight() {
+        let easel = Easel::new();
+        let mut st = state();
+        st.tab = Tab::Stash;
+        let clear = |out: &Out| out.spots.iter().find(|s| matches!(s.act, Act::StashClear)).map(|s| s.r);
+        let more = |out: &Out| out.spots.iter().find(|s| matches!(s.act, Act::Open(What::Clips))).map(|s| s.r);
+        let ctx = screen(1080.0);
+        assert!(clear(&easel.draw(&st, ctx, size(&st, ctx), draw)).is_none(), "nothing to clear");
+        assert!(more(&easel.draw(&st, ctx, size(&st, ctx), draw)).is_none(), "nothing to show");
+        for i in 1..=10 {
+            st.stash.push(StashKind::Text(format!("item {i}")), i, None);
+        }
+        let out = easel.draw(&st, ctx, size(&st, ctx), draw);
+        let (list, total) = out.body.unwrap();
+        assert!(clear(&out).unwrap().y >= list.bottom());
+        assert!(more(&out).unwrap().y >= list.bottom());
+        assert!(clear(&easel.draw(&st, ctx, (list.w, total), body)).is_none(), "one is enough");
+        assert!(more(&easel.draw(&st, ctx, (list.w, total), body)).is_none(), "one is enough");
+        for item in &mut st.stash.items {
+            item.pinned = true;
+        }
+        let pinned = easel.draw(&st, ctx, size(&st, ctx), draw);
+        assert!(clear(&pinned).is_none(), "what is kept for good stays");
+        assert!(more(&pinned).unwrap().y >= pinned.body.unwrap().0.bottom());
     }
     #[test]
     fn older_ones_of_a_sender_wait_behind_the_newest() {
