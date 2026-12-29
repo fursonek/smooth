@@ -15,6 +15,8 @@ pub struct InUse {
     /// Program paths or app ids.
     pub microphone: Vec<String>,
     pub camera: Vec<String>,
+    pub location: Vec<String>,
+    pub screen: Vec<String>,
 }
 const STORE: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
 
@@ -147,12 +149,19 @@ pub fn watch(post: Post<InUse>) {
                     return;
                 }
                 now.camera = eyes.as_ref().map_or_else(|| using("webcam"), Eyes::watching);
+                now.location = using("location");
+                let mut screen_list = using("graphicsCaptureWithoutBorder");
+                screen_list.extend(using("graphicsCaptureProgrammatic"));
+                now.screen = screen_list;
             }
             if heard {
                 now.microphone = ears.as_mut().map(|e| e.recording()).unwrap_or_default();
+                if now.microphone.is_empty() {
+                    now.microphone = using("microphone");
+                }
             }
             // Windows' own parts are not worth an alert.
-            for v in [&mut now.microphone, &mut now.camera] {
+            for v in [&mut now.microphone, &mut now.camera, &mut now.location, &mut now.screen] {
                 v.retain(|p| !p.to_lowercase().contains("\\windows\\system32\\"));
             }
             if now != last {

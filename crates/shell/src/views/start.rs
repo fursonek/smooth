@@ -78,6 +78,234 @@ pub fn letters(st: &State) -> Vec<(char, f32)> {
         }
     }
 }
+
+fn app_umbrella(app: &smooth_platform::apps::App) -> &'static str {
+    let n = app.name.as_str();
+    let nl = n.to_lowercase();
+    let tl = app.target.to_lowercase();
+
+    // Exact multi-app brand suites
+    if nl.starts_with("adobe ") || tl.contains("\\adobe\\") {
+        return "Adobe";
+    }
+    if nl.starts_with("antigravity") {
+        return "Antigravity";
+    }
+    if tl.contains("\\microsoft office\\")
+        || matches!(
+            n,
+            "Access" | "Excel" | "OneNote" | "Outlook" | "Outlook (classic)" | "PowerPoint" | "Publisher" | "Word"
+                | "Office Language Preferences" | "Spreadsheet Compare" | "Database Compare" | "Telemetry Log for Office" | "Skype for Business"
+        )
+    {
+        return "Microsoft Office";
+    }
+    if nl.starts_with("avro ") || matches!(n, "Layout Editor" | "Skin Designer" | "Configuring your system") {
+        return "Avro Keyboard";
+    }
+    if nl.starts_with("3utools") {
+        return "3uTools";
+    }
+    if nl.starts_with("git ") || tl.contains("\\git\\") {
+        return "Git";
+    }
+    if tl.contains("\\jetbrains\\") || nl.starts_with("datagrip") || nl.starts_with("pycharm") || nl.starts_with("jetbrains") {
+        return "JetBrains";
+    }
+    if nl.starts_with("python 3.") || nl.starts_with("idle (python") {
+        return "Python";
+    }
+    if nl.starts_with("windows powershell") || nl.starts_with("powershell") {
+        return "PowerShell";
+    }
+    if nl.starts_with("treesize") {
+        return "TreeSize";
+    }
+    if nl.starts_with("vlc") || tl.contains("\\videolan\\") {
+        return "VideoLAN";
+    }
+    if nl.starts_with("winrar") || nl.starts_with("console rar") {
+        return "WinRAR";
+    }
+    if nl.starts_with("node.js") || nl.contains("for node.js") {
+        return "Node.js";
+    }
+    if nl.starts_with("razer") {
+        return "Razer";
+    }
+    if nl.starts_with("roboform") || tl.contains("\\roboform\\") {
+        return "RoboForm";
+    }
+    if nl.starts_with("firefox") {
+        return "Firefox";
+    }
+    if nl.starts_with("crystaldiskinfo") {
+        return "CrystalDiskInfo";
+    }
+    if tl.contains("\\equalizerapo\\") || nl.contains("equalizer apo") {
+        return "Equalizer APO";
+    }
+
+    // Modern functional categories (eliminates bloated "Other Apps")
+    if nl.contains("chatgpt")
+        || nl.contains("claude")
+        || nl.contains("copilot")
+        || nl.contains("gemini")
+        || nl.contains("kimi")
+        || nl.contains("grammarly")
+        || nl.contains("click to do")
+        || nl.contains("notion")
+        || nl.contains("clickup")
+        || nl.contains("todoist")
+        || nl.contains("sticky notes")
+        || nl.contains("onedrive")
+        || nl.contains("power bi")
+    {
+        return "AI & Productivity";
+    }
+    if nl.contains("chrome")
+        || nl.contains("edge")
+        || nl.contains("discord")
+        || nl.contains("telegram")
+        || nl.contains("whatsapp")
+        || nl.contains("zoom")
+        || nl.contains("foxmail")
+        || nl.contains("wecom")
+        || nl.contains("phone link")
+        || nl.contains("webtorrent")
+        || nl.contains("transmission")
+        || nl.contains("fopnu")
+    {
+        return "Browsers & Social";
+    }
+    if nl.contains("vpn")
+        || nl.contains("adguard")
+        || nl.contains("malwarebytes")
+        || nl.contains("mcafee")
+        || nl.contains("cloudflare")
+        || nl.contains("tailscale")
+        || nl.contains("windscribe")
+        || nl.contains("proton")
+        || nl.contains("encrypto")
+        || nl.contains("veracrypt")
+        || nl.contains("security")
+        || nl.contains("avast")
+    {
+        return "Security & VPN";
+    }
+    if nl.contains("android studio")
+        || nl.contains("sublime")
+        || nl.contains("github")
+        || nl.contains("http debugger")
+        || nl.contains("nmap")
+        || nl.contains("zenmap")
+        || nl.contains("scrcpy")
+        || nl.contains("adb")
+        || nl.contains("qpst")
+        || nl.contains("qfil")
+        || nl.contains("xming")
+        || nl.contains("syncthing")
+        || nl.contains("everything")
+        || nl.contains("visual studio")
+        || nl.contains("exiftool")
+        || nl.contains("colorpicker")
+        || nl.contains("lgup")
+        || nl.contains("odin")
+        || nl.contains("idevice")
+        || nl.contains("iis")
+        || nl.contains("webcopy")
+        || nl.contains("terminal")
+    {
+        return "Developer Tools";
+    }
+    if nl.contains("pdf")
+        || nl.contains("word recovery")
+        || nl.contains("picasa")
+        || nl.contains("prezi")
+        || nl.contains("photos")
+        || nl.contains("paint")
+        || nl.contains("snipping")
+        || nl.contains("media player")
+        || nl.contains("peace")
+        || nl.contains("itunes")
+        || nl.contains("camera")
+    {
+        return "Media & Documents";
+    }
+    if tl.starts_with("c:\\windows\\system32\\")
+        || tl.starts_with("c:\\windows\\syswow64\\")
+        || nl.starts_with("active directory")
+        || nl.contains("accessibility")
+        || nl.contains("narrator")
+        || nl.contains("magnifier")
+        || nl.contains("on-screen keyboard")
+        || nl.contains("live captions")
+        || nl.contains("voice access")
+        || matches!(
+            n,
+            "ADSIEdit" | "Component Services" | "Computer Management" | "Character Map" | "Task Manager"
+                | "Command Prompt" | "Control Panel" | "Run" | "Remote Desktop Connection"
+                | "Calculator" | "Calendar" | "Clock" | "Settings" | "Microsoft Store" | "File Explorer"
+                | "Steps Recorder" | "XPS Viewer" | "Windows Fax and Scan" | "Get Help" | "Tips"
+        )
+    {
+        return "Windows & System";
+    }
+    if nl.contains("7-zip")
+        || nl.contains("anydesk")
+        || nl.contains("teamviewer")
+        || nl.contains("anymirror")
+        || nl.contains("diskgenius")
+        || nl.contains("easeus")
+        || nl.contains("duplicate")
+        || nl.contains("file magic")
+        || nl.contains("ssdfresh")
+        || nl.contains("unlocker")
+        || nl.contains("wise")
+        || nl.contains("hwinfo")
+        || nl.contains("process explorer")
+        || nl.contains("intel")
+        || nl.contains("logi")
+        || nl.contains("samsung")
+        || nl.contains("shareit")
+        || nl.contains("anyshare")
+        || nl.contains("江南")
+        || nl.contains("apple")
+        || nl.contains("multipoint")
+        || nl.contains("leobog")
+        || nl.contains("smooth")
+    {
+        return "Utilities & Devices";
+    }
+
+    "Other"
+}
+
+fn grouped<'a>(apps: &[&'a smooth_platform::apps::App]) -> Vec<(String, Vec<&'a smooth_platform::apps::App>)> {
+    let mut map: std::collections::BTreeMap<&'static str, Vec<&'a smooth_platform::apps::App>> = std::collections::BTreeMap::new();
+    for &app in apps {
+        map.entry(app_umbrella(app)).or_default().push(app);
+    }
+    let mut other: Vec<&'a smooth_platform::apps::App> = map.remove("Other").unwrap_or_default();
+    let mut out: Vec<(String, Vec<&'a smooth_platform::apps::App>)> = Vec::new();
+    for (k, mut v) in map {
+        if v.len() >= 2 {
+            v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            out.push((k.into(), v));
+        } else {
+            other.extend(v);
+        }
+    }
+    other.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    if !other.is_empty() {
+        out.push(("Other".into(), other));
+    }
+    out
+}
+
+fn groups_height(groups: &[(String, Vec<&smooth_platform::apps::App>)], cols: usize) -> f32 {
+    groups.iter().map(|(_, v)| 12.0 + 36.0 + v.len().div_ceil(cols) as f32 * TILE + 10.0).sum()
+}
 fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
@@ -142,7 +370,15 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    ui.out.body = Some((a, list_height(st)));
+    let body_h = if st.cfg.search.apps_as == AppsAs::List {
+        list_height(st)
+    } else {
+        let groups = grouped(&listed(st));
+        pins_height(st, usize::MAX)
+            + files_height(st)
+            + if groups.is_empty() { 0.0 } else { HEADING + groups_height(&groups, cols(st, false)) }
+    };
+    ui.out.body = Some((a, body_h));
 
     // From the right. The first one behind a menu, so that no single click turns the computer off.
     let mut buttons =
@@ -372,22 +608,44 @@ pub fn body(ui: &mut Ui) {
     if listed(st).is_empty() {
         return;
     }
-    let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
-    let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
-    let az = top.cut_right(w).center(w, 24.0);
-    ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
-    ui.center(AZ, az, 12.0, 600, c.dim);
-    ui.text(tr("All apps"), top, 13.0, 600, c.dim);
     if st.cfg.search.apps_as == AppsAs::List {
+        let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
+        let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
+        let az = top.cut_right(w).center(w, 24.0);
+        ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
+        ui.center(AZ, az, 12.0, 600, c.dim);
+        ui.text(tr("All apps"), top, 13.0, 600, c.dim);
         return list(ui, a);
     }
     let cols = cols(st, false);
-    for row in listed(st).chunks(cols) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
-            let q = r.inset(4.0, 3.0);
-            ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
-            app_icon(ui, tile_icon(q), &app.id);
-            tile_name(ui, r, &app.name);
+    let groups = grouped(&listed(st));
+    if !groups.is_empty() {
+        ui.text(tr("All apps"), a.cut_top(HEADING).inset(6.0, 0.0), 13.0, 600, c.dim);
+    }
+    for (gname, gapps) in groups {
+        a.cut_top(12.0);
+        let rows = gapps.len().div_ceil(cols) as f32;
+        let box_h = 36.0 + rows * TILE + 10.0;
+        let mut box_r = a.cut_top(box_h);
+        ui.p.fill(box_r, 14.0, c.track);
+        ui.p.stroke(box_r, 14.0, 1.0, c.line);
+        let mut hdr = box_r.cut_top(36.0).inset(14.0, 0.0);
+        let pill = rect(hdr.x, hdr.cy() - 6.0, 3.0, 12.0);
+        ui.p.fill(pill, 1.5, c.accent);
+        hdr.cut_left(10.0);
+        let cnt = format!("{}", gapps.len());
+        let bw = (ui.p.measure(&cnt, 11.0, 600) + 14.0).max(24.0);
+        let badge = hdr.cut_right(bw).center(bw, 20.0);
+        ui.p.fill(badge, 10.0, c.track);
+        ui.center(&cnt, badge, 11.0, 600, c.dim);
+        ui.text(&gname, hdr, 12.5, 600, c.text);
+        for row in gapps.chunks(cols) {
+            for (app, r) in row.iter().zip(box_r.cut_top(TILE).columns(cols, 0.0)) {
+                let q = r.inset(4.0, 3.0);
+                ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+                app_icon(ui, tile_icon(q), &app.id);
+                tile_name(ui, r, &app.name);
+            }
         }
     }
 }

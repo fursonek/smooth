@@ -573,16 +573,67 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 });
             }
             let shown = symbols(st);
-            if !shown.is_empty() {
-                let words = status(st);
+            let any_privacy = !st.in_use.location.is_empty()
+                || !st.in_use.screen.is_empty()
+                || !st.in_use.microphone.is_empty()
+                || !st.in_use.camera.is_empty();
+            let has_quiet = st.cfg.alerts.do_not_disturb;
+            let has_timer = st.timer.as_ref().is_some_and(|t| t.paused.is_none());
+            if !shown.is_empty() || any_privacy || has_quiet || has_timer {
+                let mut words = status(st);
+                if !st.in_use.location.is_empty() { words.insert(0, "Location".into()); }
+                if !st.in_use.screen.is_empty() { words.insert(0, "Screen capture".into()); }
+                if has_quiet { words.push("Quiet".into()); }
+                if has_timer { words.push("Timer".into()); }
                 chunk(f, tr("Quick settings"), words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                    for (n, s) in shown.iter().enumerate() {
-                        if n > 0 {
-                            f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
+                    if any_privacy {
+                        let pill_start = f.x;
+                        f.gap(6.0);
+                        if !st.in_use.location.is_empty() {
+                            f.icon(g::PLACE, 13.5, smooth_core::color::rgb(0x60a5fa));
+                            f.gap(5.0);
                         }
+                        if !st.in_use.screen.is_empty() {
+                            f.icon(g::CAST, 13.5, c.bad);
+                            f.gap(5.0);
+                        }
+                        if !st.in_use.microphone.is_empty() {
+                            f.icon(g::MIC, 13.0, c.warn);
+                            f.gap(5.0);
+                        }
+                        if !st.in_use.camera.is_empty() {
+                            f.icon(g::CAMERA, 13.0, c.good);
+                            f.gap(5.0);
+                        }
+                        f.gap(1.0);
+                        let pill_w = f.x - pill_start;
+                        let pill_r = rect(pill_start, (f.h - 22.0) * 0.5, pill_w, 22.0);
+                        if let Some(ui) = &mut f.ui {
+                            let bg = if c.dark { Color::WHITE.alpha(0.11) } else { Color::BLACK.alpha(0.08) };
+                            ui.p.fill(pill_r, 8.0, bg);
+                        }
+                        if !shown.is_empty() || has_quiet || has_timer {
+                            f.gap(8.0);
+                        }
+                    }
+                    if has_quiet {
+                        f.icon(g::MOON, 13.0, smooth_core::color::rgb(0xa78bfa));
+                        f.gap(7.0);
+                    }
+                    if has_timer {
+                        f.icon(g::TIMER, 13.0, c.accent);
+                        f.gap(7.0);
+                    }
+                    let mut first_std = true;
+                    for s in &shown {
+                        if matches!(s, Symbol::Microphone | Symbol::Camera) {
+                            continue;
+                        }
+                        if !first_std {
+                            f.gap(8.0);
+                        }
+                        first_std = false;
                         match (s, &st.battery) {
-                            (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
-                            (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
                             // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
                             (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
                             (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),

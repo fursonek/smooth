@@ -175,24 +175,24 @@ impl Palette {
         let strength = strength.clamp(0.3, 0.95);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
         if dark {
-            let base = Color::from_hsl(h, 0.16, 0.075);
-            let deep = Color::from_hsl(h, 0.20, 0.055);
+            let base = Color::from_hsl(h, 0.10, 0.055);
+            let deep = Color::from_hsl(h, 0.14, 0.035);
             Self {
                 dark,
                 text: rgb(0xf6f6f8),
-                dim: Color::WHITE.alpha(0.66),
+                dim: Color::WHITE.alpha(0.68),
                 faint: Color::WHITE.alpha(0.48),
-                card: Color::WHITE.alpha(0.065),
-                track: Color::WHITE.alpha(0.12),
-                well: Color::WHITE.alpha(0.065),
-                raised: Color::WHITE.alpha(0.17),
-                glow: Color::WHITE.alpha(0.065),
-                line: Color::WHITE.alpha(0.09),
+                card: Color::WHITE.alpha(0.085),
+                track: Color::WHITE.alpha(0.14),
+                well: Color::WHITE.alpha(0.075),
+                raised: Color::WHITE.alpha(0.19),
+                glow: Color::WHITE.alpha(0.08),
+                line: Color::WHITE.alpha(0.12),
                 accent,
                 on_accent,
                 tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
-                solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: (Color::WHITE.alpha(0.16), Color::WHITE.alpha(0.048)),
+                solid: Color::from_hsl(h, 0.10, 0.08),
+                rim: (Color::WHITE.alpha(0.28), Color::WHITE.alpha(0.084)),
                 edge: None,
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
