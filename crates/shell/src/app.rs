@@ -12,7 +12,7 @@ use crate::views::{self, bar, topic};
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Maker, Phase};
-use smooth_core::blink::{Blinks, REST};
+use smooth_core::blink::{Blinks, Flashes, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
     Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
@@ -291,6 +291,7 @@ pub struct App {
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
     blinks: Blinks<(isize, u32)>,
+    flashing: Flashes<isize>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Another program's file or text hangs on it, over our windows.
@@ -499,6 +500,7 @@ impl App {
             agents: Default::default(),
             unanswered: None,
             blinks: Default::default(),
+            flashing: Default::default(),
             hover: None,
             edge: None,
             dropping: false,
@@ -1342,11 +1344,15 @@ impl App {
             return;
         }
         if code == FLASH {
-            if h != self.st.active && self.st.attention.insert(h) {
-                self.dirty |= topic::APPS;
-                if let Some(id) = self.st.owner.get(&h).cloned() {
-                    self.poke(&self.st.icon_of(&id, h), Poke::Hop(LEAP));
-                    self.flashes(&id);
+            if h != self.st.active {
+                // It may still be amber from the message before.
+                let anew = self.flashing.lit(h, Instant::now());
+                if self.st.attention.insert(h) || anew {
+                    self.dirty |= topic::APPS;
+                    if let Some(id) = self.st.owner.get(&h).cloned() {
+                        self.poke(&self.st.icon_of(&id, h), Poke::Hop(LEAP));
+                        self.flashes(&id);
+                    }
                 }
             }
             return;
