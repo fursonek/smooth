@@ -1265,6 +1265,13 @@ impl App {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Settings(_) => Some(Field::Find),
+            What::Widget(Island::Gemini) => Some(if !self.st.gemini.has_key {
+                Field::GeminiKey
+            } else if self.st.cfg.gemini.active_model().is_none() {
+                Field::GeminiModel
+            } else {
+                Field::GeminiPrompt
+            }),
             _ => None,
         }
     }
@@ -1334,8 +1341,8 @@ impl App {
             VK_A if ctrl => t.select_all(),
             VK_C | VK_X | VK_INSERT if ctrl => {
                 let s = t.selected();
-                // A password is never copied out.
-                if !s.is_empty() && f != Field::WifiPassword {
+                // A password or API key is never copied out.
+                if !s.is_empty() && !matches!(f, Field::WifiPassword | Field::GeminiKey) {
                     clipboard::write(host, &clipboard::Clip::Text(s));
                     if k == VK_X {
                         t.insert("");
@@ -1467,6 +1474,12 @@ impl App {
                         self.set_field(None);
                         self.forget_password();
                         self.dirty |= topic::VIEW;
+                    }
+                    Some(Field::GeminiKey) if !self.st.draft(Field::GeminiKey).is_empty() => {
+                        self.st.drafts.remove(&Field::GeminiKey);
+                        self.st.gemini.show_key = false;
+                        self.set_field(None);
+                        self.dirty |= topic::GEMINI | topic::EDIT;
                     }
                     _ => self.close(true),
                 }
@@ -1808,6 +1821,7 @@ impl App {
             }
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
+            Key::Gemini => toggle(self, What::Widget(Island::Gemini), false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {

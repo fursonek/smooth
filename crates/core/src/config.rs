@@ -221,6 +221,7 @@ pub enum Island {
     Disk,
     Network,
     Ai,
+    Gemini,
     Github,
     ScreenTime,
     Wallpaper,
@@ -240,6 +241,7 @@ impl Island {
         Island::Disk,
         Island::Network,
         Island::Ai,
+        Island::Gemini,
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
@@ -332,6 +334,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub gemini: GeminiCfg,
     pub tools: Tools,
 }
 
@@ -685,7 +688,7 @@ impl Bar {
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
-                let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
+                let row = widgets().filter(|i| !matches!(i, Ai | Gemini)).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| matches!(i, Ai | Gemini)));
                 (vec![], row.collect(), [ShowDesktop].into_iter().filter(is).collect())
             }
             Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
@@ -1052,6 +1055,44 @@ pub struct Feeds {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct GeminiCfg {
+    /// Active Gemini model ID configured by the user.
+    pub model: String,
+    /// User's favorite Gemini model IDs shown in the chat switcher.
+    pub models: Vec<String>,
+    /// Show a notification in the pill when Gemini finishes replying while the panel is closed.
+    pub notify: bool,
+    /// Optional global keyboard shortcut to toggle the Gemini chat panel (e.g. `Ctrl+Alt+G`).
+    pub shortcut: String,
+}
+impl Default for GeminiCfg {
+    fn default() -> Self {
+        Self { model: String::new(), models: vec![], notify: true, shortcut: String::new() }
+    }
+}
+impl GeminiCfg {
+    pub fn active_model(&self) -> Option<&str> {
+        crate::gemini::sanitize_model(&self.model).or_else(|| self.models.iter().find_map(|m| crate::gemini::sanitize_model(m)))
+    }
+    pub fn add_model(&mut self, raw: &str) -> bool {
+        let Some(id) = crate::gemini::sanitize_model(raw) else { return false };
+        let id = id.to_string();
+        if !self.models.iter().any(|m| m == &id) {
+            self.models.push(id.clone());
+        }
+        self.model = id;
+        true
+    }
+    pub fn remove_model(&mut self, id: &str) {
+        self.models.retain(|m| m != id);
+        if self.model == id {
+            self.model = self.models.first().cloned().unwrap_or_default();
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
@@ -1131,7 +1172,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai, Gemini],
             left: vec![],
             right: vec![],
             locked: false,
@@ -1382,6 +1423,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            gemini: section(&t, "gemini"),
             tools: section(&t, "tools"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
@@ -1491,6 +1533,27 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gemini_cfg_manages_user_favorite_models() {
+        let mut g = GeminiCfg::default();
+        assert_eq!(g.active_model(), None);
+        assert!(!g.add_model("bad model/id"));
+        assert!(g.add_model("  gemini-2.5-flash  "));
+        assert_eq!(g.active_model(), Some("gemini-2.5-flash"));
+        assert!(g.add_model("gemini-2.5-pro"));
+        assert_eq!(g.models, ["gemini-2.5-flash", "gemini-2.5-pro"]);
+        assert_eq!(g.active_model(), Some("gemini-2.5-pro"));
+        // Adding duplicate selects it without duplicating.
+        assert!(g.add_model("gemini-2.5-flash"));
+        assert_eq!(g.models, ["gemini-2.5-flash", "gemini-2.5-pro"]);
+        assert_eq!(g.active_model(), Some("gemini-2.5-flash"));
+        // Removing active falls back to the next remaining model.
+        g.remove_model("gemini-2.5-flash");
+        assert_eq!(g.models, ["gemini-2.5-pro"]);
+        assert_eq!(g.active_model(), Some("gemini-2.5-pro"));
+        g.remove_model("gemini-2.5-pro");
+        assert_eq!(g.active_model(), None);
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();
@@ -1750,17 +1813,17 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Gemini, Github, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai, Gemini][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai, Gemini][..], &[][..]));
     }
     #[test]
     fn a_bar_on_some_screens() {

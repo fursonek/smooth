@@ -314,6 +314,24 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let line = |(which, label): (Detail, &str)| i(if now == which { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.ai.detail = which)));
             super::settings::details().map(line).into()
         }
+        Menu::GeminiModel => {
+            let active = st.cfg.gemini.active_model();
+            let mut v: Vec<Option<Item>> = st
+                .cfg
+                .gemini
+                .models
+                .iter()
+                .map(|m| {
+                    let to = m.clone();
+                    i(if active == Some(m.as_str()) { g::CHECK } else { NONE }, m, Act::Set(std::rc::Rc::new(move |c| c.gemini.model = to.clone())))
+                })
+                .collect();
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.push(i(g::ADD, tr("Add a model…"), Act::Open(What::Settings(Page::Ai))));
+            v
+        }
         Menu::Power => {
             let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
             if st.can_hibernate {
@@ -396,7 +414,7 @@ fn letters(ui: &mut Ui) {
 /// So much of a list without end is seen at once. The half row says that there is more.
 const SEEN: f32 = 10.5 * ROW;
 fn scrolls(m: &Menu) -> bool {
-    *m == Menu::Fonts
+    matches!(m, Menu::Fonts | Menu::GeminiModel)
 }
 /// The languages are read down one column after the other, so that all of them are seen at once.
 fn columns(m: &Menu) -> usize {

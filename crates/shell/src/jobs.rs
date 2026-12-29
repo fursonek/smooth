@@ -40,6 +40,7 @@ pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
+pub static GEMINI: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
@@ -139,6 +140,9 @@ pub enum Msg {
     Loaded(Option<Box<Config>>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    GeminiChunk(u64, String),
+    GeminiDone(u64),
+    GeminiError(u64, String),
 }
 
 /// A way back to the interface's thread, which it wakes up.
@@ -170,6 +174,40 @@ impl Link {
         let me = Mutex::new(self.clone());
         Arc::new(move |v| me.lock().unwrap().send(wrap(v)))
     }
+}
+
+/// Streams a reply from the Gemini API and sends deltas back as they arrive.
+pub fn gemini_ask(link: &Link, turn: u64, cancel: Arc<AtomicBool>, api_key: String, model: String, messages: Vec<smooth_core::gemini::Message>) {
+    let link = link.clone();
+    thread("gemini", move || {
+        let Some(url) = smooth_core::gemini::request_url(&model) else {
+            link.send(Msg::GeminiError(turn, "Invalid model ID".into()));
+            return;
+        };
+        let body = smooth_core::gemini::request_body(&messages);
+        let headers = [("x-goog-api-key", api_key.as_str())];
+        let mut parser = smooth_core::gemini::SseParser::new();
+        let res = os::web::post_stream(&url, &headers, body.as_bytes(), &cancel, |chunk| {
+            for delta in parser.push(chunk) {
+                link.send(Msg::GeminiChunk(turn, delta));
+            }
+        });
+        match res {
+            Ok(()) => {
+                for delta in parser.finish() {
+                    link.send(Msg::GeminiChunk(turn, delta));
+                }
+                link.send(Msg::GeminiDone(turn));
+            }
+            Err(os::web::StreamError::Cancelled) => {}
+            Err(os::web::StreamError::Http(code, bytes)) => {
+                link.send(Msg::GeminiError(turn, smooth_core::gemini::parse_error(code, &bytes)));
+            }
+            Err(os::web::StreamError::Transport(err)) => {
+                link.send(Msg::GeminiError(turn, err));
+            }
+        }
+    });
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.

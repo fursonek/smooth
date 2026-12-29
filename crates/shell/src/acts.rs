@@ -746,6 +746,19 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
+            Act::GeminiSend => self.gemini_send(),
+            Act::GeminiStop => self.gemini_stop(),
+            Act::GeminiClear => self.gemini_clear(),
+            Act::GeminiToggleKey => {
+                self.st.gemini.show_key ^= true;
+                self.dirty |= topic::GEMINI | topic::EDIT;
+            }
+            Act::GeminiForgetKey => self.gemini_forget_key(),
+            Act::GeminiCopy(i) => {
+                if let Some(text) = self.st.gemini.messages.get(i).map(|m| m.text.clone()) {
+                    let _ = self.copy(&text);
+                }
+            }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
@@ -1081,6 +1094,10 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
+            Field::GeminiPrompt => self.gemini_send(),
+            Field::GeminiKey => self.gemini_save_key(&text),
+            Field::GeminiModel => self.gemini_add_model(&text),
+            Field::GeminiShortcut => self.gemini_set_shortcut(&text),
             Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
         }
     }

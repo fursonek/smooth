@@ -116,6 +116,8 @@ pub enum Menu {
     Reset(Page),
     /// How much of the limits is on the bar.
     Limits,
+    /// Model choices for the Gemini chat panel.
+    GeminiModel,
     Stash(u64),
     /// Whoever sent a notification, or only flashed.
     Sender(String, bool),
@@ -185,6 +187,10 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    GeminiPrompt,
+    GeminiKey,
+    GeminiModel,
+    GeminiShortcut,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -393,6 +399,12 @@ pub enum Act {
     KeepSettings,
     LoadSettings,
     Claude(Claude),
+    GeminiSend,
+    GeminiStop,
+    GeminiClear,
+    GeminiToggleKey,
+    GeminiForgetKey,
+    GeminiCopy(usize),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -487,6 +499,19 @@ pub enum To {
     Timer(bool),
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
+    /// A finished reply from Gemini.
+    Gemini,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GeminiState {
+    pub messages: Vec<smooth_core::gemini::Message>,
+    pub has_key: bool,
+    pub key_from_env: bool,
+    pub show_key: bool,
+    pub busy: bool,
+    pub turn: u64,
+    pub unread: bool,
 }
 
 /// What is known about new versions.
@@ -793,6 +818,7 @@ pub struct State {
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+    pub gemini: GeminiState,
 }
 
 /// A screen, as the settings list it.
@@ -972,6 +998,7 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+            gemini: Default::default(),
         }
     }
     /// Whether things move, or are where they belong at once.
@@ -1032,7 +1059,7 @@ impl State {
     }
     /// Whether dots stand for what is typed here.
     pub fn masked(&self, f: Field) -> bool {
-        f == Field::WifiPassword && !self.wifi_show
+        (f == Field::WifiPassword && !self.wifi_show) || (f == Field::GeminiKey && !self.gemini.show_key)
     }
     /// The time at `secs` as the bar shows it.
     pub fn bar_clock(&self, secs: i64) -> String {
@@ -1613,10 +1640,10 @@ pub mod tests {
         st.cfg.bar.on_screen("tv", |s| (s.hide, s.without) = (Some(Hide::Always), vec![Island::Status]));
         st.only = Some("tv".into());
         assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
-        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (7, 6));
+        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (8, 7));
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
-        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));
+        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 8, None));
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {

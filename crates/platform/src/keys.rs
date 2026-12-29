@@ -39,6 +39,8 @@ pub enum Key {
     Mute,
     /// Keys that may have changed the language of the keyboard, or how its input method writes.
     Language,
+    /// Configured global shortcut to toggle the Gemini chat panel.
+    Gemini,
     /// Caps Lock, or Num Lock with `true`, was pressed and is on from now, or off.
     Lock(bool, bool),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
@@ -61,6 +63,8 @@ pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 /// Whether anybody wants to know of `Key::Lock`.
 pub static LOCKS: AtomicBool = AtomicBool::new(false);
+/// Packed Gemini toggle shortcut (`vk | ctrl<<16 | alt<<17 | shift<<18 | win<<19`); 0 when unset.
+pub static GEMINI: AtomicU32 = AtomicU32::new(0);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -146,6 +150,7 @@ struct On {
     clips: bool,
     search: bool,
     notes: bool,
+    gemini: u32,
     switching: bool,
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
     above_tab: bool,
@@ -336,6 +341,23 @@ impl Machine {
             // Holding the key does not close one after the other.
             return Verdict { swallow: true, mask: false, key: (down && !(was && k == VK_DELETE)).then_some(Key::SwitchKey(k.0)) };
         }
+        if !on.switching && on.gemini != 0 {
+            let g_vk = (on.gemini & 0xFFFF) as u16;
+            let g_ctrl = (on.gemini >> 16) & 1 != 0;
+            let g_alt = (on.gemini >> 17) & 1 != 0;
+            let g_shift = (on.gemini >> 18) & 1 != 0;
+            let g_win = (on.gemini >> 19) & 1 != 0;
+            let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            if vk == g_vk && ctrl == g_ctrl && self.alt == g_alt && self.shift == g_shift && self.win == g_win {
+                if self.win {
+                    self.kept = true;
+                }
+                if self.alt {
+                    self.alt_kept = true;
+                }
+                return Verdict { swallow: true, mask: down && !was && (self.win || self.alt), key: (down && !was).then_some(Key::Gemini) };
+            }
+        }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
@@ -517,6 +539,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     clips: CLIPS.load(Relaxed),
                     search: SEARCH.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    gemini: GEMINI.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // By its place on the keyboard.
                     above_tab: k.scanCode == 0x29 && !k.flags.contains(LLKHF_EXTENDED) && SAME_APP.load(Relaxed),
@@ -625,8 +648,21 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+    const ALL: On = On {
+        win_only: false,
+        win: true,
+        their_start: false,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        search: true,
+        notes: true,
+        gemini: 0,
+        switching: false,
+        above_tab: false,
+        deaf: false,
+        locked: false,
+    };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -1274,5 +1310,27 @@ mod tests {
             }
         }
         assert_eq!(type_keys(Order::NoRemap, &chord(&[LWIN])), (vec![Key::Win], 0));
+    }
+    #[test]
+    fn gemini_shortcut_matches_exact_modifiers_and_masks_win_or_alt() {
+        const G: u16 = 0x47;
+        // Ctrl+Alt+G: emits once on press, ignores repeat, swallows release, masks Alt.
+        let ctrl_alt_g = On { gemini: G as u32 | (1 << 16) | (1 << 17), ..ALL };
+        let v = run(&mut Machine::default(), &ctrl_alt_g, &[(VK_LCONTROL.0, true), (ALT, true), (G, true), (G, true), (G, false), (ALT, false), (VK_LCONTROL.0, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::Gemini) });
+        assert_eq!(v[3], Verdict { swallow: true, mask: false, key: None });
+        assert!(v[4].swallow);
+        assert!(v[5].mask);
+
+        // Win+Shift+G: emits Gemini, masks Win so releasing Win does not open Start.
+        let win_shift_g = On { gemini: G as u32 | (1 << 18) | (1 << 19), ..ALL };
+        let v = run(&mut Machine::default(), &win_shift_g, &[(LWIN, true), (VK_LSHIFT.0, true), (G, true), (G, false), (VK_LSHIFT.0, false), (LWIN, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::Gemini) });
+        assert!(v[3].swallow);
+        assert_eq!(v[5].key, None);
+
+        // Non-matching modifiers pass through untouched.
+        let v = run(&mut Machine::default(), &ctrl_alt_g, &[(ALT, true), (G, true), (G, false), (ALT, false)]);
+        assert!(v.iter().all(|x| *x == Verdict::default()));
     }
 }

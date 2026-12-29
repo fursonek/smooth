@@ -147,6 +147,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            Island::Gemini if upright || st.gemini.unread || st.gemini.busy => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
@@ -224,6 +225,15 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                 .collect();
             all.join(comma())
         }
+        Island::Gemini => {
+            if st.gemini.busy {
+                tr("Thinking…").into()
+            } else if st.gemini.unread {
+                tr("New reply").into()
+            } else {
+                st.cfg.gemini.active_model().unwrap_or("Gemini").into()
+            }
+        }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
@@ -256,6 +266,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
+        Island::Gemini => Some(("Gemini".into(), Act::Toggle(What::Widget(Island::Gemini)))),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
@@ -950,6 +961,31 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
             f.gap(5.0);
             return;
+        }
+        Island::Gemini if f.down => {
+            let col = if st.gemini.busy || st.gemini.unread { c.accent } else { c.text };
+            f.gap(3.0);
+            f.add(20.0, |ui, r| super::marks::draw(ui.p, "gemini", r.center(15.0, 15.0), col));
+            if st.gemini.busy || st.gemini.unread {
+                f.gap(2.0);
+                f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.0, c.accent));
+            }
+            f.gap(3.0);
+            return;
+        }
+        Island::Gemini => {
+            let col = if st.gemini.busy || st.gemini.unread { c.accent } else { c.text };
+            f.add(16.0, |ui, r| super::marks::draw(ui.p, "gemini", r.center(15.0, 15.0), col));
+            f.gap(7.0);
+            if st.gemini.busy {
+                f.text(tr("Thinking…"), 12.5, 600, c.accent);
+            } else {
+                f.text("Gemini", 13.0, 600, c.text);
+            }
+            if st.gemini.unread && !st.gemini.busy {
+                f.gap(6.0);
+                f.add(7.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
+            }
         }
         _ => {}
     }

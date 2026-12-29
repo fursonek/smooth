@@ -16,6 +16,7 @@ use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
     Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Zone,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -34,7 +35,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
@@ -191,6 +194,7 @@ pub struct Unsaved {
     pub stash: bool,
     pub screen: bool,
     pub habits: bool,
+    pub gemini: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -406,6 +410,9 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    gemini_key: String,
+    gemini_cancel: Option<Arc<AtomicBool>>,
+    pub gemini_scroll: bool,
     quit: bool,
 }
 
@@ -449,6 +456,18 @@ impl App {
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
+        let gemini_history: smooth_core::gemini::History = store::load_with(&file(smooth_core::gemini::HISTORY_FILE), vault::unseal);
+        st.gemini.messages = gemini_history.messages;
+        let saved_key = vault::read(file(smooth_core::gemini::KEY_FILE)).ok().and_then(|b| String::from_utf8(b).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let (gemini_key, key_from_env) = match saved_key {
+            Some(k) => (k, false),
+            None => match std::env::var("GEMINI_API_KEY").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                Some(k) => (k, true),
+                None => (String::new(), false),
+            },
+        };
+        st.gemini.has_key = !gemini_key.is_empty();
+        st.gemini.key_from_env = key_from_env;
         st.contrast = util::contrast();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -565,6 +584,9 @@ impl App {
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            gemini_key,
+            gemini_cancel: None,
+            gemini_scroll: false,
             quit: false,
         };
         a.tidy();
@@ -747,6 +769,14 @@ impl App {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
                     let what = s.what.clone();
                     s.page.reveal(cx, &what)
+                });
+            }
+        }
+        if std::mem::take(&mut self.gemini_scroll) && self.panel() == Some(&What::Widget(Island::Gemini)) {
+            if let Some((n, slot)) = self.front() {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                    let what = s.what.clone();
+                    s.page.scroll_bottom(cx, &what)
                 });
             }
         }
@@ -1969,6 +1999,62 @@ impl App {
                 self.after(Tick::Drives, 500);
             }
             Msg::Recycled(what) => self.say(tr("Moved to the Recycle Bin"), &what),
+            Msg::GeminiChunk(turn, delta) => {
+                if turn == self.st.gemini.turn && self.st.gemini.busy {
+                    if let Some(last) = self.st.gemini.messages.last_mut().filter(|m| m.role == smooth_core::gemini::Role::Model) {
+                        last.text.push_str(&delta);
+                    } else {
+                        self.st.gemini.messages.push(smooth_core::gemini::Message { role: smooth_core::gemini::Role::Model, text: delta, at: util::now() });
+                    }
+                    if self.panel() == Some(&What::Widget(Island::Gemini)) {
+                        self.gemini_scroll = true;
+                    }
+                    self.dirty |= topic::GEMINI;
+                }
+            }
+            Msg::GeminiDone(turn) => {
+                if turn == self.st.gemini.turn && self.st.gemini.busy {
+                    self.st.gemini.busy = false;
+                    self.gemini_cancel = None;
+                    if self.st.gemini.messages.last().is_some_and(|m| m.role == smooth_core::gemini::Role::Model && m.text.is_empty()) {
+                        self.st.gemini.messages.pop();
+                    }
+                    self.unsaved.gemini = true;
+                    self.after(Tick::Save, 500);
+                    if self.panel() == Some(&What::Widget(Island::Gemini)) {
+                        self.st.gemini.unread = false;
+                        self.gemini_scroll = true;
+                    } else {
+                        self.st.gemini.unread = true;
+                        let reply = self.st.gemini.messages.last().filter(|m| m.role == smooth_core::gemini::Role::Model && !m.text.is_empty()).map(|m| m.text.clone());
+                        if let Some(text) = reply {
+                            self.gemini_notify(&smooth_core::gemini::preview(&text));
+                        }
+                    }
+                    self.dirty |= topic::GEMINI;
+                }
+            }
+            Msg::GeminiError(turn, err) => {
+                if turn == self.st.gemini.turn && self.st.gemini.busy {
+                    self.st.gemini.busy = false;
+                    self.gemini_cancel = None;
+                    let msg = smooth_core::gemini::Message { role: smooth_core::gemini::Role::Error, text: err.clone(), at: util::now() };
+                    if self.st.gemini.messages.last().is_some_and(|m| m.role == smooth_core::gemini::Role::Model && m.text.is_empty()) {
+                        *self.st.gemini.messages.last_mut().unwrap() = msg;
+                    } else {
+                        self.st.gemini.messages.push(msg);
+                    }
+                    self.unsaved.gemini = true;
+                    self.after(Tick::Save, 500);
+                    if self.panel() == Some(&What::Widget(Island::Gemini)) {
+                        self.gemini_scroll = true;
+                    } else {
+                        self.st.gemini.unread = true;
+                        self.gemini_notify(&err);
+                    }
+                    self.dirty |= topic::GEMINI;
+                }
+            }
         }
     }
 
@@ -2260,7 +2346,9 @@ impl App {
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        let gemini = if on { smooth_core::gemini::Shortcut::parse(&self.st.cfg.gemini.shortcut).map_or(0, |s| s.pack()) } else { 0 };
+        keys::GEMINI.store(gemini, Relaxed);
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks || gemini != 0) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2827,6 +2915,23 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Gemini) => {
+                self.st.gemini.unread = false;
+                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Gemini) {
+                    self.st.toast = None;
+                    self.dirty |= topic::NOTES | topic::PILL;
+                }
+                let f = if !self.st.gemini.has_key {
+                    Field::GeminiKey
+                } else if self.st.cfg.gemini.active_model().is_none() {
+                    Field::GeminiModel
+                } else {
+                    Field::GeminiPrompt
+                };
+                self.set_field(Some(f));
+                self.gemini_scroll = true;
+                self.dirty |= topic::GEMINI;
+            }
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -2868,6 +2973,8 @@ impl App {
         self.set_field(None);
         self.st.start_folder = None;
         self.forget_password();
+        self.st.drafts.remove(&Field::GeminiKey);
+        self.st.gemini.show_key = false;
         self.st.only = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
@@ -3524,7 +3631,7 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
-        } else if was.pill.changes != now.pill.changes {
+        } else if was.pill.changes != now.pill.changes || was.gemini.shortcut != now.gemini.shortcut {
             self.take_keys();
         }
         if !now.alerts.shots || !now.feeds.clipboard {
@@ -3672,6 +3779,10 @@ impl App {
         if u.habits {
             ok &= to.save(file(HABITS), &st.habits).is_ok();
         }
+        if u.gemini {
+            let h = smooth_core::gemini::History { messages: st.gemini.messages.clone() };
+            ok &= serde_json::to_vec(&h).is_ok_and(|b| to.write(file(smooth_core::gemini::HISTORY_FILE), b, vault::seal).is_ok());
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -3688,6 +3799,7 @@ impl App {
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
+            Some(smooth_core::gemini::HISTORY_FILE) => u.gemini = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);
@@ -3696,6 +3808,156 @@ impl App {
     pub fn save_now(&mut self) {
         self.save();
         self.writer.finish();
+    }
+
+    pub fn gemini_save_key(&mut self, raw: &str) {
+        let key = raw.trim();
+        if key.is_empty() {
+            return;
+        }
+        let sealed = vault::seal(key.as_bytes().to_vec());
+        if store::write_atomic(&file(smooth_core::gemini::KEY_FILE), &sealed).is_err() {
+            self.say(tr("That did not work"), tr("Could not save API key"));
+            return;
+        }
+        self.gemini_key = key.to_string();
+        self.st.gemini.has_key = true;
+        self.st.gemini.key_from_env = false;
+        self.st.gemini.show_key = false;
+        self.st.drafts.remove(&Field::GeminiKey);
+        if self.st.cfg.bar.zone(Island::Gemini).is_none() {
+            self.set(|c| c.bar.put(Island::Gemini, Some(Zone::Middle)));
+        }
+        if self.panel() == Some(&What::Widget(Island::Gemini)) {
+            let next = if self.st.cfg.gemini.active_model().is_none() { Field::GeminiModel } else { Field::GeminiPrompt };
+            self.set_field(Some(next));
+        }
+        self.dirty |= topic::GEMINI | topic::EDIT | topic::VIEW;
+    }
+
+    pub fn gemini_forget_key(&mut self) {
+        let _ = std::fs::remove_file(file(smooth_core::gemini::KEY_FILE));
+        match std::env::var("GEMINI_API_KEY").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            Some(k) => {
+                self.gemini_key = k;
+                self.st.gemini.has_key = true;
+                self.st.gemini.key_from_env = true;
+            }
+            None => {
+                self.gemini_key.clear();
+                self.st.gemini.has_key = false;
+                self.st.gemini.key_from_env = false;
+            }
+        }
+        self.st.gemini.show_key = false;
+        self.dirty |= topic::GEMINI | topic::VIEW;
+    }
+
+    pub fn gemini_add_model(&mut self, raw: &str) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Some(id) = smooth_core::gemini::sanitize_model(trimmed).map(str::to_string) else {
+            self.say(tr("Invalid model ID"), trimmed);
+            return;
+        };
+        self.set(|c| {
+            c.gemini.add_model(&id);
+        });
+        self.st.drafts.remove(&Field::GeminiModel);
+        if self.panel() == Some(&What::Widget(Island::Gemini)) {
+            self.set_field(Some(Field::GeminiPrompt));
+        } else {
+            self.set_field(None);
+        }
+        self.dirty |= topic::GEMINI | topic::EDIT | topic::VIEW;
+    }
+
+    pub fn gemini_set_shortcut(&mut self, raw: &str) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            self.set(|c| c.gemini.shortcut.clear());
+            self.st.drafts.remove(&Field::GeminiShortcut);
+            self.set_field(None);
+            return;
+        }
+        let Some(sc) = smooth_core::gemini::Shortcut::parse(trimmed) else {
+            self.say(tr("Invalid shortcut"), trimmed);
+            return;
+        };
+        let formatted = sc.format();
+        self.set(|c| c.gemini.shortcut = formatted);
+        self.st.drafts.remove(&Field::GeminiShortcut);
+        self.set_field(None);
+        self.dirty |= topic::VIEW;
+    }
+
+    pub fn gemini_send(&mut self) {
+        let prompt = self.st.draft(Field::GeminiPrompt).trim().to_string();
+        let Some(model) = self.st.cfg.gemini.active_model().map(str::to_string) else {
+            return;
+        };
+        if prompt.is_empty() || !self.st.gemini.has_key || self.st.gemini.busy {
+            return;
+        }
+        self.st.drafts.insert(Field::GeminiPrompt, TextBox::default());
+        let now = util::now();
+        self.st.gemini.messages.push(smooth_core::gemini::Message { role: smooth_core::gemini::Role::User, text: prompt, at: now });
+        let for_api = self.st.gemini.messages.clone();
+        self.st.gemini.messages.push(smooth_core::gemini::Message { role: smooth_core::gemini::Role::Model, text: String::new(), at: now });
+        if self.st.gemini.messages.len() > smooth_core::gemini::MAX_MESSAGES {
+            let extra = self.st.gemini.messages.len() - smooth_core::gemini::MAX_MESSAGES;
+            self.st.gemini.messages.drain(..extra);
+        }
+        let turn = jobs::GEMINI.next();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.st.gemini.busy = true;
+        self.st.gemini.turn = turn;
+        self.st.gemini.unread = false;
+        self.gemini_cancel = Some(cancel.clone());
+        self.unsaved.gemini = true;
+        self.after(Tick::Save, 500);
+        self.gemini_scroll = true;
+        self.dirty |= topic::GEMINI | topic::EDIT;
+        jobs::gemini_ask(&self.link, turn, cancel, self.gemini_key.clone(), model, for_api);
+    }
+
+    pub fn gemini_stop(&mut self) {
+        if let Some(cancel) = self.gemini_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        jobs::GEMINI.next();
+        self.st.gemini.busy = false;
+        if self.st.gemini.messages.last().is_some_and(|m| m.role == smooth_core::gemini::Role::Model && m.text.is_empty()) {
+            self.st.gemini.messages.pop();
+        }
+        self.unsaved.gemini = true;
+        self.after(Tick::Save, 500);
+        self.dirty |= topic::GEMINI;
+    }
+
+    pub fn gemini_clear(&mut self) {
+        if self.st.gemini.busy {
+            self.gemini_stop();
+        }
+        self.st.gemini.messages.clear();
+        self.st.gemini.unread = false;
+        self.unsaved.gemini = true;
+        self.after(Tick::Save, 500);
+        self.dirty |= topic::GEMINI;
+    }
+
+    fn gemini_notify(&mut self, body: &str) {
+        if !self.st.cfg.gemini.notify || self.quiet() || !self.st.cfg.alerts.in_pill {
+            return;
+        }
+        self.say("Gemini", body);
+        if let Some(t) = &mut self.st.toast {
+            t.note.app = "Gemini".into();
+            t.to = To::Gemini;
+            t.until = t.until.max(Instant::now() + Duration::from_secs(10));
+        }
     }
 
     pub fn quit(&mut self) {
