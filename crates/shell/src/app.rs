@@ -1529,6 +1529,7 @@ impl App {
             self.st.attention.remove(&h);
             if let Some(id) = self.st.owner.get(&h) {
                 self.st.blinking.remove(id);
+                self.st.heard.seen(id);
             }
             self.dirty |= topic::APPS;
         }
@@ -1674,6 +1675,7 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Numbers(n) => {
+                st.heard.numbers(n.keys());
                 st.numbers = n;
                 self.dirty |= topic::APPS;
             }
@@ -2276,6 +2278,7 @@ impl App {
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
             taskbar::finish(Duration::from_millis(300));
+            smooth_platform::heard::want(self.st.cfg.bar.badges);
             tray::start(self.link.post(Msg::Tray));
         } else if on {
             tray::stop();
@@ -2284,6 +2287,7 @@ impl App {
             self.st.tray.clear();
             self.st.badges.clear();
             self.st.progress.clear();
+            self.st.heard.no_buttons();
         }
         self.reserve();
     }
@@ -2433,6 +2437,7 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         st.opened.retain(|h| owner.contains_key(h));
+        st.heard.forget_windows(wins::exists);
         // Older windows are at the back.
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
         st.opened.extend(new);
@@ -2989,6 +2994,8 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                self.st.count_notes(&new);
+                self.dirty |= topic::APPS;
                 if !new.is_empty() {
                     self.banner.told(Instant::now());
                 }
@@ -3236,7 +3243,13 @@ impl App {
                 self.tray_pictures();
                 self.dirty |= topic::TRAY;
             }
+            tray::Event::Words(w) => {
+                self.st.heard.off = w.off;
+                self.st.heard.words(w.words);
+                self.dirty |= topic::APPS | topic::VIEW;
+            }
             tray::Event::Badges(all) => {
+                self.st.heard.pictures(all.keys().copied());
                 self.st.badges = all.into_iter().map(|(w, p)| (w, Bitmap::new(p.w, p.h, p.bgra.clone()))).collect();
                 self.dirty |= topic::APPS;
             }
@@ -3564,10 +3577,12 @@ impl App {
             self.to.notes(notify::Cmd::Stop);
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
+            self.st.heard.no_notes();
             self.st.notes_denied = false;
         }
         self.banners();
         if was.bar.badges != now.bar.badges {
+            smooth_platform::heard::want(now.bar.badges);
             if let Some(old) = self.to.badges.take() {
                 let _ = old.send(notify::Cmd::Stop);
             }
