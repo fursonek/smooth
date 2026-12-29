@@ -350,12 +350,30 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
         p.map(image::trim)
     }
 }
-/// Is there an icon in this program? Some only give one to their windows.
+/// Is there an icon in this program, or in what a shortcut names? Some only give one to their windows.
 pub fn has_icon(exe: &str) -> bool {
-    unsafe { ExtractIconExW(&HSTRING::from(exe), -1, None, None, 0) > 0 }
+    unsafe {
+        if exe.to_lowercase().ends_with(".lnk") {
+            if let Ok(i) = item(exe) {
+                if let Ok(x) = i.BindToHandler::<_, IExtractIconW>(None, &BHID_SFUIObject) {
+                    let (mut path, mut index, mut flags) = ([0u16; 1024], 0, 0);
+                    if x.GetIconLocation(GIL_FORSHELL, &mut path, &mut index, &mut flags).is_ok()
+                        && flags & GIL_NOTFILENAME == 0
+                        && path[0] != 0
+                        && ExtractIconExW(PCWSTR(path.as_ptr()), -1, None, None, 0) > 0
+                    {
+                        return true;
+                    }
+                }
+            }
+            let target = behind(exe).0;
+            return !target.is_empty() && ExtractIconExW(&HSTRING::from(target.as_str()), -1, None, None, 0) > 0;
+        }
+        ExtractIconExW(&HSTRING::from(exe), -1, None, None, 0) > 0
+    }
 }
 /// The icon straight from the file it is in. The usual way leaves every icon it has touched in a
-/// list of the shell's, at 256×256 and for as long as the process lives: 48 MB for all apps here.
+/// list of the shell's, at 256Г—256 and for as long as the process lives: 48 MB for all apps here.
 fn drawn(it: &IShellItem, px: i32) -> Option<Pixels> {
     unsafe {
         let x: IExtractIconW = it.BindToHandler(None, &BHID_SFUIObject).ok()?;
@@ -787,6 +805,29 @@ mod tests {
     fn programs_with_and_without_an_icon() {
         assert!(has_icon(&format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap())));
         assert!(!has_icon(&std::env::current_exe().unwrap().to_string_lossy()), "tests are built without one");
+    }
+    #[test]
+    fn a_shortcut_of_a_program_without_an_icon_has_none_either() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let windows = std::env::var("SystemRoot").unwrap();
+        let dir = std::env::temp_dir().join(format!("smooth-link-icons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let bare = dir.join("bare.lnk");
+        write_link(&bare, &exe.to_string_lossy(), "", "").unwrap();
+        let custom = dir.join("custom.lnk");
+        write_link(&custom, &exe.to_string_lossy(), "", "").unwrap();
+        unsafe {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            l.SetPath(&HSTRING::from(exe.as_os_str())).unwrap();
+            l.SetIconLocation(&HSTRING::from(format!(r"{windows}\explorer.exe")), 0).unwrap();
+            l.cast::<IPersistFile>().unwrap().Save(&HSTRING::from(custom.as_os_str()), true).unwrap();
+        }
+        assert!(!has_icon(&bare.to_string_lossy()), "the program and its shortcut icon have none");
+        assert!(has_icon(&custom.to_string_lossy()), "the shortcut names an icon of its own");
+        assert!(has_icon(&format!(r"{windows}\explorer.exe")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn dir_watcher_hears_added_and_removed_shortcuts() {
