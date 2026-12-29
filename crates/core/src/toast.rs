@@ -1,5 +1,10 @@
 //! What a notification says and shows, taken from its original text (XML).
 
+/// Each app mirrored by Phone Link can have its own ID inside the same package.
+pub fn from_phone(sender: &str) -> bool {
+    sender.split_once('!').is_some_and(|(family, app)| !app.is_empty() && family.eq_ignore_ascii_case("Microsoft.YourPhone_8wekyb3d8bbwe"))
+}
+
 /// The words in it, one entry for each piece of text that is not empty. `values` are the names and words
 /// that Windows keeps beside the text, for the places where it only says `{name}`.
 pub fn lines(xml: &str, values: &[(String, String)]) -> Vec<String> {
@@ -271,6 +276,13 @@ pub(crate) fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_phone_is_recognised_by_package_not_by_display_name() {
+        assert!(from_phone("MICROSOFT.YOURPHONE_8wekyb3d8bbwe!Chat"));
+        assert!(from_phone("Microsoft.YourPhone_8wekyb3d8bbwe!App"));
+        assert!(!from_phone("Microsoft.YourPhone_8wekyb3d8bbwe!"));
+        assert!(!from_phone("Microsoft.YourPhone_8wekyb3d8bbwe.extra!Chat"));
+    }
     #[test]
     fn comments_are_not_visible_notification_text() {
         let xml = "<toast><visual><binding template=\"ToastGeneric\"><!-- <text>not visible</text> --><text>Real message</text><!-- </visual> --><text>Second line</text></binding></visual></toast>";

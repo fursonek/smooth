@@ -3,7 +3,7 @@ use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::{Asks, Looks};
 use smooth_core::toast::{asks, click_named, face, lines, session, source, tag_words, Click, Face};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
 use std::fs::File;
 use std::path::PathBuf;
@@ -108,7 +108,17 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         out.push(Note {
             id,
-            app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
+            app: known.iter().find(|n| n.aumid == sender).map_or_else(
+                || {
+                    let name = crate::apps::sender_name(&sender);
+                    if name.is_empty() && smooth_core::toast::from_phone(&sender) {
+                        crate::apps::sender_name("Microsoft.YourPhone_8wekyb3d8bbwe!App")
+                    } else {
+                        name
+                    }
+                },
+                |n| n.app.clone(),
+            ),
             click: session(&sender, &group).map(Click::Open).or_else(|| click_named(&xml, &tag)),
             aumid: sender,
             title,
@@ -184,6 +194,13 @@ fn still_gone(gone: &mut HashSet<u32>, present: &[u32]) {
     gone.retain(|id| present.contains(id));
 }
 
+// Phone Link sometimes replaces the words of a toast in place. An updated progress bar
+// or a new picture on the same message should not set off another banner.
+fn arrivals(last: &[Note], now: &[Note]) -> Vec<u32> {
+    let old: HashMap<_, _> = last.iter().map(|n| (n.id, n)).collect();
+    now.iter().filter(|n| old.get(&n.id).is_none_or(|o| smooth_core::toast::from_phone(&n.aumid) && (n.aumid != o.aumid || n.title != o.title || n.body != o.body))).map(|n| n.id).collect()
+}
+
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let _ = tx.send(Cmd::Look);
@@ -197,7 +214,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut last: Vec<Note> = vec![];
         // Since when it cannot be read, and when to ask Windows instead.
         let (mut late, mut asks): (Option<Instant>, _) = (None, Asks::default());
-        let mut seen: Option<HashSet<u32>> = None;
+        let mut seen = false;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
         let mut looks = Looks::default();
@@ -254,7 +271,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                         looks.again();
                         let Ok(list) = list else { continue };
                         ((&list).into_iter().filter_map(|n| n.Id().ok()).collect(), list.into_iter().filter_map(|n| ask(&n).ok()).collect())
-                    } else if seen.is_some() {
+                    } else if seen {
                         if !asks.knows(&mark) {
                             looks.again();
                         }
@@ -271,12 +288,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             // Leave out the ones the user got rid of, so a closed panel stays cleared.
             now.retain(|n| !gone.contains(&n.id));
             now.sort_by_key(|n| std::cmp::Reverse((n.at, n.id)));
-            let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
-            // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
-            seen = Some(ids);
+            let first = !std::mem::replace(&mut seen, true);
             // Even if there is nothing, now that it may be read.
             if std::mem::take(&mut denied) || now != last {
+                // What was there before we started is not news.
+                let new = if first { vec![] } else { arrivals(&last, &now) };
                 last = now.clone();
                 post(Event::All(now, new));
             }
@@ -324,6 +340,33 @@ mod tests {
         }
         assert_eq!(rx.try_recv().unwrap(), ("Some.App".to_string(), "action=open&chat=7".to_string()));
     }
+    #[test]
+    fn phone_link_can_put_the_next_message_under_the_same_id() {
+        let first = Note {
+            id: 4,
+            app: "Phone Link".into(),
+            aumid: "Microsoft.YourPhone_8wekyb3d8bbwe!Chat".into(),
+            title: "Alex".into(),
+            body: "Hello".into(),
+            at: 10,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        let old = std::slice::from_ref(&first);
+        let changed = Note { body: "Are you there?".into(), ..first.clone() };
+        assert_eq!(arrivals(old, std::slice::from_ref(&changed)), [4]);
+        assert_eq!(arrivals(old, &[Note { title: "Sam".into(), ..first.clone() }]), [4]);
+        assert!(arrivals(old, &[Note { at: 11, asks: true, ..first.clone() }]).is_empty());
+        assert_eq!(arrivals(old, &[Note { id: 5, ..first.clone() }]), [5]);
+        for sender in ["Other!App", "Microsoft.YourPhone_8wekyb3d8bbwe.extra!App"] {
+            let other = Note { aumid: sender.into(), ..first.clone() };
+            assert!(arrivals(std::slice::from_ref(&other), &[Note { body: "50%".into(), ..other.clone() }]).is_empty());
+        }
+    }
+
     #[test]
     fn only_current_toasts_are_read() {
         let db = Db::open(std::path::Path::new(":memory:")).unwrap();

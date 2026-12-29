@@ -696,6 +696,7 @@ pub struct State {
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
     pub toast: Option<Toast>,
+    waiting: VecDeque<(u32, Instant)>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -908,6 +909,7 @@ impl State {
             notes_denied: false,
             unfolded: None,
             toast: None,
+            waiting: VecDeque::new(),
             code: None,
             shot: None,
             volume_until: None,
@@ -1298,6 +1300,63 @@ impl State {
     pub fn line(&self) -> Option<usize> {
         lyrics::line_at(self.lyrics.as_ref()?, self.music()?.now())
     }
+    // The corner card has its own space. Only a message in the pill also waits for
+    // the volume indicator, a screenshot or a sign-in code to go away.
+    fn busy_telling(&self, now: Instant) -> bool {
+        self.toast.as_ref().is_some_and(|t| t.until > now)
+            || self.cfg.alerts.card == Corner::Off
+                && [self.volume_until, self.keyboard_until, self.light.map(|l| l.1), self.hint.as_ref().map(|h| h.until), self.shot.map(|s| s.until), self.code.as_ref().map(|c| c.until)]
+                    .into_iter()
+                    .flatten()
+                    .any(|until| until > now)
+    }
+    pub fn prune_waiting(&mut self) {
+        self.waiting.retain(|(id, _)| self.notes.iter().any(|n| n.id == *id));
+    }
+    pub fn forget_waiting(&mut self, id: u32) {
+        self.waiting.retain(|(i, _)| *i != id);
+    }
+    // A burst of messages often arrives in one read. Keep the usual last-wins
+    // behaviour between desktop apps, and replace a visible message in place.
+    pub fn wait_to_tell(&mut self, n: &os::notify::Note, now: Instant) -> bool {
+        use smooth_core::toast::from_phone;
+        let active = self.toast.as_ref().filter(|t| t.until > now);
+        if n.id == 0 || active.is_some_and(|t| t.note.id == n.id) {
+            return false;
+        }
+        if !(from_phone(&n.aumid) && self.busy_telling(now) || active.is_some_and(|t| from_phone(&t.note.aumid))) {
+            return false;
+        }
+        self.forget_waiting(n.id);
+        if self.waiting.len() == 6 {
+            self.waiting.pop_front();
+        }
+        self.waiting.push_back((n.id, now));
+        true
+    }
+    // Only keep IDs. When the existing pill timer fires, check the latest inbox.
+    pub fn waiting_note(&mut self, now: Instant) -> Option<os::notify::Note> {
+        if self.waiting.is_empty() {
+            return None;
+        }
+        if self.notes_denied || !self.cfg.alerts.in_pill || self.cfg.alerts.do_not_disturb || self.notes.is_empty() {
+            self.waiting.clear();
+            return None;
+        }
+        if self.busy_telling(now) {
+            return None;
+        }
+        while let Some((id, at)) = self.waiting.pop_front() {
+            if now.duration_since(at) >= Duration::from_secs(30) {
+                continue;
+            }
+            if let Some(n) = self.notes.iter().find(|n| n.id == id && !self.mutes(n)) {
+                return Some(n.clone());
+            }
+        }
+        None
+    }
+
     /// Is this a screen that tells about what is new?
     pub fn tells(&self, monitor: isize) -> bool {
         self.told_on.is_none_or(|m| m == monitor)
@@ -1634,6 +1693,55 @@ pub mod tests {
         st.cfg.general.second_calendar = Calendar::Persian;
         assert_eq!(st.second(st.day), None);
     }
+    #[test]
+    fn phone_messages_wait_for_the_pill_and_use_only_the_latest_text() {
+        let mut st = with(vec![]);
+        let now = Instant::now();
+        st.cfg.alerts.in_pill = true;
+        let phone = |id| os::notify::Note {
+            id,
+            app: "Phone Link".into(),
+            aumid: format!("Microsoft.YourPhone_8wekyb3d8bbwe!Chat{id}"),
+            title: "Chat".into(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        st.notes = (1..=5).map(phone).collect();
+        assert!(!st.wait_to_tell(&phone(1), now));
+        st.toast = Some(Toast { note: phone(1), until: now + Duration::from_secs(3), to: To::Sender });
+        assert!(!st.wait_to_tell(&phone(1), now));
+        for id in [2, 3, 4, 4, 5] {
+            assert!(st.wait_to_tell(&phone(id), now));
+        }
+        assert!(st.waiting_note(now).is_none());
+        st.notes.retain(|n| n.id != 2);
+        st.cfg.alerts.muted.push(phone(3).aumid);
+        st.notes.iter_mut().find(|n| n.id == 4).unwrap().body = "Updated".into();
+        let later = now + Duration::from_secs(4);
+        assert_eq!(st.waiting_note(later).unwrap().body, "Updated");
+        assert_eq!(st.waiting_note(later).unwrap().id, 5);
+        assert!(st.waiting_note(later).is_none());
+        st.volume_until = Some(later);
+        st.cfg.alerts.card = Corner::Off;
+        st.toast = None;
+        assert!(st.wait_to_tell(&phone(4), now));
+        assert!(st.waiting_note(now + Duration::from_secs(31)).is_none());
+        for id in 1..10 {
+            assert!(st.wait_to_tell(&phone(id), now));
+        }
+        assert_eq!(st.waiting.len(), 6);
+        st.prune_waiting();
+        assert_eq!(st.waiting.len(), 2);
+        st.cfg.alerts.do_not_disturb = true;
+        assert!(st.waiting_note(later).is_none());
+        assert!(st.waiting.is_empty());
+    }
+
     #[test]
     fn a_stale_notification_click_cannot_open_a_different_toast() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

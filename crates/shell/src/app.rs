@@ -682,6 +682,11 @@ impl App {
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
             }
+            if let Some(n) = self.st.waiting_note(Instant::now()) {
+                if !self.quiet() {
+                    self.tell_note(n);
+                }
+            }
             self.tell();
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
@@ -2989,6 +2994,7 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                self.st.prune_waiting();
                 if !new.is_empty() {
                     self.banner.told(Instant::now());
                 }
@@ -3040,10 +3046,10 @@ impl App {
         if [Maker::T3, Maker::Copilot].iter().any(|m| self.st.cfg.alerts.of(*m) != Agents::Off && self.st.app_by(*m).is_some_and(|a| a.id == self.st.sender(&n))) {
             return;
         }
-        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
+                self.st.forget_waiting(n.id);
                 self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
                 if self.shared() {
                     return;
@@ -3054,11 +3060,15 @@ impl App {
                 return;
             }
         }
-        if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
-            self.st.told_on = self.teller();
-            self.dirty |= topic::NOTES;
+        if self.st.cfg.alerts.in_pill && !self.quiet() && !self.st.wait_to_tell(&n, Instant::now()) {
+            self.tell_note(n);
         }
+    }
+    fn tell_note(&mut self, n: notify::Note) {
+        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
+        self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
+        self.st.told_on = self.teller();
+        self.dirty |= topic::NOTES;
     }
     /// Whoever only flashes says nothing, but can be named.
     fn flashes(&mut self, id: &str) {
