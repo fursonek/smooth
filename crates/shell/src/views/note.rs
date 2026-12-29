@@ -23,6 +23,7 @@ pub fn whole(t: &Toast) -> (String, Act) {
         To::File(p) if smooth_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
         To::File(p) => Act::Url(p.clone()),
         To::Update => Act::Open(What::Update),
+        To::Gemini => Act::Open(What::Widget(smooth_core::config::Island::Gemini)),
     };
     (pair(t.note.whole_sender(), format!("{}. {}", t.note.title, t.note.body)), act)
 }
@@ -43,6 +44,10 @@ pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)>
 /// Who it is from, or the file or the colour it is about.
 pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
     let n = &t.note;
+    if matches!(t.to, To::Gemini) {
+        super::marks::draw(ui.p, "gemini", r.center(22.0, 22.0), ui.c.accent);
+        return;
+    }
     if let To::File(p) = &t.to {
         return ui.picture(&IconRef::File(p.clone()), r.center(32.0, 32.0));
     }

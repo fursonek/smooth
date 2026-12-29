@@ -221,6 +221,7 @@ pub enum Island {
     Disk,
     Network,
     Ai,
+    Gemini,
     Github,
     ScreenTime,
     Wallpaper,
@@ -240,6 +241,7 @@ impl Island {
         Island::Disk,
         Island::Network,
         Island::Ai,
+        Island::Gemini,
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
@@ -332,6 +334,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub gemini: GeminiCfg,
     pub tools: Tools,
 }
 
@@ -685,7 +688,7 @@ impl Bar {
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
-                let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
+                let row = widgets().filter(|i| !matches!(i, Ai | Gemini)).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| matches!(i, Ai | Gemini)));
                 (vec![], row.collect(), [ShowDesktop].into_iter().filter(is).collect())
             }
             Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
@@ -1052,6 +1055,19 @@ pub struct Feeds {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct GeminiCfg {
+    pub model: String,
+    /// Show a notification in the pill when Gemini finishes replying while the panel is closed.
+    pub notify: bool,
+}
+impl Default for GeminiCfg {
+    fn default() -> Self {
+        Self { model: crate::gemini::DEFAULT_MODEL.into(), notify: true }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
@@ -1131,7 +1147,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai, Gemini],
             left: vec![],
             right: vec![],
             locked: false,
@@ -1382,6 +1398,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            gemini: section(&t, "gemini"),
             tools: section(&t, "tools"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
@@ -1750,17 +1767,17 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Gemini, Github, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai, Gemini][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai, Gemini][..], &[][..]));
     }
     #[test]
     fn a_bar_on_some_screens() {

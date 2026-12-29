@@ -314,6 +314,16 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let line = |(which, label): (Detail, &str)| i(if now == which { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.ai.detail = which)));
             super::settings::details().map(line).into()
         }
+        Menu::GeminiModel => {
+            let now = &st.cfg.gemini.model;
+            smooth_core::gemini::MODELS
+                .iter()
+                .map(|(id, label)| {
+                    let to = (*id).to_string();
+                    i(if now == id { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.gemini.model = to.clone())))
+                })
+                .collect()
+        }
         Menu::Power => {
             let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
             if st.can_hibernate {

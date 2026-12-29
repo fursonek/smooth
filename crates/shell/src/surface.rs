@@ -1079,6 +1079,13 @@ impl Page {
             None => Ok(()),
         }
     }
+    /// Scroll the body to its very bottom.
+    pub fn scroll_bottom(&mut self, cx: &Cx, w: &What) -> Result<()> {
+        match &mut self.body {
+            Some(b) => b.go(cx, w, b.limit(), None),
+            None => Ok(()),
+        }
+    }
     /// Scroll to a height in the list. Returns the first app from there on.
     pub fn jump(&mut self, cx: &Cx, w: &What, y: f32) -> Result<Option<Place>> {
         let Some(b) = &mut self.body else { return Ok(None) };
