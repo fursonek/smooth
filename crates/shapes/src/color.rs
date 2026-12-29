@@ -143,7 +143,8 @@ pub struct Contrast {
 /// pixel differently, while a surface has one alpha for all three, so what the ground adds too much or too little is put into the channels.
 /// `full` is how the letter looks where it covers the ground, and `most` the alpha it has there.
 pub fn lift(seen: [u8; 3], ground: [u8; 3], full: [u8; 3], most: f32) -> [u8; 4] {
-    if seen == ground {
+    // The edge of a clip is mixed with the ground and may be off by one. On a dark ground that would become a shadow.
+    if (0..3).all(|i| seen[i].abs_diff(ground[i]) <= 1) {
         return [0; 4];
     }
     let mut a = 0f32;
@@ -407,6 +408,7 @@ mod tests {
     #[test]
     fn nothing_is_lifted_where_no_letter_is() {
         assert_eq!(lift([20, 21, 22], [20, 21, 22], [255; 3], 1.0), [0; 4]);
+        assert_eq!(lift([9, 11, 10], [10; 3], [255; 3], 1.0), [0; 4]);
         assert_eq!(lift([255; 3], [20, 21, 22], [255; 3], 1.0), [255; 4]);
     }
     #[test]
