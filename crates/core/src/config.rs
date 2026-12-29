@@ -224,6 +224,7 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    Notifications,
     Tray,
     Desktops,
     ShowDesktop,
@@ -243,6 +244,7 @@ impl Island {
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
+        Island::Notifications,
         Island::Tray,
         Island::Desktops,
         Island::ShowDesktop,
@@ -1401,7 +1403,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.bar.zone(Island::Notifications).is_some()
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
@@ -1902,5 +1904,20 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn notifications_island_round_trips_and_enables_reading() {
+        let mut c = Config::default();
+        c.home.notifications = false;
+        c.alerts.in_pill = false;
+        c.alerts.codes = false;
+        assert!(!c.reads_notifications());
+        c.bar.put(Island::Notifications, Some(Zone::Right));
+        assert!(c.reads_notifications());
+        let saved = toml::to_string_pretty(&c).unwrap();
+        assert!(saved.contains("\"notifications\""), "{saved}");
+        let parsed = Config::parse(&saved);
+        assert_eq!(parsed.bar.zone(Island::Notifications), Some(Zone::Right));
+        assert!(parsed.reads_notifications());
     }
 }

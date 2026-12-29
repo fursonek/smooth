@@ -107,6 +107,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Notifications) => NOTES,
+        What::Widget(I::Notifications) => NOTES | ICONS | CLOCK | VIEW,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Player => MEDIA | SOUND | ICONS | VIEW,
@@ -332,5 +334,43 @@ mod tests {
         assert_eq!((change(&plain, &words), change(&words, &pill(&st, 1))), (Change::Content, Change::Content));
         st.track.as_mut().unwrap().position = 1.5;
         assert_eq!(change(&words, &pill(&st, 2)), Change::InPlace);
+    }
+
+    #[test]
+    fn notifications_island_topics_and_sizes() {
+        use smooth_core::config::{Edge, Island};
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+
+        assert_eq!(topics(&What::Island(Island::Notifications)), topic::NOTES);
+        assert_eq!(topics(&What::Widget(Island::Notifications)), topic::NOTES | topic::ICONS | topic::CLOCK | topic::VIEW);
+
+        let (hw, hh) = bar::size(&st, &sh, ctx, Island::Notifications);
+        assert!(hw > 0.0 && hh == bar::H);
+
+        st.cfg.bar.edge = Edge::Left;
+        let (uw, uh) = bar::size(&st, &sh, ctx, Island::Notifications);
+        assert!(uw == bar::H && uh > 0.0);
+        st.cfg.bar.edge = Edge::Bottom;
+
+        let empty = widgets::size(&st, ctx, &What::Widget(Island::Notifications));
+        let note = |id: u32, aumid: &str| smooth_platform::notify::Note {
+            id,
+            app: aumid.into(),
+            aumid: aumid.into(),
+            title: "Title".into(),
+            body: "Body".into(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        st.notes = vec![note(1, "AppA"), note(2, "AppB"), note(3, "AppC"), note(4, "AppD")];
+        let full = widgets::size(&st, ctx, &What::Widget(Island::Notifications));
+        assert!(empty.0 == 400.0 && full.0 == 400.0 && full.1 > empty.1);
     }
 }

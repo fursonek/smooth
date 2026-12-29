@@ -53,6 +53,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     if (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor) {
         items.retain(|i| i.kind != Island::Pill);
     }
+    if st.unread() == 0 && grown.is_none_or(|g| g.0 != Island::Notifications) {
+        items.retain(|i| i.kind != Island::Notifications);
+    }
     // The apps take what the others leave.
     let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
     let owner = grown.map(|(i, _)| i);
@@ -159,7 +162,7 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
 /// Islands that are switched on and find no room on a screen.
 pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
-    let empty = |i: Island| i == Island::Tray && st.cfg.bar.edge.turn(bar::size(st, sh, ctx, i)).0 == 0.0;
+    let empty = |i: Island| i == Island::Tray && st.cfg.bar.edge.turn(bar::size(st, sh, ctx, i)).0 == 0.0 || i == Island::Notifications && st.unread() == 0;
     st.islands_on(ctx.monitor).filter(|i| !empty(*i) && !there.iter().any(|t| t.0 == *i)).collect()
 }
 /// Where along the bar a pill of that length goes when it comes out without the others: into the middle, or to its end.
@@ -741,5 +744,28 @@ mod tests {
                 assert_eq!(strip(&st) - pill.far(), 4.0, "the windows end just above it");
             }
         }
+    }
+    #[test]
+    fn notifications_island_hides_when_empty() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(2560.0, 1440.0);
+        st.cfg.bar.put(Island::Notifications, Some(Zone::Right));
+        assert!(!islands(&st, &sh, &mut ctx, None).iter().any(|(i, _)| *i == Island::Notifications));
+        assert!(!no_room(&st, &sh, ctx).contains(&Island::Notifications));
+        assert!(islands(&st, &sh, &mut ctx, Some((Island::Notifications, (400.0, 240.0)))).iter().any(|(i, _)| *i == Island::Notifications));
+        st.notes.push(smooth_platform::notify::Note {
+            id: 1,
+            app: "App".into(),
+            aumid: "App".into(),
+            title: "Title".into(),
+            body: "Body".into(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+        });
+        assert!(islands(&st, &sh, &mut ctx, None).iter().any(|(i, _)| *i == Island::Notifications));
     }
 }

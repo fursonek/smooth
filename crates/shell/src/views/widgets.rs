@@ -46,6 +46,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Notifications => {
+                let rows = st.note_rows().len();
+                let list = if rows == 0 { 180.0 } else { (rows as f32 * super::home::NOTE_ROW + 34.0).min(406.0) };
+                (400.0, (PAD * 2.0 + 30.0 + list).min(max))
+            }
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
@@ -168,6 +173,12 @@ pub fn draw(ui: &mut Ui, w: &What) {
             a.cut_bottom(10.0);
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
+        }
+        Island::Notifications => {
+            let n = st.unread();
+            let right = if n > 0 { n.to_string() } else { String::new() };
+            title(ui, &mut a, tr("Notifications"), &right);
+            super::home::draw_notes_list(ui, a);
         }
         Island::Apps => {
             let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
@@ -767,6 +778,9 @@ pub fn body(ui: &mut Ui, w: &What) {
             plan(ui, a.cut_top(plan_height(p, now)), p);
         }
         return;
+    }
+    if *w == What::Widget(Island::Notifications) {
+        return super::home::draw_notes_body(ui);
     }
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);
