@@ -300,7 +300,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             if name.ends_with("empty") {
                 st.stash = Default::default();
             }
-            st.field = Some(Field::Clips);
+            st.field = name.ends_with("search").then_some(Field::Clips);
             st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
             st.selected = st.newest();
             st.peek = name.ends_with("large");

@@ -48,6 +48,11 @@ pub fn draw(ui: &mut Ui) {
         ui.spot(b, clear, 14.0, Act::StashClear).tip = Some(clear.to_string());
     }
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
+    if st.field != Some(Field::Clips) && st.draft(Field::Clips).is_empty() && top.w > ui.p.measure(tr("Search what you copied"), 15.0, 400) + 130.0 {
+        let hint = top.inset(10.0, 11.0).cut_right(58.0);
+        ui.p.fill(hint, 6.0, c.track);
+        ui.center("Ctrl + F", hint, 11.0, 600, c.dim);
+    }
     a.cut_top(12.0);
 
     let mut foot = a.cut_bottom(20.0);
