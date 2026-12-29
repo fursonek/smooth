@@ -1155,8 +1155,10 @@ impl App {
             }
             Tick::TrayClick => {
                 self.tray_click = None;
-                let ours = self.screens.iter().any(|s| s.input == wins::foreground());
-                if !ours && !self.soft && self.tray_menu.is_none() && self.panel().is_some_and(|p| matches!(p, What::Quick(_) | What::Widget(Island::Tray))) {
+                let front = wins::foreground();
+                let ours = self.screens.iter().any(|s| s.input == front);
+                let keeps = self.tray_menu.as_ref().is_some_and(|m| self.keeps_tray_menu(m.pid, front));
+                if tray_click_closes(ours, self.soft, keeps) && self.panel().is_some_and(|p| matches!(p, What::Quick(_) | What::Widget(Island::Tray))) {
                     self.close(false);
                 }
             }
@@ -3152,7 +3154,18 @@ impl App {
         self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting });
         self.make_way(0);
         // On the bar nothing waits to be closed, so a slow program may take its time.
-        self.later(Tick::TrayMenu, if panel { 500 } else { 3000 });
+        self.later(Tick::TrayMenu, if panel { 1500 } else { 3000 });
+    }
+
+    pub fn prepare_tray_click(&mut self, input: isize) {
+        self.clear_tray_menu();
+        if !self.run.hands_off && self.tray_in_panel() && wins::foreground() != input {
+            win::focus(input);
+        }
+    }
+
+    fn keeps_tray_menu(&self, pid: u32, front: isize) -> bool {
+        keeps_tray_menu(wins::stays(front), wins::menu_of(pid, |h| self.st.wins.iter().any(|w| w.hwnd == h)))
     }
 
     pub fn resume_tray_input(&mut self, input: isize) {
@@ -3173,7 +3186,7 @@ impl App {
     /// What a tray icon opens may lie where the bar is, and not all of it stays on top by itself. The bar goes below it, but
     /// not below a window that is there to stay.
     fn make_way(&mut self, front: isize) {
-        let menu = self.tray_menu.as_ref().filter(|m| m.focus == MenuFocus::App && !wins::stays(front));
+        let menu = self.tray_menu.as_ref().filter(|m| front != 0 && m.focus == MenuFocus::App && self.keeps_tray_menu(m.pid, front));
         for s in &mut self.screens {
             s.make_way(if menu.is_some_and(|m| m.input == s.input) { front } else { 0 });
         }
@@ -3189,6 +3202,7 @@ impl App {
         } else {
             Foreground::Elsewhere
         };
+        let settled = tray_wait_settled(menu.focus, foreground, settled, wins::stays(front));
         match menu.focus.change(foreground, settled, wins::exists(menu.window)) {
             tray_menu::Action::KeepWaiting => {}
             tray_menu::Action::TrackOwner => {
@@ -3765,6 +3779,16 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+fn keeps_tray_menu(stays: bool, in_menu: bool) -> bool {
+    !stays || in_menu
+}
+fn tray_click_closes(ours: bool, soft: bool, keeps_menu: bool) -> bool {
+    !ours && !soft && !keeps_menu
+}
+fn tray_wait_settled(focus: MenuFocus, foreground: Foreground, settled: bool, stays: bool) -> bool {
+    settled || (focus == MenuFocus::Waiting && foreground == Foreground::Elsewhere && stays)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3863,5 +3887,23 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn tray_menu_helpers_distinguish_popups_from_regular_windows() {
+        assert!(keeps_tray_menu(false, false));
+        assert!(keeps_tray_menu(true, true));
+        assert!(!keeps_tray_menu(true, false));
+
+        assert!(!tray_click_closes(true, false, false));
+        assert!(!tray_click_closes(false, true, false));
+        assert!(!tray_click_closes(false, false, true));
+        assert!(tray_click_closes(false, false, false));
+
+        assert!(tray_wait_settled(MenuFocus::Waiting, Foreground::Elsewhere, false, true));
+        assert!(!tray_wait_settled(MenuFocus::Waiting, Foreground::Elsewhere, false, false));
+        assert!(!tray_wait_settled(MenuFocus::Waiting, Foreground::Panel, false, true));
+        assert!(!tray_wait_settled(MenuFocus::App, Foreground::Elsewhere, false, true));
+        assert!(tray_wait_settled(MenuFocus::App, Foreground::Elsewhere, true, true));
     }
 }
