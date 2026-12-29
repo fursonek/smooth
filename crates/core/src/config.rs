@@ -527,6 +527,8 @@ pub struct Bar {
     pub peek: bool,
     pub meters: Meters,
     pub disk: DiskShows,
+    /// Number of past days shown in the GitHub and LeetCode bar heatmaps (3, 5, or 7).
+    pub heatmap_days: u8,
     /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
     pub drive: String,
     /// The id of the network adapter to measure. Empty is the one that leads to the internet.
@@ -1168,6 +1170,7 @@ impl Default for Bar {
             peek: false,
             meters: Meters::Full,
             disk: DiskShows::Free,
+            heatmap_days: 5,
             drive: String::new(),
             adapter: String::new(),
             bits: false,

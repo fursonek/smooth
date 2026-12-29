@@ -608,14 +608,16 @@ fn github(ui: &mut Ui, mut a: Rect) {
     let weeks = 24;
     let first = today.week_start(st.first_day()).add(-(weeks - 1) * 7);
     let cell = (a.w + 3.0) / weeks as f32;
-    for d in &st.github {
-        let n = d.0.days() - first.days();
-        if n >= 0 && d.0 <= today {
-            ui.p.fill(rect(a.x + (n / 7) as f32 * cell, a.y + (n % 7) as f32 * cell, cell - 3.0, cell - 3.0), 3.4, level_color(&c, d.1));
-        }
+    let total_days = today.days() - first.days();
+    for n in 0..=total_days {
+        let d = first.add(n);
+        let (level, count) = st.github.iter().find(|x| x.0 == d).map_or((0, 0), |x| (x.1, x.2));
+        let r = rect(a.x + (n / 7) as f32 * cell, a.y + (n % 7) as f32 * cell, cell - 3.0, cell - 3.0);
+        ui.p.fill(r, 3.4, level_color(&c, level));
+        let s = ui.spot(r, tr("Open profile"), 3.4, profile.clone());
+        s.glow = None;
+        s.tip = Some(format!("{} · {} {}", st.long_date(d), count, if count == 1 { "contribution" } else { "contributions" }));
     }
-    let area = rect(a.x, a.y, a.w, 7.0 * cell);
-    ui.spot(area, tr("Open profile"), 6.0, profile).glow = None;
 }
 fn streak(st: &State, today: Date) -> u64 {
     let n = |d: Date| st.github.iter().find(|x| x.0 == d).map_or(0, |x| x.2);
@@ -649,14 +651,16 @@ fn leetcode(ui: &mut Ui, mut a: Rect) {
     let weeks = 24;
     let first = today.week_start(st.first_day()).add(-(weeks - 1) * 7);
     let cell = (a.w + 3.0) / weeks as f32;
-    for d in &lc.calendar {
-        let n = d.0.days() - first.days();
-        if n >= 0 && d.0 <= today {
-            ui.p.fill(rect(a.x + (n / 7) as f32 * cell, a.y + (n % 7) as f32 * cell, cell - 3.0, cell - 3.0), 3.4, level_color(&c, d.1));
-        }
+    let total_days = today.days() - first.days();
+    for n in 0..=total_days {
+        let d = first.add(n);
+        let (level, count) = lc.calendar.iter().find(|x| x.0 == d).map_or((0, 0), |x| (x.1, x.2));
+        let r = rect(a.x + (n / 7) as f32 * cell, a.y + (n % 7) as f32 * cell, cell - 3.0, cell - 3.0);
+        ui.p.fill(r, 3.4, level_color(&c, level));
+        let s = ui.spot(r, tr("Open profile"), 3.4, profile.clone());
+        s.glow = None;
+        s.tip = Some(format!("{} · {} {}", st.long_date(d), count, if count == 1 { "submission" } else { "submissions" }));
     }
-    let area = rect(a.x, a.y, a.w, 7.0 * cell);
-    ui.spot(area, tr("Open profile"), 6.0, profile).glow = None;
 }
 
 fn screen(ui: &mut Ui, mut a: Rect) {

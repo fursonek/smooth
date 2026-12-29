@@ -386,6 +386,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.right",
             "bar.meters",
             "bar.disk",
+            "bar.heatmap_days",
             "bar.drive",
             "bar.adapter",
             "bar.bits",
@@ -819,6 +820,9 @@ fn islands(l: &mut List) {
             tr("Memory, processor and the like"),
             picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
         );
+    }
+    if (cfg.bar.zone(Island::Github).is_some() || cfg.bar.zone(Island::Leetcode).is_some()) && !cfg.bar.edge.upright() {
+        l.pick("Contribution bar days", "Past days shown on GitHub and LeetCode", picks!(cfg.bar.heatmap_days, bar.heatmap_days; "3 days" => 3, "5 days" => 5, "7 days" => 7));
     }
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
