@@ -258,9 +258,31 @@ impl Palette {
     }
 }
 
+/// Gently cycles through readable accent colours over time (one full wheel every 12 minutes, 30° per minute).
+pub fn cycle(secs: i64, dark: bool) -> Color {
+    let h = (secs.rem_euclid(720) as f32) / 720.0 * 360.0;
+    let c = Color::from_hsl(h, 0.72, if dark { 0.70 } else { 0.44 });
+    if dark {
+        readable(c)
+    } else {
+        c
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cycle_changes_colour_and_stays_readable() {
+        let a = cycle(0, true);
+        let b = cycle(60, true);
+        let c = cycle(120, true);
+        assert_ne!(a.hex(), b.hex());
+        assert_ne!(b.hex(), c.hex());
+        assert!(a.contrast(rgb(0x131318)) >= 5.0);
+        assert!(b.contrast(rgb(0x131318)) >= 5.0);
+        assert!(c.contrast(rgb(0x131318)) >= 5.0);
+    }
     #[test]
     fn written_for_style_sheets() {
         for (c, in_rgb, in_hsl) in [(0x2f7cf6, "rgb(47, 124, 246)", "hsl(217, 92%, 57%)"), (0xffffff, "rgb(255, 255, 255)", "hsl(0, 0%, 100%)"), (0xff0001, "rgb(255, 0, 1)", "hsl(0, 100%, 50%)")] {
