@@ -1,6 +1,7 @@
 //! Notification-area icons. Programs send them to whatever window is called `Shell_TrayWnd`;
 //! this one stands in front of Explorer's, keeps a copy, and passes every message on.
 use crate::image::{self, Pixels};
+use crate::shared::{Block, Lent};
 use crate::util::{hwnd, id, text};
 use crate::Post;
 use smooth_core::config::tray_key;
@@ -8,11 +9,11 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{WM_MOUSEHOVER, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::*;
@@ -413,6 +414,16 @@ struct AppBarDataV2 {
     param: i64,
 }
 
+impl AppBarDataV2 {
+    /// Only if it says itself that it is one.
+    fn from(b: &[u8]) -> Option<Self> {
+        let whole = b.len() == size_of::<Self>();
+        whole.then(|| unsafe { std::ptr::read_unaligned(b.as_ptr() as *const Self) }).filter(|d| d.size as usize == size_of::<Self>())
+    }
+    fn bytes(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self as *const _ as *const u8, size_of::<Self>()) }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AppBarMsg {
@@ -424,44 +435,12 @@ struct AppBarMsg {
     _pad1: u32,
 }
 
-type FarProc = unsafe extern "system" fn() -> isize;
-type ShAllocSharedFn = unsafe extern "system" fn(*const c_void, u32, u32) -> *mut c_void;
-type ShLockSharedFn = unsafe extern "system" fn(*mut c_void, u32) -> *mut c_void;
-type ShUnlockSharedFn = unsafe extern "system" fn(*mut c_void) -> BOOL;
-type ShFreeSharedFn = unsafe extern "system" fn(*mut c_void, u32) -> BOOL;
-
-struct ShShared {
-    alloc: ShAllocSharedFn,
-    lock: ShLockSharedFn,
-    unlock: ShUnlockSharedFn,
-    free: ShFreeSharedFn,
-}
-
-fn sh_shared() -> Option<&'static ShShared> {
-    static API: OnceLock<Option<ShShared>> = OnceLock::new();
-    API.get_or_init(|| unsafe {
-        let m = LoadLibraryExW(w!("shlwapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
-        let alloc = std::mem::transmute::<FarProc, ShAllocSharedFn>(GetProcAddress(m, s!("SHAllocShared"))?);
-        let lock = std::mem::transmute::<FarProc, ShLockSharedFn>(GetProcAddress(m, s!("SHLockShared"))?);
-        let unlock = std::mem::transmute::<FarProc, ShUnlockSharedFn>(GetProcAddress(m, s!("SHUnlockShared"))?);
-        let free = std::mem::transmute::<FarProc, ShFreeSharedFn>(GetProcAddress(m, s!("SHFreeShared"))?);
-        Some(ShShared { alloc, lock, unlock, free })
-    })
-    .as_ref()
-}
-
-fn appbar_needs_remarshal(cb_data: u32, msg: &AppBarMsg) -> bool {
-    cb_data as usize == size_of::<AppBarMsg>() && msg.data.size as usize == size_of::<AppBarDataV2>() && msg.shared != 0 && msg.source_pid != 0
-}
-
 /// Explorer's taskbar is set to hide itself while ours is there, but it never comes back at the edge. Told that it waits
 /// there, Windows Terminal leaves a gap for it when maximised. Bars of other programs that hide are a different matter.
 unsafe fn answer_appbar(w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
-    let answer = unsafe { forward_appbar(w, c) };
-    let about_hiding = !c.lpData.is_null() && c.cbData as usize == size_of::<AppBarMsg>() && {
-        let msg = unsafe { std::ptr::read_unaligned(c.lpData as *const AppBarMsg) };
-        matches!(msg.message, ABM_GETAUTOHIDEBAR | ABM_GETAUTOHIDEBAREX)
-    };
+    let Some(bar) = explorer() else { return LRESULT(0) };
+    let answer = unsafe { forward_appbar(bar, w, c) };
+    let about_hiding = unsafe { appbar(c) }.is_some_and(|msg| matches!(msg.message, ABM_GETAUTOHIDEBAR | ABM_GETAUTOHIDEBAREX));
     if about_hiding && answer.0 != 0 && crate::taskbar::hidden() && names(answer, &crate::taskbar::explorer_bars()) {
         return LRESULT(0);
     }
@@ -471,58 +450,47 @@ unsafe fn answer_appbar(w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
 fn names(answer: LRESULT, bars: &[HWND]) -> bool {
     bars.iter().any(|b| id(*b) as u32 == answer.0 as u32)
 }
+unsafe fn appbar(c: &COPYDATASTRUCT) -> Option<AppBarMsg> {
+    (!c.lpData.is_null() && c.cbData as usize == size_of::<AppBarMsg>()).then(|| unsafe { std::ptr::read_unaligned(c.lpData as *const AppBarMsg) })
+}
 
-/// `SHAppBarMessage` allocates its shared `APPBARDATA` block for whichever process owns the
-/// topmost `Shell_TrayWnd` (us). Re-allocate it for Explorer's process before forwarding so
-/// in-process, elevated, and third-party AppBar calls (`ABM_QUERYPOS`, `ABM_SETPOS`, etc.) all
-/// succeed and receive Explorer's updated rectangle back.
-unsafe fn forward_appbar(w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
-    let raw = || forward(WM_COPYDATA, w, LPARAM(c as *const _ as isize));
-    if c.lpData.is_null() || c.cbData as usize != size_of::<AppBarMsg>() {
-        return raw();
+/// `SHAppBarMessage` shares its `APPBARDATA` with the process of the first taskbar, which is ours. So it is shared again with
+/// Explorer, and Explorer's answer goes back to who asked (`ABM_QUERYPOS`, `ABM_SETPOS` and `ABM_GETTASKBARPOS`).
+unsafe fn forward_appbar(bar: HWND, w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
+    let raw = || pass(bar, WM_COPYDATA, w, LPARAM(c as *const _ as isize));
+    let Some(msg) = (unsafe { appbar(c) }).filter(|m| m.shared != 0) else { return raw() };
+    // Windows always names the process of the taskbar it asks. Nobody but us can be meant here, and with another name Explorer
+    // could follow a wrong number.
+    if msg.source_pid != std::process::id() {
+        return LRESULT(0);
     }
-    let mut msg = unsafe { std::ptr::read_unaligned(c.lpData as *const AppBarMsg) };
-    if !appbar_needs_remarshal(c.cbData, &msg) {
-        return raw();
+    let Some(block) = Block::open(msg.shared as isize) else { return raw() };
+    let Some(mut data) = block.read(size_of::<AppBarDataV2>()).and_then(|b| AppBarDataV2::from(&b)) else { return raw() };
+    let Some(answer) = ask_explorer(bar, w, msg, &mut data) else { return raw() };
+    block.write(data.bytes());
+    answer
+}
+/// Ask with data that is shared with Explorer, and take over what Explorer makes of it. `None` if it cannot be shared.
+fn ask_explorer(bar: HWND, w: WPARAM, msg: AppBarMsg, data: &mut AppBarDataV2) -> Option<LRESULT> {
+    let pid = crate::wins::pid(bar);
+    let lent = Lent::new(data.bytes(), pid)?;
+    let mut msg = AppBarMsg { shared: lent.number() as i64, source_pid: pid, ..msg };
+    let c = COPYDATASTRUCT { dwData: 0, cbData: size_of::<AppBarMsg>() as u32, lpData: &mut msg as *mut _ as *mut c_void };
+    let answer = pass(bar, WM_COPYDATA, w, LPARAM(&c as *const _ as isize));
+    if let Some(d) = lent.read(size_of::<AppBarDataV2>()).and_then(|b| AppBarDataV2::from(&b)) {
+        *data = d;
     }
-    let (Some(eh), Some(sh)) = (explorer(), sh_shared()) else {
-        return raw();
-    };
-    let mut explorer_pid = 0u32;
-    unsafe { GetWindowThreadProcessId(eh, Some(&mut explorer_pid)) };
-    if explorer_pid == 0 {
-        return raw();
-    }
-    let old = unsafe { (sh.lock)(msg.shared as *mut c_void, msg.source_pid) };
-    if old.is_null() {
-        return raw();
-    }
-    let new_h = unsafe { (sh.alloc)(old, size_of::<AppBarDataV2>() as u32, explorer_pid) };
-    if new_h.is_null() {
-        unsafe {
-            let _ = (sh.unlock)(old);
-        }
-        return raw();
-    }
-    msg.shared = new_h as isize as i64;
-    msg.source_pid = explorer_pid;
-    let fwd = COPYDATASTRUCT { dwData: c.dwData, cbData: size_of::<AppBarMsg>() as u32, lpData: &mut msg as *mut _ as *mut c_void };
-    let mut out = 0usize;
-    let sent = unsafe { SendMessageTimeoutW(eh, WM_COPYDATA, w, LPARAM(&fwd as *const _ as isize), SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 1500, Some(&mut out)) };
-    if sent.0 != 0 {
-        let back = unsafe { (sh.lock)(new_h, explorer_pid) };
-        if !back.is_null() {
-            unsafe {
-                std::ptr::copy_nonoverlapping(back as *const u8, old as *mut u8, size_of::<AppBarDataV2>());
-                let _ = (sh.unlock)(back);
-            }
-        }
-    }
-    unsafe {
-        let _ = (sh.free)(new_h, explorer_pid);
-        let _ = (sh.unlock)(old);
-    }
-    LRESULT(out as isize)
+    Some(answer)
+}
+/// `SHAppBarMessage(ABM_SETPOS)` for a bar of ours. That would come by our own taskbar with an address in our memory, and
+/// there is no telling it from one that another program made up. Says whether Explorer was asked.
+pub(crate) fn set_appbar(d: &APPBARDATA) -> bool {
+    explorer().is_some_and(|bar| set_appbar_at(bar, d))
+}
+fn set_appbar_at(bar: HWND, d: &APPBARDATA) -> bool {
+    let mut data = AppBarDataV2 { size: size_of::<AppBarDataV2>() as u32, hwnd: id(d.hWnd) as u32, callback: d.uCallbackMessage, edge: d.uEdge, rect: d.rc, param: d.lParam.0 as i64 };
+    let msg = AppBarMsg { data, message: ABM_SETPOS, _pad0: 0, shared: 0, source_pid: 0, _pad1: 0 };
+    ask_explorer(bar, WPARAM(d.hWnd.0 as usize), msg, &mut data).is_some()
 }
 
 /// Programs look on the first taskbar for the window that keeps the list of tasks. Without it `ITaskbarList` refuses to
@@ -999,6 +967,7 @@ pub fn double_click_time() -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::tests::{Other, WRONG};
     fn wire(what: u32, uid: u32, flags: u32, tip: &str) -> Vec<u8> {
         let mut b = vec![0u8; 8 + 956];
         let mut put = |at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
@@ -1257,14 +1226,93 @@ mod tests {
         assert_eq!(std::mem::offset_of!(AppBarMsg, message), 40);
         assert_eq!(std::mem::offset_of!(AppBarMsg, shared), 48);
         assert_eq!(std::mem::offset_of!(AppBarMsg, source_pid), 56);
-        let mut msg =
-            AppBarMsg { data: AppBarDataV2 { size: 40, hwnd: 1, callback: 0, edge: 3, rect: RECT::default(), param: 0 }, message: ABM_SETPOS, _pad0: 0, shared: 0x1234, source_pid: 42, _pad1: 0 };
-        assert!(appbar_needs_remarshal(64, &msg));
-        assert!(!appbar_needs_remarshal(32, &msg));
-        msg.shared = 0;
-        assert!(!appbar_needs_remarshal(64, &msg));
-        msg.shared = 0x1234;
-        msg.data.size = 48;
-        assert!(!appbar_needs_remarshal(64, &msg));
+        let data = strip(7);
+        assert_eq!(AppBarDataV2::from(data.bytes()).unwrap().bytes(), data.bytes());
+        assert!(AppBarDataV2::from(&data.bytes()[..39]).is_none() && AppBarDataV2::from(&[0; 40]).is_none());
+        assert!(AppBarDataV2::from(AppBarDataV2 { size: 48, ..data }.bytes()).is_none());
+    }
+
+    /// A question about a strip along the edge, as `SHAppBarMessage` asks it.
+    fn strip(hwnd: u32) -> AppBarDataV2 {
+        AppBarDataV2 { size: 40, hwnd, callback: 0, edge: ABE_BOTTOM, rect: RECT { left: 1, top: 2, right: 3, bottom: 4 }, param: 0 }
+    }
+    fn question(shared: isize, source_pid: u32) -> AppBarMsg {
+        AppBarMsg { data: strip(7), message: ABM_SETPOS, _pad0: 0, shared: shared as i64, source_pid, _pad1: 0 }
+    }
+    /// The message goes to `to` with this in it.
+    fn sent<R>(msg: &AppBarMsg, to: impl FnOnce(&COPYDATASTRUCT) -> R) -> R {
+        to(&COPYDATASTRUCT { dwData: 0, cbData: size_of::<AppBarMsg>() as u32, lpData: msg as *const _ as *mut c_void })
+    }
+    fn bytes(msg: &AppBarMsg) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(msg as *const _ as *const u8, size_of::<AppBarMsg>()) }
+    }
+    /// What the taskbar of Explorer in a test has heard: the message, and the block with it if there was one to be read.
+    static HEARD: Mutex<Vec<(AppBarMsg, Option<AppBarDataV2>)>> = Mutex::new(vec![]);
+    /// It answers 5 without a block, 7 with one, which it changes, and 9 if it cannot be read.
+    unsafe extern "system" fn explorers(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if m != WM_COPYDATA {
+            return unsafe { DefWindowProcW(h, m, w, l) };
+        }
+        let Some(msg) = (unsafe { appbar(&*(l.0 as *const COPYDATASTRUCT)) }) else { return LRESULT(1) };
+        let block = Block::open(msg.shared as isize);
+        let data = block.as_ref().and_then(|b| AppBarDataV2::from(&b.read(40)?));
+        if let Ok(mut all) = HEARD.lock() {
+            all.push((msg, data));
+        }
+        match (block, data) {
+            _ if msg.shared == 0 => LRESULT(5),
+            (Some(b), Some(mut d)) => {
+                d.rect.left += 1000;
+                b.write(d.bytes());
+                LRESULT(7)
+            }
+            _ => LRESULT(9),
+        }
+    }
+    unsafe fn bar(class: PCWSTR, proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT, parent: Option<HWND>) -> HWND {
+        unsafe {
+            let me: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: me, lpszClassName: class, ..Default::default() });
+            let h = CreateWindowExW(Default::default(), class, None, WS_POPUP, 0, 0, 0, 0, parent, None, Some(me), None).unwrap();
+            // Another test may have been first with the class.
+            SetWindowLongPtrW(h, GWLP_WNDPROC, proc as *const () as isize);
+            h
+        }
+    }
+    const EXPLORER: PCWSTR = w!("SmoothTestExplorer");
+
+    #[test]
+    fn a_question_about_app_bars_with_a_wrong_block_ends_nobody() {
+        let me = std::process::id();
+        unsafe {
+            let real = bar(EXPLORER, explorers, Some(HWND_MESSAGE));
+            let ask = |msg: &AppBarMsg| {
+                HEARD.lock().unwrap().clear();
+                let answer = sent(msg, |c| forward_appbar(real, WPARAM(7), c)).0;
+                (answer, HEARD.lock().unwrap().iter().map(|m| bytes(&m.0) == bytes(msg)).collect::<Vec<_>>())
+            };
+            assert_eq!(ask(&question(0, me)), (5, vec![true]), "most of them come without a block");
+            for n in WRONG {
+                assert_eq!(ask(&question(n, me)), (9, vec![true]), "{n:x} goes on as it came");
+                for pid in [0, 4, me + 4, u32::MAX] {
+                    assert_eq!(ask(&question(n, pid)), (0, vec![]), "{n:x} of {pid}");
+                }
+            }
+            let mine = strip(7);
+            assert_eq!(ask(&question(&mine as *const _ as isize, me)).0, 9, "nobody else knows whose address that is");
+            assert_eq!(mine.rect.left, 1);
+            let other = Other::new();
+            for short in [&[1u8][..], &[0xFF; 39], &strip(7).bytes()[4..]] {
+                let block = other.lend(short);
+                assert_eq!(ask(&question(block.number(), me)), (9, vec![true]));
+                assert_eq!(block.read(short.len()).as_deref(), Some(short), "it is as it was");
+            }
+            // Half of the message is none.
+            let half = COPYDATASTRUCT { dwData: 0, cbData: 32, lpData: bytes(&question(0xC001, 4)).as_ptr() as _ };
+            assert_eq!(forward_appbar(real, WPARAM(7), &half).0, 1);
+            let none = COPYDATASTRUCT { dwData: 0, cbData: 64, lpData: std::ptr::null_mut() };
+            assert!(appbar(&none).is_none());
+            DestroyWindow(real).unwrap();
+        }
     }
 }

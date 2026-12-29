@@ -432,7 +432,9 @@ impl Strip {
             d.uEdge = edge;
             d.rc = rc;
             // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
-            unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
+            if !crate::tray::set_appbar(&d) {
+                unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
+            }
         });
     }
 }

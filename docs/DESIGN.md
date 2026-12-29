@@ -293,7 +293,9 @@ reserved, so no line of the desktop shows between it and a maximised window. The
 (`Glass::bare`) and move to the middle of the strip; a panel that grows out of one has them back while it is open. Next to something full screen
 there is no strip, and without the setting it is not even built.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
-copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
+copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes. Any program can send such a message, and Windows follows a wrong number of a block
+as an address (`shared.rs`): only a number that another process can have is opened, and the block is copied before it is read. Smooth's own bar
+therefore asks Explorer directly (`tray::set_appbar`).
 
 Windows asks every shell hook where a window goes when it is minimised (`HSHELL_GETMINRECT`) and waits only a moment for the answer. The
 main thread may be waiting for the next frame then, so the hook has a thread of its own (`win::listener`). It knows where the icons on the bar
