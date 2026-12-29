@@ -77,6 +77,15 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
     click_through(ex) || ex.contains(WS_EX_NOACTIVATE) || ex.contains(WS_EX_TOOLWINDOW | WS_EX_LAYERED) && !ex.contains(WS_EX_APPWINDOW)
 }
 
+/// Windows hides a Store app in full screen while another window is in use, just as it hides those of other desktops and what
+/// is left of some that were closed. Only the first can be gone back to from here, and it stays above all others.
+fn set_aside(h: HWND, ex: WINDOW_EX_STYLE) -> bool {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    ex.contains(WS_EX_TOPMOST)
+        && class(h) == "ApplicationFrameWindow"
+        && unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL).and_then(|m| m.IsWindowOnCurrentVirtualDesktop(h)) }.is_ok_and(|v| v.as_bool())
+}
+
 /// A window that is there to stay, and not a menu or the like?
 pub fn stays(h: isize) -> bool {
     on_taskbar(hwnd(h)) == Some(None)
@@ -92,7 +101,7 @@ fn on_taskbar(h: HWND) -> Option<Option<Aside>> {
         if !forced && (ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid())) {
             return None;
         }
-        if cloaked(h) || matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+        if cloaked(h) && !set_aside(h, ex) || matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
             return None;
         }
         // Apps may ask the taskbar to leave a window out (`ITaskbarList::DeleteTab`), and the mark for it may stay behind.
@@ -122,11 +131,10 @@ fn owner_of(h: HWND) -> Owner {
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        // Store apps live inside a frame that belongs to someone else.
+        // Store apps live inside a frame that belongs to someone else, and are not in it while they are out of sight. The one
+        // whose frame it is must not be taken for them: ending it would close them all.
         if class(h) == "ApplicationFrameWindow" {
-            if let Ok(c) = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None) {
-                GetWindowThreadProcessId(c, Some(&mut pid));
-            }
+            pid = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None).map_or(0, self::pid);
         }
         Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
     }
@@ -146,11 +154,12 @@ impl Lister {
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
                 let monitor = monitor_of(id(h));
-                Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor }, aside))
+                Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: minimized(id(h)), monitor }, aside))
             })
             .collect();
         let live: std::collections::HashSet<isize> = out.iter().map(|w| w.0.hwnd).collect();
-        owners.retain(|h, _| live.contains(h));
+        // Without a process it was out of sight, so ask again.
+        owners.retain(|h, o| live.contains(h) && o.pid != 0);
         out
     }
 }
@@ -203,7 +212,18 @@ pub fn all() -> Vec<HWND> {
     unsafe {
         let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
     }
-    all
+    // Windows puts a Store app in full screen, such as a game, into a layer above the others and does not list it.
+    let mut above: Vec<HWND> = vec![];
+    while let Ok(h) = unsafe { FindWindowExW(None, above.last().copied(), w!("ApplicationFrameWindow"), None) } {
+        // The order can change while we walk through it.
+        if above.contains(&h) {
+            break;
+        }
+        above.push(h);
+    }
+    above.retain(|h| !all.contains(h));
+    above.append(&mut all);
+    above
 }
 pub fn pid(h: HWND) -> u32 {
     let mut p = 0;
@@ -213,8 +233,9 @@ pub fn pid(h: HWND) -> u32 {
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
+/// Out of sight, although it is still open.
 pub fn minimized(h: isize) -> bool {
-    unsafe { IsIconic(hwnd(h)).as_bool() }
+    unsafe { IsIconic(hwnd(h)).as_bool() || cloaked(hwnd(h)) }
 }
 /// Is it the question of Windows whether a program may run as administrator? Asked for in the background it waits minimized.
 pub fn is_consent(h: isize) -> bool {
