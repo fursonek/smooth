@@ -174,6 +174,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
             match st.keys {
                 _ if st.pill(monitor) != Pill::Media => String::new(),
                 Some(k) if k.monitor == monitor => "keys".into(),
+                _ if st.only_cover(monitor) => "cover".into(),
                 _ => {
                     if bar::singing(st) {
                         "words".into()

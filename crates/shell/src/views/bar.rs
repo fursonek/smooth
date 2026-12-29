@@ -118,11 +118,16 @@ pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
 }
-/// How wide the pill is when it lies, also while it does not.
+/// How wide the pill is when it lies and says all it has to say, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
-    pill(&mut f, st, ctx);
-    f.x.ceil()
+    pill(&mut f, st, ctx, false);
+    let with_keys = match &st.track {
+        // Its title was not to be seen before, so it needs a place beside the keys.
+        Some(t) if st.cfg.pill.cover && st.cfg.pill.keys && st.pill(ctx.monitor) == Pill::Media => COVER + title_width(sh, t).max(TITLE) + KEYS,
+        _ => 0.0,
+    };
+    f.x.max(with_keys).ceil()
 }
 pub fn pill_height(st: &State, monitor: isize) -> f32 {
     match st.pill(monitor) {
@@ -624,7 +629,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let day = Date::of(st.now);
     match i {
         Island::Pill if f.down => return brief(f, st, st.pill(ctx.monitor)),
-        Island::Pill => return pill(f, st, ctx),
+        Island::Pill => return pill(f, st, ctx, st.only_cover(ctx.monitor)),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
@@ -1180,6 +1185,14 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 /// How wide a key of the music is, and what is before the title.
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
+/// The keys with what is around them, and the least that is worth calling a title.
+const KEYS: f32 = 3.0 * KEY + 14.0;
+const TITLE: f32 = 84.0;
+
+fn title_width(sh: &Shared, t: &smooth_platform::media::Track) -> f32 {
+    let w = sh.measure(&t.title, 13.0, 600, None).0.max(sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
+    w.clamp(60.0, 210.0)
+}
 
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
@@ -1200,7 +1213,7 @@ fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 const LYRIC: f32 = 300.0;
 /// Whether the pill shows the words of the song.
 pub fn singing(st: &State) -> bool {
-    st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
+    !st.cfg.pill.cover && st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
 }
 fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let line = st.line().and_then(|i| Some(st.lyrics.as_ref()?.get(i)?.text.as_str())).filter(|l| !l.is_empty());
@@ -1215,16 +1228,30 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
     ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
 }
-fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
+/// The cover of what plays, or the player that has none.
+fn cover(ui: &mut Ui, r: Rect) {
+    let r = r.center(30.0, 30.0);
+    match (&ui.st.cover, &ui.st.track) {
+        (Some(k), _) => ui.p.image(&k.1, r, 9.0, 1.0),
+        (None, Some(t)) => ui.picture(&IconRef::App(t.app.clone()), r),
+        _ => {}
+    }
+}
+/// `short`: of the music only its cover.
+fn pill(f: &mut Flow, st: &State, ctx: Ctx, short: bool) {
+    let says = |f: &mut Flow, what: Pill, wide: f32| match what {
+        Pill::Media if short => f.add(PILL_H, cover),
+        _ => says(f, st, ctx, what, wide),
+    };
     let now = st.pill(ctx.monitor);
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
         let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
-        says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
+        says(&mut below, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
     } else {
         0.0
     };
-    says(f, st, ctx, now, wide);
+    says(f, now, wide);
 }
 /// What comes up only for a moment stays as `wide` as what was there, as far as it can, so that the neighbours keep their places.
 fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
@@ -1291,16 +1318,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 });
             }
             f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
-                match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
-                }
-            });
+            f.add(30.0, cover);
             f.gap(10.0);
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let shown = title_width(f.sh, t);
             let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys) else {
                 if singing(st) {
                     f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
@@ -1314,8 +1334,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
             let room = keys.width - COVER;
-            let left = room - 3.0 * KEY - 14.0;
-            let step = if left >= 84.0 {
+            let left = room - KEYS;
+            let step = if left >= TITLE {
                 f.add(left, |ui, r| song(ui, st, t, r));
                 f.gap(6.0);
                 KEY
@@ -1539,16 +1559,11 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             f.text(&list.len().to_string(), 13.0, 600, if waits { c.warn } else { c.text });
             f.gap(8.0);
         }
+        Pill::Media if st.cfg.pill.cover => f.add(PILL_H, cover),
         Pill::Media => {
             let Some(t) = &st.track else { return };
             f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
-                match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
-                }
-            });
+            f.add(30.0, cover);
             if st.cfg.pill.progress && t.duration > 0.0 {
                 f.gap(5.0);
                 f.add(2.0, |ui, r| {
@@ -1860,6 +1875,45 @@ mod tests {
             st.cfg.bar.edge = Edge::Bottom;
             assert_eq!(told, size(&st, &sh, ctx, Island::Pill));
         }
+    }
+
+    #[test]
+    fn a_cover_alone_tells_the_rest_when_it_is_pointed_at() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        let mut st = State::new(Default::default(), plain());
+        st.track = Some(crate::state::tests::track("player", true));
+        st.cfg.pill.progress = true;
+        st.lyrics = Some([smooth_core::lyrics::Line { at: 0.0, text: "La".into() }].into());
+        assert!(singing(&st));
+        st.lyrics = None;
+        let whole = size(&st, &sh, ctx, Island::Pill);
+        st.cfg.pill.cover = true;
+        for edge in Edge::ALL.iter().copied() {
+            (st.cfg.bar.edge, st.keys) = (edge, None);
+            assert_eq!(size(&st, &sh, ctx, Island::Pill), (PILL_H, PILL_H), "{edge:?}");
+            // The keys do not take the place of a title that nobody has seen yet, however short it is.
+            for (keys, title) in [(false, "Northern Lights"), (true, "Northern Lights"), (true, "Up"), (true, "Northern Lights over the Old Harbour")] {
+                st.cfg.pill.keys = keys;
+                st.track.as_mut().unwrap().title = title.into();
+                let width = pill_width(&st, &sh, ctx);
+                st.keys = Some(Keys { monitor: 0, width, hold: false });
+                assert_eq!(size(&st, &sh, ctx, Island::Pill), (width, PILL_H), "{edge:?} {title}");
+                if keys {
+                    assert!(width - COVER - KEYS >= title_width(&sh, st.track.as_ref().unwrap()).max(TITLE), "{edge:?} {title}");
+                } else {
+                    assert_eq!(width, whole.0, "{edge:?}");
+                }
+            }
+        }
+        // What else there is to say is as wide as ever.
+        st.keys = None;
+        st.cfg.bar.edge = Edge::Bottom;
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        assert!(size(&st, &sh, ctx, Island::Pill).0 > PILL_H);
+        st.lyrics = Some([smooth_core::lyrics::Line { at: 0.0, text: "La".into() }].into());
+        assert!(!singing(&st), "nobody would see the words");
     }
 
     #[test]
