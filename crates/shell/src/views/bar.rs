@@ -150,7 +150,19 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
-            Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
+            Island::Github => {
+                let total: u64 = st.github.iter().map(|d| d.2 as u64).sum();
+                let today = st.github.iter().find(|d| d.0 == st.today()).map_or(0, |d| d.2);
+                Some(format!("{total} contributions · {today} today"))
+            }
+            Island::Leetcode => {
+                let lc = st.leetcode.as_ref();
+                let solved = lc.map_or(0, |l| l.total());
+                let subs: u64 = lc.map_or(0, |l| l.calendar.iter().map(|d| d.2 as u64).sum());
+                let today = lc.and_then(|l| l.calendar.iter().find(|d| d.0 == st.today())).map_or(0, |d| d.2);
+                Some(format!("{solved} solved · {subs} submissions · {today} today"))
+            }
+            Island::ScreenTime if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
             Island::Pill if st.pill(ctx.monitor) != Pill::Idle => None,
             Island::Pill if st.cfg.pill.at_rest == AtRest::Dot => Some(s.label.clone()),
             Island::Pill if upright => Some(s.detail.clone()),
@@ -257,6 +269,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
+        Island::Leetcode => w("LeetCode"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
@@ -909,16 +922,53 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Github => {
             let (today, week) = week(st, day);
+            let n = match st.cfg.bar.heatmap_days {
+                3 => 3,
+                7 => 7,
+                _ => 5,
+            };
             f.icon(g::CODE, 14.0, c.dim);
-            f.gap(8.0);
-            f.text(&today.to_string(), 13.0, 600, c.text);
             f.gap(5.0);
-            f.text(tr("today"), 12.5, 400, c.dim);
-            f.gap(9.0);
-            for (i, level) in week.into_iter().enumerate() {
-                f.add(10.0, |ui, r| ui.p.fill(r.center(10.0, 10.0), 3.0, level_color(&c, level)));
-                f.gap(if i < 6 { 3.0 } else { 0.0 });
+            f.text(&today.to_string(), 13.0, 600, c.text);
+            f.gap(6.0);
+            for (i, level) in week[7 - n..].iter().copied().enumerate() {
+                f.add(8.0, |ui, r| ui.p.fill(r.center(8.0, 8.0), 2.5, level_color(&c, level)));
+                f.gap(if i + 1 < n { 2.0 } else { 0.0 });
             }
+            f.gap(10.0);
+            return;
+        }
+        Island::Leetcode if f.down => {
+            let (today, week) = leetcode_week(st, day);
+            f.gap(3.0);
+            f.icon(g::BOLT, 14.0, c.dim);
+            f.gap(2.0);
+            f.text(&today.to_string(), 13.0, 600, c.text);
+            f.gap(4.0);
+            f.add(10.0, |ui, r| {
+                for (i, level) in week.into_iter().enumerate() {
+                    ui.p.fill(rect(r.cx() - 16.5 + 5.0 * i as f32, r.y, 3.0, r.h), 1.5, level_color(&c, level));
+                }
+            });
+            f.gap(4.0);
+        }
+        Island::Leetcode => {
+            let (today, week) = leetcode_week(st, day);
+            let n = match st.cfg.bar.heatmap_days {
+                3 => 3,
+                7 => 7,
+                _ => 5,
+            };
+            f.icon(g::BOLT, 14.0, c.dim);
+            f.gap(5.0);
+            f.text(&today.to_string(), 13.0, 600, c.text);
+            f.gap(6.0);
+            for (i, level) in week[7 - n..].iter().copied().enumerate() {
+                f.add(8.0, |ui, r| ui.p.fill(r.center(8.0, 8.0), 2.5, level_color(&c, level)));
+                f.gap(if i + 1 < n { 2.0 } else { 0.0 });
+            }
+            f.gap(10.0);
+            return;
         }
         // Only the app used most, and the hours above the minutes.
         Island::ScreenTime if f.down => {
@@ -959,6 +1009,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
 /// What was done on GitHub today, and how much on each of the last seven days.
 fn week(st: &State, day: Date) -> (u32, [u8; 7]) {
     let on = |d: Date| st.github.iter().find(|x| x.0 == d);
+    (on(day).map_or(0, |d| d.2), std::array::from_fn(|i| on(day.add(i as i64 - 6)).map_or(0, |d| d.1)))
+}
+fn leetcode_week(st: &State, day: Date) -> (u32, [u8; 7]) {
+    let cal = st.leetcode.as_ref().map_or(&[][..], |l| l.calendar.as_slice());
+    let on = |d: Date| cal.iter().find(|x| x.0 == d);
     (on(day).map_or(0, |d| d.2), std::array::from_fn(|i| on(day.add(i as i64 - 6)).map_or(0, |d| d.1)))
 }
 

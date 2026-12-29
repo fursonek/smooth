@@ -1081,7 +1081,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Engine | Field::Github | Field::Leetcode => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1103,6 +1103,10 @@ impl App {
             Field::Github => {
                 let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::Leetcode => {
+                let name = feeds::leetcode_user(&t).to_string();
+                self.set(|c| c.feeds.leetcode = name)
             }
             _ => {}
         }

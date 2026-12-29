@@ -172,6 +172,7 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    Leetcode,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -733,6 +734,7 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    pub leetcode: Option<smooth_core::feeds::LeetCode>,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -934,6 +936,7 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            leetcode: None,
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),

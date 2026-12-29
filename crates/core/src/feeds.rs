@@ -240,6 +240,80 @@ pub fn contributions(html: &str) -> Vec<(Date, u8, u32)> {
     out
 }
 
+/// A username, @mention or pasted LeetCode profile address.
+pub fn leetcode_user(text: &str) -> &str {
+    github_user(text)
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LeetCode {
+    /// `(date, level 0-4, submissions)`, oldest first.
+    pub calendar: Vec<(Date, u8, u32)>,
+    pub streak: u32,
+    pub active_days: u32,
+    pub easy: u32,
+    pub medium: u32,
+    pub hard: u32,
+}
+
+impl LeetCode {
+    pub fn total(&self) -> u32 {
+        self.easy + self.medium + self.hard
+    }
+}
+
+/// Parse LeetCode's public GraphQL response for a user's calendar and accepted counts.
+pub fn leetcode(json: &str) -> Option<LeetCode> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let user = v.pointer("/data/matchedUser")?;
+    if user.is_null() {
+        return None;
+    }
+    let cal = user.get("userCalendar");
+    let streak = cal.and_then(|c| c.get("streak")).and_then(Value::as_u64).unwrap_or(0) as u32;
+    let active_days = cal.and_then(|c| c.get("totalActiveDays")).and_then(Value::as_u64).unwrap_or(0) as u32;
+    let mut days: std::collections::BTreeMap<Date, u32> = std::collections::BTreeMap::new();
+    if let Some(raw) = cal.and_then(|c| c.get("submissionCalendar")).and_then(Value::as_str) {
+        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) {
+            for (ts, n) in map {
+                let Ok(secs) = ts.parse::<i64>() else { continue };
+                let count = n.as_u64().unwrap_or(0) as u32;
+                if count == 0 {
+                    continue;
+                }
+                let date = Date::of(secs);
+                *days.entry(date).or_insert(0) += count;
+            }
+        }
+    }
+    let calendar = days
+        .into_iter()
+        .map(|(d, n)| {
+            let level = match n {
+                0 => 0,
+                1..=2 => 1,
+                3..=5 => 2,
+                6..=9 => 3,
+                _ => 4,
+            };
+            (d, level, n)
+        })
+        .collect();
+    let (mut easy, mut medium, mut hard) = (0, 0, 0);
+    if let Some(arr) = user.pointer("/submitStatsGlobal/acSubmissionNum").and_then(Value::as_array) {
+        for item in arr {
+            let count = item.get("count").and_then(Value::as_u64).unwrap_or(0) as u32;
+            match item.get("difficulty").and_then(Value::as_str) {
+                Some("Easy") => easy = count,
+                Some("Medium") => medium = count,
+                Some("Hard") => hard = count,
+                _ => {}
+            }
+        }
+    }
+    Some(LeetCode { calendar, streak, active_days, easy, medium, hard })
+}
+
 /// `"key" "value"` pairs anywhere in a Valve KeyValues file. Quotes and backslashes in them come with a backslash.
 pub fn vdf(text: &str, key: &str) -> Vec<String> {
     text.lines()
@@ -418,6 +492,38 @@ mod tests {
     fn steam_names_may_have_quotes() {
         assert_eq!(vdf(r#""name" "The \"Best\" Game""#, "name"), [r#"The "Best" Game"#]);
         assert_eq!(vdf(r#""path" "D:\\Games""#, "path"), [r"D:\Games"]);
+    }
+    #[test]
+    fn reads_leetcode() {
+        for input in ["ada", "@ada", "https://leetcode.com/u/ada/", "https://leetcode.com/ada?tab=submissions"] {
+            assert_eq!(leetcode_user(input), "ada", "{input}");
+        }
+        let j = serde_json::json!({
+            "data": {
+                "matchedUser": {
+                    "userCalendar": {
+                        "streak": 7,
+                        "totalActiveDays": 42,
+                        "submissionCalendar": "{\"1798070400\": 2, \"1798156800\": 6}"
+                    },
+                    "submitStatsGlobal": {
+                        "acSubmissionNum": [
+                            {"difficulty": "All", "count": 100},
+                            {"difficulty": "Easy", "count": 50},
+                            {"difficulty": "Medium", "count": 35},
+                            {"difficulty": "Hard", "count": 15}
+                        ]
+                    }
+                }
+            }
+        })
+        .to_string();
+        let lc = leetcode(&j).unwrap();
+        assert_eq!((lc.streak, lc.active_days, lc.easy, lc.medium, lc.hard, lc.total()), (7, 42, 50, 35, 15, 100));
+        assert_eq!(lc.calendar.len(), 2);
+        assert_eq!((lc.calendar[0].1, lc.calendar[0].2), (1, 2));
+        assert_eq!((lc.calendar[1].1, lc.calendar[1].2), (3, 6));
+        assert!(leetcode(r#"{"data":{"matchedUser":null}}"#).is_none());
     }
     #[test]
     fn reads_steam() {

@@ -325,6 +325,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
+        Island::Leetcode => "LeetCode",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
@@ -385,6 +386,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.right",
             "bar.meters",
             "bar.disk",
+            "bar.heatmap_days",
             "bar.drive",
             "bar.adapter",
             "bar.bits",
@@ -818,6 +820,9 @@ fn islands(l: &mut List) {
             tr("Memory, processor and the like"),
             picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
         );
+    }
+    if (cfg.bar.zone(Island::Github).is_some() || cfg.bar.zone(Island::Leetcode).is_some()) && !cfg.bar.edge.upright() {
+        l.pick("Contribution bar days", "Past days shown on GitHub and LeetCode", picks!(cfg.bar.heatmap_days, bar.heatmap_days; "3 days" => 3, "5 days" => 5, "7 days" => 7));
     }
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
@@ -1332,6 +1337,7 @@ fn feeds(l: &mut List) {
     l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
     l.section(tr("Accounts"));
     l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+    l.field("LeetCode", "Shows public submissions and solved counts", Field::Leetcode, tr("User name"));
 }
 
 fn privacy(l: &mut List) {
@@ -1456,6 +1462,7 @@ mod tests {
             "alerts.no_flash",
             "weather.town",
             "feeds.github",
+            "feeds.leetcode",
             "feeds.calendars",
             "ai.sources",
             "ai.accounts",
