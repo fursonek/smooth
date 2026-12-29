@@ -15,9 +15,9 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 ## What it does
 
-**The bar** has one island per thing: apps, date and weather, memory, processor, graphics card, disks, network, AI plan
-limits, GitHub activity, screen time, wallpaper. Drag islands and apps to reorder them, within the middle of the bar or to one of its
-ends, or put them all on one strip of glass from side to side. Icons grow under the pointer, windows show live previews
+**The bar** has one island per thing: apps, date and weather, AI plan limits, GitHub activity, screen time, wallpaper.
+Drag islands and apps to reorder them, within the middle of the bar or to one of its ends, or put them all on one strip of glass from
+side to side. Pull an island off the bar and it stays wherever you drop it on the screen; push it back in and it is one of the row again. Icons grow under the pointer, windows show live previews
 that can be dragged to where the window should go, a program that wants you turns amber. It appears on every screen, at
 the bottom, at the top or upright at one of the sides. It can hide by itself, always or only while a window reaches it:
 touch the edge of the screen and it comes out from under the pointer, spreading to both sides.
@@ -87,7 +87,7 @@ While Windows saves energy, Smooth does too: calmer, with glass made from the wa
 If you use a contrast theme in Windows, Smooth takes on its colours, with plain backgrounds instead of glass and outlines around cards,
 buttons and fields.
 
-**Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, 日本語,
+**Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, ភាសាខ្មែរ, 日本語,
 简体中文, 繁體中文 and 한국어. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
 or another language is [a small change](CONTRIBUTING.md#languages).
 
@@ -202,11 +202,11 @@ Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, Dece
 | From starting it to seeing the bar | 120–150 ms |
 | Private memory, one 1080p screen | 25 MB; 36 MB after Start has shown its apps |
 | Private memory, three screens | 37 MB |
-| Processor while nothing is touched | 0.4–0.9 % of one core (of sixteen), with the memory, processor and disk islands on |
+| Processor while nothing is touched | 0.4–0.9 % of one core (of sixteen), measured when there were still islands for memory, processor and disks |
 | The guard process | under 1 MB |
 
 The interface sleeps between events, and the compositor moves things at the refresh rate of each screen without it. Processor
-time at rest comes from reading the load for the islands every two seconds, and from the sound wave while music plays.
+time at rest comes from the sound wave while music plays.
 
 ## Privacy
 
@@ -297,6 +297,7 @@ The film and the banner above are code too: see [`film`](film).
 ## Licence
 
 The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
-MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
+MIT or Apache 2.0. Khmer letters are drawn with [Kantumruy Pro](https://github.com/googlefonts/kantumruy), under the
+[SIL Open Font License](crates/compose/fonts/KantumruyPro-OFL.txt). Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
 
 Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.

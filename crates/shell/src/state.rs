@@ -21,7 +21,7 @@ use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -101,10 +101,6 @@ pub enum Menu {
     AtRest,
     /// What the web is searched with.
     Engine,
-    /// The drives the disk island can be about.
-    Drive,
-    /// The network adapters to measure.
-    Adapter,
     RecycleBin,
     /// The question before a page of the settings starts over, or with About all of them.
     Reset(Page),
@@ -115,9 +111,6 @@ pub enum Menu {
     Tray(Option<u32>, String),
     /// The virtual desktops.
     Desktops,
-    /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
-    Program(os::stats::Process),
-    End(os::stats::Process),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,7 +261,6 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
-    EndProgram(os::stats::Process),
     Window(isize),
     ShowDesktop,
     /// Go to that virtual desktop, or look at the windows of all of them when it is on show already.
@@ -653,15 +645,6 @@ pub struct State {
     pub keyboard: os::keyboard::Now,
     pub keyboard_until: Option<Instant>,
 
-    pub stats: os::stats::Stats,
-    pub cpu: VecDeque<f32>,
-    /// The load of the graphics card that is shown.
-    pub gpu: VecDeque<f32>,
-    pub traffic: VecDeque<(f32, f32)>,
-    /// Those to choose from, as they were when somebody last wanted to.
-    pub adapters: Vec<os::stats::Adapter>,
-    pub top: Vec<os::stats::Process>,
-
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     /// The sender whose notifications are all listed.
@@ -863,12 +846,6 @@ impl State {
             in_use: Default::default(),
             keyboard: Default::default(),
             keyboard_until: None,
-            stats: Default::default(),
-            cpu: Default::default(),
-            gpu: Default::default(),
-            traffic: Default::default(),
-            adapters: vec![],
-            top: vec![],
             notes: vec![],
             notes_denied: false,
             unfolded: None,
@@ -1523,10 +1500,10 @@ pub mod tests {
         st.cfg.bar.on_screen("tv", |s| (s.hide, s.without) = (Some(Hide::Always), vec![Island::Status]));
         st.only = Some("tv".into());
         assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
-        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (7, 6));
+        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (4, 3));
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
-        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));
+        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 4, None));
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {

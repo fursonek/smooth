@@ -37,6 +37,35 @@ pub struct TextStyle {
 
 type Key = (u32, u16, Align, bool, bool);
 
+/// Kantumruy Pro, with nothing but its Khmer letters. What Windows has for them is hard to read when it is small.
+/// `fonts/KantumruyPro-OFL.txt` is its licence.
+const KHMER: [&[u8]; 2] = [include_bytes!("../fonts/KantumruyPro-Regular-Khmer.ttf"), include_bytes!("../fonts/KantumruyPro-SemiBold-Khmer.ttf")];
+const KHMER_FAMILY: PCWSTR = w!("Kantumruy Pro");
+
+/// Whether there are Khmer letters in it. They reach further up and down than others.
+fn is_khmer(text: &str) -> bool {
+    text.contains(|c| matches!(c, '\u{1780}'..='\u{17ff}' | '\u{19e0}'..='\u{19ff}'))
+}
+/// Which typeface stands in for letters that the chosen one does not have: ours for Khmer, that of Windows for all others.
+/// Needs Windows 10 from version 1703 on, and without it everything is up to Windows.
+fn stand_in(dwrite: &IDWriteFactory) -> Result<IDWriteFontFallback> {
+    unsafe {
+        let factory: IDWriteFactory5 = dwrite.cast()?;
+        let loader = factory.CreateInMemoryFontFileLoader()?;
+        factory.RegisterFontFileLoader(&loader)?;
+        let fonts = factory.CreateFontSetBuilder()?;
+        for font in KHMER {
+            fonts.AddFontFile(&loader.CreateInMemoryFontFileReference(&factory, font.as_ptr().cast(), font.len() as u32, None)?)?;
+        }
+        let ours = factory.CreateFontCollectionFromFontSet(&fonts.CreateFontSet()?)?;
+        let all = factory.CreateFontFallbackBuilder()?;
+        let letters = [DWRITE_UNICODE_RANGE { first: 0x1780, last: 0x17ff }, DWRITE_UNICODE_RANGE { first: 0x19e0, last: 0x19ff }];
+        all.AddMapping(&letters, &[KHMER_FAMILY.as_ptr()], &ours, None, None, 1.0)?;
+        all.AddMappings(&factory.GetSystemFontFallback()?)?;
+        all.CreateFontFallback()
+    }
+}
+
 /// Fonts; the same for every device.
 pub struct Shared {
     dwrite: IDWriteFactory,
@@ -45,6 +74,7 @@ pub struct Shared {
     family: RefCell<(HSTRING, HSTRING)>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
     locale: RefCell<HSTRING>,
+    stand_in: Option<IDWriteFontFallback>,
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
@@ -64,6 +94,7 @@ impl Shared {
             let tabular = dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
             let mut s = Self {
+                stand_in: stand_in(&dwrite).ok(),
                 dwrite,
                 old_icons: false,
                 tabular,
@@ -155,6 +186,9 @@ impl Shared {
             })?;
             f.SetParagraphAlignment(if wrap { DWRITE_PARAGRAPH_ALIGNMENT_NEAR } else { DWRITE_PARAGRAPH_ALIGNMENT_CENTER })?;
             f.SetWordWrapping(if wrap { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP })?;
+            if let Some(other) = self.stand_in.as_ref().filter(|_| !icon) {
+                f.cast::<IDWriteTextFormat1>()?.SetFontFallback(other)?;
+            }
             if !icon {
                 let dots = self.dwrite.CreateEllipsisTrimmingSign(&f)?;
                 f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
@@ -423,6 +457,8 @@ impl<'a> Painter<'a> {
             let sh = &self.gfx.shared;
             let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
             let utf: Vec<u16> = s.encode_utf16().collect();
+            // What is above and below the letters is not cut off in a low line. Its middle stays where it is.
+            let a = if !t.wrap && is_khmer(s) { a.inset(0.0, -t.size / 2.0) } else { a };
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
@@ -548,5 +584,25 @@ impl Drop for Painter<'_> {
         while !self.clips.is_empty() {
             self.unclip();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn khmer_has_a_typeface_of_its_own() {
+        let sh = Gfx::fonts().unwrap();
+        assert!(sh.stand_in.is_some());
+        // As wide as in the files, in both weights. With another typeface it would not be.
+        for (weight, wide) in [(400, 244.6), (600, 249.0)] {
+            let w = sh.measure("កខគង", 100.0, weight, None).0;
+            assert!((w - wide).abs() < 1.0, "{weight}: {w}");
+        }
+    }
+    #[test]
+    fn only_khmer_gets_more_room() {
+        assert!(is_khmer("Wi-Fi បានបិទ") && !is_khmer("Wi-Fi, Tiếng Việt, 日本語, ไทย"));
     }
 }

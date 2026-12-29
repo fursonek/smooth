@@ -301,11 +301,6 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Desktops => tr("Virtual desktops"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
-        Island::Memory => tr("Memory"),
-        Island::Cpu => tr("Processor"),
-        Island::Gpu => tr("Graphics card"),
-        Island::Disk => tr("Disks"),
-        Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
@@ -363,12 +358,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.order",
             "bar.left",
             "bar.right",
-            "bar.meters",
-            "bar.disk",
-            "bar.drive",
-            "bar.adapter",
-            "bar.bits",
-            "bar.gpu",
+            "bar.free",
             "bar.desktops",
             "bar.tray_arrow",
             "status.seconds",
@@ -705,16 +695,18 @@ fn islands(l: &mut List) {
     l.section(tr("On the bar"));
     if !cfg.bar.locked {
         l.note(tr("Drag islands along the bar to arrange them."));
+        l.note(tr("Pull one off the bar to put it anywhere on the screen."));
     }
     let ends = if cfg.bar.edge.upright() { [tr("Top"), tr("Bottom")] } else { [tr("Left"), tr("Right")] };
     for i in Island::ALL.iter().copied() {
+        let own = cfg.bar.free(i).is_some();
         let now = cfg.bar.zone(i);
         let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
         let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
         let places: Vec<_> = places
             .map(|(name, z)| {
-                (*name, now == *z, {
+                (*name, now == *z && !own, {
                     let z = *z;
                     Rc::new(move |c: &mut Config| c.bar.put(i, z)) as Change
                 })
@@ -723,57 +715,13 @@ fn islands(l: &mut List) {
         match i {
             Island::Tray if !cfg.bar.has_tray() => {}
             _ => {
-                let sub = l.room(i);
+                let sub = if own { tr("Lies on its own") } else { l.room(i) };
                 l.pick(island_name(i), sub, &places)
             }
-        }
-        if i == Island::Disk && now.is_some() {
-            l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
-            // Known since the island measures them.
-            if st.stats.disks.len() > 1 {
-                let all = [tr("All together").to_string()].into_iter().chain(st.stats.disks.iter().map(|d| d.name())).collect::<Vec<_>>();
-                let widest = all.iter().map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
-                let name = match cfg.bar.drives(&st.stats.disks, |d| d.letter) {
-                    [d] => d.name(),
-                    _ => all[0].clone(),
-                };
-                l.select(tr("Drive"), "", &name, widest, Menu::Drive);
-            }
-        }
-        if i == Island::Network && now.is_some() {
-            // Its name is known from the menu, and before that from measuring it.
-            let id = &cfg.bar.adapter;
-            let name = match st.adapters.iter().find(|a| a.id == *id) {
-                _ if id.is_empty() => tr("Automatic"),
-                Some(a) => &a.name,
-                None if st.stats.adapter.is_empty() => tr("Not connected"),
-                None => &st.stats.adapter,
-            };
-            let w = l.ui.p.measure(name, 13.0, 600);
-            l.select(tr("Network adapter"), "", name, w, Menu::Adapter);
-            let bytes = format!("{}{}", tr("MB"), tr("/s"));
-            l.pick(tr("Speeds"), "", picks!(cfg.bar.bits, bar.bits; bytes.as_str() => false, tr("Mbps") => true));
-        }
-        if i == Island::Gpu && now.is_some() {
-            l.warn = cfg.bar.gpu == GpuShows::Temperature && st.stats.gpus.first().is_some_and(|g| g.celsius.is_none());
-            let sub = if l.warn { tr("This card does not tell its temperature") } else { "" };
-            l.pick(
-                tr("On the graphics card island"),
-                sub,
-                picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
-            );
         }
         if i == Island::Desktops && now.is_some() {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
-    }
-    // On an upright bar there is only room for the compact form.
-    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.edge.upright() {
-        l.pick(
-            tr("Meters"),
-            tr("Memory, processor and the like"),
-            picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
-        );
     }
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {

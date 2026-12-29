@@ -13,9 +13,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::color::Color;
-use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
-};
+use smooth_core::config::{Agents, AppsAs, AppsOn, Backing, Config, Corner, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::lyrics::{self, Song};
@@ -27,7 +25,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, wins};
+use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -38,20 +36,6 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
-fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u64> {
-    match () {
-        _ if !on_bar && !opened => None,
-        // What is there may be old. The processor's load needs two looks.
-        _ if looks == 0 => Some(0),
-        _ if looks == 1 => Some(250),
-        _ if opened => Some(1000),
-        // A game needs the computer more than the bar does.
-        _ if game => Some(5000),
-        _ => Some(2000),
-    }
-}
-
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
@@ -59,7 +43,6 @@ pub enum Tick {
     Second,
     /// The next second on the clock of the bar.
     Clock,
-    Stats,
     /// Something the pill shows has run out.
     Pill,
     /// The pause was more than the gap between two songs.
@@ -225,7 +208,6 @@ pub struct Services {
     pub desks: Option<os::desks::Watch>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
-    pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
     pub loader: Loader,
 }
@@ -334,8 +316,6 @@ pub struct App {
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
     visible: bool,
-    /// How often the computer was measured since the numbers came into view.
-    looks: u32,
     /// The player whose sound moves the bars.
     listening: Option<String>,
     /// Whether the volume of single programs can be seen.
@@ -451,7 +431,6 @@ impl App {
             desks: None,
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
-            stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
@@ -515,7 +494,6 @@ impl App {
             game: false,
             xbox: false,
             visible: true,
-            looks: 0,
             listening: None,
             mixing: false,
             songs: HashMap::new(),
@@ -769,20 +747,6 @@ impl App {
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         self.media_keys();
-        let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
-            Some(What::Widget(i)) => Some(*i),
-            _ => None,
-        };
-        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter), self.game, self.looks) {
-            if !self.waiting(Tick::Stats) {
-                self.after(Tick::Stats, ms);
-            }
-        } else {
-            self.cancel(Tick::Stats);
-            if std::mem::take(&mut self.looks) > 0 {
-                let _ = self.to.stats.send(None);
-            }
-        }
         if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status)) {
             self.cancel(Tick::Clock);
         } else if !self.waiting(Tick::Clock) {
@@ -907,30 +871,6 @@ impl App {
                 }
                 let song = self.progress() || self.music_card();
                 self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 };
-            }
-            Tick::Stats => {
-                self.looks = self.looks.saturating_add(1);
-                let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
-                    Some(What::Widget(i)) => Some(*i),
-                    _ => None,
-                };
-                let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu));
-                let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
-                let ask = stats::Ask {
-                    disks: disks || disk,
-                    disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
-                    adapter: self.st.cfg.bar.adapter.clone(),
-                    gpu: card || gpu,
-                    celsius: card || gpu && self.st.cfg.bar.gpu == GpuShows::Temperature,
-                    top: match widget {
-                        Some(Island::Memory) => Some(stats::By::Memory),
-                        Some(Island::Cpu) => Some(stats::By::Cpu),
-                        Some(Island::Gpu) => Some(stats::By::Gpu),
-                        _ => None,
-                    }
-                    .map(|by| (by, self.st.wins.iter().map(|w| w.pid).collect())),
-                };
-                let _ = self.to.stats.send(Some(ask));
             }
             Tick::Song => {
                 let t = self.next_track.take();
@@ -1655,33 +1595,6 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
-            Msg::Stats(s, top) => {
-                let was = views::bar::meters(st);
-                st.cpu.push_back(s.cpu);
-                st.traffic.push_back((s.down as f32, s.up as f32));
-                match s.gpus.first() {
-                    Some(g) => st.gpu.push_back(g.load),
-                    None => st.gpu.clear(),
-                }
-                for load in [&mut st.cpu, &mut st.gpu] {
-                    while load.len() > 60 {
-                        load.pop_front();
-                    }
-                }
-                while st.traffic.len() > 60 {
-                    st.traffic.pop_front();
-                }
-                st.stats = s;
-                if let Some(t) = top {
-                    st.top = t;
-                }
-                // A curve always moves on, and a panel shows more than the bar.
-                self.dirty |= if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
-                    topic::STATS
-                } else {
-                    views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
-                };
-            }
             Msg::Copied(c) => self.copied(c),
             Msg::Downloaded(d) => self.downloaded(d),
             Msg::Dragged => self.drag_on(),
@@ -1772,7 +1685,7 @@ impl App {
             }
             Msg::Name(exe, name) => {
                 st.names.insert(exe, name);
-                self.dirty |= topic::APPS | topic::STATS;
+                self.dirty |= topic::APPS;
             }
             Msg::Recent(v) => {
                 st.recent = v;
@@ -2525,8 +2438,9 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer())
     }
     fn near(&self, s: &Overlay) -> bool {
-        // The pill of an upright bar can be much deeper than the others.
-        let on_it = s.edge.upright() && matches!(self.hover, Some((w, Slot::Bar(_), _)) if w == s.input);
+        // The pill of an upright bar can be much deeper than the others, and what lies on its own is anywhere.
+        let far = |i: Island| s.edge.upright() || self.st.cfg.bar.free(i).is_some();
+        let on_it = matches!(self.hover, Some((w, Slot::Bar(i), _)) if w == s.input && far(i));
         on_it || self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.distance) * s.scale)
     }
 
@@ -2731,10 +2645,6 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
-            What::Widget(i) if i.meter() => {
-                self.st.top.clear();
-                self.later(Tick::Stats, 0);
-            }
             What::Settings(_) => {
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
@@ -2842,10 +2752,8 @@ impl App {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.show_focus(None);
-        match what {
-            What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
-            What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
-            _ => {}
+        if what == What::Menu(Menu::Power) {
+            self.st.can_hibernate = util::session::can_hibernate();
         }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
@@ -3458,15 +3366,6 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if was.bar.adapter != now.bar.adapter {
-            self.st.traffic.clear();
-            self.later(Tick::Stats, 0);
-        }
-        let shows = |c: &Config, i| c.bar.zone(i).map(|_| (c.bar.disk, c.bar.gpu));
-        if [Island::Disk, Island::Gpu].into_iter().any(|i| shows(&now, i).is_some() && shows(&now, i) != shows(&was, i)) {
-            self.looks = 0;
-            self.later(Tick::Stats, 0);
-        }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
@@ -3623,21 +3522,6 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_bar_next_to_a_game_is_still_measured() {
-        assert_eq!(measure_every(true, false, true, 30), Some(5000));
-        assert_eq!(measure_every(true, false, false, 30), Some(2000));
-        assert_eq!(measure_every(false, true, true, 30), Some(1000));
-        assert_eq!(measure_every(false, false, true, 30), None);
-    }
-    /// Such as when Win brings the bar back over a game.
-    #[test]
-    fn old_numbers_are_replaced_at_once() {
-        assert_eq!(measure_every(true, false, true, 0), Some(0));
-        assert_eq!(measure_every(true, false, true, 1), Some(250));
-        assert_eq!(measure_every(true, false, true, 2), Some(5000));
-    }
 
     #[test]
     fn every_screen_has_its_own_wallpaper() {

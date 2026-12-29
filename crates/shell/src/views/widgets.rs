@@ -9,11 +9,9 @@ use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
-use smooth_platform::stats::{By, Gpu};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
-const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
@@ -38,10 +36,6 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (n.min(most) as f32 * 236.0 + 20.0, (n.div_ceil(most) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
-            Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
-            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -65,16 +59,8 @@ fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     ui.text(s, h, 15.0, 600, ui.c.text);
 }
 
-/// The same with a way to the Task Manager, for those who want to know more.
-fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
-    ui.icon_button(rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0), g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe")));
-    let mut t = rect(a.x, a.y, a.w - 34.0, a.h);
-    title(ui, &mut t, s, right);
-    *a = rect(a.x, t.y, a.w, t.h);
-}
-
 pub fn draw(ui: &mut Ui, w: &What) {
-    let (st, c) = (ui.st, ui.c);
+    let st = ui.st;
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
         What::Weather => return weather(ui, a),
@@ -90,74 +76,6 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
-        Island::Memory => {
-            let s = &st.stats;
-            meter_title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
-            big(ui, &mut a, part(s.mem_used, s.mem_total), tr("in use"));
-            top(ui, a, By::Memory);
-        }
-        Island::Cpu => {
-            let up = if st.stats.uptime > 0 { tr("Up for {}").replace("{}", &span(st.stats.uptime)) } else { String::new() };
-            meter_title(ui, &mut a, tr("Processor"), &up);
-            lately(ui, &mut a, st.stats.cpu, &st.cpu);
-            top(ui, a, By::Cpu);
-        }
-        Island::Gpu => {
-            meter_title(ui, &mut a, tr("Graphics card"), "");
-            let Some((g, others)) = st.stats.gpus.split_first() else {
-                return ui.empty(a, g::INFO, tr("No graphics card found"), "");
-            };
-            lately(ui, &mut a, g.load, &st.gpu);
-            let r = a.cut_top(CARD);
-            card(ui, rect(r.x, r.y - 4.0, r.w, r.h - 4.0), g);
-            for g in others {
-                let mut r = a.cut_top(LINE);
-                ui.right(&percent(g.load), r.cut_right(48.0).offset(-14.0, 0.0), 12.0, 600, c.dim);
-                ui.text(&g.name, r.inset(14.0, 0.0), 12.0, 400, c.dim);
-            }
-            top(ui, a, By::Gpu);
-        }
-        Island::Network => {
-            let bar = &st.cfg.bar;
-            let name = if bar.adapter.is_empty() { &st.net.name } else { &st.stats.adapter };
-            meter_title(ui, &mut a, tr("Network"), if name.is_empty() { tr("Not connected") } else { name });
-            let r = a.cut_top(138.0);
-            a.cut_top(12.0);
-            ui.card(r);
-            let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
-            for (k, col) in [(0, c.accent), (1, c.good)] {
-                let mut h: Vec<f32> = st.traffic.iter().map(|t| if k == 0 { t.0 } else { t.1 } / peak).collect();
-                while h.len() < 60 {
-                    h.insert(0, 0.0);
-                }
-                ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
-            }
-            ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
-            for (r, (l, v, col)) in a.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
-                ui.card(r);
-                ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
-                ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
-                ui.text(&speed(bar, v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
-            }
-        }
-        Island::Disk => {
-            meter_title(ui, &mut a, tr("Disks"), "");
-            a.cut_top(4.0);
-            for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
-                ui.card(r);
-                let mut q = r.inset(14.0, 11.0);
-                let name = d.name();
-                let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
-                ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
-                level(ui, b, 1.0 - part(d.free, d.total));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
-            }
-            a.cut_top(6.0);
-            ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
-        }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
@@ -199,83 +117,6 @@ fn more_apps(ui: &mut Ui) {
                 ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
             }
         }
-    }
-}
-
-/// The place of the graphics card that is shown.
-const CARD: f32 = 84.0;
-fn card(ui: &mut Ui, r: Rect, g: &Gpu) {
-    let c = ui.c;
-    ui.card(r);
-    let mut q = r.inset(14.0, 10.0);
-    let mut t = q.cut_top(20.0);
-    if let Some(v) = g.celsius {
-        ui.right(&celsius(v), t.cut_right(52.0), 13.0, 600, c.text);
-    }
-    ui.text(&g.name, t, 13.0, 600, c.text);
-    t = q.cut_top(20.0);
-    ui.right(&format!("{} / {}", bytes(g.used), bytes(g.total)), t.cut_right(150.0), 12.0, 400, c.dim);
-    ui.text(tr("Video memory"), t, 12.0, 400, c.dim);
-    level(ui, rect(q.x, q.y + 5.0, q.w, 7.0), part(g.used, g.total));
-}
-fn level(ui: &Ui, r: Rect, v: f32) {
-    ui.p.fill(r, r.h / 2.0, ui.c.track);
-    ui.p.fill(rect(r.x, r.y, (r.w * v.min(1.0)).max(r.h), r.h), r.h / 2.0, load_color(&ui.c, v));
-}
-/// A load now, and how it was in the last minute.
-fn lately(ui: &mut Ui, a: &mut Rect, load: f32, loads: &std::collections::VecDeque<f32>) {
-    let mut r = a.cut_top(80.0);
-    a.cut_top(12.0);
-    ui.card(r);
-    r = r.inset(14.0, 12.0);
-    ui.text(&percent(load), r.cut_left(86.0), 26.0, 600, ui.c.text);
-    curve(ui, r, loads, 60, 2.0);
-}
-fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
-    let c = ui.c;
-    let r = a.cut_top(80.0);
-    a.cut_top(12.0);
-    ui.card(r);
-    let mut q = r.inset(16.0, 0.0);
-    let ring = q.cut_left(56.0);
-    ui.p.ring(ring.cx(), ring.cy(), 24.0, 6.0, v, load_color(&c, v), c.track);
-    q.cut_left(16.0);
-    ui.text(&percent(v), rect(q.x, q.cy() - 25.0, q.w, 32.0), 26.0, 600, c.text);
-    ui.text(what, rect(q.x, q.cy() + 7.0, q.w, 18.0), 12.5, 400, c.dim);
-}
-
-/// Small loads with a digit after the point, or everything would be 0%.
-fn share(v: f32) -> String {
-    let p = v * 100.0;
-    smooth_core::i18n::percent(if p < 9.95 { tenths(p as f64) } else { format!("{p:.0}") })
-}
-fn top(ui: &mut Ui, mut a: Rect, by: By) {
-    let (st, c) = (ui.st, ui.c);
-    let head = match by {
-        By::Memory => tr("Takes the most memory"),
-        By::Cpu => tr("Works the hardest"),
-        By::Gpu => tr("Uses it the most"),
-    };
-    ui.text(head, a.cut_top(28.0), 12.5, 600, c.dim);
-    a.cut_top(6.0);
-    for p in st.top.iter().take(TOP.min((a.h / 38.0) as usize)) {
-        let mut r = a.cut_top(38.0);
-        let name = st.app_name(&p.exe);
-        let act = super::menu::program(p);
-        ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
-        let all = rect(a.x - 8.0, r.y, a.w + 16.0, r.h);
-        r.cut_left(10.0);
-        let says = match by {
-            By::Memory => bytes(p.memory),
-            By::Cpu => share(p.cpu),
-            By::Gpu => share(p.gpu),
-        };
-        if let Some(act) = act {
-            let s = ui.spot(all, &name, 11.0, act.clone());
-            (s.alt, s.detail) = (act, says.clone());
-        }
-        ui.right(&says, r.cut_right(74.0), 12.5, 600, c.text);
-        ui.text(&name, r, 13.0, 400, c.text);
     }
 }
 
@@ -887,7 +728,6 @@ mod tests {
     #[test]
     fn whole_numbers_have_no_zero_behind_them() {
         assert_eq!([80 << 20, 900 << 20, 3 << 29, 16 << 30].map(bytes), ["80 MB", "900 MB", "1.5 GB", "16 GB"]);
-        assert_eq!([0.0, 0.004, 0.06, 0.0999, 0.12].map(share), ["0%", "0.4%", "6%", "10%", "12%"]);
     }
 
     #[test]
