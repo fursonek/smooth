@@ -1,9 +1,9 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
-use crate::state::{Act, Field, State, What};
+use crate::state::{Act, Field, Quick, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
-use smooth_compose::glass::{fade, go, scale, zoom};
+use smooth_compose::glass::{fade, go, scale, span, zoom};
 use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
@@ -455,10 +455,67 @@ pub const STEP: f32 = 6.0;
 
 /// One content of the glass. Another panel is a new page fading in; another list under the
 /// same chrome keeps this page and cross-fades only the list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ChromeChange {
+    Mixer(bool),
+    Calendar(f32),
+}
+
+fn chrome_change(st: &State, old: &Out, w: &What, reduced: bool) -> Option<ChromeChange> {
+    if reduced {
+        return None;
+    }
+    if matches!(w, What::Quick(Quick::Main)) {
+        if let Some((_, was)) = old.mixer_master.filter(|(_, was)| *was != st.mixer) {
+            return Some(ChromeChange::Mixer(!was));
+        }
+    }
+    if matches!(w, What::Home | What::Calendar) {
+        if let Some((_, first, whole)) = old.calendar_grid {
+            let next_whole = matches!(w, What::Calendar) || st.month;
+            let day = if next_whole { st.month_of(st.day).0 } else { st.day };
+            let next = day.week_start(st.first_day()).days();
+            if whole == next_whole && first != next {
+                let direction = if next > first { 1.0 } else { -1.0 };
+                return Some(ChromeChange::Calendar(if st.rtl { -direction } else { direction }));
+            }
+        }
+    }
+    None
+}
+
+/// A temporary set of clipped compositor visuals; the real layer remains the live source.
+struct ChromeMotion {
+    host: ContainerVisual,
+    until: Instant,
+    mixer_reveal: Option<Instant>,
+}
+
+/// Move from rest to rest, with a gentler start than the small hover spring.
+fn panel_tween(v: &impl Interface, property: &HSTRING, from: f32, to: f32, time: Duration, delay: Duration) -> Result<()> {
+    let v: Visual = v.cast()?;
+    let c = v.Compositor()?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    a.InsertKeyFrame(0.0, from)?;
+    let easing = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.42, Y: 0.0 }, Vector2 { X: 0.28, Y: 1.0 })?;
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &easing)?;
+    a.SetDuration(span(time))?;
+    a.SetDelayTime(span(delay))?;
+    a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+    v.StartAnimation(property, &a)
+}
+
+/// The content is pinned to the glass anchor. Changing its height would otherwise
+/// make the old volume row jump by the difference before the motion even begins.
+fn mixer_pin_shift(old_height: f32, new_height: f32, anchor_y: f32) -> f32 {
+    (new_height - old_height) * anchor_y
+}
+
 pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
+    chrome_motion: Option<ChromeMotion>,
     size: Rect,
     body: Option<Body>,
     /// The list of the day, which scrolls apart from the other one.
@@ -496,6 +553,7 @@ impl Page {
             root,
             above,
             chrome,
+            chrome_motion: None,
             size: Rect::default(),
             body: None,
             day: None,
@@ -572,11 +630,150 @@ impl Page {
         Ok(())
     }
 
-    /// `at`: the glass' target in units of the interface. `swap`: another list under the same
-    /// chrome, so the list cross-fades and starts at its top, however alike the two lists are.
+    fn finish_chrome_motion(&mut self) {
+        if let Some(motion) = self.chrome_motion.take() {
+            self.drop_part(&motion.host);
+            let _ = fade(&self.chrome.visual, None, 1.0, Duration::ZERO, Duration::ZERO);
+        }
+    }
+
+    // Clip copies of the old/new painted surfaces. Composition, rather than a timer
+    // repainting the panel, moves and fades these pieces on the display refresh thread.
+    fn chrome_slice(cx: &Cx, host: &ContainerVisual, source: &Layer, area: Rect) -> Result<Option<SpriteVisual>> {
+        let a = px(area, cx.scale);
+        let size = source.visual.Size()?;
+        if a.w <= 0.0 || a.h <= 0.0 || a.x >= size.X || a.y >= size.Y {
+            return Ok(None);
+        }
+        let c = &cx.gfx.compositor;
+        let v = c.CreateSpriteVisual()?;
+        v.SetSize(size)?;
+        v.SetBrush(&source.visual.Brush()?)?;
+        let clip = c.CreateInsetClip()?;
+        clip.SetLeftInset(a.x.max(0.0))?;
+        clip.SetTopInset(a.y.max(0.0))?;
+        clip.SetRightInset((size.X - a.right()).max(0.0))?;
+        clip.SetBottomInset((size.Y - a.bottom()).max(0.0))?;
+        v.SetClip(&clip)?;
+        v.SetCenterPoint(Vector3 { X: a.cx(), Y: a.cy(), Z: 0.0 })?;
+        host.Children()?.InsertAtTop(&v)?;
+        Ok(Some(v))
+    }
+
+    fn chrome_sides(cx: &Cx, host: &ContainerVisual, source: &Layer, area: Rect) -> Result<Vec<SpriteVisual>> {
+        let size = source.visual.Size()?;
+        let (w, h) = (size.X / cx.scale, size.Y / cx.scale);
+        let mut sides = vec![];
+        for r in [rect(0.0, 0.0, w, area.y), rect(0.0, area.bottom(), w, (h - area.bottom()).max(0.0))] {
+            if let Some(v) = Self::chrome_slice(cx, host, source, r)? {
+                sides.push(v);
+            }
+        }
+        Ok(sides)
+    }
+
+    fn play_chrome_motion(&mut self, cx: &Cx, old: Layer, previous: &Out, change: ChromeChange, pin_shift: f32) -> Result<()> {
+        self.drop_part(&old.visual);
+        let c = &cx.gfx.compositor;
+        let host = c.CreateContainerVisual()?;
+        host.SetSize(self.chrome.visual.Size()?)?;
+        let travel = Duration::from_millis(cx.st.cfg.look.panel_transition_ms as u64);
+        let into = travel / 2;
+        let now = Instant::now();
+        let mut until = now + travel;
+        let mut mixer_reveal = None;
+        match change {
+            ChromeChange::Mixer(open) => {
+                let (Some((from, _)), Some((to, _))) = (previous.mixer_master, self.out.mixer_master) else { return Ok(()) };
+                let begin = travel / 10;
+                let reveal = travel * 3 / 5;
+                until = now + begin + travel + into / 2;
+                for v in Self::chrome_sides(cx, &host, &old, from)? {
+                    glide(&v, 0.0, pin_shift, None)?;
+                    zoom(&v, Some(1.0), 0.82, into)?;
+                    fade(&v, Some(1.0), 0.0, into, Duration::ZERO)?;
+                }
+                for v in Self::chrome_sides(cx, &host, &self.chrome, to)? {
+                    fade(&v, Some(0.0), 1.0, into, reveal)?;
+                    if !open {
+                        panel_tween(&v, h!("Scale.X"), 0.82, 1.0, into, reveal)?;
+                        panel_tween(&v, h!("Scale.Y"), 0.82, 1.0, into, reveal)?;
+                    }
+                }
+                if let Some(v) = Self::chrome_slice(cx, &host, &self.chrome, to)? {
+                    let start = (from.y - to.y) * cx.scale + pin_shift;
+                    glide(&v, 0.0, start, None)?;
+                    panel_tween(&v, h!("Offset.Y"), start, 0.0, travel, begin)?;
+                }
+                if open {
+                    mixer_reveal = Some(now + reveal);
+                    if let Some(b) = self.body.as_ref() {
+                        let y = px(b.area, cx.scale).y;
+                        fade(&b.clip, Some(0.0), 1.0, into, reveal)?;
+                        panel_tween(&b.clip, h!("Offset.Y"), y + 12.0 * cx.scale, y, into, reveal)?;
+                    }
+                }
+            }
+            ChromeChange::Calendar(direction) => {
+                let (Some((from, _, _)), Some((to, _, _))) = (previous.calendar_grid, self.out.calendar_grid) else { return Ok(()) };
+                Self::chrome_sides(cx, &host, &self.chrome, to)?;
+                // Keep both moving grids clipped to the date-cell viewport. The month title
+                // and weekdays do not move, nor do the other parts of the Home panel.
+                let a = px(to, cx.scale);
+                let viewport = c.CreateContainerVisual()?;
+                viewport.SetSize(self.chrome.visual.Size()?)?;
+                let clip = c.CreateInsetClip()?;
+                clip.SetLeftInset(a.x.max(0.0))?;
+                clip.SetTopInset(a.y.max(0.0))?;
+                let size = self.chrome.visual.Size()?;
+                clip.SetRightInset((size.X - a.right()).max(0.0))?;
+                clip.SetBottomInset((size.Y - a.bottom()).max(0.0))?;
+                viewport.SetClip(&clip)?;
+                host.Children()?.InsertAtTop(&viewport)?;
+                if let Some(v) = Self::chrome_slice(cx, &viewport, &old, from)? {
+                    // In Home, a changing panel height can also shift the calendar.
+                    let dy = (to.y - from.y) * cx.scale;
+                    glide(&v, 0.0, dy, None)?;
+                    panel_tween(&v, h!("Offset.X"), 0.0, -a.w * direction, travel, Duration::ZERO)?;
+                    fade(&v, Some(1.0), 0.0, into, into)?;
+                }
+                if let Some(v) = Self::chrome_slice(cx, &viewport, &self.chrome, to)? {
+                    panel_tween(&v, h!("Offset.X"), a.w * direction, 0.0, travel, Duration::ZERO)?;
+                }
+            }
+        }
+        self.root.Children()?.InsertAtTop(&host)?;
+        self.chrome_motion = Some(ChromeMotion { host, until, mixer_reveal });
+        fade(&self.chrome.visual, None, 0.0, Duration::ZERO, Duration::ZERO)
+    }
+
+    /// The glass target is in units of the interface. When another list is shown,
+    /// its content cross-fades and starts at its top.
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
         let k = cx.scale;
         let p = px(at, k);
+        let change = chrome_change(cx.st, &self.out, w, cx.motion.reduced);
+        let pin_shift = mixer_pin_shift(self.size.h, p.h, glass.anchor().1);
+        let resized = (p.w, p.h) != (self.size.w, self.size.h);
+        // Audio sessions can arrive after opening the mixer. Do not cut its
+        // animation short if the list grows while the master slider is moving.
+        let keep_mixer = change.is_none() && matches!(w, What::Quick(Quick::Main)) && cx.st.mixer && p.w == self.size.w && self.chrome_motion.as_ref().is_some_and(|m| m.mixer_reveal.is_some());
+        if change.is_some() || (resized && !keep_mixer) || cx.motion.reduced {
+            self.finish_chrome_motion();
+        } else if resized && keep_mixer {
+            if let Some(m) = self.chrome_motion.as_ref() {
+                let remaining = m.until.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
+                panel_tween(&m.host, h!("Offset.Y"), pin_shift, 0.0, remaining, Duration::ZERO)?;
+            }
+        }
+        let swap = swap || matches!(change, Some(ChromeChange::Mixer(_)));
+        let old_chrome = if change.is_some() {
+            let new = cx.gfx.layer()?;
+            self.root.Children()?.InsertAbove(&new.visual, &self.chrome.visual)?;
+            Some((std::mem::replace(&mut self.chrome, new), self.out.clone()))
+        } else {
+            None
+        };
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
@@ -605,8 +802,25 @@ impl Page {
         self.parts(cx, soft)?;
         self.sprites(cx)?;
         let (body, day) = (self.body.take(), self.day.take());
+        let body_changed = body.as_ref().map(|b| (b.area, b.total)) != self.out.body;
         self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
         self.day = self.lay(cx, w, day, self.out.day, Some(cx.st.day), false)?;
+        if keep_mixer && body_changed {
+            if let (Some(b), Some(reveal)) = (self.body.as_ref(), self.chrome_motion.as_ref().and_then(|m| m.mixer_reveal)) {
+                if let Some(delay) = reveal.checked_duration_since(Instant::now()) {
+                    let y = px(b.area, cx.scale).y;
+                    let into = Duration::from_millis(cx.st.cfg.look.panel_transition_ms as u64) / 2;
+                    fade(&b.clip, Some(0.0), 1.0, into, delay)?;
+                    panel_tween(&b.clip, h!("Offset.Y"), y + 12.0 * cx.scale, y, into, delay)?;
+                }
+            }
+        }
+        if let (Some((old, previous)), Some(change)) = (old_chrome, change) {
+            // If a compositor transition fails, the new live page still works.
+            if self.play_chrome_motion(cx, old, &previous, change, pin_shift).is_err() {
+                self.finish_chrome_motion();
+            }
+        }
         if swap {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
@@ -1158,13 +1372,16 @@ impl Page {
     }
     fn tick(&mut self, now: Instant) -> Option<Instant> {
         // Touching the compositor without need would wake this thread again, forever.
+        if self.chrome_motion.as_ref().is_some_and(|m| now >= m.until) {
+            self.finish_chrome_motion();
+        }
         self.gone.retain(|(host, v, t)| {
             if now >= *t {
                 let _ = host.Children().and_then(|c| c.Remove(v));
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        self.gone.iter().map(|g| g.2).chain(self.chrome_motion.as_ref().map(|m| m.until)).min()
     }
 }
 
@@ -1322,6 +1539,89 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn focused_mixer_and_calendar_have_direction_and_respect_reduced_motion() {
+        let mut st = crate::ui::tests::state();
+        let mut old = Out { mixer_master: Some((Rect::default(), false)), ..Default::default() };
+        let mixer = What::Quick(Quick::Main);
+        assert_eq!(chrome_change(&st, &old, &mixer, false), None);
+        st.mixer = true;
+        assert_eq!(chrome_change(&st, &old, &mixer, false), Some(ChromeChange::Mixer(true)));
+        assert_eq!(chrome_change(&st, &old, &mixer, true), None);
+        old.mixer_master = Some((Rect::default(), true));
+        st.mixer = false;
+        assert_eq!(chrome_change(&st, &old, &mixer, false), Some(ChromeChange::Mixer(false)));
+
+        let first = st.month_of(st.day).0.week_start(st.first_day()).days();
+        let calendar = What::Calendar;
+        old.calendar_grid = Some((Rect::default(), first, true));
+        assert_eq!(chrome_change(&st, &old, &calendar, false), None);
+        let date = st.day;
+        st.day = st.leaf(1, true);
+        assert_eq!(chrome_change(&st, &old, &calendar, false), Some(ChromeChange::Calendar(1.0)));
+        assert_eq!(chrome_change(&st, &old, &calendar, true), None);
+        st.rtl = true;
+        assert_eq!(chrome_change(&st, &old, &calendar, false), Some(ChromeChange::Calendar(-1.0)));
+        st.rtl = false;
+        st.day = date;
+        st.day = st.leaf(-1, true);
+        assert_eq!(chrome_change(&st, &old, &calendar, false), Some(ChromeChange::Calendar(-1.0)));
+    }
+
+    #[test]
+    fn mixer_motion_compensates_a_bottom_anchored_panel_resize() {
+        assert_eq!(mixer_pin_shift(500.0, 360.0, 0.0), 0.0);
+        assert_eq!(mixer_pin_shift(500.0, 360.0, 1.0), -140.0);
+        assert_eq!(mixer_pin_shift(360.0, 500.0, 1.0), 140.0);
+        assert_eq!(mixer_pin_shift(500.0, 360.0, 0.5), -70.0);
+    }
+
+    #[test]
+    fn focused_mixer_and_calendar_run_and_retire_compositor_transitions() {
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx).unwrap();
+        let glass = Glass::new(gfx, (1920.0, 1080.0)).unwrap();
+        let mut st = state();
+        let ctx = screen(1080.0);
+        let motion = Motion::default();
+        let draw = |page: &mut Page, st: &State, w: &What, motion| {
+            let (width, height) = views::size(st, &gfx.shared, ctx, w);
+            page.paint(&Cx { gfx, st, motion, ctx, scale: 1.0, lens: &lens }, &glass, w, rect(0.0, 0.0, width, height), false).unwrap();
+        };
+        let mut page = Page::new(&Cx { gfx, st: &st, motion, ctx, scale: 1.0, lens: &lens }, &glass).unwrap();
+        let mixer = What::Quick(Quick::Main);
+        draw(&mut page, &st, &mixer, motion);
+        assert!(page.chrome_motion.is_none());
+        for open in [true, false, true] {
+            st.mixer = open;
+            draw(&mut page, &st, &mixer, motion);
+            assert!(page.chrome_motion.is_some(), "mixer transition reached the compositor");
+        }
+        // Sessions may be enumerated asynchronously after the mixer opens.
+        st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
+        draw(&mut page, &st, &mixer, motion);
+        assert!(page.chrome_motion.is_some(), "late sessions do not cancel the opening motion");
+        page.tick(Instant::now() + Duration::from_secs(2));
+        assert!(page.chrome_motion.is_none());
+        page.remove(&glass);
+
+        let mut page = Page::new(&Cx { gfx, st: &st, motion, ctx, scale: 1.0, lens: &lens }, &glass).unwrap();
+        let calendar = What::Calendar;
+        draw(&mut page, &st, &calendar, motion);
+        st.day = st.leaf(1, true);
+        draw(&mut page, &st, &calendar, motion);
+        assert!(page.chrome_motion.is_some(), "calendar transition reached the compositor");
+        st.day = st.leaf(-1, true);
+        draw(&mut page, &st, &calendar, motion);
+        assert!(page.chrome_motion.is_some());
+        st.day = st.leaf(1, true);
+        draw(&mut page, &st, &calendar, Motion { reduced: true, ..motion });
+        assert!(page.chrome_motion.is_none());
+        page.remove(&glass);
+    }
+
     #[test]
     fn tray_hover_slides_in_both_directions_at_110_dpi() {
         let [a, b, c] = [5.0, 37.0, 69.0].map(|x| px(rect(x, 0.0, 32.0, 32.0), 110.0 / 96.0));

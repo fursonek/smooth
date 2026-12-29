@@ -238,6 +238,10 @@ pub struct Out {
     pub day: Option<(Rect, f32)>,
     /// Where the wheel turns the leaves of the calendar.
     pub leaves: Option<Rect>,
+    /// Master volume control and whether the focused mixer is open.
+    pub mixer_master: Option<(Rect, bool)>,
+    /// Date cells, first displayed day, and whether the whole month is shown.
+    pub calendar_grid: Option<(Rect, i64, bool)>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
@@ -263,6 +267,8 @@ impl Out {
         self.edits.iter_mut().for_each(|e| flip(&mut e.1));
         self.pin_cells.iter_mut().chain(&mut self.leaves).chain(&mut self.caret).chain(&mut self.centre).for_each(flip);
         self.body.iter_mut().chain(&mut self.day).chain(&mut self.ring).for_each(|b| flip(&mut b.0));
+        self.mixer_master.iter_mut().for_each(|b| flip(&mut b.0));
+        self.calendar_grid.iter_mut().for_each(|b| flip(&mut b.0));
         self.wave.iter_mut().for_each(|w| flip(&mut w.0));
         self.marquee.iter_mut().chain(&mut self.verse).for_each(|t| flip(&mut t.0));
     }
@@ -647,7 +653,7 @@ pub mod tests {
 
     /// Draws views out of sight, to see what they record.
     pub struct Easel {
-        gfx: Rc<smooth_compose::Gfx>,
+        pub(crate) gfx: Rc<smooth_compose::Gfx>,
         _queue: DispatcherQueueController,
     }
     impl Easel {

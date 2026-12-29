@@ -462,6 +462,8 @@ pub struct Look {
     pub animations: Animations,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    /// Duration in milliseconds of the focused mixer and calendar transitions.
+    pub panel_transition_ms: u32,
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
@@ -1106,6 +1108,16 @@ impl Default for General {
         }
     }
 }
+impl Look {
+    pub const PANEL_TRANSITION_MIN: u32 = 100;
+    pub const PANEL_TRANSITION_MAX: u32 = 500;
+    pub const PANEL_TRANSITION_DEFAULT: u32 = 225;
+
+    pub fn panel_transition_at(v: f32) -> u32 {
+        Self::PANEL_TRANSITION_MIN + (((Self::PANEL_TRANSITION_MAX - Self::PANEL_TRANSITION_MIN) as f32 * v.clamp(0.0, 1.0) / 25.0).round() as u32 * 25)
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
         Self {
@@ -1120,6 +1132,7 @@ impl Default for Look {
             animations: Animations::Windows,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            panel_transition_ms: Look::PANEL_TRANSITION_DEFAULT,
             saving: Saving::Windows,
             marquee: true,
             album_colour: true,
@@ -1420,6 +1433,7 @@ impl Config {
             pins.repair();
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.panel_transition_ms = self.look.panel_transition_ms.clamp(Look::PANEL_TRANSITION_MIN, Look::PANEL_TRANSITION_MAX);
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
         }
@@ -1842,6 +1856,15 @@ mod tests {
         }
         assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
     }
+    #[test]
+    fn panel_transition_duration_is_bounded_and_backwards_compatible() {
+        assert_eq!(Config::parse("").look.panel_transition_ms, 225);
+        for (raw, expected) in [("0", 100), ("225", 225), ("900", 500), ("-4", 225), ("'invalid'", 225)] {
+            assert_eq!(Config::parse(&format!("[look]\npanel_transition_ms = {raw}")).look.panel_transition_ms, expected);
+        }
+        assert_eq!([0.0, 0.3125, 1.0].map(Look::panel_transition_at), [100, 225, 500]);
+    }
+
     #[test]
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");

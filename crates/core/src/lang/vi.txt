@@ -952,3 +952,4 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Panel transition duration = Thời lượng chuyển đổi bảng điều khiển

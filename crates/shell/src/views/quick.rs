@@ -198,13 +198,15 @@ fn tiles_height(n: usize, (cols, h): (usize, f32)) -> f32 {
     }
 }
 fn small_height(st: &State) -> f32 {
-    let h = tiles_height(tiles(st, false).len(), SMALL);
-    // The mixer takes their place, and has to fit into it.
-    if st.mixer {
-        h.max(tiles_height(8, SMALL))
-    } else {
-        h
-    }
+    tiles_height(tiles(st, false).len(), SMALL)
+}
+
+// A focused mixer keeps the same width, with space for several applications.
+const MIXER_MIN: f32 = 360.0;
+const MIXER_MAX: f32 = 620.0;
+const MIXER_HEADER: f32 = 38.0 + 10.0 + 28.0;
+fn mixer_height(st: &State) -> f32 {
+    (PAD * 2.0 + MIXER_HEADER + session_height(st)).clamp(MIXER_MIN, MIXER_MAX)
 }
 
 /// The drives that can be pulled out. With more of them there would be no room for the rest.
@@ -225,6 +227,7 @@ fn foot_height(st: &State) -> f32 {
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
+        Quick::Main if st.mixer => mixer_height(st),
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + drives_height(st) + foot_height(st)
@@ -457,7 +460,34 @@ fn level(ui: &mut Ui, r: Rect, v: f32, text: &str) {
     }
 }
 
+fn master_volume(ui: &mut Ui, a: &mut Rect) {
+    let st = ui.st;
+    let mut volume = a.cut_top(38.0);
+    ui.out.mixer_master = Some((volume, st.mixer));
+    let button = volume.cut_right(38.0);
+    volume.cut_right(6.0);
+    let loud = if st.sound.muted { 0.0 } else { st.sound.volume };
+    ui.slider(volume, loud, Some(volume_glyph(st)), tr("Volume"), Slide::Volume).alt = Act::Open(What::Quick(Quick::Sound));
+    level(ui, volume, loud, &if st.sound.muted { tr("Muted").to_string() } else { percent(loud) });
+    a.cut_top(10.0);
+
+    let label = tr("Volume mixer");
+    let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
+    toggle.role = Role::Toggle(st.mixer);
+    toggle.tip = Some(label.into());
+}
+
+fn focused_mixer(ui: &mut Ui, mut a: Rect) {
+    master_volume(ui, &mut a);
+    ui.text(tr("Volume mixer"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, ui.c.dim);
+    ui.out.body = Some((a, session_height(ui.st)));
+}
+
 fn main(ui: &mut Ui, mut a: Rect) {
+    if ui.st.mixer {
+        focused_mixer(ui, a);
+        return;
+    }
     let (st, c) = (ui.st, ui.c);
     let all = tiles(st, true);
     let mut area = a.cut_top(tiles_height(all.len(), WIDE));
@@ -474,27 +504,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
         level(ui, r, s.level, &percent(s.level));
         a.cut_top(10.0);
     }
-    let mut volume = a.cut_top(38.0);
-    let button = volume.cut_right(38.0);
-    volume.cut_right(6.0);
-    let loud = if st.sound.muted { 0.0 } else { st.sound.volume };
-    ui.slider(volume, loud, Some(volume_glyph(st)), tr("Volume"), Slide::Volume).alt = Act::Open(What::Quick(Quick::Sound));
-    level(ui, volume, loud, &if st.sound.muted { tr("Muted").to_string() } else { percent(loud) });
-    a.cut_top(10.0);
+    master_volume(ui, &mut a);
 
-    let label = tr("Volume mixer");
-    let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
-    toggle.role = Role::Toggle(st.mixer);
-    toggle.tip = Some(label.into());
-
-    // Use the tile area so the volume control and the tray stay under the pointer.
     let all = small_height(st);
     let mut area = a.cut_top(all.min((a.h - drives_height(st) - foot_height(st)).max(SMALL.1)));
-    if st.mixer {
-        ui.text(label, area.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
-        area.cut_bottom(12.0);
-        ui.out.body = Some((area, session_height(st)));
-    } else if area.h < all - 1.0 {
+    if area.h < all - 1.0 {
         // A low screen has no room for all of them at once.
         area.cut_bottom(8.0);
         ui.out.body = Some((area, all - 12.0));
@@ -931,17 +945,33 @@ mod tests {
         assert!(matches!(device(&st, &phones), Some(Act::Device(_, true))));
     }
     #[test]
-    fn mixer_keeps_volume_and_tray_in_place() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        let mut st = State::new(Default::default(), look);
-        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    fn focused_mixer_uses_the_panel_for_volume_only() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let ctx = screen(1080.0);
         let closed = size(&st, ctx, Quick::Main);
         st.mixer = true;
-        assert_eq!(size(&st, ctx, Quick::Main), closed);
+        assert_eq!(size(&st, ctx, Quick::Main), (W, MIXER_MIN));
         assert_eq!(session_height(&st), 56.0);
+        let easel = Easel::new();
+        let out = easel.draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+        let master = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Volume))).unwrap();
+        assert_eq!(master.r.y, PAD);
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Mixer)));
+        assert!(out.spots.iter().all(|s| matches!(s.act, Act::Slide(Slide::Volume) | Act::Mixer)));
+        let (body, total) = out.body.unwrap();
+        assert_eq!(body.y, PAD + MIXER_HEADER);
+        assert_eq!(total, 56.0);
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
-        assert_eq!(size(&st, ctx, Quick::Main), closed);
-        assert_eq!(session_height(&st), 560.0);
+        assert_eq!(size(&st, ctx, Quick::Main), (W, MIXER_MAX));
+        let out = easel.draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+        let (body, total) = out.body.unwrap();
+        assert_eq!(total, 560.0);
+        assert!(body.h < total, "long lists scroll without growing off-screen");
+        let ctx = screen(420.0);
+        assert_eq!(size(&st, ctx, Quick::Main), (W, 396.0));
+        st.mixer = false;
+        assert_eq!(size(&st, screen(1080.0), Quick::Main), closed);
     }
     #[test]
     fn project_opens_the_windows_chooser_and_offers_display_settings() {

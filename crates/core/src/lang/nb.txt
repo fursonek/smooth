@@ -952,3 +952,4 @@ km/h = km/t
 20 s = 20 s
 Auto = Auto
 Every app = Alle apper
+Panel transition duration = Varighet på paneloverganger

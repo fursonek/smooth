@@ -950,3 +950,4 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Panel transition duration = প্যানেল পরিবর্তনের সময়কাল

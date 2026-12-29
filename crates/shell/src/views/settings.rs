@@ -359,6 +359,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.animations",
             "look.style",
             "look.speed",
+            "look.panel_transition_ms",
             "look.marquee",
             "look.saving",
             "look.album_colour",
@@ -617,6 +618,10 @@ fn look(l: &mut List) {
     }
     l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
     l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+    let ms = cfg.look.panel_transition_ms;
+    let at = (ms - Look::PANEL_TRANSITION_MIN) as f32 / (Look::PANEL_TRANSITION_MAX - Look::PANEL_TRANSITION_MIN) as f32;
+    l.amount(tr("Panel transition duration"), &format!("{ms} ms"), at, Slide::PanelTransition);
+    l.note(&format!("{} / {}", tr("Volume mixer"), tr("Calendar")));
     l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
 }
 
