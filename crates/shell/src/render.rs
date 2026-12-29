@@ -73,6 +73,32 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         gfx.shared.set_family(&st.cfg.look.font);
         let name = args.first().map_or("bar", |s| s.as_str());
+        if matches!(name, "files" | "files-narrow" | "files-glass" | "files-glass-narrow") {
+            let glass = name.contains("glass");
+            let narrow = name.contains("narrow");
+            let (w, h) = if narrow { (640u32, 420u32) } else { (1000u32, 680u32) };
+            let out = args.get(1).cloned().unwrap_or("out.png".into());
+            let pw = (w as f32 * scale).round().max(1.0) as u32;
+            let ph = (h as f32 * scale).round().max(1.0) as u32;
+            let view = crate::files_view::FilesView::fixture();
+            let base = crate::files_view::glass_surface(&st.pal, glass);
+            let mut last = Vec::new();
+            for _ in 0..2 {
+                last = gfx.offscreen(pw, ph, scale, |p| {
+                    if glass {
+                        let (wf, hf) = (w as f32, h as f32);
+                        p.fill(smooth_core::rect(0.0, 0.0, wf, hf), 0.0, st.pal.solid);
+                        p.fill(smooth_core::rect(0.0, 0.0, wf * 0.55, hf), 0.0, st.pal.accent.alpha(0.78));
+                        p.fill(smooth_core::rect(wf * 0.45, 0.0, wf * 0.55, hf * 0.62), 0.0, st.pal.text.alpha(0.55));
+                        p.fill(smooth_core::rect(0.0, hf * 0.56, wf * 0.52, hf * 0.44), 0.0, st.pal.good.alpha(0.68));
+                    }
+                    p.fill(smooth_core::rect(0.0, 0.0, w as f32, h as f32), 0.0, base);
+                    view.paint(p, w as f32, h as f32, &st.pal);
+                })?;
+            }
+            os::image::save_png(std::path::Path::new(&out), &Pixels { w: pw, h: ph, bgra: last })?;
+            return Ok(());
+        }
         if name == "menu-fonts" {
             st.fonts = gfx.shared.families();
         }

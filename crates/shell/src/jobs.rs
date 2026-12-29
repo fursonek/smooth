@@ -139,6 +139,26 @@ pub enum Msg {
     Loaded(Option<Box<Config>>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    /// Open or reveal a folder in the persistent Smooth Files window.
+    OpenFiles {
+        folder: PathBuf,
+        select: Option<PathBuf>,
+    },
+    FilesListing {
+        window: u64,
+        id: u64,
+        folder: PathBuf,
+        result: Result<Vec<os::folder::Row>, os::folder::ListError>,
+    },
+    FilesWatch {
+        window: u64,
+        folder: PathBuf,
+        watch: u64,
+    },
+    FilesPlaces {
+        window: u64,
+        places: Vec<os::folder::Place>,
+    },
 }
 
 /// A way back to the interface's thread, which it wakes up.
@@ -844,6 +864,37 @@ pub fn load_settings(link: &Link) {
         if let Some(p) = crate::pick::settings(false) {
             link.send(Msg::Loaded(std::fs::read_to_string(p).ok().and_then(|t| Config::given(&t)).map(Box::new)));
         }
+    });
+}
+
+/// Enumerate one folder off the UI thread. Cancellation is cooperative, and stale results are gated by the receiver.
+pub fn files_list(link: &Link, window: u64, id: u64, folder: PathBuf, cancel: Arc<AtomicBool>) {
+    let link = link.clone();
+    thread("files-list", move || {
+        let result = os::folder::list(&folder, &cancel);
+        link.send(Msg::FilesListing { window, id, folder, result });
+    });
+}
+
+/// Own a directory watcher on a worker thread until the UI drops its stop sender.
+pub fn files_watch(link: &Link, window: u64, folder: PathBuf, watch: u64, stop: Receiver<()>) {
+    let link = link.clone();
+    thread("files-watch", move || {
+        let post_link = link.clone();
+        let post_folder = folder.clone();
+        let Some(handle) = os::folder::watch(&folder, Arc::new(move |_| post_link.send(Msg::FilesWatch { window, folder: post_folder.clone(), watch }))) else {
+            return;
+        };
+        let _ = stop.recv();
+        drop(handle);
+    });
+}
+
+/// Known folders and drives are loaded once per window, away from the UI thread.
+pub fn files_places(link: &Link, window: u64) {
+    let link = link.clone();
+    thread("files-places", move || {
+        link.send(Msg::FilesPlaces { window, places: os::folder::places() });
     });
 }
 

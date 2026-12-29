@@ -1435,6 +1435,7 @@ mod tests {
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.
         let stays = [
+            "files.replace_explorer_while_running",
             "general.name",
             "general.welcomed",
             "games.exes",

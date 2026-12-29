@@ -657,6 +657,39 @@ mod tests {
         set_language("en");
     }
     #[test]
+    fn russian_files_view_is_not_english_placeholders() {
+        let _g = alone();
+        set_language("ru");
+        let pairs = [
+            ("Forward", "Вперёд"),
+            ("Up", "Вверх"),
+            ("Search this folder", "Поиск в этой папке"),
+            ("Open in Windows Explorer", "Открыть в Проводнике Windows"),
+            ("Copy path", "Копировать путь"),
+            ("Properties", "Свойства"),
+            ("Name", "Имя"),
+            ("Path", "Путь"),
+            ("Type", "Тип"),
+            ("Modified", "Дата изменения"),
+            ("Loading…", "Загрузка…"),
+            ("This folder is empty", "Папка пуста"),
+            ("No matches", "Совпадений нет"),
+            ("Can't open this folder", "Не удалось открыть папку"),
+            ("Desktop", "Рабочий стол"),
+            ("Downloads", "Загрузки"),
+            ("Documents", "Документы"),
+            ("selected", "выбрано"),
+        ];
+        for (en, ru) in pairs {
+            assert_eq!(tr(en), ru, "{en}");
+        }
+        let expected = ["0 элементов", "1 элемент", "2 элемента", "5 элементов", "11 элементов", "21 элемент", "22 элемента", "25 элементов", "111 элементов"];
+        for (n, want) in [0, 1, 2, 5, 11, 21, 22, 25, 111].into_iter().zip(expected) {
+            assert_eq!(plural(n, "item", "items"), want, "{n}");
+        }
+        set_language("en");
+    }
+    #[test]
     fn the_system_language_and_the_choice() {
         assert_eq!(["ru-RU", "pl", "PL_pl", "en-US", "plt-MG", ""].map(detect), ["ru", "pl", "pl", "en", "en", "en"]);
         assert_eq!([resolve("auto", "pl"), resolve("ru", "pl"), resolve("klingon", "pl"), resolve("klingon", "klingon"), resolve("en", "pl")], ["pl", "ru", "pl", "en", "en"]);

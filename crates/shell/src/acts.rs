@@ -678,18 +678,51 @@ impl App {
                 self.dirty |= topic::SEARCH;
                 jobs::forget_recent(&self.link, p);
             }
+            Act::Folder(p) => {
+                self.expect();
+                self.close(false);
+                let tools = self.st.cfg.tools.clone();
+                let Some(path) = crate::routing::filesystem_target(&p) else {
+                    util::thread("open", move || launch(&tools, &p));
+                    return;
+                };
+                // Policy first: the disabled/default path never touches the filesystem.
+                if let smooth_core::files::Destination::Smooth { folder, select } = self.folder_destination(smooth_core::files::FolderSource::SearchFolder, path.clone(), None, true) {
+                    if let Some(crate::routing::Probe::Folder(_)) = crate::routing::probe_path(&p, crate::routing::PROBE_TIMEOUT) {
+                        let original = p.clone();
+                        let original_tools = tools.clone();
+                        self.open_files_at(folder, select, move || {
+                            let original = original.clone();
+                            let original_tools = original_tools.clone();
+                            util::thread("open", move || launch(&original_tools, &original));
+                        });
+                        return;
+                    }
+                }
+                util::thread("open", move || launch(&tools, &p));
+            }
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);
                 let tools = self.st.cfg.tools.clone();
                 // How to select a file is different in every program, so another one shows the folder.
-                util::thread("open", move || {
-                    vault::lend(&p);
-                    match std::path::Path::new(&p).parent().and_then(|d| d.to_str()) {
-                        Some(d) if tools.chosen(Tool::Files).is_some() => launch(&tools, d),
-                        _ => util::reveal(&p),
+                if let Some((folder, select)) = crate::routing::reveal_candidate(&p) {
+                    if let smooth_core::files::Destination::Smooth { folder: resolved, select: chosen } =
+                        self.folder_destination(smooth_core::files::FolderSource::Reveal, folder, Some(select.clone()), true)
+                    {
+                        if let Some(probed) = crate::routing::probe_path(&p, crate::routing::PROBE_TIMEOUT) {
+                            let (open_folder, chosen) = match probed {
+                                crate::routing::Probe::Folder(_) => (select.parent().map(std::path::Path::to_path_buf).unwrap_or(resolved), chosen),
+                                crate::routing::Probe::File(_) => (resolved, chosen),
+                            };
+                            let original_path = p.clone();
+                            let original_tools = tools.clone();
+                            self.open_files_at(open_folder, chosen, move || reveal_original(original_tools.clone(), original_path.clone()));
+                            return;
+                        }
                     }
-                });
+                }
+                reveal_original(tools, p);
             }
             Act::Copy(t) => {
                 if self.copy(&t) {
@@ -758,6 +791,15 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::ShowFiles => {
+                self.expect();
+                self.close(false);
+                if let Some(h) = util::home() {
+                    self.link.send(jobs::Msg::OpenFiles { folder: std::path::PathBuf::from(h), select: None });
+                } else {
+                    util::run("explorer.exe", "", false);
+                }
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
@@ -788,7 +830,12 @@ impl App {
             let icon = self.st.blinking.get(id).cloned().or_else(|| own.then(|| self.icon_behind(id)).flatten());
             return match icon {
                 Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i),
-                _ => self.launch(id.to_string(), false),
+                _ => {
+                    if self.try_explorer_tile(id) {
+                        return;
+                    }
+                    self.launch(id.to_string(), false)
+                }
             };
         }
         self.turn_to(id, &w);
@@ -1133,4 +1180,15 @@ impl App {
         let old = self.st.now - 90 * 86400;
         self.st.own.retain(|e| e.start > old);
     }
+}
+
+/// The original reveal route, kept separate so a Smooth Files fallback happens once without rerouting.
+fn reveal_original(tools: Tools, p: String) {
+    util::thread("open", move || {
+        vault::lend(&p);
+        match std::path::Path::new(&p).parent().and_then(|d| d.to_str()) {
+            Some(d) if tools.chosen(Tool::Files).is_some() => launch(&tools, d),
+            _ => util::reveal(&p),
+        }
+    });
 }

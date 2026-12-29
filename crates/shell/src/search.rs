@@ -129,7 +129,8 @@ pub fn pins_changed(st: &mut State) {
 }
 pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60);
+    let act = if f.folder { Act::Folder(f.path.clone()) } else { Act::Url(f.path.clone()) };
+    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, act, 60);
     h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
     h
 }
@@ -174,7 +175,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, a, s + known + habit(&a.id)));
         }
     }
-    let commands: [(&'static str, char, Act); 18] = [
+    let commands: [(&'static str, char, Act); 19] = [
+        ("Files", g::FOLDER, Act::ShowFiles),
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -469,6 +471,17 @@ mod tests {
         assert!(all.len() > 300);
         let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
         assert!(missing.is_empty(), "{missing:?}");
+    }
+    #[test]
+    fn files_entry_is_found_by_name_case_insensitively() {
+        let st = state();
+        let files = |q: &str| results(&st, q).iter().filter(|h| matches!(h.act, Act::ShowFiles)).count();
+        assert_eq!(files("files"), 1);
+        assert_eq!(files("FILES"), 1);
+        assert_eq!(files("Fil"), 1);
+        assert_eq!(files("zzzz-not-files"), 0);
+        assert_eq!(files("   "), 0);
+        assert!(results(&st, "files").iter().any(|h| matches!(h.act, Act::ShowFiles) && h.kind == tr("Command")));
     }
     #[test]
     fn the_web_is_always_an_option() {

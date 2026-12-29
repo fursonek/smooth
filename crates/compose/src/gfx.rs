@@ -130,6 +130,22 @@ impl Gfx {
     }
 }
 
+impl Drop for Layer {
+    fn drop(&mut self) {
+        if let Some(surface) = self.surface.borrow_mut().take() {
+            if let Ok(closable) = surface.cast::<windows::Foundation::IClosable>() {
+                let _ = closable.Close();
+            }
+        }
+        if let Ok(closable) = self.brush.cast::<windows::Foundation::IClosable>() {
+            let _ = closable.Close();
+        }
+        if let Ok(closable) = self.visual.cast::<windows::Foundation::IClosable>() {
+            let _ = closable.Close();
+        }
+    }
+}
+
 /// A piece of painted content: one visual, one surface.
 pub struct Layer {
     pub visual: SpriteVisual,

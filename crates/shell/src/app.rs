@@ -268,6 +268,7 @@ pub struct App {
     host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
+    pub files: Option<crate::files_window::FilesWindow>,
     pub shown: Shown,
     pub dirty: u32,
     /// How many times something of the network was switched on or off.
@@ -483,6 +484,7 @@ impl App {
             host,
             to,
             screens: vec![],
+            files: None,
             shown: Shown::default(),
             dirty: topic::ALL,
             switched: 0,
@@ -661,6 +663,9 @@ impl App {
             }
             while let Some(e) = win::next() {
                 self.event(e);
+            }
+            while let Some((h, e)) = crate::files_window::next_event() {
+                self.files_event(h, e);
             }
             self.link.awake();
             while let Ok(m) = self.rx.try_recv() {
@@ -1238,6 +1243,9 @@ impl App {
                 }
                 self.region();
                 self.look_at_keyboard();
+                if let Some(w) = self.files.as_mut() {
+                    let _ = w.resync_appearance(&self.st);
+                }
                 self.after(Tick::Display, 400);
             }
             Ev::Display => self.after(Tick::Display, 400),
@@ -1951,6 +1959,43 @@ impl App {
                 self.say(tr("The settings are loaded"), "");
             }
             Msg::Picked(p) => self.picked(p),
+            Msg::FilesListing { window, id, folder, result } => {
+                let repaint = if let Some(w) = self.files.as_mut() {
+                    let (_, h) = w.logical_size();
+                    w.on_listing(window, id, folder, result, h)
+                } else {
+                    false
+                };
+                if repaint {
+                    if let Some(w) = self.files.as_mut() {
+                        let _ = w.repaint(&self.st);
+                    }
+                }
+            }
+            Msg::FilesWatch { window, folder, watch } => {
+                let repaint = if let Some(w) = self.files.as_mut() {
+                    let (_, h) = w.logical_size();
+                    w.on_watch(window, folder, watch, h)
+                } else {
+                    false
+                };
+                if repaint {
+                    if let Some(w) = self.files.as_mut() {
+                        let _ = w.repaint(&self.st);
+                    }
+                }
+            }
+            Msg::FilesPlaces { window, places } => {
+                let repaint = self.files.as_mut().is_some_and(|w| w.on_places(window, places));
+                if repaint {
+                    if let Some(w) = self.files.as_mut() {
+                        let _ = w.repaint(&self.st);
+                    }
+                }
+            }
+            Msg::OpenFiles { folder, select } => self.open_files_at(folder, select, || {
+                util::run("explorer.exe", "", false);
+            }),
             Msg::Drives(d) => {
                 if self.st.drives != d {
                     self.st.drives = d;
@@ -2258,9 +2303,11 @@ impl App {
         keys::CLIPS.store(on && clips, Relaxed);
         keys::SEARCH.store(g.search_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
+        let files_win_e = keys::files_win_e_gate(self.st.cfg.files.replace_explorer_while_running, !self.run.trial && !self.run.hands_off, self.st.cfg.tools.configured_file_manager().is_some());
+        keys::FILES_WIN_E.store(files_win_e, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        if win_only || alt_tab || files_win_e || on && (g.win_key || g.media_keys || clips || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -3701,7 +3748,217 @@ impl App {
     pub fn quit(&mut self) {
         self.quit = true;
     }
+    fn files_event(&mut self, h: isize, e: crate::files_window::FilesEvent) {
+        // Events queued by an old HWND must never act on a newer Files window.
+        if !self.files.as_ref().is_some_and(|w| w.hwnd() == h) {
+            return;
+        }
+        use crate::files_view::Outcome;
+        use crate::files_window::{FilesEvent as E, PointerButton};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_MENU, VK_SHIFT};
+        match e {
+            E::Close => {
+                if let Some(mut w) = self.files.take() {
+                    w.close();
+                }
+                // Release D2D/DComp surfaces/DXGI staging buffers immediately, even if the Start panel remains open.
+                self.gfx.trim();
+                util::give_back();
+                self.later(Tick::Trim, 1500);
+            }
+            E::Size(..) | E::Dpi(_) => {
+                if let Some(w) = self.files.as_mut() {
+                    let _ = w.repaint(&self.st);
+                }
+            }
+            E::Appearance => {
+                let old_look = self.st.cfg.look.clone();
+                // System appearance broadcasts are also the refresh point for an externally edited look config.
+                let cfg = Config::load(&file("config.toml"));
+                self.st.cfg.look = cfg.look;
+                let look = util::system_look();
+                if look != self.st.look || self.st.cfg.look != old_look {
+                    self.st.look = look;
+                    self.look();
+                    self.restyle();
+                    self.wallpaper();
+                }
+                if let Some(w) = self.files.as_mut() {
+                    let _ = w.resync_appearance(&self.st);
+                }
+            }
+            E::Uia(act) => {
+                let event_path = match &act {
+                    crate::files_uia::UiaAct::Invoke(p) | crate::files_uia::UiaAct::Select(p, _) | crate::files_uia::UiaAct::Focus(p) => p.clone(),
+                };
+                let invoke_event = matches!(act, crate::files_uia::UiaAct::Invoke(_));
+                let raise_event = matches!(act, crate::files_uia::UiaAct::Invoke(_) | crate::files_uia::UiaAct::Select(..));
+                let outcome = {
+                    let Some(w) = self.files.as_mut() else { return };
+                    match act {
+                        crate::files_uia::UiaAct::Invoke(path) => w.view_mut().uia_invoke(&path),
+                        crate::files_uia::UiaAct::Select(path, mode) => w.view_mut().uia_select(&path, mode),
+                        crate::files_uia::UiaAct::Focus(path) => w.view_mut().uia_focus(&path),
+                    }
+                };
+                self.files_outcome(outcome);
+                if let Some(w) = self.files.as_mut() {
+                    let _ = w.repaint(&self.st);
+                    if raise_event {
+                        w.raise_uia_event(&event_path, invoke_event);
+                    }
+                }
+            }
+            E::Active(_) | E::Release(..) => {}
+            E::Move(x, y) => {
+                if let Some(w) = self.files.as_mut() {
+                    let s = w.scale();
+                    if w.view_mut().hover_at(x as f32 / s, y as f32 / s) {
+                        let _ = w.repaint(&self.st);
+                    }
+                }
+            }
+            E::Press(button, x, y) => {
+                let outcome = {
+                    let Some(w) = self.files.as_mut() else { return };
+                    let engine = &self.gfx.shared;
+                    let (lw, lh) = w.logical_size();
+                    let s = w.scale();
+                    w.view_mut().press(
+                        crate::files_view::Pointer { x: x as f32 / s, y: y as f32 / s, w: lw, h: lh, right: button == PointerButton::Right, ctrl: win::held(VK_CONTROL), shift: win::held(VK_SHIFT) },
+                        engine,
+                    )
+                };
+                self.files_outcome(outcome);
+                if let Some(w) = self.files.as_mut() {
+                    let _ = w.repaint(&self.st);
+                }
+            }
+            E::DoubleClick(button, x, y) => {
+                if button != PointerButton::Left {
+                    return;
+                }
+                let outcome = {
+                    let Some(w) = self.files.as_mut() else { return };
+                    let (lw, lh) = w.logical_size();
+                    let s = w.scale();
+                    w.view_mut().double_click(x as f32 / s, y as f32 / s, lw, lh)
+                };
+                self.files_outcome(outcome);
+                if let Some(w) = self.files.as_mut() {
+                    let _ = w.repaint(&self.st);
+                }
+            }
+            E::Wheel(delta) => {
+                let outcome = {
+                    let Some(w) = self.files.as_mut() else { return };
+                    let (_, lh) = w.logical_size();
+                    w.view_mut().wheel(delta, lh)
+                };
+                if outcome != Outcome::None {
+                    if let Some(w) = self.files.as_mut() {
+                        let _ = w.repaint(&self.st);
+                    }
+                }
+            }
+            E::Key(vk, false) => {
+                let outcome = {
+                    let Some(w) = self.files.as_mut() else { return };
+                    let (_, lh) = w.logical_size();
+                    w.view_mut().key_with_height(vk, win::held(VK_CONTROL), win::held(VK_SHIFT), win::held(VK_MENU), lh)
+                };
+                self.files_outcome(outcome);
+                if let Some(w) = self.files.as_mut() {
+                    let _ = w.repaint(&self.st);
+                }
+            }
+            E::Key(_, true) => {}
+            E::Char(c) => {
+                let Some(w) = self.files.as_mut() else { return };
+                if w.view_mut().char_input(c) != Outcome::None {
+                    let _ = w.repaint(&self.st);
+                }
+            }
+        }
+    }
+
+    fn files_outcome(&mut self, outcome: crate::files_view::Outcome) {
+        use crate::files_view::Outcome;
+        match outcome {
+            Outcome::None | Outcome::Changed => {}
+            Outcome::Navigate(path) => {
+                if let Some(w) = self.files.as_mut() {
+                    w.show(path, None);
+                }
+            }
+            Outcome::Refresh => {
+                if let Some(w) = self.files.as_mut() {
+                    w.refresh();
+                }
+            }
+            Outcome::OpenPath(path) => {
+                smooth_platform::util::thread("files-open", move || {
+                    let _ = smooth_platform::util::open_path(&path);
+                });
+            }
+            Outcome::Explore { path, select } => {
+                let _ = smooth_platform::util::explore(&path, select.as_deref());
+            }
+            Outcome::CopyPath(path) => {
+                let _ = smooth_platform::clipboard::write(self.host, &smooth_platform::clipboard::Clip::Text(path.display().to_string()));
+            }
+        }
+    }
+
+    /// Pure config/runtime decision; callers own their original fallback.
+    pub fn folder_destination(&self, source: smooth_core::files::FolderSource, folder: PathBuf, select: Option<PathBuf>, supported: bool) -> smooth_core::files::Destination {
+        crate::routing::destination(&self.st.cfg, !self.run.trial && !self.run.hands_off, source, folder, select, supported)
+    }
+
+    /// Only a resolved system Explorer tile with no existing Explorer window is eligible; all other app targets
+    /// keep normal activation/launch. The requested folder is the user's home, like Win+E.
+    pub(crate) fn try_explorer_tile(&mut self, id: &str) -> bool {
+        if id != smooth_core::tasks::EXPLORER {
+            return false;
+        }
+        let Some(home) = util::home().map(PathBuf::from) else { return false };
+        let target = self.st.app(id).map(|a| a.target.clone()).unwrap_or_default();
+        let windows_dir = std::env::var("SystemRoot").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(r"C:\Windows"));
+        let has_existing = self.st.tasks.iter().any(|t| t.id == id && !t.windows.is_empty());
+        if !smooth_core::files::explorer_tile_eligible(&target, &windows_dir, has_existing) {
+            return false;
+        }
+        let smooth_core::files::Destination::Smooth { folder, select } = self.folder_destination(smooth_core::files::FolderSource::ExplorerTile, home, None, true) else {
+            return false;
+        };
+        self.close(false);
+        let fallback_id = id.to_string();
+        self.open_files_at(folder, select, move || {
+            let fallback_id = fallback_id.clone();
+            util::thread("launch", move || {
+                smooth_platform::apps::launch(&fallback_id, false);
+            });
+        });
+        true
+    }
+
+    /// Open or reuse the persistent Files window; fall back once when creation fails.
+    pub fn open_files_at(&mut self, folder: PathBuf, select: Option<PathBuf>, mut fallback: impl FnMut()) {
+        if let Some(w) = self.files.as_mut() {
+            w.show(folder, select);
+            let _ = w.repaint(&self.st);
+            return;
+        }
+        match crate::files_window::open(folder, select, self.gfx.clone(), &self.st, self.link.clone()) {
+            Ok(w) => self.files = Some(w),
+            Err(_) => fallback(),
+        }
+    }
+
     fn leave(&mut self) {
+        if let Some(mut w) = self.files.take() {
+            w.close();
+        }
         self.end_peek();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.

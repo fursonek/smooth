@@ -57,6 +57,8 @@ pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static SEARCH: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+/// Win+E is routed to Smooth Files in the full shell (OFF in trial/hands-off, or with a custom manager).
+pub static FILES_WIN_E: AtomicBool = AtomicBool::new(false);
 /// Whether anybody wants to know of `Key::Language`: 1 for another language, 2 also for another way to write the same one.
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 /// Whether anybody wants to know of `Key::Lock`.
@@ -146,6 +148,8 @@ struct On {
     clips: bool,
     search: bool,
     notes: bool,
+    /// Win+E is ours when Smooth Files routing is enabled for the full shell.
+    files_win_e: bool,
     switching: bool,
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
     above_tab: bool,
@@ -344,6 +348,10 @@ impl Machine {
             }
             if !self.alt && !ctrl {
                 let k = match vk {
+                    0x45 if on.files_win_e && !self.shift => {
+                        self.kept = true;
+                        return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Native(VK_E.0, false)) };
+                    }
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
@@ -402,6 +410,11 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
     } else {
         matches!(v, VK_D | VK_E | VK_G | VK_I | VK_L | VK_M | VK_P | VK_R | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT)
     }
+}
+
+/// Whether the Win+E chord is taken by the shell: only in full mode, with the setting ON, and without a custom manager.
+pub fn files_win_e_gate(replace_setting: bool, full_mode: bool, custom_manager: bool) -> bool {
+    replace_setting && full_mode && !custom_manager
 }
 
 thread_local! {
@@ -517,6 +530,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     clips: CLIPS.load(Relaxed),
                     search: SEARCH.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    files_win_e: FILES_WIN_E.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // By its place on the keyboard.
                     above_tab: k.scanCode == 0x29 && !k.flags.contains(LLKHF_EXTENDED) && SAME_APP.load(Relaxed),
@@ -625,8 +639,21 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+    const ALL: On = On {
+        win_only: false,
+        win: true,
+        their_start: false,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        search: true,
+        notes: true,
+        files_win_e: false,
+        switching: false,
+        above_tab: false,
+        deaf: false,
+        locked: false,
+    };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -1274,5 +1301,33 @@ mod tests {
             }
         }
         assert_eq!(type_keys(Order::NoRemap, &chord(&[LWIN])), (vec![Key::Win], 0));
+    }
+    #[test]
+    fn win_e_gate_only_full_mode_on_and_no_custom_manager() {
+        assert!(!files_win_e_gate(false, true, false));
+        assert!(!files_win_e_gate(true, false, false));
+        assert!(!files_win_e_gate(true, true, true));
+        assert!(files_win_e_gate(true, true, false));
+    }
+
+    #[test]
+    fn win_e_is_swallowed_only_when_its_gate_is_on() {
+        let on = On { files_win_e: true, ..ALL };
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_E.0, true), (VK_E.0, false), (LWIN, false)]);
+        assert!(v[1].swallow && v[1].key == Some(Key::Native(VK_E.0, false)), "{v:?}");
+        assert!(v[2].swallow);
+        assert_ne!(v[3].key, Some(Key::Win));
+        let off = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_E.0, true), (VK_E.0, false), (LWIN, false)]);
+        assert!(!off[1].swallow, "{off:?}");
+    }
+
+    #[test]
+    fn win_e_keeps_modifier_chords_for_windows() {
+        let on = On { files_win_e: true, ..ALL };
+        for mods in [[VK_LCONTROL.0, LWIN], [VK_LMENU.0, LWIN], [VK_LSHIFT.0, LWIN]] {
+            let v = run(&mut Machine::default(), &on, &[(mods[0], true), (mods[1], true), (VK_E.0, true), (VK_E.0, false), (mods[1], false), (mods[0], false)]);
+            assert!(!v[2].swallow, "{mods:?}: {v:?}");
+            assert_eq!(v[2].key, None, "{mods:?}: {v:?}");
+        }
     }
 }
