@@ -70,7 +70,9 @@ pub fn show(v: f64, comma: bool) -> String {
         let (n, power) = s.split_once('e').unwrap_or((&s, "0"));
         format!("{}e{power}", n.trim_end_matches('0').trim_end_matches('.'))
     } else {
-        format!("{v:.10}").trim_end_matches('0').trim_end_matches('.').to_string()
+        // A computer keeps some fifteen digits. What a large number has behind them is noise: `45000.55*12` is `540006.6`.
+        let decimals = (14 - v.abs().log10().floor() as i32).clamp(1, 10) as usize;
+        format!("{v:.decimals$}").trim_end_matches('0').trim_end_matches('.').to_string()
     };
     if comma {
         s.replace('.', ",")
@@ -299,6 +301,21 @@ mod tests {
         }
         for (s, v) in [("3.141*2", 6.282), ("1.500*2", 3.0), ("1,5*2", 3.0)] {
             assert_eq!(eval(s, true, false), Some(v), "{s} where spaces part thousands");
+        }
+    }
+    #[test]
+    fn large_results_have_no_digits_that_nobody_calculated() {
+        for (s, v) in [
+            ("45000.55*12", "540006.6"),
+            ("1234567.89*2", "2469135.78"),
+            ("999999.99*1.2", "1199999.988"),
+            ("-650000.1*3", "-1950000.3"),
+            ("12345678.25+1", "12345679.25"),
+            ("1000000/3", "333333.333333333"),
+            ("10/3", "3.3333333333"),
+            ("10^15+0.5", "1000000000000000.5"),
+        ] {
+            assert_eq!(eval(s, false, false).map(|v| show(v, false)).as_deref(), Some(v), "{s}");
         }
     }
     #[test]
