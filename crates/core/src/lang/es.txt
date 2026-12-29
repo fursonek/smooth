@@ -954,3 +954,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Automático
+Where Win+V opens = Dónde se abre Win+V
+At the cursor = En el cursor

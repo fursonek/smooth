@@ -479,7 +479,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.shots",
             "alerts.downloads",
         ],
-        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
+        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.clips_at", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
@@ -1163,6 +1163,9 @@ fn keys(l: &mut List) {
     l.toggle("Win+V", if cfg.feeds.clipboard { tr("What you copied, with pictures and a search") } else { tr("Needs “Remember what I copy”, under Privacy") }, cfg.general.clips_key, |c| {
         c.general.clips_key ^= true
     });
+    if cfg.general.clips_key && cfg.feeds.clipboard {
+        l.pick(tr("Where Win+V opens"), "", picks!(cfg.general.clips_at, general.clips_at; tr("At the pill") => ClipsAt::Bar, tr("At the cursor") => ClipsAt::Cursor));
+    }
     if cfg.general.win_key {
         l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
     }

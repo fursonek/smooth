@@ -621,6 +621,17 @@ mod tests {
     }
 
     #[test]
+    fn clips_stay_on_secondary_monitors() {
+        for (w, h) in [(1080.0, 1920.0), (1920.0, 1080.0)] {
+            let (ctx, st) = screen(w, h);
+            let size = crate::views::clips::size(ctx);
+            for (x, y) in [(0.0, 0.0), (w / 2.0, h / 2.0), (w - 1.0, h - 1.0)] {
+                let r = at(&st, ctx, x, y, size);
+                assert!(r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= MARGIN && r.bottom() <= h - MARGIN, "clips rect {r:?} out of bounds on {w}x{h} from ({x}, {y})");
+            }
+        }
+    }
+    #[test]
     fn panels_and_menus_stay_on_the_screen() {
         let (ctx, mut st) = screen(1366.0, 768.0);
         let screen = (ctx.w, ctx.h);

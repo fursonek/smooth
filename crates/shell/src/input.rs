@@ -167,7 +167,7 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if !self.screens[n].has_bar || self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
@@ -1807,7 +1807,31 @@ impl App {
                 }
             }
             Key::Search => toggle(self, What::Start, false),
-            Key::Clips => toggle(self, What::Clips, false),
+            Key::Clips => {
+                if self.st.cfg.general.clips_at == smooth_core::config::ClipsAt::Cursor {
+                    let (sx, sy) = smooth_platform::util::caret_or_cursor();
+                    let mon = smooth_platform::util::monitor_at(sx, sy);
+                    let target = if self.screen(mon).is_some() { mon } else { self.here() };
+                    let from = self.screen(target).map(|s| {
+                        let (lx, ly) = s.desktop_point(sx, sy);
+                        smooth_core::rect(lx, ly, 0.0, 0.0)
+                    });
+                    if self.panel() == Some(&What::Clips) && !self.soft {
+                        if self.shown.panel.as_ref().is_some_and(|p| p.monitor == target) {
+                            self.close(true);
+                        } else {
+                            let before = self.before;
+                            self.close(false);
+                            self.before = before;
+                            self.open(What::Clips, Some(target), from);
+                        }
+                    } else {
+                        self.open(What::Clips, Some(target), from);
+                    }
+                } else {
+                    toggle(self, What::Clips, false);
+                }
+            }
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {

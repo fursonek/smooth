@@ -956,3 +956,5 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Where Win+V opens = أين يفتح Win+V
+At the cursor = عند المؤشر

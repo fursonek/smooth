@@ -951,3 +951,5 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Where Win+V opens = Πού ανοίγει το Win+V
+At the cursor = Στον δρομέα
