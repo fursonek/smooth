@@ -321,7 +321,7 @@ fn media(ui: &mut Ui, r: Rect) {
         if st.rtl {
             ends.reverse();
         }
-        let mut row = rect(a.x, a.y + 3.0, a.w, 14.0);
+        let mut row = a;
         ui.text(&ends[0], row.cut_left(w), 11.5, 400, c.dim);
         ui.right(&ends[1], row.cut_right(w), 11.5, 400, c.dim);
         let line = row;
@@ -722,6 +722,19 @@ mod tests {
         (1..=n)
             .map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false })
             .collect()
+    }
+
+    #[test]
+    fn the_song_can_be_scrubbed_across_the_whole_gap_above_the_controls() {
+        let easel = Easel::new();
+        let mut st = state();
+        st.track = Some(crate::state::tests::track("player", false));
+        for rtl in [false, true] {
+            st.rtl = rtl;
+            let out = easel.draw(&st, screen(1080.0), player_size(&st), draw_player);
+            let seek = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Seek))).unwrap().r;
+            assert_eq!((seek.y, seek.bottom()), (PAD + 12.0 + 40.0, PAD + 116.0 - 12.0 - 32.0));
+        }
     }
 
     #[test]
