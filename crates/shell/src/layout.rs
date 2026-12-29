@@ -250,6 +250,13 @@ pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
     (rect(x, y, m.w, m.h), (x - m.x, y - m.y))
 }
 
+/// Top-center placement for the Performance Island, clearing a visible top bar.
+pub fn perf(st: &State, ctx: Ctx, size: (f32, f32), top_bar_visible: bool) -> Rect {
+    let top_bar_bottom = if st.cfg.bar.edge == Edge::Top && top_bar_visible { MARGIN + bar::PILL_H } else { 0.0 };
+    let (x, y, w, h) = smooth_core::perf::top_center_rect(ctx.w, ctx.h, size, MARGIN, top_bar_bottom);
+    rect(x, y, w, h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

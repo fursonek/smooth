@@ -156,7 +156,7 @@ impl App {
                     self.open(w, Some(at.monitor), Some(at.from))
                 }
             }
-            Act::App(id) => self.app(&id, at.monitor),
+            Act::App(id) => self.app(&id, at.monitor, at.from),
             Act::Seek(to) => {
                 if let Some(t) = self.st.track.as_mut().filter(|t| t.can_seek) {
                     (t.position, t.at) = (to, Instant::now());
@@ -640,11 +640,43 @@ impl App {
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
             Act::Wallpaper(p) => {
+                self.stop_live_wallpaper(false);
                 let (x, y) = self.screen(at.monitor).map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
                 util::thread("set wallpaper", move || {
                     wallpaper::set(&p, x, y);
-                })
+                });
             }
+            Act::ChooseVideo => {
+                jobs::choose_video(&self.link);
+            }
+            Act::ApplyVideo(p) => {
+                self.apply_live_wallpaper(p);
+            }
+            Act::ClearVideoPreview => {
+                self.st.video_preview = None;
+                self.dirty |= topic::WALL;
+            }
+            Act::RestoreWallpaper => {
+                self.stop_live_wallpaper(true);
+            }
+            Act::LivePauseToggle => {
+                self.set(|c| c.wallpaper.paused ^= true);
+                self.sync_live_wallpaper();
+            }
+            Act::LiveMuteToggle => {
+                self.set(|c| c.wallpaper.muted ^= true);
+                self.sync_live_wallpaper();
+            }
+
+            Act::ControllerStart => self.controller.start(),
+            Act::ControllerStop => self.controller.stop(),
+            Act::ControllerRegenerate => self.controller.regenerate_session(),
+            Act::ControllerApprove => self.controller.approve(),
+            Act::ControllerReject => self.controller.reject(),
+            Act::ControllerDisconnect => self.controller.disconnect(),
+            Act::ControllerProfile(id) => self.controller.set_profile(id),
+            Act::ControllerTest => self.controller.toggle_test_mode(),
+            Act::ControllerRefreshDiag => self.controller.refresh_diagnostics(),
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
@@ -757,6 +789,393 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::PerfToggle => {
+                self.st.perf_open ^= true;
+                self.dirty |= topic::STATS | topic::VIEW;
+                self.demand();
+            }
+            Act::PerfMode(mode) => {
+                self.set(move |c| c.perf.mode = mode);
+                if mode == smooth_core::config::PerfMode::Off {
+                    self.st.perf_open = false;
+                }
+                self.look_around();
+            }
+            Act::QuickShareSelect => {
+                jobs::choose_quick_share_files(&self.link);
+            }
+            Act::QuickShareApprove(id) => self.quick_share_approve(&id),
+            Act::QuickShareDeny(id) => self.quick_share_deny(&id),
+            Act::QuickShareCancel => self.quick_share_cancel(),
+            Act::QuickShareStop => self.quick_share_stop(smooth_core::quickshare::QuickSharePhase::Idle),
+            Act::QuickShareReset => self.quick_share_stop(smooth_core::quickshare::QuickSharePhase::Idle),
+            // File Explorer actions.
+            Act::FilesOpen(p) => self.files_open(&p),
+            Act::FilesGo(p) => self.files_go(p, true),
+            Act::FilesBack => {
+                if let Some(p) = self.st.files.history.go_back() {
+                    self.files_go(p, false);
+                }
+            }
+            Act::FilesForward => {
+                if let Some(p) = self.st.files.history.go_forward() {
+                    self.files_go(p, false);
+                }
+            }
+            Act::FilesUp => {
+                if let Some(parent) = smooth_core::explorer::parent_path(&self.st.files.path) {
+                    self.files_go(parent, true);
+                }
+            }
+            Act::FilesRefresh => {
+                let p = self.st.files.path.clone();
+                if !p.is_empty() {
+                    self.files_go(p, false);
+                }
+                jobs::explorer_drives(&self.link);
+            }
+            Act::FilesView(v) => {
+                self.st.files.view = v;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesSort(k) => {
+                if self.st.files.sort_key == k {
+                    self.st.files.sort_order = self.st.files.sort_order.flip();
+                } else {
+                    self.st.files.sort_key = k;
+                    self.st.files.sort_order = smooth_core::explorer::SortOrder::Asc;
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesToggleHidden => {
+                self.st.files.show_hidden ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesSelect(p, multi) => {
+                let ctrl = crate::win::held(windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL);
+                if multi || ctrl {
+                    if !self.st.files.selected.remove(&p) {
+                        self.st.files.selected.insert(p.clone());
+                    }
+                    self.st.files.anchor = Some(p);
+                } else {
+                    self.st.files.selected.clear();
+                    self.st.files.selected.insert(p.clone());
+                    self.st.files.anchor = Some(p.clone());
+                    if self.st.files.properties.is_some() {
+                        self.st.files.properties = Some(p);
+                    }
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesSelectAll => {
+                let vis = self.st.files.visible(self.st.draft(Field::FilesSearch));
+                let paths: Vec<String> = vis.into_iter().filter_map(|i| self.st.files.active_entries().get(i).map(|e| e.path.clone())).collect();
+                self.st.files.selected = paths.into_iter().collect();
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesClearSelection => {
+                self.st.files.selected.clear();
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesNewFolderStart => {
+                self.st.files.renaming = None;
+                self.st.files.delete_confirm = None;
+                self.st.files.new_folder = true;
+                self.st.drafts.insert(Field::FilesNewFolder, TextBox::new("New folder"));
+                self.set_field(Some(Field::FilesNewFolder));
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::FilesNewFolderCommit => self.submit(Field::FilesNewFolder),
+            Act::FilesRenameStart(p) => {
+                let cur = smooth_core::explorer::file_name(&p);
+                self.st.files.new_folder = false;
+                self.st.files.delete_confirm = None;
+                self.st.files.renaming = Some(p);
+                self.st.drafts.insert(Field::FilesRename, TextBox::new(&cur));
+                self.set_field(Some(Field::FilesRename));
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::FilesRenameCommit => self.submit(Field::FilesRename),
+            Act::FilesEditCancel => {
+                self.st.files.new_folder = false;
+                self.st.files.renaming = None;
+                self.st.files.editing_path = false;
+                self.set_field(None);
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::FilesCopy(paths) => {
+                if !paths.is_empty() {
+                    let n = paths.len();
+                    self.st.files.clipboard = Some(smooth_core::explorer::FileClipboard { op: smooth_core::explorer::ClipboardOp::Copy, paths });
+                    self.st.files.status = Some(format!("Copied {n} {}", if n == 1 { "item" } else { "items" }));
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::FilesCut(paths) => {
+                if !paths.is_empty() {
+                    let n = paths.len();
+                    self.st.files.clipboard = Some(smooth_core::explorer::FileClipboard { op: smooth_core::explorer::ClipboardOp::Cut, paths });
+                    self.st.files.status = Some(format!("Cut {n} {}", if n == 1 { "item" } else { "items" }));
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::FilesPaste => {
+                if let Some(cb) = self.st.files.clipboard.clone() {
+                    let is_move = cb.op == smooth_core::explorer::ClipboardOp::Cut;
+                    if is_move {
+                        self.st.files.clipboard = None;
+                    }
+                    self.files_transfer(cb.paths, self.st.files.path.clone(), is_move);
+                }
+            }
+            Act::FilesDeleteAsk(paths) => {
+                if !paths.is_empty() {
+                    self.st.files.new_folder = false;
+                    self.st.files.renaming = None;
+                    self.st.files.delete_confirm = Some(paths);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::FilesDeleteConfirm => {
+                if let Some(paths) = self.st.files.delete_confirm.take() {
+                    self.st.files.selected.clear();
+                    self.st.files.status = Some("Moving to Recycle Bin…".into());
+                    jobs::explorer_delete(&self.link, paths);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::FilesDeleteCancel => {
+                self.st.files.delete_confirm = None;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesProperties(p) => {
+                self.st.files.properties = p;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesPropertiesNative(p) => {
+                util::thread("props", move || smooth_platform::explorer::show_properties(&p));
+            }
+            Act::FilesCancelOp => {
+                if let Some(flag) = &self.st.files.cancel_flag {
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            Act::FilesSearchClear => {
+                self.st.drafts.insert(Field::FilesSearch, TextBox::default());
+                self.st.files.search_results = None;
+                self.st.files.searching = false;
+                if let Some(flag) = &self.st.files.cancel_flag {
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::FilesEditPath => {
+                let p = self.st.files.path.clone();
+                self.st.files.editing_path = true;
+                self.st.drafts.insert(Field::FilesPath, TextBox::new(&p));
+                self.set_field(Some(Field::FilesPath));
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::FilesDismissError => {
+                self.st.files.error = None;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesOpenStandalone => {
+                // Unified architecture: no separate standalone window; refresh integrated Explorer.
+                let p = self.st.files.path.clone();
+                if !p.is_empty() {
+                    self.files_go(p, false);
+                }
+            }
+            Act::FilesPreviewZoomToggle => {
+                self.st.files.preview_zoom ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesSearchScopeCycle => {
+                self.st.files.search_scope = self.st.files.search_scope.next();
+                let q = self.st.draft(Field::FilesSearch).trim().to_string();
+                if !q.is_empty() {
+                    self.files_search(q);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesNewFileStart => {
+                self.st.files.new_folder = false;
+                self.st.files.new_file = true;
+                self.st.files.renaming = None;
+                self.st.files.delete_confirm = None;
+                self.st.drafts.insert(Field::FilesNewFile, TextBox::new("new-file.txt"));
+                self.set_field(Some(Field::FilesNewFile));
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::FilesNewFileCommit => self.submit(Field::FilesNewFile),
+            Act::FilesOpenTerminal(dir) => {
+                if let Err(e) = smooth_platform::explorer::open_in_terminal(&dir) {
+                    self.st.files.error = Some(e);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::FilesCopyName(path) => {
+                let name = smooth_core::explorer::file_name(&path);
+                self.copy(&name);
+                self.st.files.status = Some("Copied file name".into());
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesShowInParent(path) => {
+                if let Some(parent) = smooth_core::explorer::parent_path(&path) {
+                    self.files_go(parent, true);
+                    self.st.files.selected.clear();
+                    self.st.files.selected.insert(path);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::FilesQuickLook => {
+                if self.st.files.properties.is_some() {
+                    self.st.files.properties = None;
+                } else if let Some(first) = self.st.files.selected_list().into_iter().next() {
+                    self.st.files.properties = Some(first);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesTabNew | Act::FilesTabSwitch(_) | Act::FilesTabClose(_) => {}
+            Act::FilesPopup(p) => {
+                self.st.files.popup = p;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesShare(p) => {
+                self.st.files.popup = None;
+                jobs::explorer_share(&self.link, p);
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesOpenWith(p) => {
+                self.st.files.popup = None;
+                smooth_platform::explorer::open_with(&p);
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesCompressZip(paths) => {
+                self.st.files.popup = None;
+                if !paths.is_empty() {
+                    let dir = self.st.files.path.clone();
+                    self.st.files.status = Some("Compressing to ZIP…".into());
+                    jobs::explorer_zip(&self.link, paths, dir);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesToggleFavorite(p) => {
+                self.st.files.popup = None;
+                if let Some(pos) = self.st.files.favorites.iter().position(|x| x.eq_ignore_ascii_case(&p)) {
+                    self.st.files.favorites.remove(pos);
+                    self.st.files.status = Some("Removed from Favorites".into());
+                } else {
+                    self.st.files.favorites.push(p);
+                    self.st.files.status = Some("Added to Favorites".into());
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesInvertSelection => {
+                self.st.files.popup = None;
+                let vis = self.st.files.visible(self.st.draft(Field::FilesSearch));
+                let entries = self.st.files.active_entries();
+                let mut next = std::collections::HashSet::new();
+                for i in vis {
+                    if let Some(e) = entries.get(i) {
+                        if !self.st.files.selected.contains(&e.path) {
+                            next.insert(e.path.clone());
+                        }
+                    }
+                }
+                self.st.files.selected = next;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesSortOrder(o) => {
+                self.st.files.sort_order = o;
+                self.st.files.popup = None;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesSortReset => {
+                self.st.files.sort_key = smooth_core::explorer::SortKey::Name;
+                self.st.files.sort_order = smooth_core::explorer::SortOrder::Asc;
+                self.st.files.popup = None;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesToggleExtensions => {
+                self.st.files.show_extensions ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesToggleCompact => {
+                self.st.files.compact_view ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FilesNewTemplate(name) => {
+                self.st.files.popup = None;
+                self.st.files.new_folder = false;
+                self.st.files.new_file = true;
+                self.st.files.renaming = None;
+                self.st.files.delete_confirm = None;
+                self.st.drafts.insert(Field::FilesNewFile, TextBox::new(&name));
+                self.set_field(Some(Field::FilesNewFile));
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            // Cursor Theme Manager actions.
+            Act::CursorImportFiles => jobs::cursor_import_files(&self.link),
+            Act::CursorImportFolder => jobs::cursor_import_folder(&self.link),
+            Act::CursorSelectRole(role) => {
+                self.st.cursors.selected_role = Some(role);
+                self.dirty |= topic::VIEW;
+            }
+            Act::CursorAssignFile(role) => jobs::cursor_pick_role(&self.link, role),
+            Act::CursorClearRole(role) => {
+                self.st.cursors.draft_roles.remove(&role);
+                self.dirty |= topic::VIEW;
+            }
+            Act::CursorSelectTheme(id) => self.cursor_select_theme(&id),
+            Act::CursorNewDraft => {
+                self.st.cursors.editing_id = None;
+                self.st.cursors.draft_roles.clear();
+                self.st.cursors.auto_matched = 0;
+                self.st.cursors.delete_confirm = None;
+                self.st.drafts.insert(Field::CursorName, TextBox::default());
+                self.st.drafts.insert(Field::CursorDesc, TextBox::default());
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::CursorSaveTheme => self.cursor_save(false),
+            Act::CursorApplyCurrent => self.cursor_save(true),
+            Act::CursorDuplicateTheme(id) => {
+                self.st.cursors.busy = true;
+                jobs::cursor_duplicate(&self.link, id);
+                self.dirty |= topic::VIEW;
+            }
+            Act::CursorDeleteAsk(id) => {
+                self.st.cursors.delete_confirm = Some(id);
+                self.dirty |= topic::VIEW;
+            }
+            Act::CursorDeleteConfirm => {
+                if let Some(id) = self.st.cursors.delete_confirm.take() {
+                    self.st.cursors.busy = true;
+                    if self.st.cursors.editing_id.as_deref() == Some(id.as_str()) {
+                        self.st.cursors.editing_id = None;
+                        self.st.cursors.draft_roles.clear();
+                        self.st.drafts.insert(Field::CursorName, TextBox::default());
+                        self.st.drafts.insert(Field::CursorDesc, TextBox::default());
+                    }
+                    jobs::cursor_delete(&self.link, id);
+                    self.dirty |= topic::VIEW | topic::EDIT;
+                }
+            }
+            Act::CursorDeleteCancel => {
+                self.st.cursors.delete_confirm = None;
+                self.dirty |= topic::VIEW;
+            }
+            Act::CursorRestoreDefaults => {
+                self.st.cursors.busy = true;
+                jobs::cursor_restore_defaults(&self.link);
+                self.dirty |= topic::VIEW;
+            }
+            Act::CursorDismissBanner => {
+                self.st.cursors.notice = None;
+                self.dirty |= topic::VIEW;
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
@@ -779,8 +1198,9 @@ impl App {
     pub fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
-    /// A click on an app: start it, bring it forward, put it away, or go to its next window.
-    fn app(&mut self, id: &str, monitor: isize) {
+    /// A click on an app: launch it if closed, toggle/restore a single window, or open
+    /// the thumbnail chooser when multiple windows (e.g. Chrome profiles) are open.
+    fn app(&mut self, id: &str, monitor: isize, from: Rect) {
         let w = self.windows_of(id, monitor);
         if w.is_empty() {
             let own = self.st.cfg.bar.by_tray.iter().any(|x| x == id);
@@ -790,6 +1210,15 @@ impl App {
                 _ => self.launch(id.to_string(), false),
             };
         }
+        if w.len() > 1 {
+            let target = What::Windows(id.to_string());
+            if self.is_open(&target, monitor) && !self.soft {
+                self.close(true);
+            } else {
+                self.open(target, Some(monitor), Some(from));
+            }
+            return;
+        }
         self.turn_to(id, &w);
     }
     /// The same for some windows, front to back, and the picture they share.
@@ -797,16 +1226,10 @@ impl App {
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| wins::minimized(w[i]));
         match front.filter(|_| !away) {
-            Some(i) if w.len() == 1 => {
+            Some(i) => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
                 wins::minimize(w[i]);
-            }
-            Some(_) => {
-                self.close(false);
-                self.poke(id, Poke::Hop(STEP));
-                // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
             }
             None => {
                 self.close(false);
@@ -1080,8 +1503,205 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Engine | Field::Github | Field::CursorName | Field::CursorDesc => self.set_field(None),
+            Field::FilesSearch => {
+                if !text.is_empty() {
+                    self.files_search(text);
+                }
+            }
+            Field::FilesPath => {
+                self.st.files.editing_path = false;
+                self.set_field(None);
+                if !text.is_empty() {
+                    self.files_go(text, true);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Field::FilesNewFolder => {
+                if !text.is_empty() {
+                    let dir = self.st.files.path.clone();
+                    self.st.files.new_folder = false;
+                    self.set_field(None);
+                    jobs::explorer_mkdir(&self.link, dir, text);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Field::FilesNewFile => {
+                if !text.is_empty() {
+                    let dir = self.st.files.path.clone();
+                    self.st.files.new_file = false;
+                    self.set_field(None);
+                    jobs::explorer_mkfile(&self.link, dir, text);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Field::FilesRename => {
+                if let Some(target) = self.st.files.renaming.take() {
+                    self.set_field(None);
+                    if !text.is_empty() {
+                        jobs::explorer_rename(&self.link, target, text);
+                    }
+                    self.dirty |= topic::VIEW;
+                }
+            }
         }
+    }
+
+    pub fn files_go(&mut self, path: String, push_history: bool) {
+        let clean = smooth_core::explorer::display_path(&path);
+        if push_history {
+            self.st.files.history.push(clean.clone());
+        }
+        self.st.files.path = clean.clone();
+        self.st.files.loading = true;
+        self.st.files.error = None;
+        self.st.files.status = None;
+        self.st.files.selected.clear();
+        self.st.files.search_results = None;
+        self.st.files.searching = false;
+        self.st.files.editing_path = false;
+        self.st.files.new_folder = false;
+        self.st.files.renaming = None;
+        self.st.files.delete_confirm = None;
+        self.st.files.req_id = self.st.files.req_id.wrapping_add(1);
+        let id = self.st.files.req_id;
+        jobs::explorer_list(&self.link, id, clean);
+        self.dirty |= topic::VIEW;
+    }
+
+    pub fn files_open(&mut self, path: &str) {
+        let is_dir = self
+            .st
+            .files
+            .entry(path)
+            .is_some_and(|e| e.kind == smooth_core::explorer::EntryKind::Folder)
+            || std::path::Path::new(path).is_dir();
+        if is_dir {
+            self.files_go(path.to_string(), true);
+        } else {
+            let p = path.to_string();
+            util::thread("open-file", move || {
+                util::open(&p);
+            });
+        }
+    }
+
+    pub fn files_search(&mut self, query: String) {
+        if let Some(flag) = &self.st.files.cancel_flag {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.st.files.cancel_flag = Some(cancel.clone());
+        self.st.files.search_results = Some(Vec::new());
+        self.st.files.search_progress = Some(smooth_core::explorer::SearchProgress::default());
+        self.st.files.search_root = self.st.files.path.clone();
+        self.st.files.searching = true;
+        self.st.files.search_req_id = self.st.files.search_req_id.wrapping_add(1);
+        let id = self.st.files.search_req_id;
+        let scope = self.st.files.search_scope;
+        self.st.files.search_root = match scope {
+            smooth_core::explorer::SearchScope::Drive => smooth_core::explorer::drive_root_of(&self.st.files.path),
+            _ => self.st.files.path.clone(),
+        };
+        jobs::explorer_search_scoped(&self.link, id, self.st.files.path.clone(), query, scope, cancel);
+        self.dirty |= topic::VIEW;
+    }
+
+    pub fn files_transfer(&mut self, sources: Vec<String>, dest_dir: String, is_move: bool) {
+        if sources.is_empty() {
+            return;
+        }
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.st.files.cancel_flag = Some(cancel.clone());
+        self.st.files.progress = Some(smooth_core::explorer::OpProgress {
+            label: if is_move { "Moving…".into() } else { "Copying…".into() },
+            total_items: sources.len(),
+            ..Default::default()
+        });
+        let on_prog = self.link.post(jobs::Msg::FilesProgress);
+        let _ = on_prog;
+        jobs::explorer_transfer(&self.link, sources, dest_dir, is_move, cancel);
+        self.dirty |= topic::VIEW;
+    }
+
+    pub fn cursor_select_theme(&mut self, id: &str) {
+        let Some(t) = self.st.cursors.library.themes.iter().find(|t| t.id == id).cloned() else {
+            return;
+        };
+        let mut roles = std::collections::BTreeMap::new();
+        for role in smooth_core::cursors::CursorRole::ALL {
+            if let Some(p) = smooth_platform::cursors::theme_cursor_path(&t, role) {
+                roles.insert(role, p.to_string_lossy().into_owned());
+            }
+        }
+        self.st.cursors.editing_id = Some(t.id);
+        self.st.cursors.draft_roles = roles;
+        self.st.cursors.auto_matched = 0;
+        self.st.cursors.delete_confirm = None;
+        self.st.drafts.insert(Field::CursorName, TextBox::new(&t.name));
+        self.st.drafts.insert(Field::CursorDesc, TextBox::new(&t.description));
+        self.dirty |= topic::VIEW | topic::EDIT;
+    }
+
+    pub fn cursor_save(&mut self, apply_after: bool) {
+        let name = self.st.draft(Field::CursorName).trim().to_string();
+        let desc = self.st.draft(Field::CursorDesc).trim().to_string();
+        if name.is_empty() {
+            self.st.cursors.notice = Some(("Enter a theme name before saving".into(), true));
+            self.set_field(Some(Field::CursorName));
+            self.dirty |= topic::VIEW | topic::EDIT;
+            return;
+        }
+        if self.st.cursors.draft_roles.is_empty() {
+            self.st.cursors.notice = Some(("Import or assign at least one cursor file".into(), true));
+            self.dirty |= topic::VIEW;
+            return;
+        }
+        self.st.cursors.busy = true;
+        self.st.cursors.notice = None;
+        jobs::cursor_save(
+            &self.link,
+            name,
+            desc,
+            self.st.cursors.draft_roles.clone(),
+            self.st.cursors.editing_id.clone(),
+            apply_after,
+        );
+        self.dirty |= topic::VIEW;
+    }
+
+    pub fn cursor_ingest_paths(&mut self, raw_paths: Vec<String>) {
+        let mut cursor_files = Vec::new();
+        for p in raw_paths {
+            let path = std::path::Path::new(&p);
+            if path.is_dir() {
+                cursor_files.extend(smooth_platform::cursors::scan_cursor_folder(&p));
+            } else if smooth_platform::cursors::is_cursor_file(path) {
+                cursor_files.push(p);
+            }
+        }
+        if cursor_files.is_empty() {
+            self.st.cursors.notice = Some(("No .cur or .ani files found".into(), true));
+            self.dirty |= topic::VIEW;
+            return;
+        }
+        let detected = smooth_core::cursors::auto_assign(&cursor_files);
+        let matched = detected.len();
+        for (role, path) in detected {
+            self.st.cursors.draft_roles.insert(role, path);
+        }
+        self.st.cursors.auto_matched = matched;
+        if self.st.draft(Field::CursorName).trim().is_empty() {
+            if let Some(parent) = cursor_files.first().and_then(|p| std::path::Path::new(p).parent()) {
+                let guess = parent.file_name().and_then(|n| n.to_str()).unwrap_or("Imported Theme");
+                self.st.drafts.insert(Field::CursorName, TextBox::new(guess));
+            }
+        }
+        self.st.cursors.notice = Some((
+            format!("Found {} cursor files · auto-assigned {matched} roles", cursor_files.len()),
+            false,
+        ));
+        self.dirty |= topic::VIEW | topic::EDIT;
     }
     /// Fields that hold a setting take effect when they are left.
     pub fn commit_field(&mut self) {

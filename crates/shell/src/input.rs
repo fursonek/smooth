@@ -1473,6 +1473,7 @@ impl App {
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
+            _ if self.files_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k) => return,
             // The letters stand in rows, other menus are read down.
@@ -2271,13 +2272,101 @@ impl App {
             None => {}
         }
         if !files.is_empty() {
-            self.keep(StashKind::Files(files));
+            match self.panel() {
+                Some(What::Cursors) => {
+                    self.cursor_ingest_paths(files);
+                    return;
+                }
+                Some(What::Files) if !self.st.files.path.is_empty() => {
+                    let dest = self.st.files.path.clone();
+                    self.files_transfer(files, dest, false);
+                    return;
+                }
+                _ => self.keep(StashKind::Files(files)),
+            }
         } else if !pictures.is_empty() {
             crate::jobs::bring(&self.link, pictures, text);
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));
         }
         self.later(Tick::Unhover, 1200);
+    }
+    fn files_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
+        if self.panel() != Some(&What::Files) {
+            return false;
+        }
+        let alt = win::held(VK_MENU);
+        let in_text = self.st.field.is_some();
+        match k {
+            VK_ESCAPE if self.st.files.new_folder || self.st.files.renaming.is_some() || self.st.files.editing_path => {
+                self.act(Act::FilesEditCancel, self.keyboard());
+                true
+            }
+            VK_ESCAPE if self.st.files.delete_confirm.is_some() => {
+                self.act(Act::FilesDeleteCancel, self.keyboard());
+                true
+            }
+            VK_F5 => {
+                self.act(Act::FilesRefresh, self.keyboard());
+                true
+            }
+            VK_LEFT if alt => {
+                self.act(Act::FilesBack, self.keyboard());
+                true
+            }
+            VK_RIGHT if alt => {
+                self.act(Act::FilesForward, self.keyboard());
+                true
+            }
+            VK_UP if alt => {
+                self.act(Act::FilesUp, self.keyboard());
+                true
+            }
+            VK_L if ctrl => {
+                self.act(Act::FilesEditPath, self.keyboard());
+                true
+            }
+            VK_F if ctrl => {
+                self.set_field(Some(Field::FilesSearch));
+                true
+            }
+            VK_F2 if !in_text => {
+                if let Some(first) = self.st.files.selected_list().into_iter().next() {
+                    self.act(Act::FilesRenameStart(first), self.keyboard());
+                }
+                true
+            }
+            VK_DELETE if !in_text => {
+                let sel = self.st.files.selected_list();
+                if !sel.is_empty() {
+                    self.act(Act::FilesDeleteAsk(sel), self.keyboard());
+                }
+                true
+            }
+            VK_A if ctrl && !in_text => {
+                self.act(Act::FilesSelectAll, self.keyboard());
+                true
+            }
+            VK_C if ctrl && !in_text => {
+                let sel = self.st.files.selected_list();
+                if !sel.is_empty() {
+                    self.act(Act::FilesCopy(sel), self.keyboard());
+                }
+                true
+            }
+            VK_X if ctrl && !in_text => {
+                let sel = self.st.files.selected_list();
+                if !sel.is_empty() {
+                    self.act(Act::FilesCut(sel), self.keyboard());
+                }
+                true
+            }
+            VK_V if ctrl && !in_text => {
+                self.act(Act::FilesPaste, self.keyboard());
+                true
+            }
+            _ => false,
+        }
     }
     /// Asked for by a screen reader.
     pub fn asked(&mut self, h: isize, id: usize, what: Ask) {

@@ -4,6 +4,7 @@ mod app;
 mod ask;
 mod clips;
 mod drop;
+mod file_icons;
 mod guard;
 mod icons;
 mod input;
@@ -32,6 +33,8 @@ use windows::Win32::UI::HiDpi::*;
 const HELP: &str = "smooth [option]
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --files [dir] open integrated File Explorer in the main Smooth window (reuses running copy)
+  --files-shortcut create/refresh the Smooth File Explorer Start Menu shortcut
   --quit        end the running copy
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
@@ -78,6 +81,18 @@ fn main() {
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
+        "--files" => {
+            let req_path = util::data_dir().join("open_files_req.txt");
+            let _ = std::fs::create_dir_all(util::data_dir());
+            let dir = if args.len() > 1 { args[1].as_str() } else { "" };
+            let _ = std::fs::write(&req_path, dir);
+            let _ = install::ensure_explorer_shortcut();
+            if win::call(win::Call::Files).is_some() {
+                return;
+            }
+            run(false);
+        }
+        "--files-shortcut" => end(install::ensure_explorer_shortcut()),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {

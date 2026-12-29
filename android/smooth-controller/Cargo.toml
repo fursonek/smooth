@@ -1,0 +1,36 @@
+[workspace]
+
+[package]
+name = "smooth-controller-android"
+version = "0.5.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Native Rust + Slint Android companion app for Smooth Controller"
+
+[lib]
+name = "smooth_controller_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+controller-core = { path = "../../crates/controller-core" }
+controller-input = { path = "../../crates/controller-input" }
+controller-layout = { path = "../../crates/controller-layout" }
+controller-net = { path = "../../crates/controller-net" }
+controller-profiles = { path = "../../crates/controller-profiles" }
+controller-protocol = { path = "../../crates/controller-protocol" }
+serde_json = "1"
+slint = { version = "1.19", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "renderer-femtovg",
+    "renderer-software",
+    "backend-android-activity-06",
+] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+ndk-sys = "0.6"
+
+[build-dependencies]
+slint-build = "1.19"

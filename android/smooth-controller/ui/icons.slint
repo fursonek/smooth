@@ -1,0 +1,291 @@
+// Lightweight vector icons for Smooth Controller (zero emoji / Unicode glyphs).
+// Uses crisp 24x24 viewbox coordinates rendered via Slint Path.
+
+export component VectorIcon inherits Rectangle {
+    in property <string> icon-name: "";
+    in property <color> icon-color: #e6ecf5;
+    in property <length> stroke-size: 1.8px;
+
+    width: 20px;
+    height: 20px;
+    background: transparent;
+
+    // View (overlapping double rectangles)
+    if root.icon-name == "view" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 4 5 H 14 V 13 H 4 Z M 10 11 H 20 V 19 H 10 Z";
+    }
+
+    // Menu (three horizontal bars)
+    if root.icon-name == "menu" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        commands: "M 5 7 H 19 M 5 12 H 19 M 5 17 H 19";
+    }
+
+    // Guide (circle with stylized X)
+    if root.icon-name == "guide" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        commands: "M 12 3 A 9 9 0 1 0 12 21 A 9 9 0 1 0 12 3 M 8 8 L 16 16 M 16 8 L 8 16";
+    }
+
+    // Home
+    if root.icon-name == "home" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 4 11 L 12 4 L 20 11 M 6 10 V 20 H 18 V 10 M 10 20 V 14 H 14 V 20";
+    }
+
+    // Back arrow
+    if root.icon-name == "back" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 15 6 L 9 12 L 15 18";
+    }
+
+    // Chevron directions
+    if root.icon-name == "chevron-up" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 6 15 L 12 9 L 18 15";
+    }
+    if root.icon-name == "chevron-down" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 6 9 L 12 15 L 18 9";
+    }
+    if root.icon-name == "chevron-left" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 15 6 L 9 12 L 15 18";
+    }
+    if root.icon-name == "chevron-right" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 9 6 L 15 12 L 9 18";
+    }
+
+    // Settings gear
+    if root.icon-name == "settings" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 12 9 A 3 3 0 1 0 12 15 A 3 3 0 1 0 12 9 M 12 3 V 5 M 12 19 V 21 M 3 12 H 5 M 19 12 H 21 M 5.6 5.6 L 7.1 7.1 M 16.9 16.9 L 18.4 18.4 M 18.4 5.6 L 16.9 7.1 M 7.1 16.9 L 5.6 18.4";
+    }
+
+    // Edit pencil
+    if root.icon-name == "edit" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 5 19 L 9 18 L 19 8 L 16 5 L 6 15 Z M 14 7 L 17 10";
+    }
+
+    // Swap modes (standard <-> driving)
+    if root.icon-name == "swap" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 4 8 H 18 M 14 4 L 18 8 L 14 12 M 20 16 H 6 M 10 12 L 6 16 L 10 20";
+    }
+
+    // Calibrate target / crosshair
+    if root.icon-name == "calibrate" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        commands: "M 12 4 A 8 8 0 1 0 12 20 A 8 8 0 1 0 12 4 M 12 2 V 6 M 12 18 V 22 M 2 12 H 6 M 18 12 H 22 M 12 10 A 2 2 0 1 0 12 14 A 2 2 0 1 0 12 10";
+    }
+
+    // Steering wheel
+    if root.icon-name == "wheel" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 12 3 A 9 9 0 1 0 12 21 A 9 9 0 1 0 12 3 M 4 11 H 20 M 12 11 V 20 M 12 9 A 2 2 0 1 0 12 13 A 2 2 0 1 0 12 9";
+    }
+
+    // Tilt / Gyro phone
+    if root.icon-name == "tilt" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 7 6 L 17 4 L 19 18 L 9 20 Z M 4 14 A 9 9 0 0 1 5 8";
+    }
+
+    // Touch slider
+    if root.icon-name == "touch" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 4 12 H 20 M 12 8 A 4 4 0 1 0 12 16 A 4 4 0 1 0 12 8";
+    }
+
+    // Joystick
+    if root.icon-name == "joystick" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 12 4 A 3 3 0 1 0 12 10 A 3 3 0 1 0 12 4 M 12 10 V 17 M 6 20 H 18 M 8 17 H 16";
+    }
+
+    // Standard gamepad icon
+    if root.icon-name == "gamepad" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 6 9 H 18 C 20 9 21 11 21 14 C 21 17 19.5 18.5 18 18 C 16.8 17.6 16 16 15 16 H 9 C 8 16 7.2 17.6 6 18 C 4.5 18.5 3 17 3 14 C 3 11 4 9 6 9 Z M 8 11 V 15 M 6 13 H 10 M 16 12 H 16.1 M 18 14 H 18.1";
+    }
+
+    // QR code mark
+    if root.icon-name == "qr" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: square;
+        commands: "M 4 4 H 10 V 10 H 4 Z M 14 4 H 20 V 10 H 14 Z M 4 14 H 10 V 20 H 4 Z M 14 14 H 17 V 17 M 20 14 V 20 H 16";
+    }
+
+    // Link / Connect
+    if root.icon-name == "link" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 10 14 L 14 10 M 8 11 L 6 13 A 3 3 0 0 0 10.5 17.5 L 12.5 15.5 M 16 13 L 18 11 A 3 3 0 0 0 13.5 6.5 L 11.5 8.5";
+    }
+
+    // Undo / Redo / Grid / Save
+    if root.icon-name == "undo" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 8 7 L 4 11 L 8 15 M 4 11 H 15 A 4 4 0 0 1 15 19 H 12";
+    }
+    if root.icon-name == "redo" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 16 7 L 20 11 L 16 15 M 20 11 H 9 A 4 4 0 0 0 9 19 H 12";
+    }
+    if root.icon-name == "grid" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        commands: "M 4 4 H 20 V 20 H 4 Z M 12 4 V 20 M 4 12 H 20";
+    }
+    if root.icon-name == "save" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 5 4 H 17 L 20 7 V 20 H 5 Z M 8 4 V 9 H 15 V 4 M 8 20 V 14 H 16 V 20";
+    }
+    if root.icon-name == "plus" : Path {
+        width: parent.width; height: parent.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: root.stroke-size;
+        stroke-line-cap: round;
+        commands: "M 12 5 V 19 M 5 12 H 19";
+    }
+}

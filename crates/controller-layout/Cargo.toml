@@ -1,0 +1,15 @@
+[package]
+name = "controller-layout"
+description = "Normalized responsive controller layout definitions, validation, snap-to-grid, and undo/redo editor history"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+controller-core = { path = "../controller-core" }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

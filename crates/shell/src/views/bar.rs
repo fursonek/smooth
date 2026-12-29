@@ -259,6 +259,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Controller => w("Controller"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
@@ -950,6 +951,24 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
             f.gap(5.0);
             return;
+        }
+        Island::Controller => {
+            use smooth_platform::controller_host::ServerPhase;
+            let (col, dot) = match st.controller.phase {
+                ServerPhase::Connected { .. } => (c.good, Some(c.good)),
+                ServerPhase::PendingApproval { .. } => (c.warn, Some(c.warn)),
+                ServerPhase::WaitingForPhone | ServerPhase::Starting => (c.accent, Some(c.accent)),
+                _ => (c.dim, None),
+            };
+            f.icon(g::GAMEPAD, 16.0, col);
+            if let Some(dc) = dot {
+                f.gap(4.0);
+                f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.2, dc));
+            }
+            if st.cfg.bar.labels {
+                f.gap(5.0);
+                f.text(tr("Controller"), 12.5, 600, if dot.is_some() { c.text } else { c.dim });
+            }
         }
         _ => {}
     }

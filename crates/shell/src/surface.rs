@@ -60,6 +60,8 @@ pub enum Place {
     Body(usize),
     /// In the list of the day.
     Day(usize),
+    /// In a floating dropdown or context menu above the body.
+    Popup(usize),
 }
 
 /// Leave four units around the icon for the folder's shadow.
@@ -477,6 +479,8 @@ pub struct Page {
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
     pub out: Out,
+    popup: Option<Layer>,
+    popup_out: Out,
 }
 
 /// Live window pictures are drawn above our visuals, so a gliding ring would pass behind them.
@@ -511,6 +515,8 @@ impl Page {
             turned: false,
             held: None,
             out: Out::default(),
+            popup: None,
+            popup_out: Out::default(),
         })
     }
 
@@ -523,7 +529,7 @@ impl Page {
     /// The scrolled part a place is in.
     fn part(&self, p: Place) -> Option<&Body> {
         match p {
-            Place::Chrome(_) => None,
+            Place::Chrome(_) | Place::Popup(_) => None,
             Place::Body(_) => self.body.as_ref(),
             Place::Day(_) => self.day.as_ref(),
         }
@@ -607,6 +613,28 @@ impl Page {
         let (body, day) = (self.body.take(), self.day.take());
         self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
         self.day = self.lay(cx, w, day, self.out.day, Some(cx.st.day), false)?;
+        // Render File Explorer dropdown/context menus in `self.above` so they sit ABOVE `body` and capture clicks!
+        if matches!(w, What::Files) && cx.st.files.popup.is_some() {
+            if self.popup.is_none() {
+                let l = cx.gfx.layer()?;
+                self.above.Children()?.InsertAtTop(&l.visual)?;
+                self.popup = Some(l);
+            }
+            let mut pout = Out::default();
+            if let Some(l) = &self.popup {
+                l.paint(at.w, at.h, k, |p| {
+                    let mut ui = Ui::new(p, cx.st, cx.ctx);
+                    views::files::draw_popup(&mut ui, rect(0.0, 0.0, at.w, at.h));
+                    pout = ui.out;
+                })?;
+            }
+            self.popup_out = pout;
+        } else {
+            if let Some(l) = self.popup.take() {
+                let _ = self.above.Children().and_then(|c| c.Remove(&l.visual));
+            }
+            self.popup_out = Out::default();
+        }
         if swap {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
@@ -939,6 +967,11 @@ impl Page {
 
     /// What is at a point of the page. Later spots lie on top of earlier ones.
     pub fn hit(&self, x: f32, y: f32) -> Option<Place> {
+        if !self.popup_out.spots.is_empty() {
+            if let Some(i) = self.popup_out.spots.iter().rposition(|s| s.r.contains(x, y)) {
+                return Some(Place::Popup(i));
+            }
+        }
         for (b, place) in [(&self.body, Place::Body as fn(usize) -> Place), (&self.day, Place::Day)] {
             if let Some(b) = b.as_ref().filter(|b| b.area.contains(x, y)) {
                 let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
@@ -958,6 +991,7 @@ impl Page {
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
             Place::Chrome(i) => self.out.spots.get(i),
+            Place::Popup(i) => self.popup_out.spots.get(i),
             Place::Body(i) | Place::Day(i) => self.part(p)?.out.spots.get(i),
         }
     }
@@ -1051,7 +1085,7 @@ impl Page {
         let k = cx.scale;
         let make = |w: f32, h: f32| Frame::new(cx.gfx, (w, h), (2.0 * k).round(), cx.st.pal.text);
         match p {
-            Place::Chrome(_) => {
+            Place::Chrome(_) | Place::Popup(_) => {
                 if self.focus.is_none() {
                     let f = make(self.size.w, self.size.h)?;
                     self.root.Children()?.InsertAtTop(&f.visual)?;

@@ -72,7 +72,7 @@ pub fn floats(st: &State, w: &What) -> bool {
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
         What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
-        What::Quick(_) => Some(Island::Status),
+        What::Quick(_) | What::QuickShare => Some(Island::Status),
         _ => layout::widget_owner(w),
     }
 }
@@ -119,7 +119,7 @@ fn centred(st: &State, w: &What) -> bool {
     *w == What::Start && st.cfg.search.start_at == StartAt::Middle
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Files | What::Cursors)
 }
 
 /// Room around the bar for its shadow, for magnified apps and for the light where the pointer calls it.
@@ -188,6 +188,8 @@ pub struct Shown {
     /// An island that is being dragged: on which screen, and where its middle is. On the others it only changes places.
     pub held: Option<(isize, Island, f32)>,
     pub cargo: Option<Cargo>,
+    /// The single monitor currently hosting the Performance Island, if any.
+    pub perf_monitor: Option<isize>,
 }
 
 /// The layers of a screen, from the top.
@@ -197,6 +199,7 @@ pub enum Slot {
     Note,
     Sheet,
     Pop,
+    Perf,
     Bar(Island),
 }
 
@@ -251,6 +254,7 @@ pub struct Overlay {
     menu: Option<Surface>,
     note: Option<Surface>,
     tip: Option<Surface>,
+    perf: Option<Surface>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
@@ -343,6 +347,7 @@ impl Overlay {
             menu: None,
             note: None,
             tip: None,
+            perf: None,
             cargo: None,
             target: None,
             leaving: vec![],
@@ -435,7 +440,7 @@ impl Overlay {
         self.feel(st)?;
         let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.perf, &mut self.cargo].into_iter().flatten()) {
             // As in `refresh`, one that fails does not keep the others from it.
             done = done.and(s.redo(&cx, &self.style));
         }
@@ -835,6 +840,8 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
+        self.update_perf(st, motion, shown, dirty, size)?;
         note(self.haul(st, motion, shown.cargo.as_ref(), dirty));
         if self.cargo.is_none() {
             self.pictures(motion);
@@ -859,6 +866,40 @@ impl Overlay {
     /// The corner of this screen that a notification shows in now, if it has a card.
     pub fn card(&self, st: &State) -> Option<Corner> {
         st.card(self.m.id).filter(|_| !self.kept_off || st.cfg.alerts.over_full)
+    }
+
+    fn update_perf(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32, size: (f32, f32)) -> Result<()> {
+        let show = shown.perf_monitor == Some(self.m.id);
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let sh = self.gfx.shared.clone();
+        let want = show.then_some(if st.perf_open { What::PerfDetail } else { What::Perf });
+        match (self.perf.as_mut(), want) {
+            (Some(s), Some(what)) => {
+                let sz = views::size(st, &sh, cx.ctx, &what);
+                let r = layout::perf(st, cx.ctx, sz, self.side == Side::Here);
+                s.update(&cx, &what, r, dirty, motion.panel())?;
+            }
+            (None, Some(what)) => {
+                let sz = views::size(st, &sh, cx.ctx, &what);
+                let r = layout::perf(st, cx.ctx, sz, self.side == Side::Here);
+                let s = Surface::new(&cx, &self.style, size, &what, r, (0.5, 0.0))?;
+                self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                s.glass.pop_in((r.cx() * self.scale, r.y * self.scale), motion.popover())?;
+                self.perf = Some(s);
+                self.wake();
+            }
+            (Some(_), None) => {
+                let s = self.perf.take().unwrap();
+                let time = motion.popover().mul_f32(0.8);
+                s.glass.pop_out(time)?;
+                self.leaving.push((s, None));
+                if self.side == Side::Gone {
+                    self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
+                }
+            }
+            (None, None) => {}
+        }
+        Ok(())
     }
 
     /// The picture of a carried window, if any of it is on this screen.
@@ -949,6 +990,13 @@ impl Overlay {
         let list = self.wanted_pictures();
         if list.is_empty() {
             self.thumbs_at = None;
+        } else if self.thumbs.has_any() {
+            // Update immediately once thumbnails are already on screen so Alt+Tab navigation
+            // and window-chooser switching never starve previews.
+            self.thumbs_at = None;
+            self.thumbs.show(&list, 9.0 * self.scale);
+        } else if self.thumbs_at.is_none() {
+            self.thumbs_at = Some(Instant::now() + Duration::from_millis(if self.sheet.is_some() { 90 } else { 180 }));
         } else {
             self.thumbs_for = list;
             self.thumbs_at = Some(Instant::now());
@@ -1028,7 +1076,7 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.perf, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, (s.rect.w, s.rect.h)) * k) as i32));
         }
@@ -1072,7 +1120,7 @@ impl Overlay {
                 out.push(Slot::Bar(*i));
             }
         }
-        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu), (Slot::Note, &mut self.note)] {
+        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu), (Slot::Note, &mut self.note), (Slot::Perf, &mut self.perf)] {
             if let Some(s) = s {
                 if std::mem::take(&mut s.swapped) {
                     out.push(slot);
@@ -1090,6 +1138,7 @@ impl Overlay {
             Slot::Note => self.note.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
+            Slot::Perf => self.perf.as_ref(),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -1101,6 +1150,7 @@ impl Overlay {
             Slot::Note => self.note.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
+            Slot::Perf => self.perf.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
@@ -1131,6 +1181,7 @@ impl Overlay {
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
+        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Perf];
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note];
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
@@ -1252,13 +1303,13 @@ impl Overlay {
             self.alone = alone;
         }
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
-        if side == Side::Gone {
+        if side == Side::Gone && self.perf.is_none() {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
             if !self.kept_off {
                 self.lift_up(self.input);
             }
-        } else if was == Side::Gone {
+        } else if was == Side::Gone || self.perf.is_some() {
             self.wake();
         }
         self.mask(st);
@@ -1267,6 +1318,9 @@ impl Overlay {
         self.hide_at = None;
         self.out = false;
         win::visible(self.show, true);
+        win::visible(self.input, true);
+        win::raise(self.show);
+        win::raise(self.input);
         self.lift_up(self.show);
         self.lift_up(self.input);
     }
@@ -1396,9 +1450,9 @@ impl Overlay {
             let _ = s.glass.press(true, None).and_then(|_| s.glass.press(false, motion.bounce()));
         }
     }
-    /// For games: not even the thread at the edge stays.
+    /// For games: not even the thread at the edge stays unless the Performance Island is active here.
     pub fn vanish(&self, gone: bool) {
-        win::visible(self.input, !gone);
+        win::visible(self.input, !gone || self.perf.is_some());
     }
 
     fn span(&mut self, deep: i32) {
@@ -1444,7 +1498,7 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.perf, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
         soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));
@@ -1484,18 +1538,20 @@ impl Overlay {
         soon(self.fading_drags.iter().map(|f| f.1).min());
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
-            self.out = true;
-            win::visible(self.show, false);
+            if self.perf.is_none() {
+                self.out = true;
+                win::visible(self.show, false);
+            }
         }
         soon(self.hide_at);
         soon(self.fit(now));
         next
     }
     pub fn raise(&self) {
-        if !self.out {
+        if !self.out || self.perf.is_some() {
             self.lift_up(self.show);
         }
-        if self.side != Side::Gone || !self.kept_off {
+        if self.side != Side::Gone || !self.kept_off || self.perf.is_some() {
             self.lift_up(self.input);
         }
     }

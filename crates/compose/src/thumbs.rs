@@ -98,6 +98,9 @@ impl Thumbs {
     pub fn healthy(&self) -> bool {
         self.tree.as_ref().is_none_or(Tree::valid)
     }
+    pub fn has_any(&self) -> bool {
+        !self.shown.is_empty()
+    }
     fn tree(&mut self) -> Option<&Tree> {
         if !self.healthy() {
             self.tree = None;
@@ -251,7 +254,14 @@ impl Pic {
                 Some(v) => v.SetTransform2(&Matrix3x2::translation(q.x, q.y)),
                 None => {
                     let to = RECT { left: q.x as i32, top: q.y as i32, right: q.right() as i32, bottom: q.bottom() as i32 };
-                    let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION, rcDestination: to, fVisible: true.into(), ..Default::default() };
+                    let p = DWM_THUMBNAIL_PROPERTIES {
+                        dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
+                        rcDestination: to,
+                        opacity: 255,
+                        fVisible: true.into(),
+                        fSourceClientAreaOnly: false.into(),
+                        ..Default::default()
+                    };
                     DwmUpdateThumbnailProperties(self.id, &p)
                 }
             };

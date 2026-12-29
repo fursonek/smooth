@@ -1,11 +1,16 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod controller;
+pub mod cursors;
+pub mod files;
 pub mod home;
 pub mod marks;
 pub mod menu;
 pub mod note;
+pub mod perf;
 pub mod quick;
+pub mod quickshare;
 pub mod settings;
 pub mod start;
 pub mod switcher;
@@ -52,6 +57,7 @@ pub mod topic {
     pub const KEYBOARD: u32 = 1 << 28;
     /// Another second on the clock of the bar.
     pub const SECOND: u32 = 1 << 29;
+    pub const SHARE: u32 = 1 << 31;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -84,6 +90,10 @@ pub fn title(st: &State, w: &What) -> String {
         What::Tip(t) => t.clone(),
         What::Note => tr("Notifications").into(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
+        What::Perf | What::PerfDetail => tr("Performance island").into(),
+        What::QuickShare => tr("Send to Phone").into(),
+        What::Files => tr("File Explorer").into(),
+        What::Cursors => tr("Cursor Themes").into(),
     }
 }
 
@@ -107,6 +117,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Controller) | What::Widget(I::Controller) => VIEW,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Player => MEDIA | SOUND | ICONS | VIEW,
@@ -126,7 +137,10 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS,
+        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS | WALL,
+        What::Perf | What::PerfDetail => STATS | VIEW,
+        What::QuickShare => SHARE | VIEW,
+        What::Files | What::Cursors => VIEW | EDIT | ICONS,
     }
 }
 
@@ -194,6 +208,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Settings(_) if settings::finding(st) => ("settings".into(), "find".into()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Tip(_) => ("tip".into(), String::new()),
+        What::QuickShare => (format!("quickshare:{:?}", st.quick_share.phase), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -221,6 +236,11 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
+        What::Perf => perf::compact_size(st, sh),
+        What::PerfDetail => perf::detail_size(st, ctx),
+        What::QuickShare => quickshare::size(st, ctx),
+        What::Files => files::size(st, ctx),
+        What::Cursors => cursors::size(st, ctx),
     }
 }
 
@@ -236,11 +256,11 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 /// Corner radius of glass of that size.
 pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
     let round = match what {
-        What::Island(_) => (w.min(h) / 2.0).min(24.0),
+        What::Island(_) | What::Perf => (w.min(h) / 2.0).min(24.0),
         What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
+        What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note | What::PerfDetail => 24.0,
         _ => 28.0,
     };
     round * st.cfg.look.corners / 100.0
@@ -273,6 +293,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
+        What::Perf => perf::draw_compact(ui),
+        What::PerfDetail => perf::draw_detail(ui),
+        What::QuickShare => quickshare::draw(ui),
+        What::Files => files::draw(ui),
+        What::Cursors => cursors::draw(ui),
     }
 }
 
@@ -290,6 +315,8 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Update => update::body(ui),
         What::Menu(m) => menu::body(ui, m),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
+        What::Files => files::body(ui),
+        What::Cursors => cursors::body(ui),
         _ => {}
     }
 }

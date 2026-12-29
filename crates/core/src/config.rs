@@ -96,6 +96,10 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(
+    /// Where the floating top-center Performance Island is shown.
+    PerfMode { Off, Everywhere, Fullscreen }
+);
+choice!(
     /// What the island of the graphics card tells.
     GpuShows { Load, Memory, Temperature }
 );
@@ -224,6 +228,7 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    Controller,
     Tray,
     Desktops,
     ShowDesktop,
@@ -243,6 +248,7 @@ impl Island {
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
+        Island::Controller,
         Island::Tray,
         Island::Desktops,
         Island::ShowDesktop,
@@ -332,6 +338,9 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub perf: Perf,
+    pub wallpaper: WallpaperCfg,
+    pub quick_share: QuickShareCfg,
     pub tools: Tools,
 }
 
@@ -1077,6 +1086,45 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Showing>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Perf {
+    pub mode: PerfMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WallpaperCfg {
+    /// Local video file path when a live wallpaper is active.
+    pub video: String,
+    /// User-paused state persisted across restarts.
+    pub paused: bool,
+    /// Mute wallpaper audio track.
+    pub muted: bool,
+    /// Automatically pause video playback when a full-screen app or game is active.
+    pub auto_pause: bool,
+}
+
+impl Default for WallpaperCfg {
+    fn default() -> Self {
+        Self { video: String::new(), paused: false, muted: true, auto_pause: true }
+    }
+}
+
+/// Persisted preferences for Quick Share. Temporary tokens and active sessions are never saved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickShareCfg {
+    /// Session expiration window in minutes (clamped 1..=60).
+    pub ttl_minutes: u32,
+}
+
+impl Default for QuickShareCfg {
+    fn default() -> Self {
+        Self { ttl_minutes: 15 }
+    }
+}
+
 impl General {
     pub const SIZE_MIN: f32 = 70.0;
     pub const SIZE_MAX: f32 = 150.0;
@@ -1131,7 +1179,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Controller, Ai],
             left: vec![],
             right: vec![],
             locked: false,
@@ -1382,6 +1430,9 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            perf: section(&t, "perf"),
+            wallpaper: section(&t, "wallpaper"),
+            quick_share: section(&t, "quick_share"),
             tools: section(&t, "tools"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
@@ -1428,6 +1479,7 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.quick_share.ttl_minutes = self.quick_share.ttl_minutes.clamp(1, 60);
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
@@ -1750,17 +1802,17 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Controller, Ai, Github, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Controller, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Controller, Ai][..], &[][..]));
     }
     #[test]
     fn a_bar_on_some_screens() {
@@ -1902,5 +1954,26 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn perf_mode_defaults_off_and_persists() {
+        assert_eq!(Config::default().perf.mode, PerfMode::Off);
+        assert_eq!(Config::parse("[perf]\nmode = \"invalid\"").perf.mode, PerfMode::Off);
+        let mut c = Config::default();
+        c.perf.mode = PerfMode::Fullscreen;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).perf.mode, PerfMode::Fullscreen);
+        c.perf.mode = PerfMode::Everywhere;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).perf.mode, PerfMode::Everywhere);
+    }
+    #[test]
+    fn wallpaper_cfg_defaults_muted_and_persists() {
+        let def = Config::default().wallpaper;
+        assert!(def.video.is_empty() && !def.paused && def.muted && def.auto_pause);
+        let mut c = Config::default();
+        c.wallpaper.video = r"C:\Walls\rain.mp4".into();
+        c.wallpaper.paused = true;
+        c.wallpaper.muted = false;
+        c.wallpaper.auto_pause = false;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).wallpaper, c.wallpaper);
     }
 }

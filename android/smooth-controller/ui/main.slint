@@ -1,0 +1,1116 @@
+import { VectorIcon } from "icons.slint";
+import { GlassPill, StatusBadge, FaceGlassButton, UtilityCircle, SystemPillButton, AnalogStick, DpadWell, RacingPedal, SteeringWheel } from "components.slint";
+
+export struct EditorElement {
+    id: string,
+    label: string,
+    cx: float,
+    cy: float,
+    w: float,
+    h: float,
+    opacity: float,
+    visible: bool,
+}
+
+export component SmoothControllerApp inherits Window {
+    title: "Smooth Controller";
+    background: #06080d;
+    preferred-width: 915px;
+    preferred-height: 412px;
+
+    // Responsive landscape unit and safe-area margins for notches / gesture bars.
+    property <length> safe-x: max(16px, root.width * 0.025);
+    property <length> safe-y: max(10px, root.height * 0.03);
+    property <float> scale-u: clamp(min(root.width / 860px, root.height / 390px), 0.72, 1.35);
+
+    // Navigation: "home" | "connect" | "standard" | "driving" | "editor" | "settings"
+    in-out property <string> screen: "home";
+    in-out property <string> status-text: "DISCONNECTED";
+    in-out property <bool> connected: false;
+    in-out property <int> latency-ms: 0;
+    in-out property <int> tick-hz: 60;
+    in-out property <string> host-name: "Windows PC";
+    in-out property <string> pairing-input: "";
+    in-out property <string> manual-ip: "";
+    in-out property <string> manual-pin: "";
+    in-out property <string> error-text: "";
+
+    // Steering mode: 0=Wheel, 1=Tilt/Gyro, 2=Touch, 3=Joystick
+    in-out property <int> steering-mode: 0;
+    in-out property <float> wheel-angle-deg: 0.0;
+    in-out property <float> touch-steer-x: 0.0;
+    in-out property <float> brake-pressure: 0.0;
+    in-out property <float> accel-pressure: 0.0;
+
+    // Live button feedback
+    in-out property <bool> btn-a: false;
+    in-out property <bool> btn-b: false;
+    in-out property <bool> btn-x: false;
+    in-out property <bool> btn-y: false;
+    in-out property <bool> btn-lb: false;
+    in-out property <bool> btn-rb: false;
+    in-out property <bool> btn-lt: false;
+    in-out property <bool> btn-rt: false;
+    in-out property <bool> btn-view: false;
+    in-out property <bool> btn-menu: false;
+    in-out property <bool> btn-guide: false;
+
+    // Editor state
+    in-out property <[EditorElement]> editor-items: [];
+    in-out property <int> selected-item: -1;
+    in-out property <bool> snap-grid: true;
+    in-out property <bool> can-undo: false;
+    in-out property <bool> can-redo: false;
+
+    // Tuning settings
+    in-out property <float> stick-deadzone: 0.08;
+    in-out property <float> steer-sensitivity: 1.0;
+    in-out property <float> steer-max-angle: 270.0;
+    in-out property <bool> steer-invert: false;
+
+    callback navigate(string);
+    callback connect-uri(string);
+    callback connect-manual(string, string);
+    callback disconnect();
+    callback request-qr-scan();
+    callback calibrate-tilt();
+    callback set-steering-mode(int);
+    callback button-event(string, bool);
+    callback stick-event(string, float, float);
+    callback dpad-event(bool, bool, bool, bool);
+    callback wheel-drag(float, float);
+    callback wheel-release();
+    callback slider-steer(float);
+    callback pedal-event(bool, float); // is_brake, pressure
+    callback editor-duplicate(string);
+    callback editor-move(string, float, float);
+    callback editor-undo();
+    callback editor-redo();
+    callback editor-save(string);
+    callback settings-changed();
+
+    // Subtle dark glass ambient backdrop
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: @radial-gradient(circle, #141a26, #06080d 78%);
+    }
+
+    // =========================================================================
+    // 1. HOME SCREEN — Landscape Two-Column Launcher
+    // =========================================================================
+    if root.screen == "home" : VerticalLayout {
+        padding-left: root.safe-x + 8px;
+        padding-right: root.safe-x + 8px;
+        padding-top: root.safe-y + 6px;
+        padding-bottom: root.safe-y + 6px;
+        spacing: 14px;
+
+        // Top header bar
+        HorizontalLayout {
+            height: 44px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: #38bdf855;
+                        background: @linear-gradient(145deg, #1e2d44, #0f1520);
+                        VectorIcon {
+                            x: 7px; y: 7px; width: 20px; height: 20px;
+                            icon-name: "gamepad"; icon-color: #38bdf8; stroke-size: 1.8px;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    Text {
+                        text: "Smooth Controller";
+                        color: #eef2f8;
+                        font-size: 17px;
+                        font-weight: 800;
+                    }
+                    Text {
+                        text: root.connected ? ("Host: " + root.host-name) : "Wireless virtual Xbox companion";
+                        color: #8c98ad;
+                        font-size: 10.5px;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+                VerticalLayout {
+                    alignment: center;
+                    StatusBadge {
+                        connected: root.connected;
+                        status-text: root.status-text;
+                        latency-ms: root.latency-ms;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    UtilityCircle {
+                        size: 38px;
+                        icon-name: "settings";
+                        clicked => { root.navigate("settings"); }
+                    }
+                }
+            }
+        }
+
+        // Two-column landscape workspace
+        HorizontalLayout {
+            spacing: 14px;
+            vertical-stretch: 1;
+
+            // Left column: Connection panel
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 18px;
+                border-width: 1px;
+                border-color: #ffffff22;
+                background: @linear-gradient(160deg, #1c2432cc, #0d121be0);
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+                    alignment: space-between;
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "CONNECTION";
+                            color: #7f8da3;
+                            font-size: 10px;
+                            font-weight: 800;
+                            letter-spacing: 0.8px;
+                        }
+                        Text {
+                            text: root.connected ? ("Connected to " + root.host-name) : "Not connected to a PC";
+                            color: root.connected ? #4ade80 : #e6ecf5;
+                            font-size: 14.5px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.connected
+                                ? ("Active link · " + root.latency-ms + " ms latency · " + root.tick-hz + " Hz")
+                                : "Open Smooth on Windows and copy the pairing URI to connect over encrypted QUIC.";
+                            color: #8c98ad;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        GlassPill {
+                            height: 44px;
+                            corner: 12px;
+                            icon-name: "link";
+                            label: root.connected ? "Disconnect" : "Connect to PC";
+                            active: true;
+                            glow-color: root.connected ? #ef4444 : #38bdf8;
+                            clicked => {
+                                if root.connected { root.disconnect(); } else { root.navigate("connect"); }
+                            }
+                        }
+                        GlassPill {
+                            height: 38px;
+                            corner: 12px;
+                            compact: true;
+                            icon-name: "qr";
+                            label: "Paste Pairing URI";
+                            clicked => { root.navigate("connect"); }
+                        }
+                    }
+                }
+            }
+
+            // Right column: Controller modes & editor
+            VerticalLayout {
+                horizontal-stretch: 1.45;
+                spacing: 10px;
+
+                Text {
+                    text: "CONTROLLER MODES";
+                    color: #7f8da3;
+                    font-size: 10px;
+                    font-weight: 800;
+                    letter-spacing: 0.8px;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    vertical-stretch: 1;
+
+                    GlassPill {
+                        horizontal-stretch: 1;
+                        corner: 18px;
+                        icon-name: "gamepad";
+                        label: "Standard";
+                        sublabel: "Xbox layout · Dual sticks";
+                        clicked => { root.navigate("standard"); }
+                    }
+                    GlassPill {
+                        horizontal-stretch: 1;
+                        corner: 18px;
+                        icon-name: "wheel";
+                        label: "Driving";
+                        sublabel: "Wheel · Gyro · Pedals";
+                        glow-color: #38bdf8;
+                        clicked => { root.navigate("driving"); }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 46px;
+                    spacing: 10px;
+
+                    GlassPill {
+                        horizontal-stretch: 1;
+                        corner: 13px;
+                        compact: true;
+                        icon-name: "plus";
+                        label: "New Custom Layout";
+                        clicked => {
+                            root.editor-duplicate("blank");
+                            root.navigate("editor");
+                        }
+                    }
+                    GlassPill {
+                        horizontal-stretch: 1;
+                        corner: 13px;
+                        compact: true;
+                        icon-name: "edit";
+                        label: "Layout Editor";
+                        clicked => {
+                            root.editor-duplicate("standard");
+                            root.navigate("editor");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // 2. CONNECTION SCREEN — Landscape Two-Column Pairing
+    // =========================================================================
+    if root.screen == "connect" : VerticalLayout {
+        padding-left: root.safe-x + 8px;
+        padding-right: root.safe-x + 8px;
+        padding-top: root.safe-y + 6px;
+        padding-bottom: root.safe-y + 6px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            height: 42px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 10px;
+                UtilityCircle { size: 38px; icon-name: "back"; clicked => { root.navigate("home"); } }
+                Text {
+                    text: "Connect to PC";
+                    color: #eef2f8;
+                    font-size: 16px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                StatusBadge {
+                    connected: root.connected;
+                    status-text: root.status-text;
+                    latency-ms: root.latency-ms;
+                }
+            }
+        }
+
+        if root.error-text != "" : Rectangle {
+            height: 30px;
+            border-radius: 9px;
+            border-width: 1px;
+            border-color: #facc1544;
+            background: #2b2410aa;
+            Text {
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+                text: root.error-text;
+                color: #facc15;
+                font-size: 10.5px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 14px;
+            vertical-stretch: 1;
+
+            // Left: Pairing URI (working QUIC pinned TLS 1.3 path)
+            Rectangle {
+                horizontal-stretch: 1.2;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: #ffffff22;
+                background: @linear-gradient(160deg, #1c2432cc, #0d121be0);
+
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    Text { text: "PAIRING URI"; color: #7f8da3; font-size: 10px; font-weight: 800; letter-spacing: 0.7px; }
+                    Text {
+                        text: "Paste the smooth-ctrl://pair?... link from Smooth's Windows Controller dashboard.";
+                        color: #9aa7bc; font-size: 10.5px; wrap: word-wrap;
+                    }
+                    Rectangle {
+                        height: 40px; border-radius: 10px; background: #0c1018; border-width: 1px; border-color: #ffffff28;
+                        TextInput {
+                            x: 10px; width: parent.width - 20px; height: parent.height;
+                            text <=> root.pairing-input; color: #eef2f8; font-size: 11.5px; vertical-alignment: center;
+                        }
+                    }
+                    GlassPill {
+                        height: 42px; corner: 12px; icon-name: "link"; label: "Connect with Pairing URI";
+                        active: root.pairing-input != "";
+                        disabled: root.pairing-input == "";
+                        clicked => { root.connect-uri(root.pairing-input); }
+                    }
+                }
+            }
+
+            // Right: Camera QR status (unavailable honestly) & Manual fallback
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: #ffffff1f;
+                background: @linear-gradient(160deg, #171d29cc, #0c1018e0);
+
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+                    alignment: start;
+
+                    Text { text: "QR CAMERA & MANUAL"; color: #7f8da3; font-size: 10px; font-weight: 800; letter-spacing: 0.7px; }
+
+                    GlassPill {
+                        height: 36px; corner: 10px; compact: true;
+                        icon-name: "qr"; label: "Camera QR Scanner (Unavailable)";
+                        disabled: true;
+                        clicked => { root.request-qr-scan(); }
+                    }
+
+                    Text {
+                        text: "Manual IP + PIN (requires certificate fingerprint from QR for pinned TLS 1.3):";
+                        color: #7f8da3; font-size: 9.5px; wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            horizontal-stretch: 2; height: 34px; border-radius: 9px; background: #0c1018; border-width: 1px; border-color: #ffffff22;
+                            TextInput { x: 8px; width: parent.width - 16px; height: parent.height; text <=> root.manual-ip; color: #e6ecf5; font-size: 11px; vertical-alignment: center; }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1; height: 34px; border-radius: 9px; background: #0c1018; border-width: 1px; border-color: #ffffff22;
+                            TextInput { x: 8px; width: parent.width - 16px; height: parent.height; text <=> root.manual-pin; color: #e6ecf5; font-size: 11px; vertical-alignment: center; }
+                        }
+                    }
+
+                    GlassPill {
+                        height: 34px; corner: 10px; compact: true;
+                        label: "Check Manual Details";
+                        clicked => { root.connect-manual(root.manual-ip, root.manual-pin); }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // 3. STANDARD XBOX CONTROLLER — Landscape Glass Layout (Ref Image 1)
+    // =========================================================================
+    if root.screen == "standard" : Rectangle {
+        width: parent.width;
+        height: parent.height;
+
+        property <length> pad-x: root.safe-x;
+        property <length> pad-y: root.safe-y;
+        property <length> sh-w: clamp(root.width * 0.115, 76px, 126px);
+        property <length> sh-h: clamp(40px * root.scale-u, 36px, 48px);
+        property <length> dpad-sz: clamp(144px * root.scale-u, 118px, 168px);
+        property <length> stick-sz: clamp(128px * root.scale-u, 102px, 152px);
+        property <length> face-sz: clamp(56px * root.scale-u, 46px, 68px);
+        property <length> face-step: self.face-sz * 0.88;
+        property <length> face-cx: root.width - self.pad-x - self.face-step - self.face-sz / 2;
+        property <length> face-cy: root.height * 0.42;
+
+        // Subtle contoured left/right grip silhouette panels
+        Rectangle {
+            x: -root.width * 0.04;
+            y: root.height * 0.16;
+            width: root.width * 0.41;
+            height: root.height * 0.96;
+            border-radius: root.width * 0.12;
+            background: @radial-gradient(circle, #181f2c99, #090c1222 72%, transparent);
+        }
+        Rectangle {
+            x: root.width * 0.63;
+            y: root.height * 0.16;
+            width: root.width * 0.41;
+            height: root.height * 0.96;
+            border-radius: root.width * 0.12;
+            background: @radial-gradient(circle, #181f2c99, #090c1222 72%, transparent);
+        }
+
+        // Top-left glass bumpers & triggers (LB / LT)
+        GlassPill {
+            x: parent.pad-x;
+            y: parent.pad-y + 6px;
+            width: parent.sh-w;
+            height: parent.sh-h;
+            corner: 15px;
+            label: "LB";
+            active: root.btn-lb;
+            pressed-changed(p) => { root.btn-lb = p; root.button-event("lb", p); }
+        }
+        GlassPill {
+            x: parent.pad-x + parent.sh-w + 8px;
+            y: parent.pad-y;
+            width: parent.sh-w;
+            height: parent.sh-h;
+            corner: 15px;
+            label: "LT";
+            active: root.btn-lt;
+            pressed-changed(p) => { root.btn-lt = p; root.button-event("lt", p); }
+        }
+
+        // Top-right glass bumpers & triggers (RB / RT)
+        GlassPill {
+            x: root.width - parent.pad-x - parent.sh-w * 2 - 8px;
+            y: parent.pad-y;
+            width: parent.sh-w;
+            height: parent.sh-h;
+            corner: 15px;
+            label: "RB";
+            active: root.btn-rb;
+            pressed-changed(p) => { root.btn-rb = p; root.button-event("rb", p); }
+        }
+        GlassPill {
+            x: root.width - parent.pad-x - parent.sh-w;
+            y: parent.pad-y + 6px;
+            width: parent.sh-w;
+            height: parent.sh-h;
+            corner: 15px;
+            label: "RT";
+            active: root.btn-rt;
+            pressed-changed(p) => { root.btn-rt = p; root.button-event("rt", p); }
+        }
+
+        // Top-center compact connection status pill
+        StatusBadge {
+            x: (root.width - self.width) / 2;
+            y: parent.pad-y + 4px;
+            connected: root.connected;
+            status-text: root.status-text;
+            latency-ms: root.latency-ms;
+        }
+
+        // Center primary system controls: View, Guide, Menu
+        HorizontalLayout {
+            x: (root.width - self.width) / 2;
+            y: root.height * 0.25;
+            spacing: 12px;
+
+            SystemPillButton {
+                icon-name: "view";
+                caption: "VIEW";
+                pressed: root.btn-view;
+                pressed-changed(p) => { root.btn-view = p; root.button-event("view", p); }
+            }
+            SystemPillButton {
+                width: 48px;
+                icon-name: "guide";
+                caption: "GUIDE";
+                pressed: root.btn-guide;
+                pressed-changed(p) => { root.btn-guide = p; root.button-event("guide", p); }
+            }
+            SystemPillButton {
+                icon-name: "menu";
+                caption: "MENU";
+                pressed: root.btn-menu;
+                pressed-changed(p) => { root.btn-menu = p; root.button-event("menu", p); }
+            }
+        }
+
+        // Center secondary utility row (only supported actions — no fake Mic/Audio)
+        HorizontalLayout {
+            x: (root.width - self.width) / 2;
+            y: root.height * 0.45;
+            spacing: 10px;
+
+            UtilityCircle {
+                size: clamp(40px * root.scale-u, 34px, 46px);
+                icon-name: "home";
+                caption: "Home";
+                clicked => { root.navigate("home"); }
+            }
+            UtilityCircle {
+                size: clamp(40px * root.scale-u, 34px, 46px);
+                icon-name: "swap";
+                caption: "Driving";
+                clicked => { root.navigate("driving"); }
+            }
+            UtilityCircle {
+                size: clamp(40px * root.scale-u, 34px, 46px);
+                icon-name: "edit";
+                caption: "Edit";
+                clicked => { root.editor-duplicate("standard"); root.navigate("editor"); }
+            }
+            UtilityCircle {
+                size: clamp(40px * root.scale-u, 34px, 46px);
+                icon-name: "settings";
+                caption: "Settings";
+                clicked => { root.navigate("settings"); }
+            }
+        }
+
+        // Left upper: circular recessed D-pad well
+        DpadWell {
+            x: parent.pad-x + 6px;
+            y: root.height * 0.22;
+            width: parent.dpad-sz;
+            height: parent.dpad-sz;
+            dir-changed(u, d, l, r) => { root.dpad-event(u, d, l, r); }
+        }
+
+        // Left lower: Left analog stick L
+        AnalogStick {
+            x: parent.pad-x + parent.dpad-sz * 0.92;
+            y: root.height - parent.pad-y - parent.stick-sz - 4px;
+            width: parent.stick-sz;
+            height: parent.stick-sz;
+            label: "L";
+            moved(x, y) => { root.stick-event("left", x, y); }
+            released() => { root.stick-event("left", 0.0, 0.0); }
+        }
+
+        // Right upper: Glossy ABXY glass diamond (Y yellow, X blue, B red, A green)
+        FaceGlassButton {
+            x: parent.face-cx - parent.face-sz / 2;
+            y: parent.face-cy - parent.face-step - parent.face-sz / 2;
+            width: parent.face-sz;
+            height: parent.face-sz;
+            glyph: "Y"; tint: #eab308; pressed: root.btn-y;
+            pressed-changed(p) => { root.btn-y = p; root.button-event("y", p); }
+        }
+        FaceGlassButton {
+            x: parent.face-cx - parent.face-step - parent.face-sz / 2;
+            y: parent.face-cy - parent.face-sz / 2;
+            width: parent.face-sz;
+            height: parent.face-sz;
+            glyph: "X"; tint: #2563eb; pressed: root.btn-x;
+            pressed-changed(p) => { root.btn-x = p; root.button-event("x", p); }
+        }
+        FaceGlassButton {
+            x: parent.face-cx + parent.face-step - parent.face-sz / 2;
+            y: parent.face-cy - parent.face-sz / 2;
+            width: parent.face-sz;
+            height: parent.face-sz;
+            glyph: "B"; tint: #dc2626; pressed: root.btn-b;
+            pressed-changed(p) => { root.btn-b = p; root.button-event("b", p); }
+        }
+        FaceGlassButton {
+            x: parent.face-cx - parent.face-sz / 2;
+            y: parent.face-cy + parent.face-step - parent.face-sz / 2;
+            width: parent.face-sz;
+            height: parent.face-sz;
+            glyph: "A"; tint: #16a34a; pressed: root.btn-a;
+            pressed-changed(p) => { root.btn-a = p; root.button-event("a", p); }
+        }
+
+        // Right lower: Right analog stick R
+        AnalogStick {
+            x: root.width - parent.pad-x - parent.dpad-sz * 0.92 - parent.stick-sz;
+            y: root.height - parent.pad-y - parent.stick-sz - 4px;
+            width: parent.stick-sz;
+            height: parent.stick-sz;
+            label: "R";
+            moved(x, y) => { root.stick-event("right", x, y); }
+            released() => { root.stick-event("right", 0.0, 0.0); }
+        }
+    }
+
+    // =========================================================================
+    // 4. DRIVING / RACING CONTROLLER — Landscape Glass Layout (Ref Image 2)
+    // =========================================================================
+    if root.screen == "driving" : Rectangle {
+        width: parent.width;
+        height: parent.height;
+
+        property <length> pad-x: root.safe-x;
+        property <length> pad-y: root.safe-y;
+        property <length> paddle-w: clamp(root.width * 0.215, 148px, 210px);
+        property <length> paddle-h: clamp(38px * root.scale-u, 34px, 44px);
+        property <length> wheel-sz: clamp(232px * root.scale-u, 180px, 268px);
+        property <length> pedal-w: clamp(72px * root.scale-u, 58px, 84px);
+        property <length> pedal-h: clamp(174px * root.scale-u, 138px, 206px);
+        property <length> face-sz: clamp(46px * root.scale-u, 38px, 54px);
+        property <length> face-step: self.face-sz * 0.95;
+        property <length> face-cx: root.width - self.pad-x - self.pedal-w * 1.1 - 36px;
+        property <length> face-cy: root.height * 0.295;
+
+        // Top-left & top-right shift paddles
+        GlassPill {
+            x: parent.pad-x;
+            y: parent.pad-y;
+            width: parent.paddle-w;
+            height: parent.paddle-h;
+            corner: 15px;
+            compact: true;
+            label: "LB · SHIFT DOWN (-)";
+            active: root.btn-lb;
+            pressed-changed(p) => { root.btn-lb = p; root.button-event("lb", p); }
+        }
+        GlassPill {
+            x: root.width - parent.pad-x - parent.paddle-w;
+            y: parent.pad-y;
+            width: parent.paddle-w;
+            height: parent.paddle-h;
+            corner: 15px;
+            compact: true;
+            label: "RB · SHIFT UP (+)";
+            active: root.btn-rb;
+            pressed-changed(p) => { root.btn-rb = p; root.button-event("rb", p); }
+        }
+
+        // Top-center status pill + STEERING MODE segmented bar
+        VerticalLayout {
+            x: (root.width - self.width) / 2;
+            y: parent.pad-y - 2px;
+            width: clamp(304px * root.scale-u, 250px, 340px);
+            spacing: 4px;
+
+            HorizontalLayout {
+                alignment: center;
+                StatusBadge {
+                    connected: root.connected;
+                    status-text: root.status-text;
+                    latency-ms: root.latency-ms;
+                    suffix: " · RACING";
+                }
+            }
+
+            Text {
+                text: "STEERING MODE";
+                color: #8c98ad;
+                font-size: 8.5px;
+                font-weight: 800;
+                letter-spacing: 0.6px;
+                horizontal-alignment: center;
+            }
+
+            HorizontalLayout {
+                height: 30px;
+                spacing: 4px;
+                GlassPill {
+                    horizontal-stretch: 1; corner: 9px; compact: true;
+                    icon-name: "wheel"; label: "WHEEL";
+                    active: root.steering-mode == 0; glow-color: #38bdf8;
+                    clicked => { root.steering-mode = 0; root.set-steering-mode(0); }
+                }
+                GlassPill {
+                    horizontal-stretch: 1; corner: 9px; compact: true;
+                    icon-name: "tilt"; label: "TILT";
+                    active: root.steering-mode == 1; glow-color: #38bdf8;
+                    clicked => { root.steering-mode = 1; root.set-steering-mode(1); }
+                }
+                GlassPill {
+                    horizontal-stretch: 1; corner: 9px; compact: true;
+                    icon-name: "touch"; label: "TOUCH";
+                    active: root.steering-mode == 2; glow-color: #38bdf8;
+                    clicked => { root.steering-mode = 2; root.set-steering-mode(2); }
+                }
+                GlassPill {
+                    horizontal-stretch: 1; corner: 9px; compact: true;
+                    icon-name: "joystick"; label: "STICK";
+                    active: root.steering-mode == 3; glow-color: #38bdf8;
+                    clicked => { root.steering-mode = 3; root.set-steering-mode(3); }
+                }
+            }
+        }
+
+        // Center View, Guide, Menu pills
+        HorizontalLayout {
+            x: (root.width - self.width) / 2 - root.width * 0.035;
+            y: root.height * 0.255;
+            spacing: 10px;
+            SystemPillButton {
+                width: 56px; icon-name: "view"; pressed: root.btn-view;
+                pressed-changed(p) => { root.btn-view = p; root.button-event("view", p); }
+            }
+            SystemPillButton {
+                width: 44px; icon-name: "guide"; pressed: root.btn-guide;
+                pressed-changed(p) => { root.btn-guide = p; root.button-event("guide", p); }
+            }
+            SystemPillButton {
+                width: 56px; icon-name: "menu"; pressed: root.btn-menu;
+                pressed-changed(p) => { root.btn-menu = p; root.button-event("menu", p); }
+            }
+        }
+
+        // Center utility row
+        HorizontalLayout {
+            x: (root.width - self.width) / 2 - root.width * 0.035;
+            y: root.height * 0.39;
+            spacing: 8px;
+            UtilityCircle { size: 38px; icon-name: "home"; clicked => { root.navigate("home"); } }
+            UtilityCircle { size: 38px; icon-name: "calibrate"; clicked => { root.calibrate-tilt(); } }
+            UtilityCircle { size: 38px; icon-name: "edit"; clicked => { root.editor-duplicate("driving"); root.navigate("editor"); } }
+            UtilityCircle { size: 38px; icon-name: "settings"; clicked => { root.navigate("settings"); } }
+        }
+
+        // Left steering zone (switches cleanly by steering-mode)
+        if root.steering-mode == 0 : SteeringWheel {
+            x: parent.pad-x + 6px;
+            y: root.height - parent.pad-y - parent.wheel-sz - (root.height - parent.wheel-sz) * 0.14;
+            width: parent.wheel-sz;
+            height: parent.wheel-sz;
+            angle-deg: root.wheel-angle-deg;
+            drag-delta(dx, dy) => { root.wheel-drag(dx, dy); }
+            released() => { root.wheel-release(); }
+        }
+        if root.steering-mode == 1 : VerticalLayout {
+            x: parent.pad-x + 12px;
+            y: root.height * 0.38;
+            width: parent.wheel-sz;
+            spacing: 10px;
+            Text { text: "TILT / GYRO STEERING"; color: #38bdf8; font-size: 11.5px; font-weight: 800; horizontal-alignment: center; }
+            Text { text: round(root.wheel-angle-deg) + "°"; color: #eef2f8; font-size: 32px; font-weight: 800; horizontal-alignment: center; }
+            GlassPill {
+                height: 40px; corner: 12px; compact: true;
+                icon-name: "calibrate"; label: "Calibrate Neutral";
+                clicked => { root.calibrate-tilt(); }
+            }
+        }
+        if root.steering-mode == 2 : Rectangle {
+            x: parent.pad-x + 10px;
+            y: root.height * 0.48;
+            width: parent.wheel-sz;
+            height: 62px;
+            border-radius: 31px;
+            border-width: 1.5px;
+            border-color: #38bdf888;
+            background: #10151ecc;
+            Rectangle {
+                x: (parent.width - 50px) * (root.touch-steer-x * 0.5 + 0.5);
+                y: 6px;
+                width: 50px;
+                height: 50px;
+                border-radius: 25px;
+                background: #38bdf8;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: #38bdf888;
+            }
+            ta := TouchArea {
+                pointer-event(ev) => {
+                    if ev.kind == PointerEventKind.down || (ev.kind == PointerEventKind.move && self.pressed) {
+                        let nx = clamp((self.mouse-x / self.width) * 2.0 - 1.0, -1.0, 1.0);
+                        root.touch-steer-x = nx;
+                        root.slider-steer(nx);
+                    } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                        root.touch-steer-x = 0.0;
+                        root.slider-steer(0.0);
+                    }
+                }
+            }
+        }
+        if root.steering-mode == 3 : AnalogStick {
+            x: parent.pad-x + parent.wheel-sz * 0.2;
+            y: root.height * 0.40;
+            width: clamp(136px * root.scale-u, 110px, 160px);
+            height: clamp(136px * root.scale-u, 110px, 160px);
+            label: "S";
+            caption: "STEERING";
+            moved(x, _y) => { root.slider-steer(x); }
+            released() => { root.slider-steer(0.0); }
+        }
+
+        // Bottom-center-left labeled D-pad
+        DpadWell {
+            x: parent.pad-x + parent.wheel-sz + 40px;
+            y: root.height - parent.pad-y - self.height - 14px;
+            width: clamp(118px * root.scale-u, 96px, 134px);
+            height: clamp(118px * root.scale-u, 96px, 134px);
+            show-well: false;
+            top-label: "TELEMETRY";
+            left-label: "RADIO";
+            right-label: "PHOTO";
+            bottom-label: "MAP / REWIND";
+            dir-changed(u, d, l, r) => { root.dpad-event(u, d, l, r); }
+        }
+
+        // Bottom-center-right R • CAMERA stick
+        AnalogStick {
+            x: root.width - parent.pad-x - parent.pedal-w * 2 - 22px - self.width - 14px;
+            y: root.height - parent.pad-y - self.height - 18px;
+            width: clamp(114px * root.scale-u, 94px, 130px);
+            height: clamp(114px * root.scale-u, 94px, 130px);
+            label: "R";
+            caption: "R · CAMERA";
+            moved(x, y) => { root.stick-event("right", x, y); }
+            released() => { root.stick-event("right", 0.0, 0.0); }
+        }
+
+        // Right upper glossy ABXY diamond with racing captions
+        FaceGlassButton {
+            x: parent.face-cx - parent.face-sz / 2;
+            y: parent.face-cy - parent.face-step - parent.face-sz / 2;
+            width: parent.face-sz;
+            height: parent.face-sz;
+            glyph: "Y"; caption: "REWIND"; tint: #eab308; pressed: root.btn-y;
+            pressed-changed(p) => { root.btn-y = p; root.button-event("y", p); }
+        }
+        FaceGlassButton {
+            x: parent.face-cx - parent.face-step - parent.face-sz / 2;
+            y: parent.face-cy - parent.face-sz / 2;
+            width: parent.face-sz;
+            height: parent.face-sz;
+            glyph: "X"; caption: "CLUTCH"; tint: #2563eb; pressed: root.btn-x;
+            pressed-changed(p) => { root.btn-x = p; root.button-event("x", p); }
+        }
+        FaceGlassButton {
+            x: parent.face-cx + parent.face-step - parent.face-sz / 2;
+            y: parent.face-cy - parent.face-sz / 2;
+            width: parent.face-sz;
+            height: parent.face-sz;
+            glyph: "B"; caption: "HANDBRAKE"; tint: #dc2626; pressed: root.btn-b;
+            pressed-changed(p) => { root.btn-b = p; root.button-event("b", p); }
+        }
+        FaceGlassButton {
+            x: parent.face-cx - parent.face-sz / 2;
+            y: parent.face-cy + parent.face-step - parent.face-sz / 2;
+            width: parent.face-sz;
+            height: parent.face-sz;
+            glyph: "A"; caption: "ACTIVATE"; tint: #16a34a; pressed: root.btn-a;
+            pressed-changed(p) => { root.btn-a = p; root.button-event("a", p); }
+        }
+
+        // Right lower dual vertical analog pedals
+        RacingPedal {
+            x: root.width - parent.pad-x - parent.pedal-w * 2 - 10px;
+            y: root.height - parent.pad-y - parent.pedal-h - 4px;
+            width: parent.pedal-w;
+            height: parent.pedal-h;
+            label: "LT · BRAKE";
+            is-brake: true;
+            value: root.brake-pressure;
+            pressure-changed(p) => { root.brake-pressure = p; root.pedal-event(true, p); }
+        }
+        RacingPedal {
+            x: root.width - parent.pad-x - parent.pedal-w;
+            y: root.height - parent.pad-y - parent.pedal-h - 4px;
+            width: parent.pedal-w;
+            height: parent.pedal-h;
+            label: "RT · ACCEL";
+            is-brake: false;
+            value: root.accel-pressure;
+            pressure-changed(p) => { root.accel-pressure = p; root.pedal-event(false, p); }
+        }
+    }
+
+    // =========================================================================
+    // 5. CUSTOM LAYOUT EDITOR — Landscape Toolbar + Normalized Canvas
+    // =========================================================================
+    if root.screen == "editor" : VerticalLayout {
+        padding-left: root.safe-x;
+        padding-right: root.safe-x;
+        padding-top: root.safe-y;
+        padding-bottom: root.safe-y;
+        spacing: 8px;
+
+        HorizontalLayout {
+            height: 36px;
+            spacing: 8px;
+            GlassPill { width: 82px; compact: true; corner: 10px; icon-name: "back"; label: "Back"; clicked => { root.navigate("home"); } }
+            GlassPill { width: 82px; compact: true; corner: 10px; icon-name: "undo"; label: "Undo"; active: root.can-undo; disabled: !root.can-undo; clicked => { root.editor-undo(); } }
+            GlassPill { width: 82px; compact: true; corner: 10px; icon-name: "redo"; label: "Redo"; active: root.can-redo; disabled: !root.can-redo; clicked => { root.editor-redo(); } }
+            GlassPill { width: 104px; compact: true; corner: 10px; icon-name: "grid"; label: root.snap-grid ? "Grid On" : "Grid Off"; active: root.snap-grid; clicked => { root.snap-grid = !root.snap-grid; } }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            GlassPill { width: 92px; compact: true; corner: 10px; icon-name: "save"; label: "Save"; glow-color: #4ade80; active: true; clicked => { root.editor-save("Custom Layout"); } }
+        }
+
+        canvas := Rectangle {
+            vertical-stretch: 1;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #ffffff20;
+            background: #0b0f16;
+
+            // Center alignment hairlines when grid snap is enabled
+            if root.snap-grid : Rectangle {
+                x: parent.width / 2 - 0.5px; y: 0px; width: 1px; height: parent.height; background: #38bdf822;
+            }
+            if root.snap-grid : Rectangle {
+                x: 0px; y: parent.height / 2 - 0.5px; width: parent.width; height: 1px; background: #38bdf822;
+            }
+
+            for item[idx] in root.editor-items : Rectangle {
+                visible: item.visible;
+                opacity: item.opacity;
+                width: max(item.w * canvas.width, 38px);
+                height: max(item.h * canvas.height, 28px);
+                x: item.cx * canvas.width - self.width / 2;
+                y: item.cy * canvas.height - self.height / 2;
+                border-radius: 10px;
+                border-width: idx == root.selected-item ? 2px : 1px;
+                border-color: idx == root.selected-item ? #38bdf8 : #ffffff40;
+                background: idx == root.selected-item ? #1f334bcc : #1a2230cc;
+
+                Text {
+                    text: item.label;
+                    color: #eef2f8;
+                    font-size: 9.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                drag := TouchArea {
+                    pointer-event(ev) => {
+                        if ev.kind == PointerEventKind.down {
+                            root.selected-item = idx;
+                        } else if ev.kind == PointerEventKind.up {
+                            let nx = clamp((parent.x + self.mouse-x) / canvas.width, 0.05, 0.95);
+                            let ny = clamp((parent.y + self.mouse-y) / canvas.height, 0.05, 0.95);
+                            root.editor-move(item.id, nx, ny);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // 6. SETTINGS SCREEN — Landscape Two-Column Tuning Panel
+    // =========================================================================
+    if root.screen == "settings" : VerticalLayout {
+        padding-left: root.safe-x + 8px;
+        padding-right: root.safe-x + 8px;
+        padding-top: root.safe-y + 6px;
+        padding-bottom: root.safe-y + 6px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            height: 42px;
+            alignment: space-between;
+            HorizontalLayout {
+                spacing: 10px;
+                UtilityCircle { size: 38px; icon-name: "back"; clicked => { root.navigate("home"); } }
+                Text {
+                    text: "Controller Settings";
+                    color: #eef2f8;
+                    font-size: 16px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                StatusBadge {
+                    connected: root.connected;
+                    status-text: root.status-text;
+                    latency-ms: root.latency-ms;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 14px;
+            vertical-stretch: 1;
+
+            // Left column: Readouts & update rate
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: #ffffff22;
+                background: @linear-gradient(160deg, #1c2432cc, #0d121be0);
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    Text { text: "INPUT & POLLING"; color: #7f8da3; font-size: 10px; font-weight: 800; letter-spacing: 0.7px; }
+                    Text { text: "Stick Deadzone: " + round(root.stick-deadzone * 100.0) + "%"; color: #d6deeb; font-size: 12px; }
+                    Text { text: "Steering Sensitivity: " + round(root.steer-sensitivity * 100.0) + "%"; color: #d6deeb; font-size: 12px; }
+                    Text { text: "Steering Max Angle: " + round(root.steer-max-angle) + "°"; color: #d6deeb; font-size: 12px; }
+
+                    Text { text: "TARGET UPDATE RATE"; color: #7f8da3; font-size: 9.5px; font-weight: 800; letter-spacing: 0.6px; }
+                    HorizontalLayout {
+                        height: 38px;
+                        spacing: 8px;
+                        GlassPill { horizontal-stretch: 1; corner: 10px; compact: true; label: "60 Hz"; active: root.tick-hz == 60; clicked => { root.tick-hz = 60; root.settings-changed(); } }
+                        GlassPill { horizontal-stretch: 1; corner: 10px; compact: true; label: "90 Hz"; active: root.tick-hz == 90; clicked => { root.tick-hz = 90; root.settings-changed(); } }
+                        GlassPill { horizontal-stretch: 1; corner: 10px; compact: true; label: "120 Hz"; active: root.tick-hz == 120; clicked => { root.tick-hz = 120; root.settings-changed(); } }
+                    }
+                }
+            }
+
+            // Right column: Steering options
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: #ffffff22;
+                background: @linear-gradient(160deg, #1c2432cc, #0d121be0);
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    Text { text: "STEERING & SENSORS"; color: #7f8da3; font-size: 10px; font-weight: 800; letter-spacing: 0.7px; }
+                    GlassPill {
+                        height: 42px; corner: 12px; compact: true;
+                        icon-name: "swap";
+                        label: root.steer-invert ? "Invert Steering: On" : "Invert Steering: Off";
+                        active: root.steer-invert;
+                        clicked => { root.steer-invert = !root.steer-invert; root.settings-changed(); }
+                    }
+                    GlassPill {
+                        height: 42px; corner: 12px; compact: true;
+                        icon-name: "calibrate";
+                        label: "Calibrate Gyro Neutral";
+                        clicked => { root.calibrate-tilt(); }
+                    }
+                    Text {
+                        text: "Hold the phone comfortably in landscape when calibrating neutral tilt angle.";
+                        color: #7f8da3; font-size: 10px; wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

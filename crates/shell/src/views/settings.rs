@@ -327,6 +327,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Controller => tr("Controller"),
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -491,6 +492,7 @@ pub fn reset(p: Page) -> (&'static str, Vec<&'static str>) {
     match p {
         Page::About => (tr("Reset all settings"), Page::ALL.into_iter().flat_map(keys_of).copied().collect()),
         p => (tr("Reset this page"), keys_of(p).into()),
+
     }
 }
 
@@ -550,6 +552,12 @@ fn general(l: &mut List) {
     l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
     l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
     stand_ins(l);
+    l.section(tr("Quick Share"));
+    l.button(tr("Send to Phone"), tr("Share files over local Wi-Fi with a QR code"), tr("Open"), Act::Open(What::QuickShare));
+    l.pick(tr("Session timeout"), "", picks!(cfg.quick_share.ttl_minutes, quick_share.ttl_minutes; "5 min" => 5, "15 min" => 15, "30 min" => 30));
+    l.section(tr("Tools"));
+    l.button(tr("File Explorer"), tr("Browse drives, manage files and folders"), tr("Open"), Act::Open(What::Files));
+    l.button(tr("Cursor Themes"), tr("Import, preview and apply Windows cursor themes"), tr("Open"), Act::Open(What::Cursors));
 }
 
 /// The three programs of Windows another one can take the place of.
@@ -559,6 +567,7 @@ fn stand_ins(l: &mut List) {
         match l.ui.st.cfg.tools.chosen(t) {
             Some(p) => l.button(title, p, tr("Reset"), Act::Set(Rc::new(move |c| c.tools.slot(t).clear()))),
             None => l.button(title, tr("The one that comes with Windows"), tr("Choose"), Act::ChooseTool(t)),
+
         }
     }
 }
@@ -1459,6 +1468,12 @@ mod tests {
             "feeds.calendars",
             "ai.sources",
             "ai.accounts",
+            "perf.mode",
+            "wallpaper.video",
+            "wallpaper.paused",
+            "wallpaper.auto_pause",
+            "wallpaper.muted",
+            "quick_share.ttl_minutes",
         ];
         let on_pages = reset(Page::About).1;
         let mut all: Vec<&str> = on_pages.iter().chain(&stays).copied().collect();

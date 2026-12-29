@@ -174,8 +174,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, a, s + known + habit(&a.id)));
         }
     }
-    let commands: [(&'static str, char, Act); 18] = [
+    let commands: [(&'static str, char, Act); 22] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
+        ("File Explorer", g::FOLDER, Act::Open(What::Files)),
+        ("Cursor Themes", g::BRUSH, Act::Open(What::Cursors)),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
         ("Hibernate", g::HIBERNATE, Act::Session(Session::Hibernate)),
@@ -193,6 +195,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Show desktop", g::HIDE, Act::ShowDesktop),
         ("Calendar", g::CALENDAR, Act::Open(What::Calendar)),
         ("Weather", g::SUN, Act::Open(What::Weather)),
+        ("Send to Phone", g::PHONE, Act::Open(What::QuickShare)),
+        ("Quick Share", g::SHARE, Act::Open(What::QuickShare)),
     ];
     for (name, glyph, act) in commands {
         if name == "Weather" && st.weather.is_none() || name == "Hibernate" && !st.can_hibernate {

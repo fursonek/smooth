@@ -20,6 +20,12 @@ serde_json.workspace = true
 windows.workspace = true
 windows-core.workspace = true
 windows-numerics.workspace = true
+controller-core = { path = "../controller-core" }
+controller-layout = { path = "../controller-layout" }
+controller-profiles = { path = "../controller-profiles" }
+controller-protocol = { path = "../controller-protocol" }
+controller-net = { path = "../controller-net" }
+controller-input = { path = "../controller-input" }
 
 [build-dependencies]
 winresource = "0.1"

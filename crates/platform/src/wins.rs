@@ -172,13 +172,54 @@ fn owner_of(h: HWND) -> Owner {
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
+        let mut aumid = window_aumid(h);
         // Store apps live inside a frame that belongs to someone else, and are not in it while they are out of sight. The one
         // whose frame it is must not be taken for them: ending it would close them all.
         if class(h) == "ApplicationFrameWindow" {
-            pid = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None).map_or(0, self::pid);
+            if let Ok(c) = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None) {
+                pid = self::pid(c);
+                if aumid.is_none() {
+                    aumid = window_aumid(c);
+                }
+            } else {
+                pid = 0;
+            }
         }
-        Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
+        Owner { aumid: aumid.or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
     }
+}
+
+/// Reads the live per-window icon (e.g. Chrome's profile-badged HICON) without blocking on hung apps.
+/// Returned icons are owned by the target window and must not be destroyed.
+pub fn window_icon(h: isize) -> Option<crate::image::Pixels> {
+    let w = hwnd(h);
+    if h == 0 || !unsafe { IsWindow(Some(w)).as_bool() } {
+        return None;
+    }
+    let mut icon_handle = 0usize;
+    unsafe {
+        for kind in [ICON_BIG, ICON_SMALL2, ICON_SMALL] {
+            let mut res = 0usize;
+            if SendMessageTimeoutW(w, WM_GETICON, WPARAM(kind as usize), LPARAM(0), SMTO_ABORTIFHUNG, 60, Some(&mut res)).0 != 0 && res != 0 {
+                icon_handle = res;
+                break;
+            }
+        }
+        if icon_handle == 0 {
+            for idx in [GCLP_HICON, GCLP_HICONSM] {
+                let res = GetClassLongPtrW(w, idx);
+                if res != 0 {
+                    icon_handle = res;
+                    break;
+                }
+            }
+        }
+    }
+    if icon_handle == 0 {
+        return None;
+    }
+    let icon = HICON(icon_handle as _);
+    crate::image::from_hicon(icon).map(crate::image::trim)
 }
 
 impl Lister {
@@ -895,7 +936,10 @@ thread_local! {
     static BANNERS: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static RENAMED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
+
+const RENAME_DEBOUNCE: Duration = Duration::from_millis(150);
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
 pub fn watch(post: Post<Change>) {
@@ -911,6 +955,17 @@ pub fn watch(post: Post<Change>) {
             }
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
+            EVENT_OBJECT_NAMECHANGE => {
+                if on_taskbar(h, || false).is_none() {
+                    return;
+                }
+                let now = Instant::now();
+                if RENAMED.get().is_some_and(|t| now - t < RENAME_DEBOUNCE) {
+                    return;
+                }
+                RENAMED.set(Some(now));
+                Change::List
+            }
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
@@ -989,6 +1044,7 @@ pub fn watch(post: Post<Change>) {
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+            (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }

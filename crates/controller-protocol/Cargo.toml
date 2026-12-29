@@ -1,0 +1,13 @@
+[package]
+name = "controller-protocol"
+description = "Wire protocol, pairing payloads, binary input datagrams, and heartbeat watchdog for Smooth Controller"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+controller-core = { path = "../controller-core" }
+serde.workspace = true
+serde_json.workspace = true

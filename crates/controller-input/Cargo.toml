@@ -1,0 +1,12 @@
+[package]
+name = "controller-input"
+description = "Multi-touch pointer tracking, analog sticks, pedals, steering modes, and IMU sensor fusion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+controller-core = { path = "../controller-core" }
+controller-profiles = { path = "../controller-profiles" }

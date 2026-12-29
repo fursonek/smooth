@@ -59,6 +59,16 @@ pub enum What {
     Note,
     Settings(Page),
     Welcome(u8),
+    /// Floating top-center Performance Island (compact pill).
+    Perf,
+    /// Expanded Performance Island card.
+    PerfDetail,
+    /// Local Wi-Fi PC-to-phone file transfer panel.
+    QuickShare,
+    /// Native Rust File Explorer.
+    Files,
+    /// Windows Mouse Cursor Theme Manager.
+    Cursors,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +131,10 @@ pub enum Menu {
     Sender(String, bool),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// Right-click context menu for an entry in Smooth File Explorer.
+    ExplorerEntry(String),
+    /// Right-click context menu for empty space in Smooth File Explorer.
+    ExplorerBg,
     /// The virtual desktops.
     Desktops,
     /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
@@ -183,6 +197,20 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// File Explorer search / filter.
+    FilesSearch,
+    /// File Explorer path bar.
+    FilesPath,
+    /// File Explorer inline rename.
+    FilesRename,
+    /// File Explorer new folder name.
+    FilesNewFolder,
+    /// File Explorer new blank file name.
+    FilesNewFile,
+    /// Cursor theme name.
+    CursorName,
+    /// Cursor theme description.
+    CursorDesc,
     /// The search in the settings.
     Find,
 }
@@ -372,6 +400,12 @@ pub enum Act {
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
+    ChooseVideo,
+    ApplyVideo(String),
+    ClearVideoPreview,
+    RestoreWallpaper,
+    LivePauseToggle,
+    LiveMuteToggle,
     ScreenDay(i64),
     RunDialog,
     /// As administrator?
@@ -397,6 +431,92 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    PerfToggle,
+    PerfMode(smooth_core::config::PerfMode),
+    QuickShareSelect,
+    QuickShareApprove(String),
+    QuickShareDeny(String),
+    QuickShareCancel,
+    QuickShareStop,
+    QuickShareReset,
+    ControllerStart,
+    ControllerStop,
+    ControllerRegenerate,
+    ControllerApprove,
+    ControllerReject,
+    ControllerDisconnect,
+    ControllerProfile(String),
+    ControllerTest,
+    ControllerRefreshDiag,
+    // File Explorer actions.
+    FilesOpen(String),
+    FilesGo(String),
+    FilesBack,
+    FilesForward,
+    FilesUp,
+    FilesRefresh,
+    FilesView(smooth_core::explorer::ViewMode),
+    FilesSort(smooth_core::explorer::SortKey),
+    FilesToggleHidden,
+    FilesSelect(String, bool),
+    FilesSelectAll,
+    FilesClearSelection,
+    FilesNewFolderStart,
+    FilesNewFolderCommit,
+    FilesRenameStart(String),
+    FilesRenameCommit,
+    FilesEditCancel,
+    FilesCopy(Vec<String>),
+    FilesCut(Vec<String>),
+    FilesPaste,
+    FilesDeleteAsk(Vec<String>),
+    FilesDeleteConfirm,
+    FilesDeleteCancel,
+    FilesProperties(Option<String>),
+    FilesPropertiesNative(String),
+    FilesCancelOp,
+    FilesSearchClear,
+    FilesEditPath,
+    FilesDismissError,
+    FilesOpenStandalone,
+    FilesPreviewZoomToggle,
+    FilesSearchScopeCycle,
+    FilesNewFileStart,
+    FilesNewFileCommit,
+    FilesOpenTerminal(String),
+    FilesCopyName(String),
+    FilesShowInParent(String),
+    FilesQuickLook,
+    FilesTabNew,
+    FilesTabSwitch(usize),
+    FilesTabClose(usize),
+    FilesPopup(Option<smooth_core::explorer::FilesPopup>),
+    FilesShare(String),
+    FilesOpenWith(String),
+    FilesCompressZip(Vec<String>),
+    FilesToggleFavorite(String),
+    FilesInvertSelection,
+    FilesSortOrder(smooth_core::explorer::SortOrder),
+    FilesSortReset,
+    FilesToggleExtensions,
+    FilesToggleCompact,
+    FilesNewTemplate(String),
+    // Cursor Theme Manager actions.
+    CursorImportFiles,
+    CursorImportFolder,
+    CursorSelectRole(smooth_core::cursors::CursorRole),
+    CursorAssignFile(smooth_core::cursors::CursorRole),
+    CursorClearRole(smooth_core::cursors::CursorRole),
+    CursorSelectTheme(String),
+    CursorNewDraft,
+    CursorSaveTheme,
+    CursorApplyCurrent,
+    CursorDuplicateTheme(String),
+    CursorDeleteAsk(String),
+    CursorDeleteConfirm,
+    CursorDeleteCancel,
+    CursorRestoreDefaults,
+    CursorDismissBanner,
     Quit,
     RestartExplorer,
 }
@@ -405,6 +525,8 @@ pub enum Act {
 pub enum IconRef {
     Glyph(char),
     App(String),
+    /// Per-window icon (e.g. Chrome profile icon) with app icon fallback while loading or unavailable.
+    Win(isize, String),
     File(String),
 }
 
@@ -579,6 +701,192 @@ pub enum Pill {
     Idle,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LiveStatus {
+    #[default]
+    Idle,
+    Playing,
+    Paused,
+    AutoPaused,
+    Error(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct QuickShareState {
+    pub phase: smooth_core::quickshare::QuickSharePhase,
+    pub host_label: String,
+    pub adapter_name: String,
+    pub wireless: bool,
+    pub local_only: bool,
+    pub pair_code: String,
+    pub expires_at: Option<Instant>,
+    pub files: Vec<smooth_core::quickshare::SharedFile>,
+    pub qr_side: usize,
+    pub qr_modules: Vec<bool>,
+    pub device: Option<smooth_core::quickshare::DeviceInfo>,
+    pub active_file_name: String,
+    pub transferred: u64,
+    pub total: u64,
+    pub speed_bps: f64,
+    pub completed_files: Vec<(String, u64)>,
+    pub error: Option<String>,
+}
+
+impl QuickShareState {
+    pub fn secs_left(&self) -> u64 {
+        self.expires_at.map_or(0, |t| t.saturating_duration_since(Instant::now()).as_secs())
+    }
+}
+
+/// Cached preview/thumbnail result for a file entry.
+#[derive(Clone)]
+pub enum CachedThumb {
+    Image { bmp: Rc<Bitmap>, src_w: u32, src_h: u32 },
+    Text { snippet: String, truncated: bool },
+    None,
+}
+
+impl std::fmt::Debug for CachedThumb {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CachedThumb::Image { src_w, src_h, .. } => f.debug_struct("Image").field("src_w", src_w).field("src_h", src_h).finish(),
+            CachedThumb::Text { snippet, truncated } => f.debug_struct("Text").field("len", &snippet.len()).field("truncated", truncated).finish(),
+            CachedThumb::None => write!(f, "None"),
+        }
+    }
+}
+
+/// UI state for the native Smooth File Explorer.
+#[derive(Clone, Debug, Default)]
+pub struct ExplorerState {
+    pub drives: Vec<smooth_core::explorer::DriveInfo>,
+    pub shortcuts: Vec<smooth_core::explorer::Shortcut>,
+    pub history: smooth_core::explorer::History,
+    pub path: String,
+    pub entries: Vec<smooth_core::explorer::FsEntry>,
+    pub search_results: Option<Vec<smooth_core::explorer::FsEntry>>,
+    pub search_progress: Option<smooth_core::explorer::SearchProgress>,
+    pub search_root: String,
+    pub search_scope: smooth_core::explorer::SearchScope,
+    pub tabs: Vec<smooth_core::explorer::ExplorerTab>,
+    pub active_tab: usize,
+    pub sort_key: smooth_core::explorer::SortKey,
+    pub sort_order: smooth_core::explorer::SortOrder,
+    pub view: smooth_core::explorer::ViewMode,
+    pub show_hidden: bool,
+    pub show_extensions: bool,
+    pub compact_view: bool,
+    pub popup: Option<smooth_core::explorer::FilesPopup>,
+    pub favorites: Vec<String>,
+    pub selected: HashSet<String>,
+    pub anchor: Option<String>,
+    pub clipboard: Option<smooth_core::explorer::FileClipboard>,
+    pub loading: bool,
+    pub searching: bool,
+    pub editing_path: bool,
+    pub new_folder: bool,
+    pub new_file: bool,
+    pub renaming: Option<String>,
+    pub delete_confirm: Option<Vec<String>>,
+    pub properties: Option<String>,
+    pub preview_zoom: bool,
+    pub thumbs: RefCell<HashMap<(String, u64, i64), CachedThumb>>,
+    pub thumbs_wanted: RefCell<Vec<(String, String, u64, i64)>>,
+    pub progress: Option<smooth_core::explorer::OpProgress>,
+    pub cancel_flag: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub error: Option<String>,
+    pub status: Option<String>,
+    pub req_id: u64,
+    pub search_req_id: u64,
+}
+
+impl ExplorerState {
+    pub fn active_entries(&self) -> &[smooth_core::explorer::FsEntry] {
+        self.search_results.as_deref().unwrap_or(&self.entries)
+    }
+    pub fn visible(&self, query: &str) -> Vec<usize> {
+        let filter = if self.search_results.is_some() { "" } else { query };
+        smooth_core::explorer::visible_indices(self.active_entries(), self.sort_key, self.sort_order, self.show_hidden, filter)
+    }
+    pub fn selected_list(&self) -> Vec<String> {
+        self.active_entries().iter().filter(|e| self.selected.contains(&e.path)).map(|e| e.path.clone()).collect()
+    }
+    pub fn entry(&self, path: &str) -> Option<&smooth_core::explorer::FsEntry> {
+        self.active_entries().iter().find(|e| e.path == path).or_else(|| self.entries.iter().find(|e| e.path == path))
+    }
+    /// Fetch a cached thumbnail (keyed by path + size + mtime) or enqueue background loading.
+    pub fn thumb(&self, e: &smooth_core::explorer::FsEntry) -> Option<CachedThumb> {
+        if e.kind == smooth_core::explorer::EntryKind::Folder {
+            return None;
+        }
+        let key = (e.path.clone(), e.size, e.modified);
+        if let Some(hit) = self.thumbs.borrow().get(&key) {
+            return Some(hit.clone());
+        }
+        if smooth_platform::thumbs::is_image_ext(&e.ext)
+            || smooth_platform::thumbs::is_shell_thumb_ext(&e.ext)
+            || smooth_platform::thumbs::is_text_ext(&e.ext)
+        {
+            let mut w = self.thumbs_wanted.borrow_mut();
+            if w.len() < 48 && !w.iter().any(|x| x.0 == e.path) {
+                w.push((e.path.clone(), e.ext.clone(), e.size, e.modified));
+            }
+        }
+        None
+    }
+}
+
+/// UI state for the Windows Cursor Theme Manager.
+#[derive(Clone, Default)]
+pub struct CursorState {
+    pub library: smooth_core::cursors::CursorLibrary,
+    /// Theme currently loaded into the editor (`None` = unsaved new draft).
+    pub editing_id: Option<String>,
+    /// Role -> absolute path to `.cur`/`.ani` file currently staged in the editor.
+    pub draft_roles: BTreeMap<smooth_core::cursors::CursorRole, String>,
+    /// Currently selected role for the large animated preview panel.
+    pub selected_role: Option<smooth_core::cursors::CursorRole>,
+    /// Cached decoded cursor preview bitmaps keyed by file path.
+    pub previews: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
+    pub previews_wanted: RefCell<HashSet<String>>,
+    /// Full frame sequence `(bitmap, delay_ms)` for animated `.ani` previewing.
+    pub ani_frames: RefCell<HashMap<String, Vec<(Rc<Bitmap>, u32)>>>,
+    pub ani_frame_idx: usize,
+    /// Number of roles automatically matched in the last import.
+    pub auto_matched: usize,
+    pub delete_confirm: Option<String>,
+    pub busy: bool,
+    pub notice: Option<(String, bool)>,
+    pub initialized: bool,
+}
+
+impl CursorState {
+    pub fn preview(&self, path: &str) -> Option<Rc<Bitmap>> {
+        if let Some(frames) = self.ani_frames.borrow().get(path) {
+            if !frames.is_empty() {
+                let idx = self.ani_frame_idx % frames.len();
+                return Some(frames[idx].0.clone());
+            }
+        }
+        let map = self.previews.borrow();
+        match map.get(path) {
+            Some(v) => v.clone(),
+            None => {
+                self.previews_wanted.borrow_mut().insert(path.to_string());
+                None
+            }
+        }
+    }
+    pub fn frame_info(&self, path: &str) -> Option<(usize, u32)> {
+        let map = self.ani_frames.borrow();
+        let frames = map.get(path)?;
+        if frames.is_empty() {
+            return None;
+        }
+        let avg_ms = frames.iter().map(|(_, d)| *d).sum::<u32>() / frames.len() as u32;
+        Some((frames.len(), avg_ms))
+    }
+}
 /// Start, end, title, place, number of an own event, address of its video call.
 pub type Entry = (i64, i64, String, String, Option<usize>, Option<String>);
 
@@ -684,6 +992,10 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    pub fps_history: VecDeque<f32>,
+    pub perf_fps: Option<f32>,
+    pub perf_status: smooth_core::perf::FpsStatus,
+    pub perf_open: bool,
     /// The load of the graphics card that is shown.
     pub gpu: smooth_core::gpu::Past,
     pub traffic: VecDeque<(f32, f32)>,
@@ -739,6 +1051,14 @@ pub struct State {
     /// The virtual desktops, known while the bar has something to do with them.
     pub desks: os::desks::Desks,
     pub wallpapers: Vec<String>,
+    pub wallpaper: Option<Rc<Bitmap>>,
+    /// Selected video preview before applying (path, frame thumbnail, dominant accent).
+    pub video_preview: Option<(String, Option<Rc<Bitmap>>, Option<Color>)>,
+    pub live_status: LiveStatus,
+    pub quick_share: QuickShareState,
+    pub controller: os::controller_host::HostSnapshot,
+    pub files: ExplorerState,
+    pub cursors: CursorState,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
 
@@ -901,6 +1221,10 @@ impl State {
             stats: Default::default(),
             cpu: Default::default(),
             gpu: Default::default(),
+            fps_history: Default::default(),
+            perf_fps: None,
+            perf_status: smooth_core::perf::FpsStatus::Off,
+            perf_open: false,
             traffic: Default::default(),
             adapters: vec![],
             top: vec![],
@@ -938,6 +1262,13 @@ impl State {
             desktops: Default::default(),
             desks: Default::default(),
             wallpapers: vec![],
+            wallpaper: None,
+            video_preview: None,
+            live_status: LiveStatus::Idle,
+            quick_share: QuickShareState::default(),
+            controller: os::controller_host::HostSnapshot::default(),
+            files: ExplorerState::default(),
+            cursors: CursorState::default(),
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
@@ -1613,10 +1944,10 @@ pub mod tests {
         st.cfg.bar.on_screen("tv", |s| (s.hide, s.without) = (Some(Hide::Always), vec![Island::Status]));
         st.only = Some("tv".into());
         assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
-        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (7, 6));
+        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (8, 7));
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
-        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));
+        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 8, None));
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {

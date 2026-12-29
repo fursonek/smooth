@@ -1,0 +1,18 @@
+[package]
+name = "controller-net"
+description = "Encrypted QUIC + TLS 1.3 pairing, control stream, and low-latency datagram transport for Smooth Controller"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+controller-core = { path = "../controller-core" }
+controller-protocol = { path = "../controller-protocol" }
+getrandom = "0.2"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }

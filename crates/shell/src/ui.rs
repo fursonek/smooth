@@ -103,6 +103,7 @@ pub mod g {
     pub const QR: char = '\u{ED14}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
+    pub const SHARE: char = '\u{E72D}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const SAVER: [char; 11] = ['\u{E863}', '\u{E864}', '\u{E865}', '\u{E866}', '\u{E867}', '\u{E868}', '\u{E869}', '\u{E86A}', '\u{E86B}', '\u{EA94}', '\u{EA95}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
@@ -534,6 +535,13 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         let (k, b) = match i {
             IconRef::Glyph(gl) => return self.p.icon(*gl, r, r.h * 0.56, self.c.text),
+            IconRef::Win(hwnd, fallback) => {
+                let key = format!("{}{hwnd}", crate::icons::WIN);
+                match self.st.icon(&key) {
+                    Some(b) => return self.p.image_fit(&b, r, 1.0),
+                    None => (fallback, self.st.app_icon(fallback)),
+                }
+            }
             IconRef::App(k) => (k, self.st.app_icon(k)),
             IconRef::File(k) => (k, self.st.icon(k)),
         };

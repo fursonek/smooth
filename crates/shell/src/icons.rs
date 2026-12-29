@@ -18,8 +18,14 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// Live per-window icon (e.g. Chrome profile badge) fetched via `WM_GETICON`.
+pub const WIN: &str = "winicon:";
+
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
+    if let Some(h) = key.strip_prefix(WIN) {
+        return h.parse::<isize>().ok().and_then(smooth_platform::wins::window_icon);
+    }
     // Windows cannot look into the pictures that were copied.
     let ours = |p, max| vault::ours(p).then(|| image::decode(&vault::read(p).ok()?, max).ok()).flatten();
     if let Some(p) = key.strip_prefix("preview:") {

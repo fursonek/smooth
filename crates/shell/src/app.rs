@@ -138,6 +138,10 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Countdown refresh while a Quick Share session is active.
+    QuickShare,
+    /// Animated `.ani` cursor preview frame tick while Cursor Themes is open.
+    CursorAnim,
     /// The Start menu of Windows is there although the key is ours.
     Start,
     /// Has a program done something about the click on its message?
@@ -305,6 +309,8 @@ pub struct App {
     pub last: (i32, i32),
     /// Cursor position when the switcher opened; hover selection waits until it moves.
     pub switch_cursor: Option<(i32, i32)>,
+    /// Foreground window before Alt+Tab started, restored if switching is cancelled with Escape.
+    pub switch_before: isize,
     /// Where and when a click opened the panel.
     pub opened: Option<((i32, i32), Instant)>,
     /// The screen the windows to choose from were gathered for.
@@ -406,6 +412,13 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Non-invasive ETW FPS monitor, active only while the Performance Island is shown.
+    fps_monitor: Option<os::fps::Monitor>,
+    /// Native Media Foundation live wallpaper playback controller, active only when a video is applied.
+    live_wallpaper: Option<os::live_wallpaper::Controller>,
+    /// Local HTTP file-transfer server for Quick Share, active only during a sharing session.
+    quick_share: Option<os::quickshare::ServerHandle>,
+    pub controller: os::controller_host::ControllerHost,
     quit: bool,
 }
 
@@ -469,6 +482,10 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
+        let ctrl_link = link.clone();
+        let controller = os::controller_host::ControllerHost::new(std::sync::Arc::new(move |snap| {
+            ctrl_link.send(Msg::Controller(Box::new(snap)));
+        }));
         let writer = {
             let link = link.clone();
             store::Writer::new(move |p| link.send(Msg::NotSaved(p.to_path_buf())))
@@ -506,6 +523,7 @@ impl App {
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
+            switch_before: 0,
             opened: None,
             switch_on: 0,
             finger: None,
@@ -565,6 +583,10 @@ impl App {
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            fps_monitor: None,
+            live_wallpaper: None,
+            quick_share: None,
+            controller,
             quit: false,
         };
         a.tidy();
@@ -595,6 +617,7 @@ impl App {
         a.refresh_apps();
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
+        a.init_live_wallpaper();
         a.power();
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
@@ -777,6 +800,23 @@ impl App {
                 self.to.loader.load(k, window);
             }
         }
+        let cursor_wanted: Vec<String> = self.st.cursors.previews_wanted.borrow_mut().drain().collect();
+        for path in cursor_wanted {
+            if self.st.cursors.previews.borrow_mut().insert(path.clone(), None).is_none() {
+                jobs::cursor_preview(&self.link, path);
+            }
+        }
+        let thumb_wanted: Vec<(String, String, u64, i64)> = self.st.files.thumbs_wanted.borrow_mut().drain(..).collect();
+        for (path, ext, size, modified) in thumb_wanted {
+            let key = (path.clone(), size, modified);
+            if !self.st.files.thumbs.borrow().contains_key(&key) {
+                self.st.files.thumbs.borrow_mut().insert(key, CachedThumb::None);
+                jobs::explorer_thumb(&self.link, path, ext, size, modified);
+            }
+        }
+        self.check_focus();
+        self.demand();
+        crate::uia::publish(self);
     }
 
     /// Can one of these islands be seen on some screen? One that found no room there cannot. Next to a game it can, on
@@ -785,13 +825,14 @@ impl App {
         self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
     }
     /// Start and stop whatever costs something, depending on what is on show.
-    fn demand(&mut self) {
+    pub(crate) fn demand(&mut self) {
         self.media_keys();
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter), self.game, self.looks) {
+        let perf = self.visible && self.shown.perf_monitor.is_some();
+        if let Some(ms) = measure_every(self.shows(Island::meter) || perf, widget.is_some_and(Island::meter) || (perf && self.st.perf_open), self.game, self.looks) {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
@@ -830,6 +871,18 @@ impl App {
             self.to.desks = None;
         } else if self.to.desks.is_none() {
             self.to.desks = os::desks::watch(self.link.post(Msg::Desks));
+        }
+        // Start or stop non-invasive ETW FPS telemetry strictly with Performance Island visibility.
+        if perf {
+            let fg_pid = wins::pid(util::hwnd(wins::foreground()));
+            match &self.fps_monitor {
+                Some(m) => m.set_pid(fg_pid),
+                None => self.fps_monitor = Some(os::fps::Monitor::start(fg_pid)),
+            }
+        } else if self.fps_monitor.take().is_some() {
+            self.st.perf_fps = None;
+            self.st.perf_status = smooth_core::perf::FpsStatus::Off;
+            self.st.fps_history.clear();
         }
         // The second hand: a running timer, or a song that is being looked at.
         let card = self.music_card();
@@ -932,7 +985,19 @@ impl App {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu));
+                let include_gpu = self.shown.perf_monitor.is_some();
+                if let Some(m) = &self.fps_monitor {
+                    let (fps, status) = m.snapshot();
+                    self.st.perf_fps = fps;
+                    self.st.perf_status = status;
+                    if let Some(v) = fps {
+                        self.st.fps_history.push_back(v);
+                        while self.st.fps_history.len() > 60 {
+                            self.st.fps_history.pop_front();
+                        }
+                    }
+                }
+                let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu) || include_gpu);
                 let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
                 let ask = stats::Ask {
                     disks: disks || disk,
@@ -1161,7 +1226,24 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::QuickShare => {
+                if self.quick_share.is_some() {
+                    if self.st.quick_share.secs_left() == 0 {
+                        self.quick_share_stop(smooth_core::quickshare::QuickSharePhase::Expired);
+                    } else {
+                        self.dirty |= topic::SHARE;
+                        self.later(Tick::QuickShare, 1000);
+                    }
+                }
+            }
             Tick::Start => self.replace_start(),
+            Tick::CursorAnim => {
+                if self.panel() == Some(&What::Cursors) && !self.st.cursors.ani_frames.borrow().is_empty() {
+                    self.st.cursors.ani_frame_idx = self.st.cursors.ani_frame_idx.wrapping_add(1);
+                    self.dirty |= topic::VIEW | topic::ICONS;
+                    self.later(Tick::CursorAnim, 110);
+                }
+            }
             Tick::Answer => {
                 if let Some((id, _)) = self.unanswered.take().filter(|u| u.1 == wins::foreground()) {
                     self.bring_any(&id);
@@ -1240,7 +1322,12 @@ impl App {
                 self.look_at_keyboard();
                 self.after(Tick::Display, 400);
             }
-            Ev::Display => self.after(Tick::Display, 400),
+            Ev::Display => {
+                self.after(Tick::Display, 400);
+                if let Some(lw) = &self.live_wallpaper {
+                    lw.send(os::live_wallpaper::Cmd::Resize);
+                }
+            }
             Ev::Plugged => self.after(Tick::Drives, 500),
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
@@ -1256,6 +1343,7 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                self.sync_live_wallpaper();
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
                 if on {
@@ -1322,6 +1410,15 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
+            Ev::Call(Call::Files) => {
+                let req = smooth_platform::util::data_dir().join("open_files_req.txt");
+                let dir = std::fs::read_to_string(&req).ok().map(|s| s.trim().to_string()).unwrap_or_default();
+                let _ = std::fs::remove_file(&req);
+                if !dir.is_empty() && std::path::Path::new(&dir).exists() {
+                    self.st.files.path = dir;
+                }
+                self.open(What::Files, None, None);
+            }
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
@@ -1531,6 +1628,9 @@ impl App {
                 self.st.blinking.remove(id);
             }
             self.dirty |= topic::APPS;
+            if let Some(m) = &self.fps_monitor {
+                m.set_pid(wins::pid(util::hwnd(h)));
+            }
         }
         // The time goes to the browser, not to a profile that may be gone tomorrow.
         self.used.0 = self.st.owner.get(&h).map(|id| self.st.profile(id).map_or(id, |p| &p.app).clone()).unwrap_or_default();
@@ -1932,6 +2032,57 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
+            Msg::Controller(snap) => {
+                st.controller = *snap;
+                self.dirty |= topic::VIEW;
+            }
+            Msg::VideoChosen(path) => {
+                os::live_wallpaper::log(&format!("app received VideoChosen: {path}"));
+                self.apply_live_wallpaper(path);
+            }
+            Msg::VideoFrame(path, pixels, accent) => {
+                let bmp = pixels.map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                let is_active = path == st.cfg.wallpaper.video;
+                st.video_preview = Some((path, bmp.clone(), accent));
+                if is_active {
+                    if let Some(b) = bmp {
+                        st.wallpaper = Some(b);
+                    }
+                    if let Some(a) = accent {
+                        st.accent = a;
+                        self.look();
+                        self.restyle();
+                    }
+                }
+                self.dirty |= topic::WALL;
+            }
+            Msg::LiveWallpaper(ev) => {
+                match ev {
+                    os::live_wallpaper::Event::Playing => {
+                        let paused = smooth_core::wallpaper::should_pause(st.cfg.wallpaper.paused, self.visible, !self.covered.is_empty() || self.game, st.cfg.wallpaper.auto_pause);
+                        st.live_status = if paused && !st.cfg.wallpaper.paused { LiveStatus::AutoPaused } else { LiveStatus::Playing };
+                    }
+                    os::live_wallpaper::Event::Paused => {
+                        st.live_status = if st.cfg.wallpaper.paused { LiveStatus::Paused } else { LiveStatus::AutoPaused };
+                    }
+                    os::live_wallpaper::Event::Error(e) => {
+                        os::live_wallpaper::log(&format!("app received LiveWallpaper Error: {e}"));
+                        st.live_status = LiveStatus::Error(e.clone());
+                        self.say(tr("Live wallpaper"), if e == "Live wallpaper file is missing" { tr("Live wallpaper file is missing") } else { tr("Could not play this video file") });
+                    }
+                    os::live_wallpaper::Event::Stopped => st.live_status = LiveStatus::Idle,
+                    os::live_wallpaper::Event::Ready => {}
+                }
+                self.dirty |= topic::WALL;
+            }
+            Msg::QuickShareFiles(paths) => {
+                if !paths.is_empty() {
+                    self.start_quick_share(paths);
+                } else if self.panel() != Some(&What::QuickShare) {
+                    self.open(What::QuickShare, None, None);
+                }
+            }
+            Msg::QuickShare(ev) => self.quick_share_event(ev),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
                 if id == crate::views::bar::START {
@@ -1951,6 +2102,132 @@ impl App {
                 self.say(tr("The settings are loaded"), "");
             }
             Msg::Picked(p) => self.picked(p),
+            Msg::FilesDrives(drives, shortcuts) => {
+                st.files.drives = drives;
+                st.files.shortcuts = shortcuts;
+                self.dirty |= topic::VIEW;
+            }
+            Msg::FilesListed(req_id, path, res) => {
+                if req_id != st.files.req_id {
+                    return;
+                }
+                st.files.loading = false;
+                st.files.path = path;
+                match res {
+                    Ok(entries) => {
+                        st.files.entries = entries;
+                        st.files.error = None;
+                    }
+                    Err(err) => {
+                        st.files.entries.clear();
+                        st.files.error = Some(err);
+                    }
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Msg::FilesSearched(batch) => {
+                if batch.req_id != st.files.search_req_id {
+                    return;
+                }
+                let list = st.files.search_results.get_or_insert_with(Vec::new);
+                list.extend(batch.items);
+                let done = batch.progress.done;
+                st.files.searching = !done;
+                st.files.search_progress = Some(batch.progress);
+                if done {
+                    st.files.cancel_flag = None;
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Msg::FilesThumb(path, size, modified, prev) => {
+                let cached = match prev {
+                    os::thumbs::FilePreview::Image { pixels, src_w, src_h } => {
+                        CachedThumb::Image { bmp: Bitmap::new(pixels.w, pixels.h, pixels.bgra), src_w, src_h }
+                    }
+                    os::thumbs::FilePreview::Text { snippet, truncated } => CachedThumb::Text { snippet, truncated },
+                    os::thumbs::FilePreview::None => CachedThumb::None,
+                };
+                let mut map = st.files.thumbs.borrow_mut();
+                if map.len() > 240 {
+                    map.clear();
+                }
+                map.insert((path, size, modified), cached);
+                self.dirty |= topic::VIEW | topic::ICONS;
+            }
+            Msg::FilesProgress(prog) => {
+                st.files.progress = Some(prog);
+                self.dirty |= topic::VIEW;
+            }
+            Msg::FilesOpDone(res, refresh) => {
+                st.files.progress = None;
+                st.files.cancel_flag = None;
+                match res {
+                    Ok(msg) => {
+                        st.files.status = Some(msg);
+                        st.files.error = None;
+                    }
+                    Err(err) => {
+                        if err != "Cancelled" {
+                            st.files.error = Some(err);
+                        } else {
+                            st.files.status = Some("Operation cancelled".into());
+                        }
+                    }
+                }
+                if refresh && !st.files.path.is_empty() {
+                    let p = st.files.path.clone();
+                    self.files_go(p, false);
+                } else {
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::CursorLibrary(lib) => {
+                st.cursors.library = lib;
+                st.cursors.initialized = true;
+                self.dirty |= topic::VIEW;
+            }
+            Msg::CursorImported(paths) => {
+                self.cursor_ingest_paths(paths);
+            }
+            Msg::CursorRolePicked(role, path) => {
+                st.cursors.draft_roles.insert(role, path.clone());
+                st.cursors.previews.borrow_mut().remove(&path);
+                self.dirty |= topic::VIEW | topic::ICONS;
+            }
+            Msg::CursorPreview(path, pixels, frames) => {
+                let bmp = pixels.map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                st.cursors.previews.borrow_mut().insert(path.clone(), bmp);
+                if frames.len() > 1 {
+                    let converted: Vec<(Rc<Bitmap>, u32)> = frames.into_iter().map(|(p, d)| (Bitmap::new(p.w, p.h, p.bgra), d)).collect();
+                    st.cursors.ani_frames.borrow_mut().insert(path, converted);
+                    if self.panel() == Some(&What::Cursors) && !self.waiting(Tick::CursorAnim) {
+                        self.later(Tick::CursorAnim, 110);
+                    }
+                }
+                self.dirty |= topic::VIEW | topic::ICONS;
+            }
+            Msg::CursorResult(res, lib) => {
+                st.cursors.busy = false;
+                if let Some(lib) = lib {
+                    st.cursors.library = lib;
+                }
+                match res {
+                    Ok(msg) => {
+                        st.cursors.notice = Some((msg, false));
+                        // If we saved a new theme and it matches the current draft name, link editing_id.
+                        if st.cursors.editing_id.is_none() {
+                            let cur_name = st.draft(Field::CursorName).trim().to_string();
+                            if let Some(found) = st.cursors.library.themes.iter().find(|t| t.name.eq_ignore_ascii_case(&cur_name)) {
+                                st.cursors.editing_id = Some(found.id.clone());
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        st.cursors.notice = Some((err, true));
+                    }
+                }
+                self.dirty |= topic::VIEW;
+            }
             Msg::Drives(d) => {
                 if self.st.drives != d {
                     self.st.drives = d;
@@ -2040,6 +2317,260 @@ impl App {
         let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
         let v = self.screens.iter().take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
         jobs::wallpaper(&self.link, v, glass);
+    }
+
+    fn init_live_wallpaper(&mut self) {
+        let path = self.st.cfg.wallpaper.video.clone();
+        if path.is_empty() {
+            // Recover from a previous crash that left a live wallpaper restore marker behind.
+            self.restore_desktop_if_saved(true);
+            return;
+        }
+        if !smooth_core::wallpaper::is_video_path(&path) || !std::path::Path::new(&path).is_file() {
+            self.st.live_status = LiveStatus::Error("Live wallpaper file is missing".into());
+            self.restore_desktop_if_saved(false);
+            return;
+        }
+        jobs::video_frame(&self.link, path.clone());
+        self.start_live_wallpaper(&path);
+    }
+
+    fn save_desktop_for_restore(&self) {
+        let restore_path = file("wallpaper_restore.txt");
+        if restore_path.exists() {
+            return;
+        }
+        let saved = match os::wallpaper::current(0, 0) {
+            os::wallpaper::Picture::File(p) => smooth_core::wallpaper::SavedDesktop::File(p),
+            os::wallpaper::Picture::Colour(r, g, b) => smooth_core::wallpaper::SavedDesktop::Colour(r, g, b),
+        };
+        let _ = store::write_atomic(&restore_path, saved.encode().as_bytes());
+    }
+
+    fn restore_desktop_if_saved(&self, remove_file: bool) {
+        let restore_path = file("wallpaper_restore.txt");
+        let Some(raw) = store::read(&restore_path) else { return };
+        if let Some(saved) = smooth_core::wallpaper::SavedDesktop::decode(&raw) {
+            util::thread("restore wallpaper", move || match saved {
+                smooth_core::wallpaper::SavedDesktop::File(p) => {
+                    os::wallpaper::set(&p, 0, 0);
+                }
+                smooth_core::wallpaper::SavedDesktop::Colour(r, g, b) => {
+                    os::wallpaper::set_color(r, g, b);
+                }
+            });
+        }
+        if remove_file {
+            let _ = std::fs::remove_file(restore_path);
+        }
+    }
+
+    fn start_live_wallpaper(&mut self, path: &str) {
+        self.save_desktop_for_restore();
+        let paused = smooth_core::wallpaper::should_pause(self.st.cfg.wallpaper.paused, self.visible, !self.covered.is_empty() || self.game, self.st.cfg.wallpaper.auto_pause);
+        let ctrl = self.live_wallpaper.get_or_insert_with(|| os::live_wallpaper::Controller::start(self.link.post(Msg::LiveWallpaper)));
+        ctrl.send(os::live_wallpaper::Cmd::Load { path: path.to_string(), muted: self.st.cfg.wallpaper.muted, paused });
+        self.st.live_status = if paused {
+            if self.st.cfg.wallpaper.paused {
+                LiveStatus::Paused
+            } else {
+                LiveStatus::AutoPaused
+            }
+        } else {
+            LiveStatus::Playing
+        };
+        self.dirty |= topic::WALL;
+    }
+
+    pub fn apply_live_wallpaper(&mut self, path: String) {
+        os::live_wallpaper::log(&format!("apply_live_wallpaper: {path}"));
+        if !smooth_core::wallpaper::is_video_path(&path) || !std::path::Path::new(&path).is_file() {
+            os::live_wallpaper::log(&format!("apply_live_wallpaper rejected missing/unsupported: {path}"));
+            self.st.live_status = LiveStatus::Error("Live wallpaper file is missing".into());
+            self.say(tr("Live wallpaper"), tr("Live wallpaper file is missing"));
+            self.dirty |= topic::WALL;
+            return;
+        }
+        let accent = self.st.video_preview.as_ref().filter(|(p, ..)| p == &path).and_then(|(_, _, a)| *a);
+        let thumb = self.st.video_preview.as_ref().filter(|(p, ..)| p == &path).and_then(|(_, b, _)| b.clone());
+        self.set(|c| {
+            c.wallpaper.video = path.clone();
+            c.wallpaper.paused = false;
+        });
+        // Persist immediately so a crash or restart keeps the newly chosen video.
+        self.save();
+        if let Some(b) = thumb {
+            self.st.wallpaper = Some(b);
+        } else {
+            jobs::video_frame(&self.link, path.clone());
+        }
+        if let Some(a) = accent {
+            self.st.accent = a;
+            self.look();
+            self.restyle();
+        }
+        self.start_live_wallpaper(&path);
+    }
+
+    pub fn stop_live_wallpaper(&mut self, restore_desktop: bool) {
+        self.live_wallpaper = None;
+        self.st.live_status = LiveStatus::Idle;
+        self.st.video_preview = None;
+        if !self.st.cfg.wallpaper.video.is_empty() {
+            self.set(|c| c.wallpaper.video.clear());
+        }
+        if restore_desktop {
+            self.restore_desktop_if_saved(true);
+            self.wallpaper();
+        } else {
+            let _ = std::fs::remove_file(file("wallpaper_restore.txt"));
+        }
+        self.dirty |= topic::WALL;
+    }
+
+    pub fn sync_live_wallpaper(&mut self) {
+        if let Some(lw) = &self.live_wallpaper {
+            let paused = smooth_core::wallpaper::should_pause(self.st.cfg.wallpaper.paused, self.visible, !self.covered.is_empty() || self.game, self.st.cfg.wallpaper.auto_pause);
+            lw.send(os::live_wallpaper::Cmd::SetMuted(self.st.cfg.wallpaper.muted));
+            lw.send(os::live_wallpaper::Cmd::SetPaused(paused));
+            self.st.live_status = if paused {
+                if self.st.cfg.wallpaper.paused {
+                    LiveStatus::Paused
+                } else {
+                    LiveStatus::AutoPaused
+                }
+            } else {
+                LiveStatus::Playing
+            };
+            self.dirty |= topic::WALL;
+        }
+    }
+
+    pub fn start_quick_share(&mut self, paths: Vec<String>) {
+        use smooth_core::quickshare::QuickSharePhase;
+        self.quick_share = None;
+        self.cancel(Tick::QuickShare);
+        let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        let ttl = Duration::from_secs(self.st.cfg.quick_share.ttl_minutes as u64 * 60);
+        let post = self.link.post(Msg::QuickShare);
+        match os::quickshare::ServerHandle::start(&path_bufs, ttl, post) {
+            Ok(srv) => {
+                let info = srv.info.clone();
+                self.st.quick_share = QuickShareState {
+                    phase: QuickSharePhase::Ready,
+                    host_label: info.host_label,
+                    adapter_name: info.adapter_name,
+                    wireless: info.wireless,
+                    local_only: info.local_only,
+                    pair_code: info.pair_code,
+                    expires_at: Some(info.expires_at),
+                    files: info.files,
+                    qr_side: info.qr_side,
+                    qr_modules: info.qr_modules,
+                    ..QuickShareState::default()
+                };
+                self.quick_share = Some(srv);
+                self.later(Tick::QuickShare, 1000);
+            }
+            Err(e) => {
+                self.st.quick_share = QuickShareState { phase: QuickSharePhase::Error, error: Some(e), ..QuickShareState::default() };
+            }
+        }
+        self.dirty |= topic::SHARE;
+        if self.panel() != Some(&What::QuickShare) {
+            self.open(What::QuickShare, None, None);
+        }
+    }
+
+    pub fn quick_share_approve(&mut self, id: &str) {
+        if let Some(srv) = &self.quick_share {
+            srv.approve_device(id);
+        }
+        if let Some(dev) = &mut self.st.quick_share.device {
+            if dev.id == id {
+                dev.status = smooth_core::quickshare::DeviceStatus::Approved;
+            }
+        }
+        self.dirty |= topic::SHARE;
+    }
+
+    pub fn quick_share_deny(&mut self, id: &str) {
+        if let Some(srv) = &self.quick_share {
+            srv.deny_device(id);
+        }
+        self.st.quick_share.device = None;
+        self.st.quick_share.phase = smooth_core::quickshare::QuickSharePhase::Ready;
+        self.dirty |= topic::SHARE;
+    }
+
+    pub fn quick_share_cancel(&mut self) {
+        if let Some(srv) = &self.quick_share {
+            srv.cancel_transfers();
+        }
+        self.st.quick_share.active_file_name.clear();
+        self.st.quick_share.transferred = 0;
+        self.st.quick_share.total = 0;
+        self.st.quick_share.speed_bps = 0.0;
+        self.dirty |= topic::SHARE;
+    }
+
+    pub fn quick_share_stop(&mut self, phase: smooth_core::quickshare::QuickSharePhase) {
+        if let Some(mut srv) = self.quick_share.take() {
+            srv.stop();
+        }
+        self.cancel(Tick::QuickShare);
+        self.st.quick_share = QuickShareState { phase, ..QuickShareState::default() };
+        self.dirty |= topic::SHARE;
+    }
+
+    fn quick_share_event(&mut self, ev: os::quickshare::Event) {
+        use smooth_core::quickshare::QuickSharePhase;
+        match ev {
+            os::quickshare::Event::DeviceRequested(dev) => {
+                let label = dev.label.clone();
+                self.st.quick_share.device = Some(dev);
+                self.st.quick_share.phase = QuickSharePhase::Connected;
+                self.say(tr("Send to Phone"), &format!("{} — {}", tr("Phone wants to connect"), label));
+                if self.panel() != Some(&What::QuickShare) {
+                    self.open(What::QuickShare, None, None);
+                }
+            }
+            os::quickshare::Event::TransferStarted { file_name, total, .. } => {
+                self.st.quick_share.phase = QuickSharePhase::Connected;
+                self.st.quick_share.active_file_name = file_name;
+                self.st.quick_share.transferred = 0;
+                self.st.quick_share.total = total;
+                self.st.quick_share.speed_bps = 0.0;
+            }
+            os::quickshare::Event::Progress { file_name, transferred, total, speed_bps, .. } => {
+                self.st.quick_share.active_file_name = file_name;
+                self.st.quick_share.transferred = transferred;
+                self.st.quick_share.total = total;
+                self.st.quick_share.speed_bps = speed_bps;
+            }
+            os::quickshare::Event::Completed { file_name, bytes, .. } => {
+                self.st.quick_share.completed_files.push((file_name.clone(), bytes));
+                self.st.quick_share.phase = QuickSharePhase::Completed;
+                self.st.quick_share.active_file_name.clear();
+                self.st.quick_share.transferred = 0;
+                self.st.quick_share.total = 0;
+                self.st.quick_share.speed_bps = 0.0;
+                self.say(tr("Transfer complete"), &file_name);
+            }
+            os::quickshare::Event::TransferFailed { file_name, error, .. } => {
+                self.st.quick_share.active_file_name.clear();
+                self.st.quick_share.transferred = 0;
+                self.st.quick_share.total = 0;
+                self.st.quick_share.speed_bps = 0.0;
+                if self.quick_share.is_some() {
+                    self.say(&file_name, &error);
+                }
+            }
+            os::quickshare::Event::Expired => {
+                self.quick_share_stop(QuickSharePhase::Expired);
+            }
+        }
+        self.dirty |= topic::SHARE;
     }
 
     /// The screens that get a bar. Notes on the way which ones there are to choose from.
@@ -2432,6 +2963,7 @@ impl App {
             self.dirty |= topic::VIEW;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        st.icons.borrow_mut().retain(|k, _| k.strip_prefix(crate::icons::WIN).is_none_or(|h| h.parse::<isize>().is_ok_and(|id| owner.contains_key(&id))));
         st.opened.retain(|h| owner.contains_key(h));
         // Older windows are at the back.
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
@@ -2530,6 +3062,13 @@ impl App {
             }
         }
         let moved = std::mem::replace(&mut self.covered, covered) != self.covered;
+        let active_mon = self.st.wins.iter().find(|w| w.hwnd == front).map_or(self.st.main, |w| w.monitor);
+        let mon_ids: Vec<isize> = self.screens.iter().map(|s| s.m.id).collect();
+        let next_perf = smooth_core::perf::target_monitor(self.st.cfg.perf.mode, self.st.main, active_mon, &self.covered, &mon_ids);
+        if self.shown.perf_monitor != next_perf {
+            self.shown.perf_monitor = next_perf;
+            self.dirty |= topic::STATS | topic::VIEW;
+        }
         if self.game || changed || moved {
             self.leave_to_game();
         }
@@ -2538,6 +3077,8 @@ impl App {
             self.close(false);
         }
         self.aside();
+        self.sync_live_wallpaper();
+        self.demand();
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -2688,7 +3229,8 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Calendar | What::Quick(_) => Island::Status,
+            What::Weather | What::Calendar | What::Quick(_) | What::QuickShare => Island::Status,
+            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Start if floats(&self.st, &what) => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -2699,6 +3241,8 @@ impl App {
                 return Some(s.island(island).unwrap_or_else(|| s.anchor(&self.st)));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
+            let target = if matches!(what, What::Quick(_) | What::QuickShare) { &What::Quick(Quick::Main) } else { &what };
+            let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
             let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
             let Some(bar) = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill))) else { return Some(s.anchor(&self.st)) };
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
@@ -2826,6 +3370,7 @@ impl App {
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Controller) => self.controller.refresh_diagnostics(),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -2843,6 +3388,21 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+            }
+            What::Files => {
+                jobs::explorer_drives(&self.link);
+                if self.st.files.path.is_empty() {
+                    let start = smooth_platform::explorer::default_dir();
+                    self.files_go(start, true);
+                } else {
+                    let p = self.st.files.path.clone();
+                    self.files_go(p, false);
+                }
+            }
+            What::Cursors => {
+                if !self.st.cursors.initialized {
+                    jobs::cursor_load_library(&self.link);
+                }
             }
             _ => {}
         }
@@ -3602,6 +4162,12 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
+        if was.perf != now.perf {
+            self.look_around();
+        }
+        if was.wallpaper != now.wallpaper {
+            self.sync_live_wallpaper();
+        }
         if was.bar.adapter != now.bar.adapter {
             self.st.traffic.clear();
             self.later(Tick::Stats, 0);
@@ -3707,6 +4273,16 @@ impl App {
         // From now on nobody is told that this copy is running, so another one can take its place.
         win::destroy(self.host);
         self.screen_time();
+        self.save();
+        self.fps_monitor = None;
+        self.controller.stop();
+        if let Some(mut srv) = self.quick_share.take() {
+            srv.stop();
+        }
+        if self.live_wallpaper.take().is_some() {
+            // Keep cfg.wallpaper.video so it resumes next launch, while ensuring a clean desktop while exited.
+            self.restore_desktop_if_saved(false);
+        }
         self.save_now();
         audio::stop_listening();
         keys::stop();
@@ -3752,7 +4328,18 @@ pub fn start(run: Run) -> Result<()> {
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
-    App::new(run)?.main_loop();
+    let mut app = App::new(run)?;
+    // If launched via `smooth --files [dir]` while closed, open the integrated File Explorer immediately.
+    let req = smooth_platform::util::data_dir().join("open_files_req.txt");
+    if req.exists() {
+        let dir = std::fs::read_to_string(&req).ok().map(|s| s.trim().to_string()).unwrap_or_default();
+        let _ = std::fs::remove_file(&req);
+        if !dir.is_empty() && std::path::Path::new(&dir).exists() {
+            app.st.files.path = dir;
+        }
+        app.open(What::Files, None, None);
+    }
+    app.main_loop();
     Ok(())
 }
 

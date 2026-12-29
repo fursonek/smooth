@@ -102,6 +102,7 @@ pub enum Ev {
 pub enum Call {
     Show = 1,
     Quit = 2,
+    Files = 3,
 }
 
 /// A turn of the wheel, or two fingers on a touchpad.
@@ -386,7 +387,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
-            _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
+            _ if m == call && call != 0 => push(Ev::Call(match w.0 {
+                x if x == Call::Quit as usize => Call::Quit,
+                x if x == Call::Files as usize => Call::Files,
+                _ => Call::Show,
+            })),
             _ => return DefWindowProcW(h, m, w, l),
         }
         LRESULT(0)

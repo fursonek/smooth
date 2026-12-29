@@ -176,6 +176,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
             }
             v.extend([
+                i(g::FOLDER, tr("File Explorer"), Act::Open(What::Files)),
+                i(g::BRUSH, tr("Cursor Themes"), Act::Open(What::Cursors)),
+                None,
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 None,
@@ -371,6 +374,48 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(None);
             }
             v.push(bad(g::DELETE, tr("Delete"), Act::StashDelete(*id)));
+            v
+        }
+        Menu::ExplorerEntry(path) => {
+            let targets = if st.files.selected.contains(path) && st.files.selected.len() > 1 {
+                st.files.selected_list()
+            } else {
+                vec![path.clone()]
+            };
+            let multi = targets.len() > 1;
+            let mut v = vec![
+                i(g::WINDOW, tr("Open"), Act::FilesOpen(path.clone())),
+            ];
+            if !multi {
+                v.push(i(g::EDIT, tr("Rename"), Act::FilesRenameStart(path.clone())));
+            }
+            v.extend([
+                i(g::COPY, tr("Copy"), Act::FilesCopy(targets.clone())),
+                i(g::PASTE, tr("Cut"), Act::FilesCut(targets.clone())),
+            ]);
+            if st.files.clipboard.is_some() {
+                v.push(i(g::PASTE, tr("Paste"), Act::FilesPaste));
+            }
+            v.push(None);
+            v.push(i(g::COPY, tr("Copy the path"), Act::Copy(path.clone())));
+            if !multi {
+                v.push(i(g::INFO, tr("Properties"), Act::FilesProperties(Some(path.clone()))));
+            }
+            v.push(None);
+            v.push(bad(g::DELETE, tr("Delete"), Act::FilesDeleteAsk(targets)));
+            v
+        }
+        Menu::ExplorerBg => {
+            let mut v = vec![
+                i(g::ADD, tr("New folder"), Act::FilesNewFolderStart),
+                i(g::REFRESH, tr("Refresh"), Act::FilesRefresh),
+            ];
+            if st.files.clipboard.is_some() {
+                v.push(i(g::PASTE, tr("Paste"), Act::FilesPaste));
+            }
+            v.push(None);
+            v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(st.files.path.clone())));
+            v.push(i(g::COPY, tr("Copy the path"), Act::Copy(st.files.path.clone())));
             v
         }
     }

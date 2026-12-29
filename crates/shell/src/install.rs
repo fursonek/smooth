@@ -67,6 +67,50 @@ fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth.lnk")
 }
 
+pub const EXPLORER_AUMID: &str = "Smooth.FileExplorer";
+
+pub fn explorer_shortcut() -> PathBuf {
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth File Explorer.lnk")
+}
+
+/// Create or update the dedicated Start Menu / taskbar shortcut for Smooth File Explorer.
+/// Targets the main Smooth executable with `--files` (IPC-activating any running instance)
+/// and uses the custom embedded Explorer icon at resource index `1` (`explorer.ico`).
+pub fn ensure_explorer_shortcut() -> Done {
+    use windows::core::Interface;
+    use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+    use windows::Win32::UI::Shell::{IShellLinkW, SHChangeNotify, ShellLink, SHCNE_UPDATEITEM, SHCNF_PATHW};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let exe_path = exe();
+        let exe_s = exe_path.to_string_lossy().to_string();
+        let dir_s = exe_path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+        let lnk_path = explorer_shortcut();
+        if let Some(parent) = lnk_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        link.SetPath(&HSTRING::from(&exe_s))?;
+        link.SetArguments(w!("--files"))?;
+        link.SetWorkingDirectory(&HSTRING::from(&dir_s))?;
+        link.SetDescription(w!("Smooth File Explorer"))?;
+        // Icon index 1 = custom embedded explorer.ico (index 0 remains the main Smooth logo).
+        link.SetIconLocation(&HSTRING::from(&exe_s), 1)?;
+        if let Ok(store) = link.cast::<IPropertyStore>() {
+            let _ = store.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(EXPLORER_AUMID));
+            let _ = store.Commit();
+        }
+        let persist: IPersistFile = link.cast()?;
+        let lnk_w = HSTRING::from(lnk_path.to_string_lossy().as_ref());
+        persist.Save(&lnk_w, true)?;
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(lnk_w.as_ptr() as *const _), None);
+        Ok(())
+    }
+}
+
 /// Ask the running copy to leave, and wait until its file is free.
 fn stop(file: &Path) -> Done {
     call(Call::Quit);
