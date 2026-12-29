@@ -217,6 +217,24 @@ pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect 
     let off = from.far().max(st.cfg.bar.distance + bar::PILL_H - 3.0) + gap;
     within(ctx, edge.place(screen, Seat { at: from.middle() - len / 2.0, len, off, deep }))
 }
+/// The pill for the battery: close to the bar at `from`, or at the edge itself while the bar is away.
+pub fn beside(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), away: bool) -> Rect {
+    if !away {
+        return above(st, ctx, from, s, 5.0);
+    }
+    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let (from, (len, deep)) = (edge.seat(screen, from), edge.turn(s));
+    within(ctx, edge.place(screen, Seat { at: from.middle() - len / 2.0, len, off: st.cfg.bar.distance, deep }))
+}
+/// `r` moved away from the edge until it is clear of `other`, if the two overlap.
+pub fn clear_of(st: &State, ctx: Ctx, r: Rect, other: Rect, gap: f32) -> Rect {
+    if other.x >= r.right() || r.x >= other.right() || other.y >= r.bottom() || r.y >= other.bottom() {
+        return r;
+    }
+    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let seat = edge.seat(screen, r);
+    within(ctx, edge.place(screen, Seat { off: edge.seat(screen, other).far() + gap, ..seat }))
+}
 /// A menu at a point: beside the pointer, where one reads on, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
@@ -263,6 +281,20 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn what_would_lie_on_the_pill_stands_clear_of_it_at_every_edge() {
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+            st.cfg.bar.edge = edge;
+            let at = |seat| edge.place((ctx.w, ctx.h), seat);
+            let pill = at(Seat { at: 400.0, len: 120.0, off: 8.0, deep: 34.0 });
+            let battery = at(Seat { at: 450.0, len: 200.0, off: 8.0, deep: 34.0 });
+            let clear = clear_of(&st, ctx, battery, pill, 5.0);
+            assert_eq!(edge.seat((ctx.w, ctx.h), clear), Seat { at: 450.0, len: 200.0, off: 47.0, deep: 34.0 }, "{edge:?}");
+            let apart = at(Seat { at: 700.0, len: 100.0, off: 8.0, deep: 34.0 });
+            assert_eq!(clear_of(&st, ctx, apart, pill, 5.0), apart);
+        }
     }
     /// All of it, and not at the very edge.
     fn on_screen(ctx: Ctx, r: Rect) -> bool {

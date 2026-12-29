@@ -10,6 +10,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
+use smooth_core::battery;
 use smooth_core::color::Color;
 use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
@@ -251,6 +252,8 @@ pub struct Overlay {
     menu: Option<Surface>,
     note: Option<Surface>,
     tip: Option<Surface>,
+    /// The pill that tells about the battery while the bar cannot, and what takes it over the edge.
+    told: Option<(Surface, Carrier)>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
@@ -343,6 +346,7 @@ impl Overlay {
             menu: None,
             note: None,
             tip: None,
+            told: None,
             cargo: None,
             target: None,
             leaving: vec![],
@@ -435,7 +439,8 @@ impl Overlay {
         self.feel(st)?;
         let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        let told = self.told.as_mut().map(|t| &mut t.0);
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()).chain(told) {
             // As in `refresh`, one that fails does not keep the others from it.
             done = done.and(s.redo(&cx, &self.style));
         }
@@ -648,6 +653,16 @@ impl Overlay {
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     shut |= !matches!(s.what, What::Island(_)) && matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
+                    if *i == Island::Status {
+                        // While the word about the battery comes or goes, what is in it stays with the end that does.
+                        let both = matches!(s.what, What::Island(_)) && matches!(what, What::Island(_));
+                        let (more, moved) = (r.w - s.rect.w, s.rect.x - r.x);
+                        if both && !edge.upright() && st.battery_news.is_some() && more.abs() > 0.5 {
+                            note(s.glass.set_anchor((moved / more).clamp(0.0, 1.0), grow.1));
+                        } else if !both || st.battery_news.is_none() && s.glass.settled(Instant::now()) {
+                            note(s.glass.set_anchor(grow.0, grow.1));
+                        }
+                    }
                     let spring = match panel {
                         _ if held || unseen => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
@@ -746,6 +761,8 @@ impl Overlay {
             }
         }
         let popover = floating(&panel, false);
+        // An open panel is what somebody looks at.
+        let free = panel.is_none() && menu.is_none();
         let grows = if popover.as_ref().is_some_and(|p| centred(st, &p.what)) { (0.5, 0.5) } else { grow };
         let slots = [
             (&mut self.pop, popover, grows),
@@ -835,6 +852,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        note(self.tell(st, motion, free, dirty));
         note(self.haul(st, motion, shown.cargo.as_ref(), dirty));
         if self.cargo.is_none() {
             self.pictures(motion);
@@ -854,6 +872,75 @@ impl Overlay {
             self.mask(st);
         }
         by
+    }
+
+    /// Whether the word about the battery can stand beside its symbol on the bar.
+    pub fn in_bar(&self) -> bool {
+        let status = self.surface(Slot::Bar(Island::Status)).filter(|s| matches!(s.what, What::Island(_)));
+        self.side == Side::Here && !self.edge.upright() && status.is_some_and(|s| s.page.out.battery.is_some())
+    }
+
+    /// Where the pill about the battery belongs.
+    fn telling(&self, st: &State, sh: &Shared) -> Option<Rect> {
+        let size = views::size(st, sh, self.ctx, &What::Battery);
+        let from = self.battery()?;
+        let r = layout::beside(st, self.ctx, from, size, self.side != Side::Here);
+        // The pill of the bar may be out without the rest.
+        let pill = self.island(Island::Pill).filter(|_| self.side == Side::Pill);
+        Some(pill.map_or(r, |p| layout::clear_of(st, self.ctx, r, p, 5.0)))
+    }
+
+    /// Where that pill comes from and goes to. At the edge that is over it, beside the bar only a little way towards it.
+    fn past_edge(&self, st: &State, r: Rect) -> Away {
+        let s = self.seat(r);
+        let far = if s.off > st.cfg.bar.distance + 1.0 { s.deep / 2.0 } else { s.far() + 22.0 };
+        let (x, y) = self.edge.inward(-far * self.scale);
+        Away { x, y, scale: 1.0 }
+    }
+
+    /// Bring the pill out, open or close it, or take it away.
+    fn tell(&mut self, st: &State, motion: Motion, free: bool, dirty: u32) -> Result<()> {
+        let sh = self.gfx.shared.clone();
+        let want = st.battery_pill(self.m.id) && free && self.side != Side::Gone && !self.in_bar();
+        // Under a panel, or with the word on the bar instead, it fades where it is.
+        let there = st.battery_pill(self.m.id) || !free;
+        let r = if want { self.telling(st, &sh) } else { None };
+        // What has finished closing goes back over the edge. What the bar or a panel takes over from fades where it is.
+        let Some(r) = r else {
+            let Some((s, c)) = self.told.take() else { return Ok(()) };
+            let time = if there { motion.content_out() } else { motion.sinking() };
+            let gone = s.glass.fade_out(time);
+            let left = if there { Ok(()) } else { c.leave(self.past_edge(st, s.rect), motion.sink(), Duration::ZERO, time, None) };
+            self.leaving.push((s, Some(c)));
+            return gone.and(left);
+        };
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        if let Some((s, _)) = &mut self.told {
+            let spring = if r.w < s.rect.w { motion.retreat() } else { motion.panel() };
+            return s.update(&cx, &What::Battery, r, dirty, spring);
+        }
+        // One that is closing already does not come out again.
+        if st.battery_stage() == battery::Stage::Closing {
+            return Ok(());
+        }
+        // Its sign keeps to the end where it is read first, as it opens.
+        let anchor = (st.rtl as u8 as f32, self.edge.anchor().1);
+        let s = Surface::new(&cx, &self.style, (self.m.w as f32, self.m.h as f32), &What::Battery, r, anchor)?;
+        let c = Carrier::new(&self.gfx, &s.glass)?;
+        c.stow()?;
+        s.glass.show()?;
+        // Into the tree once nothing can fail that would leave it there with nobody to take it out.
+        self.bars.Children()?.InsertAtTop(&c.visual)?;
+        let shown = c.enter(self.past_edge(st, r), motion.emerge(0.5), Duration::ZERO, motion.content_out());
+        self.told = Some((s, c));
+        shown
+    }
+
+    /// Where the symbol of the battery is, or what comes closest to it.
+    fn battery(&self) -> Option<Rect> {
+        let status = self.surface(Slot::Bar(Island::Status));
+        let symbol = status.and_then(|s| Some(s.page.out.battery?.offset(s.rect.x, s.rect.y)));
+        symbol.or(status.map(|s| s.rect)).or_else(|| self.island(Island::Pill)).or_else(|| self.bar.last().map(|b| b.1.rect))
     }
 
     /// The corner of this screen that a notification shows in now, if it has a card.
@@ -956,7 +1043,8 @@ impl Overlay {
     }
     /// After the screen was off: nothing may be left halfway.
     pub fn settle(&self) {
-        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
+        let told = self.told.as_ref().map(|t| &t.0);
+        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()).chain(told) {
             let _ = s.glass.settle();
         }
     }
@@ -1413,6 +1501,7 @@ impl Overlay {
     fn fit(&mut self, now: Instant) -> Option<Instant> {
         let open = [&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().any(|s| s.is_some())
             || self.bar.iter().any(|b| !matches!(b.1.what, What::Island(_)))
+            || self.told.is_some()
             || !self.leaving.is_empty()
             || !self.fading_drags.is_empty()
             || self.shot_flight.is_some()
@@ -1445,6 +1534,9 @@ impl Overlay {
             }
         };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+            soon(s.tick(now));
+        }
+        if let Some((s, _)) = &mut self.told {
             soon(s.tick(now));
         }
         soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));

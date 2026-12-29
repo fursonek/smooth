@@ -13,22 +13,18 @@ use windows::Win32::System::Power::*;
 use windows::Win32::System::SystemServices::{GUID_POWERSCHEME_PERSONALITY, NO_SUBGROUP_GUID};
 use windows::Win32::System::IO::DeviceIoControl;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Battery {
-    pub percent: u8,
-    pub charging: bool,
-    pub plugged: bool,
-    pub saver: bool,
-    pub minutes: Option<u32>,
-}
+pub use smooth_core::battery::{Battery, News};
 pub fn battery() -> Option<Battery> {
+    static MAINS: AtomicBool = AtomicBool::new(false);
     let mut s = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut s).ok()? };
+    let plugged = smooth_core::battery::plugged(s.ACLineStatus, MAINS.load(Ordering::Relaxed));
+    MAINS.store(plugged, Ordering::Relaxed);
     // 128: no battery; 255: unknown.
     (s.BatteryFlag & 128 == 0 && s.BatteryFlag != 255 && s.BatteryLifePercent <= 100).then_some(Battery {
         percent: s.BatteryLifePercent,
         charging: s.BatteryFlag & 8 != 0,
-        plugged: s.ACLineStatus == 1,
+        plugged,
         saver: s.SystemStatusFlag == 1,
         minutes: (s.BatteryLifeTime != u32::MAX).then_some(s.BatteryLifeTime / 60),
     })

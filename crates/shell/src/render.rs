@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Hide, Island, Layout, Several, Showing, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
@@ -498,6 +498,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender });
             What::Note
         }
+        // `-round`: the pill before it has opened.
+        "battery-in" | "battery-out" | "battery-full" | "battery-low" | "battery-very-low" | "battery-saver" | "battery-in-round" => {
+            use os::power::News;
+            let what = name.strip_suffix("-round").unwrap_or(name);
+            let b = st.battery.as_mut()?;
+            let news = match what {
+                "battery-in" => ((b.plugged, b.charging, b.minutes) = (true, true, None), News::Mains(true)).1,
+                "battery-full" => ((b.percent, b.plugged, b.minutes) = (100, true, None), News::Full).1,
+                "battery-low" => ((b.percent, b.minutes) = (20, Some(54)), News::Low).1,
+                "battery-very-low" => ((b.percent, b.minutes) = (9, Some(21)), News::VeryLow).1,
+                "battery-saver" => (b.saver = true, News::Saver(true)).1,
+                _ => News::Mains(false),
+            };
+            let now = Instant::now();
+            // Far enough either way that it is still so when the picture is done.
+            let stage = if what == name { smooth_core::battery::Stage::Open } else { smooth_core::battery::Stage::Round };
+            st.battery_news = Some(smooth_core::battery::Notice::running(news, 1, now, now + Duration::from_secs(60), stage));
+            What::Battery
+        }
         "tip" => What::Tip("Visual Studio Code".into()),
         "tip-status" => What::Tip(views::bar::status(st).join(" · ")),
         "welcome0" => What::Welcome(0),
@@ -868,17 +887,33 @@ fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
     let n = if *w == What::Start { 0.0 } else { 2.0 };
     edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::SLOT, len: views::bar::SLOT, ..s })
 }
+/// A window that takes all the room there is, to see something over it.
+fn window(p: &mut Painter, st: &State, r: Rect) {
+    let c = &st.pal;
+    let (page, ink) = if c.dark { (rgb(0x1f2023), Color::WHITE) } else { (rgb(0xfafafa), Color::BLACK) };
+    p.fill(r, 0.0, page);
+    p.fill(rect(r.x, r.y, r.w, 36.0), 0.0, ink.alpha(0.05));
+    for (i, sign) in [g::CLOSE, g::SCREEN].into_iter().enumerate() {
+        p.icon(sign, rect(r.right() - 46.0 * (i + 1) as f32, r.y, 46.0, 36.0), 11.0, ink.alpha(0.7));
+    }
+    let lines = ((r.h - 60.0) / 26.0).max(0.0) as usize;
+    for i in 0..lines {
+        p.fill(rect(r.x + 48.0, r.y + 60.0 + 26.0 * i as f32, r.w * [0.86, 0.91, 0.78, 0.52][i % 4], 9.0), 4.5, ink.alpha(0.09));
+    }
+}
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let edge = st.cfg.bar.edge;
     let (mut all, mut beside) = (vec![], None);
+    let battery = open.filter(|w| **w == What::Battery);
+    let away = st.cfg.bar.hide == Hide::Always;
     let (w, h) = match list.first() {
         None => {
-            let panel = open.map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
+            let panel = open.filter(|_| battery.is_none()).map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
             all = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), None);
             beside = panel.map(|p| (overlay::place_of(st, sh, ctx, &p, None), p.what));
-            let far = all.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
+            let far = all.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(if battery.is_some() { 260.0 } else { 90.0 }, f32::max);
             edge.turn((edge.turn(screen).0, far + 40.0))
         }
         Some(x) => {
@@ -888,10 +923,17 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
     };
     let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
     let px = gfx.offscreen(pw, ph, scale, |p| {
-        match st.desktops.get(&ctx.monitor) {
-            Some(b) => p.image(b, p.area(), 0.0, 1.0),
-            None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
-        }
+        let desktop = |p: &mut Painter| {
+            match st.desktops.get(&ctx.monitor) {
+                Some(b) => p.image(b, p.area(), 0.0, 1.0),
+                None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
+            }
+            if battery.is_some() {
+                let strip = if away { 0.0 } else { layout::strip(st) };
+                window(p, st, edge.place((w, h), Seat { at: 0.0, len: edge.turn((w, h)).0, off: strip, deep: edge.turn((w, h)).1 - strip }));
+            }
+        };
+        desktop(p);
         match list.first() {
             None => {
                 let whole = st.cfg.bar.backing == Backing::Always;
@@ -907,12 +949,25 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     Edge::Top | Edge::Left => (0.0, 0.0),
                 };
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
+                let mut symbol = None;
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
                     if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
                         glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
                     }
-                    view(p, st, ctx, &what, r, 0.0);
+                    if let Some(b) = view(p, st, ctx, &what, r, 0.0).battery {
+                        symbol = Some(b.offset(r.x - cut.0, r.y - cut.1));
+                    }
+                }
+                if let Some(what) = battery {
+                    if away {
+                        desktop(p);
+                    }
+                    // Where the bar has no room for the word, the pill says it.
+                    let from = symbol.or_else(|| all.iter().find(|a| a.0 == Island::Status).or(all.first()).map(|a| a.1));
+                    if let Some(from) = from.filter(|_| away || edge.upright() || symbol.is_none()) {
+                        beside = Some((layout::beside(st, ctx, from, views::size(st, sh, ctx, what), away), what.clone()));
+                    }
                 }
                 if let Some((r, what)) = &beside {
                     let r = r.offset(cut.0, cut.1);

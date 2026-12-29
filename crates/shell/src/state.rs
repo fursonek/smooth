@@ -2,6 +2,7 @@
 use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
+use smooth_core::battery;
 use smooth_core::calendars::{self, Day};
 use smooth_core::color::{Color, Contrast, Palette};
 use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
@@ -55,6 +56,8 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// What has just happened to the battery, beside its symbol.
+    Battery,
     /// A notification on a card in a corner of the screen.
     Note,
     Settings(Page),
@@ -664,6 +667,8 @@ pub struct State {
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    /// What is said about the battery for a moment, and on which screen.
+    pub battery_news: Option<battery::Notice>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
     pub can_hibernate: bool,
@@ -886,6 +891,7 @@ impl State {
             mixer: false,
             net: Default::default(),
             battery: None,
+            battery_news: None,
             saver: 0,
             can_hibernate: false,
             screens: vec![],
@@ -1282,6 +1288,21 @@ impl State {
         } else {
             own
         }
+    }
+    /// What there is to say about the battery now beside its symbol on that screen.
+    pub fn battery_news(&self, monitor: isize) -> Option<battery::News> {
+        let n = self.battery_news.filter(|n| n.monitor == monitor)?;
+        n.run.filter(|r| matches!(r.stage, battery::Stage::Round | battery::Stage::Open)).map(|_| n.news)
+    }
+    pub fn battery_stage(&self) -> battery::Stage {
+        self.battery_news.and_then(|n| n.run).map_or(battery::Stage::Gone, |r| r.stage)
+    }
+    /// Whether a pill on that screen has something to show, open or not.
+    pub fn battery_pill(&self, monitor: isize) -> bool {
+        self.battery_news.is_some_and(|n| n.monitor == monitor && n.run.is_some())
+    }
+    pub fn battery_open(&self) -> bool {
+        self.battery_stage() == battery::Stage::Open
     }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {

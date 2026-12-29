@@ -12,6 +12,7 @@ use crate::views::{self, bar, topic};
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Maker, Phase};
+use smooth_core::battery;
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
@@ -64,6 +65,8 @@ pub enum Tick {
     Stats,
     /// Something the pill shows has run out.
     Pill,
+    /// What is said about the battery has its next step.
+    Battery,
     /// The pause was more than the gap between two songs.
     Song,
     Windows,
@@ -341,6 +344,7 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    battery: battery::Watch,
     pub game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
@@ -527,6 +531,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            battery: Default::default(),
             game: false,
             xbox: false,
             explorer: taskbar::main_bar(),
@@ -758,6 +763,8 @@ impl App {
                 });
             }
         }
+        // Where the word can be seen depends on what has just been painted.
+        self.battery_check(None);
         self.check_focus();
         self.demand();
         self.aim();
@@ -973,6 +980,7 @@ impl App {
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
             }
+            Tick::Battery => self.battery_check(None),
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
             Tick::Banner => {
@@ -1256,6 +1264,7 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                self.battery_check(None);
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
                 if on {
@@ -1274,6 +1283,9 @@ impl App {
             Ev::Saver(bit, on) => {
                 let was = self.st.saving();
                 self.st.saver = self.st.saver & !bit | if on { bit } else { 0 };
+                if self.power() {
+                    self.refresh_power();
+                }
                 if self.st.saving() != was {
                     self.look();
                     self.restyle();
@@ -2062,15 +2074,17 @@ impl App {
         self.screens.clear();
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
-        for m in self.monitors() {
+        let monitors = self.monitors();
+        // A bar takes its edge from whether its screen is the main one.
+        self.st.main = monitors.first().map_or(0, |m| m.id);
+        for m in monitors {
             let game = self.game && taken(full.as_slice(), m.id);
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m, full == Some(m.id), game)?);
         }
         for s in &self.screens {
             crate::drop::accept(s.input);
         }
-        self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
-        self.st.main = self.st.monitor;
+        self.st.monitor = self.st.main;
         self.st.bars = self.screens.iter().map(|s| s.m.id).collect();
         // The one that told may be gone.
         self.st.told_on = None;
@@ -2538,6 +2552,7 @@ impl App {
             self.close(false);
         }
         self.aside();
+        self.battery_check(None);
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -2564,11 +2579,13 @@ impl App {
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            // It is no reason for the bar to come out.
+            let battery = self.st.battery_pill(id);
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
                 used: called || panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true) || battery || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, full),
             });
             if s.side != side {
@@ -2630,7 +2647,74 @@ impl App {
             self.st.battery = b;
             self.dirty |= topic::POWER;
         }
+        let news = self.battery.look(b, Instant::now());
+        self.battery_check(news);
         power_source_changed(before, b)
+    }
+    /// The one place that decides about the word on the battery: whether what `arrived` or is there may be said,
+    /// where, and when to look again.
+    fn battery_check(&mut self, arrived: Option<power::News>) {
+        if arrived.is_none() && self.st.battery_news.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        let screens = self.screens.iter().map(|s| {
+            let id = s.m.id;
+            let open = [&self.shown.panel, &self.shown.menu].into_iter().flatten().any(|p| p.monitor == id);
+            battery::Screen {
+                id,
+                symbol: self.st.islands_on(id).any(|i| i == Island::Status),
+                covered: if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) },
+                busy: open && !s.in_bar(),
+            }
+        });
+        let room = battery::Room { on: self.st.cfg.status.battery_news, battery: self.st.battery, display: self.visible, game: self.game, moves: self.st.moves(), screens: screens.collect() };
+        let was = self.st.battery_news;
+        let mut news = battery::settle(was, &room, now);
+        if let Some(a) = arrived {
+            // Asked only now, as it costs something to find out.
+            let quiet = !a.urgent() && self.quiet();
+            news = battery::settle(battery::arrive(news, a, quiet, now), &room, now);
+        }
+        if news == was {
+            return;
+        }
+        let say = news.filter(|n| n.run.is_some() && !n.said).map(|n| n.news);
+        if say.is_some() {
+            news.iter_mut().for_each(|n| n.said = true);
+        }
+        self.st.battery_news = news;
+        self.cancel(Tick::Battery);
+        if let Some(r) = news.and_then(|n| n.run) {
+            self.at(Tick::Battery, r.next(room.moves));
+        }
+        // In the bar the word is the same as a circle and open, and nothing is left of it while it closes.
+        let looks = |n: Option<battery::Notice>| {
+            let n = n?;
+            let r = n.run?;
+            let in_bar = self.screens.iter().any(|s| s.m.id == n.monitor && s.in_bar());
+            let stage = match r.stage {
+                battery::Stage::Round if in_bar => battery::Stage::Open,
+                battery::Stage::Closing if in_bar => return None,
+                s => s,
+            };
+            Some((n.news, n.monitor, stage))
+        };
+        if looks(was) != looks(self.st.battery_news) {
+            self.dirty |= topic::POWER;
+            // A bar that is away has its window back for the pill, or lets it go.
+            self.aside();
+        }
+        if let (Some(news), Some(b)) = (say, self.st.battery) {
+            let word = crate::views::battery::word(news, &b);
+            let percent = smooth_core::i18n::percent(b.percent);
+            let all = if news == power::News::Mains(false) && word != tr("On battery") {
+                smooth_core::i18n::pair(tr("On battery"), format!("{word}{}{percent}", smooth_core::i18n::comma()))
+            } else {
+                smooth_core::i18n::pair(word, percent)
+            };
+            crate::uia::announce(self, &all);
+        }
     }
     fn refresh_power(&mut self) {
         let _ = self.to.power.send(power::Pick::Refresh);
@@ -3494,6 +3578,9 @@ impl App {
         let now = self.st.cfg.clone();
         if was == now {
             return;
+        }
+        if was.status.battery_news != now.status.battery_news {
+            self.battery_check(None);
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);

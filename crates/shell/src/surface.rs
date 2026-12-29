@@ -577,6 +577,7 @@ impl Page {
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
         let k = cx.scale;
         let p = px(at, k);
+        let was = self.size;
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
@@ -587,12 +588,15 @@ impl Page {
             }
         }
         // An island a little different: the new picture is there before the old one goes, so what is in both does not move.
-        let soft = swap && matches!(w, What::Island(_)) && !cx.motion.content_in().is_zero();
+        let soft = swap && matches!(w, What::Island(_) | What::Battery) && !cx.motion.content_in().is_zero();
         if soft {
             let new = cx.gfx.layer()?;
             self.root.Children()?.InsertAbove(&new.visual, &self.chrome.visual)?;
             let old = std::mem::replace(&mut self.chrome, new);
             fade(&self.chrome.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+            // Where the size changes, the old one keeps to the end that stays, or what is in both would be seen twice.
+            let (ax, ay) = glass.anchor();
+            old.visual.SetOffset(Vector3 { X: (p.w - was.w) * ax, Y: (p.h - was.h) * ay, Z: 0.0 })?;
             self.part_out(cx, old.visual.cast()?, true)?;
         }
         let mut out = Out::default();

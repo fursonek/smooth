@@ -852,6 +852,8 @@ pub struct Status {
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
+    /// Say for a moment that it is plugged in or out, full, low or saving.
+    pub battery_news: bool,
     /// A ring for the battery of each Bluetooth device that is connected.
     pub devices: bool,
     pub keyboard: Shows,
@@ -1208,6 +1210,7 @@ impl Default for Status {
             calendar: false,
             hidden: vec![],
             battery_percent: Percentage::Always,
+            battery_news: true,
             devices: false,
             keyboard: Shows::Auto,
             keyboard_pill: true,

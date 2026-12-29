@@ -690,16 +690,29 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
                             (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
                             (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                                let from = f.x;
+                                let news = st.battery_news(ctx.monitor);
+                                f.icon(battery_glyph(b), 17.0, news.map_or_else(|| battery_color(b, &c, c.text), |n| super::battery::color(n, b, &c)));
+                                let r = f.since(from, 4.0);
+                                if let Some(ui) = &mut f.ui {
+                                    ui.out.battery = Some(r);
+                                }
                                 let low = b.percent <= Status::LOW && !b.plugged;
-                                let number = match st.cfg.status.battery_percent {
-                                    Percentage::Always => true,
-                                    Percentage::Low => low,
-                                    Percentage::Never => false,
-                                };
+                                // An upright bar has no room for words, so the pill says it there.
+                                let said = news.filter(|_| !f.down);
+                                let number = said.is_some()
+                                    || match st.cfg.status.battery_percent {
+                                        Percentage::Always => true,
+                                        Percentage::Low => low,
+                                        Percentage::Never => false,
+                                    };
                                 if number {
                                     f.step(3.0);
                                     f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
+                                }
+                                if let Some(n) = said {
+                                    f.gap(7.0);
+                                    f.text(&super::battery::word(n, b), 13.0, 600, c.text);
                                 }
                             }
                             _ => {}
@@ -1699,6 +1712,34 @@ mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
     }
+    #[test]
+    fn the_word_about_the_battery_widens_its_island() {
+        use super::*;
+        use smooth_core::battery::{Notice, Stage};
+        use smooth_platform::power::{Battery, News};
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        st.battery = Some(Battery { percent: 78, charging: true, plugged: true, saver: false, minutes: None });
+        let wide = |st: &State, monitor| size(st, &sh, Ctx { monitor, ..crate::ui::tests::screen(1080.0) }, Island::Status).0;
+        let pill = |st: &State| crate::views::battery::size(st, &sh, crate::ui::tests::screen(1080.0));
+        for number in [Percentage::Always, Percentage::Never] {
+            st.cfg.status.battery_percent = number;
+            st.battery_news = None;
+            let rest = wide(&st, 0);
+            let now = std::time::Instant::now();
+            let second = std::time::Duration::from_secs(1);
+            st.battery_news = Some(Notice::running(News::Mains(true), 0, now, now + second * 60, Stage::Open));
+            assert!(wide(&st, 0) > rest + 50.0, "{} {rest}", wide(&st, 0));
+            // News is told on one screen only.
+            assert_eq!(wide(&st, 1), rest);
+            assert_eq!(pill(&st).1, PILL_H);
+            assert!(pill(&st).0 > 2.0 * PILL_H);
+            // Before it opens it is a circle.
+            st.battery_news = Some(Notice::running(News::Mains(true), 0, now, now + second * 60, Stage::Round));
+            assert_eq!(pill(&st), (PILL_H, PILL_H));
+        }
+    }
+
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;
