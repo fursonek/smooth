@@ -37,28 +37,43 @@ pub enum Backdrop {
     Solid,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub strength: f32,
+    pub size: f32,
+    pub offset: f32,
+}
+
 pub struct GlassStyle {
     pub backdrop: Backdrop,
-    pub shadow: CompositionNineGridBrush,
+    pub blur_radius: f32,
+    pub shadow: Option<CompositionNineGridBrush>,
     pub shadow_reach: f32,
     /// How far down it falls; less than nothing is up.
     shadow_drop: f32,
 }
 
 impl GlassStyle {
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32, up: bool) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
-        let inset = reach + corner;
-        let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
-        let layer = gfx.layer()?;
-        layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
-        layer.stretch()?;
-        let nine = gfx.compositor.CreateNineGridBrush()?;
-        nine.SetInsets(inset)?;
-        nine.SetSource(layer.brush())?;
-        let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, shadow_drop: if up { -drop } else { drop } })
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, shadow: Shadow, up: bool) -> Result<GlassStyle> {
+        let blur_radius = (34.0 * scale).round() * 0.6;
+        let reach = (shadow.size.clamp(8.0, 64.0) * scale).round().max(1.0);
+        let drop = (shadow.offset.clamp(0.0, 16.0) * scale).round().max(0.0);
+        let corner = (22.0 * scale).round();
+        let nine = if shadow.strength > 0.0 {
+            let inset = reach + corner;
+            let n = (inset * 2.0) as u32 + 2;
+            let px = shadow_pixels(n, reach, corner, shadow.strength);
+            let layer = gfx.layer()?;
+            layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
+            layer.stretch()?;
+            let nine = gfx.compositor.CreateNineGridBrush()?;
+            nine.SetInsets(inset)?;
+            nine.SetSource(layer.brush())?;
+            Some(nine)
+        } else {
+            None
+        };
+        Ok(GlassStyle { backdrop, blur_radius, shadow: nine, shadow_reach: reach, shadow_drop: if up { -drop } else { drop } })
     }
 }
 
@@ -108,6 +123,7 @@ pub struct Glass {
     visible: Cell<bool>,
     pressed: Cell<bool>,
     bare: Cell<bool>,
+    flat: Cell<bool>,
     lifted: Cell<f32>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
@@ -188,6 +204,7 @@ impl Glass {
             visible: Cell::new(false),
             pressed: Cell::new(false),
             bare: Cell::new(false),
+            flat: Cell::new(false),
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
@@ -233,7 +250,7 @@ impl Glass {
             let live = matches!(s.backdrop, Backdrop::Live);
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
+                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.blur_radius))?.CreateBrush()?;
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
             }
@@ -264,10 +281,14 @@ impl Glass {
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
-        self.shadow.SetBrush(&s.shadow)?;
-        let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {}, 0)", r - s.shadow_drop)))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+        self.shadow.SetIsVisible(s.shadow.is_some() && !self.flat.get())?;
+        if let Some(brush) = &s.shadow {
+            self.shadow.SetBrush(brush)?;
+            let r = s.shadow_reach;
+            self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {}, 0)", r - s.shadow_drop)))?)?;
+            self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
+        }
+        Ok(())
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -378,6 +399,7 @@ impl Glass {
     }
     /// It ends where windows begin, so it throws no shadow on them.
     pub fn flat(&self) -> Result<()> {
+        self.flat.set(true);
         self.shadow.SetIsVisible(false)
     }
     /// Give way a little under the finger.
@@ -552,4 +574,38 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shadow_pixels;
+
+    fn alpha(px: &[u8], w: u32, x: u32, y: u32) -> u8 {
+        px[((y * w + x) * 4 + 3) as usize]
+    }
+
+    #[test]
+    fn shadow_is_symmetric_continuous_and_has_no_edge_seam() {
+        let corner = 22.0;
+        for reach in [8.0, 22.0, 34.0, 64.0] {
+            let inset = reach + corner;
+            let n = (inset * 2.0) as u32 + 2;
+            let px = shadow_pixels(n, reach, corner, 1.0);
+            assert!(alpha(&px, n, n / 2, n / 2) > 0, "missing center shadow for reach={reach}");
+            for i in 0..n {
+                assert_eq!(alpha(&px, n, i, 0), 0, "top seam for reach={reach} at x={i}");
+                assert_eq!(alpha(&px, n, i, n - 1), 0, "bottom seam for reach={reach} at x={i}");
+                assert_eq!(alpha(&px, n, 0, i), 0, "left seam for reach={reach} at y={i}");
+                assert_eq!(alpha(&px, n, n - 1, i), 0, "right seam for reach={reach} at y={i}");
+            }
+            if reach >= 22.0 {
+                assert_eq!(alpha(&px, n, n / 2, 10), alpha(&px, n, n / 2, n - 1 - 10), "asymmetric for reach={reach}");
+            }
+        }
+        let reach = 34.0;
+        let n = ((reach + corner) * 2.0) as u32 + 2;
+        let subtle = shadow_pixels(n, reach, corner, 0.45);
+        let full = shadow_pixels(n, reach, corner, 1.0);
+        assert!(alpha(&subtle, n, n / 2, n / 2) < alpha(&full, n, n / 2, n / 2));
+    }
 }

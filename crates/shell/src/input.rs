@@ -9,7 +9,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, General, Island};
+use smooth_core::config::{Bar, General, Island, Look, Shadow};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_at, drop_index, move_item, Item};
@@ -716,6 +716,18 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Shadow => self.set(|c| {
+                c.look.shadow = Shadow::Custom;
+                c.look.shadow_strength = (v * 100.0).round() / 100.0;
+            }),
+            Slide::ShadowSize => self.set(|c| {
+                c.look.shadow = Shadow::Custom;
+                c.look.shadow_size = (Look::SHADOW_SIZE_MIN + (Look::SHADOW_SIZE_MAX - Look::SHADOW_SIZE_MIN) * v).round();
+            }),
+            Slide::ShadowOffset => self.set(|c| {
+                c.look.shadow = Shadow::Custom;
+                c.look.shadow_offset = (Look::SHADOW_OFFSET_MAX * v).round();
+            }),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }

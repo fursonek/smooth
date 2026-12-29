@@ -347,6 +347,7 @@ fn look(l: &mut List) {
         let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
         l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
     }
+    shadow(l);
     accent(l);
     l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
     l.section(tr("Motion"));
@@ -828,6 +829,56 @@ fn about(l: &mut List) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+
+fn shadow(l: &mut List) {
+    if !l.wanted(tr("Shadow"), tr("Depth behind the glass")) {
+        return;
+    }
+    let cfg = &l.ui.st.cfg;
+    let custom = cfg.look.shadow == Shadow::Custom;
+    let card = l.a.cut_top(if custom { 62.0 + 3.0 * 42.0 } else { 62.0 }).inset(0.0, 3.0);
+    if l.dry {
+        return;
+    }
+    let c = l.ui.c;
+    l.ui.p.fill(card, ROW_RADIUS, c.card);
+    let head = rect(card.x, card.y, card.w, 56.0);
+    let items: Vec<(String, bool, Act)> = [(tr("Off"), Shadow::Off), (tr("Subtle"), Shadow::Subtle), (tr("Normal"), Shadow::Normal), (tr("Custom"), Shadow::Custom)]
+        .into_iter()
+        .map(|(label, val)| (label.to_string(), cfg.look.shadow == val, Act::Set(Rc::new(move |c: &mut Config| c.look.shadow = val))))
+        .collect();
+    let seg_w = items.iter().map(|i| l.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
+    let seg_w = (seg_w * items.len() as f32).min((card.w - 2.0 * ROW_PAD) * 0.62);
+    let q = head.inset(ROW_PAD, 0.0);
+    let w = q.w - seg_w - 14.0;
+    l.ui.text(tr("Shadow"), rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text);
+    l.ui.text(tr("Depth behind the glass"), rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.faint);
+    let from = l.ui.out.spots.len();
+    l.ui.segments(rect(q.right() - seg_w, q.cy() - 17.0, seg_w, 34.0), &items);
+    l.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = tr("Shadow").into());
+    if !custom {
+        return;
+    }
+    let rows = [
+        (tr("Strength"), cfg.look.shadow_strength, format!("{}%", (cfg.look.shadow_strength * 100.0).round() as u32), Slide::Shadow),
+        (tr("Size"), (cfg.look.shadow_size - Look::SHADOW_SIZE_MIN) / (Look::SHADOW_SIZE_MAX - Look::SHADOW_SIZE_MIN), format!("{} px", cfg.look.shadow_size.round() as u32), Slide::ShadowSize),
+        (tr("Offset"), cfg.look.shadow_offset / Look::SHADOW_OFFSET_MAX, format!("{} px", cfg.look.shadow_offset.round() as u32), Slide::ShadowOffset),
+    ];
+    let mut y = head.bottom();
+    for (label, value, text, slide) in rows {
+        let row = rect(card.x, y, card.w, 42.0);
+        y += 42.0;
+        l.ui.p.fill(rect(card.x + ROW_PAD, row.y, card.w - 2.0 * ROW_PAD, 1.0), 0.0, c.line);
+        let rq = row.inset(ROW_PAD, 0.0);
+        l.ui.text(label, rect(rq.x + 4.0, rq.y, rq.w - 230.0, rq.h), 13.0, 400, c.dim);
+        let slider = rect(rq.right() - 220.0, rq.cy() - 11.0, 164.0, 22.0);
+        l.ui.slider(slider, value, None, label, slide);
+        if let Some(s) = l.ui.out.spots.last_mut() {
+            s.detail = tr("Shadow").into();
+        }
+        l.ui.right(&text, rect(rq.right() - 50.0, rq.y, 50.0, rq.h), 12.0, 400, c.dim);
+    }
+}
 
 fn accent(l: &mut List) {
     let st = l.ui.st;

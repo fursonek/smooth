@@ -8,7 +8,7 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shadow, Shape, Thumbs};
 use smooth_core::color::Color;
 use smooth_core::config::{Backing, Edge, Island};
 use smooth_core::{rect, Rect};
@@ -310,12 +310,9 @@ impl Overlay {
         }
         Ok(o)
     }
-    fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
-            1.0
-        } else {
-            0.55
-        }
+    fn shadow(st: &State) -> Shadow {
+        let (strength, size, offset) = st.cfg.look.shadow_values();
+        Shadow { strength: (if st.pal.dark { 1.0 } else { 0.55 }) * strength.clamp(0.0, 1.0), size, offset }
     }
     fn glow(st: &State) -> Color {
         st.pal.accent.alpha(0.55)

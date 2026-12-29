@@ -79,6 +79,7 @@ choice!(
     DateShows { Day, Windows, Full, Off }
 );
 choice!(Glass { Live, Wallpaper, Solid });
+choice!(Shadow { Normal, Subtle, Off, Custom });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -265,6 +266,13 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    pub shadow: Shadow,
+    /// 0.0 (off) – 1.0 (full), used when `shadow` is `Custom`.
+    pub shadow_strength: f32,
+    /// 8.0 – 64.0 logical pixels (spread and softness), used when `shadow` is `Custom`.
+    pub shadow_size: f32,
+    /// 0.0 – 16.0 logical pixels (downward offset), used when `shadow` is `Custom`.
+    pub shadow_offset: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -665,12 +673,32 @@ impl Default for General {
         }
     }
 }
+impl Look {
+    pub const SHADOW_SIZE_MIN: f32 = 8.0;
+    pub const SHADOW_SIZE_MAX: f32 = 64.0;
+    pub const SHADOW_OFFSET_MAX: f32 = 16.0;
+
+    /// Effective `(strength, size, offset)` for the active shadow preset.
+    pub fn shadow_values(&self) -> (f32, f32, f32) {
+        match self.shadow {
+            Shadow::Off => (0.0, self.shadow_size, self.shadow_offset),
+            Shadow::Subtle => (0.45, 22.0, 4.0),
+            Shadow::Normal => (1.0, 34.0, 6.0),
+            Shadow::Custom => (self.shadow_strength, self.shadow_size, self.shadow_offset),
+        }
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            shadow: Shadow::Normal,
+            shadow_strength: 1.0,
+            shadow_size: 34.0,
+            shadow_offset: 6.0,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
@@ -835,6 +863,9 @@ impl Config {
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.shadow_strength = if self.look.shadow_strength.is_finite() { self.look.shadow_strength.clamp(0.0, 1.0) } else { 1.0 };
+        self.look.shadow_size = if self.look.shadow_size.is_finite() { self.look.shadow_size.clamp(Look::SHADOW_SIZE_MIN, Look::SHADOW_SIZE_MAX).round() } else { 34.0 };
+        self.look.shadow_offset = if self.look.shadow_offset.is_finite() { self.look.shadow_offset.clamp(0.0, Look::SHADOW_OFFSET_MAX).round() } else { 6.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -1159,5 +1190,33 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn shadow_is_clamped_and_defaults_to_full() {
+        let d = Config::default().look;
+        assert_eq!(d.shadow, Shadow::Normal);
+        assert_eq!(d.shadow_values(), (1.0, 34.0, 6.0));
+        let off = Config::parse("[look]\nshadow = \"off\"\n").look;
+        assert_eq!(off.shadow, Shadow::Off);
+        assert_eq!(off.shadow_values().0, 0.0);
+        let subtle = Config::parse("[look]\nshadow = \"subtle\"\n").look;
+        assert_eq!(subtle.shadow_values(), (0.45, 22.0, 4.0));
+        let normal = Config::parse("[look]\nshadow = \"normal\"\n").look;
+        assert_eq!(normal.shadow_values(), (1.0, 34.0, 6.0));
+        let custom = Config::parse("[look]\nshadow = \"custom\"\nshadow_strength = 0.72\nshadow_size = 20.4\nshadow_offset = 9.0\n").look;
+        assert_eq!(custom.shadow_values(), (0.72, 20.0, 9.0));
+        let bad = Config::parse("[look]\nshadow = \"nope\"\ntint = 0.5\n").look;
+        assert_eq!((bad.shadow, bad.tint), (Shadow::Normal, 0.5));
+        let old = Config::parse("[look]\nshadow = 0.5\ntint = 0.45\n").look;
+        assert_eq!((old.shadow, old.tint), (Shadow::Normal, 0.45));
+        assert_eq!(Config::parse("[look]\nshadow_strength = -0.5\n").look.shadow_strength, 0.0);
+        assert_eq!(Config::parse("[look]\nshadow_strength = 5.0\n").look.shadow_strength, 1.0);
+        assert_eq!(Config::parse("[look]\nshadow_strength = \"max\"\n").look.shadow_strength, 1.0);
+        assert_eq!(Config::parse("[look]\nshadow_size = 1.0\n").look.shadow_size, 8.0);
+        assert_eq!(Config::parse("[look]\nshadow_size = 120.0\n").look.shadow_size, 64.0);
+        assert_eq!(Config::parse("[look]\nshadow_size = \"wide\"\n").look.shadow_size, 34.0);
+        assert_eq!(Config::parse("[look]\nshadow_offset = -4.0\n").look.shadow_offset, 0.0);
+        assert_eq!(Config::parse("[look]\nshadow_offset = 40.0\n").look.shadow_offset, 16.0);
+        assert_eq!(Config::parse("[look]\nshadow_offset = \"low\"\n").look.shadow_offset, 6.0);
     }
 }
