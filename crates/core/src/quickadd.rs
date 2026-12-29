@@ -390,6 +390,9 @@ pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
 }
 fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
     let mut text = text.to_string();
+    if let Some(w) = say.iter().find(|w| w.today.contains(&"ថ្ងៃនេះ")).filter(|_| text.contains(|c| ('\u{1780}'..='\u{17ff}').contains(&c))) {
+        text = khmer(w, &text);
+    }
     // Somebody may write Chinese and Japanese. What the words of one do not take apart is left for the other.
     let close: Vec<_> = say.iter().filter(|w| w.no_spaces).collect();
     if !close.is_empty() {
@@ -402,7 +405,7 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
     }
     let toks: Vec<&str> = text.split_whitespace().collect();
     // The point of a large Turkish `İ` is a sign of its own when it is small.
-    let low: Vec<String> = toks.iter().map(|t| bare(t).to_lowercase().replace('\u{307}', "")).collect();
+    let low: Vec<String> = toks.iter().map(|t| bare(t).to_lowercase().replace('\u{307}', "").chars().map(digit).collect()).collect();
     let mut day = None;
     let mut minutes = None;
     // The places of the words that make the title.
@@ -524,9 +527,58 @@ fn narrow(text: &str) -> String {
     let one = |c: char| match c {
         '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
         '\u{3000}' => ' ',
-        c => c,
+        c => digit(c),
     };
     text.chars().map(one).collect()
+}
+/// A Khmer digit as an ordinary one.
+fn digit(c: char) -> char {
+    match c {
+        '០'..='៩' => char::from(b'0' + (c as u32 - '០' as u32) as u8),
+        c => c,
+    }
+}
+/// Khmer puts no spaces between words, and its keyboard writes signs there that nobody sees. So a day or a time is set apart
+/// wherever it is, but only when it is said in full: `ថ្ងៃ…` with a name, or `ម៉ោង` and the like with a number.
+fn khmer(w: &Words, text: &str) -> String {
+    let text = text.replace('\u{200b}', "");
+    let days = || [&w.today, &w.tomorrow, &w.after_tomorrow].into_iter().chain(&w.days).flatten().filter(|d| d.starts_with("ថ្ងៃ"));
+    let longest = |all: &mut dyn Iterator<Item = &&'static str>, t: &str| all.filter(|p| t.starts_with(**p)).map(|p| p.len()).max();
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(c) = rest.chars().next() {
+        // "At" goes with it.
+        let at = if rest.starts_with("នៅ") { "នៅ".len() } else { 0 };
+        let tail = &rest[at..];
+        let said = longest(&mut days(), tail).or_else(|| {
+            let label = longest(&mut ["ម៉ោង", "វេលាម៉ោង", "ថ្ងៃទី", "ខែ", "ឆ្នាំ"].iter(), tail)?;
+            tail[label..].trim_start().starts_with(|c| digit(c).is_ascii_digit()).then_some(label)
+        });
+        let Some(end) = said else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        };
+        out.push(' ');
+        out += &rest[..at];
+        out.push(' ');
+        out += &tail[..end];
+        out.push(' ');
+        rest = tail[end..].trim_start();
+        let number = rest.find(|c| !digit(c).is_ascii_digit() && !matches!(c, ':' | '.')).unwrap_or(rest.len());
+        if number > 0 {
+            out.extend(rest[..number].chars().map(digit));
+            out.push(' ');
+            rest = rest[number..].trim_start();
+            // "Half past" and the part of the day.
+            while let Some(n) = longest(&mut w.half.iter().chain(&w.am).chain(&w.pm), rest) {
+                out += &rest[..n];
+                out.push(' ');
+                rest = rest[n..].trim_start();
+            }
+        }
+    }
+    out
 }
 /// `timer 25`, `minutnik 1h 30m`, `10分タイマー` → seconds. The word may be of any language, nothing else is written like this.
 pub fn timer(text: &str) -> Option<i64> {
@@ -603,7 +655,7 @@ fn length(say: Say, text: &str) -> Option<i64> {
         } else if matches!(c, '.' | ',') && !num.is_empty() && unit.is_empty() {
             // "1.5h", or "2,5 min" the way it is written in Polish.
             num.push(c);
-        } else if c.is_alphabetic() {
+        } else if c.is_alphabetic() || ('\u{17c9}'..='\u{17d3}').contains(&c) {
             unit.push(c);
         } else if !c.is_whitespace() && !num.is_empty() && unit.is_empty() {
             // "5-10 min" is not 510 of them.
@@ -753,6 +805,16 @@ mod tests {
             ("vi", "Nha sĩ ngày mai lúc 15h30", "Nha sĩ", 1, Some(930)),
             ("vi", "Ăn trưa thứ bảy 12 giờ", "Ăn trưa", 2, Some(720)),
             ("vi", "Họp 3 giờ chiều", "Họp", 0, Some(900)),
+            ("km", "ពេទ្យធ្មេញ ថ្ងៃស្អែក ម៉ោង 3 រសៀល", "ពេទ្យធ្មេញ", 1, Some(900)),
+            ("km", "ពេទ្យធ្មេញថ្ងៃស្អែកម៉ោង៣រសៀល", "ពេទ្យធ្មេញ", 1, Some(900)),
+            ("km", "ពេទ្យធ្មេញ\u{200b}នៅ\u{200b}ថ្ងៃ\u{200b}ស្អែក\u{200b}ម៉ោង\u{200b}៣:៣០\u{200b}រសៀល", "ពេទ្យធ្មេញ", 1, Some(930)),
+            ("km", "ប្រជុំ នៅម៉ោង ៩ ព្រឹក", "ប្រជុំ", 0, Some(540)),
+            ("km", "ប្រជុំម៉ោង 9 កន្លះ", "ប្រជុំ", 0, Some(570)),
+            ("km", "ថ្ងៃសៅរ៍ ម៉ោង 7 យប់ មើលកុន", "មើលកុន", 2, Some(1140)),
+            ("km", "ខានស្អែក ទូរស័ព្ទទៅម៉ាក់", "ទូរស័ព្ទទៅម៉ាក់", 2, None),
+            ("km", "ពេទ្យធ្មេញថ្ងៃទី៥ខែមករា", "ពេទ្យធ្មេញ", 12, None),
+            ("km", "ទិញ ៣ កេស", "ទិញ ៣ កេស", 0, None),
+            ("km", "សម្រាក 2 ម៉ោង", "សម្រាក 2 ម៉ោង", 0, None),
             ("ko", "내일 오후 3시 치과", "치과", 1, Some(900)),
             ("ko", "토요일 12시 30분 점심", "점심", 2, Some(750)),
             ("ko", "내일 15:30에 치과", "치과", 1, Some(930)),
@@ -775,6 +837,10 @@ mod tests {
             (got != (*title, *ahead, *time)).then(|| format!("{code}: {text} -> {got:?}"))
         });
         assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
+    }
+    #[test]
+    fn a_timer_in_khmer() {
+        assert_eq!(["កំណត់ម៉ោង 10", "កំណត់ម៉ោង ១០", "កំណត់ម៉ោង 1 ម៉ោង 30 នាទី"].map(timer), [Some(600), Some(600), Some(5400)]);
     }
     #[test]
     fn signs_around_a_day_and_a_time() {

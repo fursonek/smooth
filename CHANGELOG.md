@@ -11,6 +11,8 @@ Not released yet. This is what is in so far; more is on its way.
 
 - Any island can lie anywhere on the screen. Pull it off the bar and drop it where you like; its panel opens next to it. Push it back into the
   bar, or choose "Put all islands back" in the menu of the bar, and it is where it was.
+- Smooth speaks Khmer, and draws Khmer letters everywhere in a typeface of its own, Kantumruy Pro. "ពេទ្យធ្មេញ ថ្ងៃស្អែក ម៉ោង ៣ រសៀល" adds an event,
+  with or without the spaces.
 - The settings have a search field, and what stood on long pages has pages of its own.
 - Settings can be kept in a file and loaded from one, under Settings → Privacy. A change you make to `config.toml` yourself is taken over at
   once.
