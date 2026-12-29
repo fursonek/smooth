@@ -63,6 +63,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Only(_)
             | Act::RestartExplorer
             | Act::Keyboard(_)
+            | Act::Sticky(crate::sticky::Ask::HideAll)
     )
 }
 
@@ -313,6 +314,10 @@ impl App {
                 }
             }
             Act::CloseWindow(h) => self.close_window(h),
+            Act::Sticky(a) => {
+                self.close(false);
+                self.stickies.ask(a);
+            }
 
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {

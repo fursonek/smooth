@@ -16,6 +16,7 @@ mod render;
 mod search;
 mod start;
 mod state;
+mod sticky;
 mod surface;
 mod take;
 mod ui;

@@ -448,6 +448,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Weather
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-sticky" => What::Menu(Menu::Stickies),
         "menu-recent" => {
             let files = [r"C:\Work\Garden.txt", r"C:\One\Letter.txt", r"C:\Two\Letter.txt"].map(String::from).to_vec();
             st.jumps = vec![smooth_core::jumps::Group { title: tr("Recent").into(), jumps: smooth_core::jumps::documents(files) }];
@@ -943,7 +944,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::StickyNotes];
     cfg.bar.right = vec![Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
@@ -1014,6 +1015,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
     }
     st.left_out = vec![("MSEdge".into(), Aside::ClickThrough), ("Notes".into(), Aside::Asked)];
+    for (id, text, shown) in [(1, "Groceries\nMilk, eggs", true), (2, "Call the harbour office before ten", false), (3, "", true)] {
+        crate::sticky::lock(&st.stickies).0.push(smooth_core::sticky::Sticky { id, text: text.into(), shown, ..Default::default() });
+    }
     st.active = 21;
     st.opened = st.wins.iter().map(|w| w.hwnd).collect();
     st.attention.insert(61);

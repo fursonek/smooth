@@ -37,6 +37,7 @@ pub mod secrets;
 pub mod start;
 pub mod stash;
 pub mod stats;
+pub mod sticky;
 pub mod store;
 pub mod tasks;
 pub mod toast;

@@ -1,6 +1,7 @@
 //! Right-click menus.
 use crate::search;
 use crate::state::*;
+use crate::sticky::Ask;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
@@ -26,6 +27,8 @@ const QUESTION: char = ' ';
 /// And one below it that says more.
 const NOTE: char = '\u{1}';
 const NOTE_H: f32 = 22.0;
+/// How many sticky notes the menu names.
+const NOTES: usize = 12;
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
 
@@ -176,6 +179,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
             }
             v.extend([
+                i(g::STICKY, tr("Sticky notes"), Act::Open(What::Menu(Menu::Stickies))),
+                None,
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 None,
@@ -184,6 +189,27 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            v
+        }
+        Menu::Stickies => {
+            let notes = crate::sticky::lock(&st.stickies);
+            let mut v = vec![i(g::ADD, tr("New sticky note"), Act::Sticky(Ask::New))];
+            if notes.0.is_empty() {
+                return v;
+            }
+            v.push(None);
+            // The newest first. The tick says which are on the desktop.
+            v.extend(notes.0.iter().rev().take(NOTES).map(|n| {
+                let title = n.title().unwrap_or(tr("Empty note").into());
+                i(if n.shown { g::CHECK } else { NONE }, &title, Act::Sticky(Ask::Show(n.id)))
+            }));
+            v.push(None);
+            if notes.0.iter().any(|n| !n.shown) {
+                v.push(i(g::STICKY, tr("Show all notes"), Act::Sticky(Ask::ShowAll)));
+            }
+            if notes.0.iter().any(|n| n.shown) {
+                v.push(i(g::CLOSE, tr("Put all notes away"), Act::Sticky(Ask::HideAll)));
+            }
             v
         }
         Menu::Language => {
