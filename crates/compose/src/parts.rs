@@ -1,9 +1,10 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, single, span, ui_color};
-use crate::painter::TextStyle;
-use smooth_motion::Spring;
+use crate::glass::{drive, fade, go, go_at, put, single, span, ui_color};
+use crate::painter::{Align, TextStyle};
+use crate::play::light;
+use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
@@ -387,4 +388,427 @@ impl Lens {
         a.SetDuration(span(time.max(Duration::from_millis(1))))?;
         self.props.StartAnimation(h!("k"), &a)
     }
+}
+
+/// Visual palette for the inline GPU volume ribbon and its floating level capsule.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RibbonStyle {
+    pub accent: Color,
+    pub solid: Color,
+    pub text: Color,
+    pub dim: Color,
+    pub rim: Color,
+    pub dark: bool,
+}
+
+const RIBBON_BAR_H: f32 = 4.5;
+const RIBBON_SCRIM_H: f32 = 7.0;
+const RIBBON_SCRIM_PAD: f32 = 2.5;
+const RIBBON_BEAD_D: f32 = 5.6;
+const RIBBON_GLOW_D: f32 = 14.0;
+const CHIP_W: f32 = 62.0;
+const CHIP_H: f32 = 23.0;
+const CHIP_GAP: f32 = 6.0;
+const CHIP_DRIFT: f32 = 7.0;
+
+/// Snappy springs tuned independently of Calm mode so wheel feedback feels instant and fluid.
+const RIBBON_VALUE_SPRING: Spring = Spring::new(34.0, 0.84);
+const RIBBON_MORPH_SPRING: Spring = Spring::new(36.0, 0.78);
+const RIBBON_EDGE_SPRING: Spring = Spring::new(38.0, 0.54);
+const RIBBON_BEAD_SPRING: Spring = Spring::new(32.0, 0.56);
+
+fn ease_out(c: &Compositor) -> Result<CubicBezierEasingFunction> {
+    c.CreateCubicBezierEasingFunction(v2(0.16, 1.0), v2(0.3, 1.0))
+}
+fn ease_in(c: &Compositor) -> Result<CubicBezierEasingFunction> {
+    c.CreateCubicBezierEasingFunction(v2(0.4, 0.0), v2(0.8, 1.0))
+}
+
+fn anim_to(o: &impl Interface, name: &HSTRING, to: f32, time: Duration, ease: CubicBezierEasingFunction) -> Result<()> {
+    let o: CompositionObject = o.cast()?;
+    if time.is_zero() {
+        return put(&o, name, to);
+    }
+    let a = o.Compositor()?.CreateScalarKeyFrameAnimation()?;
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &ease)?;
+    a.SetDuration(span(time))?;
+    o.StartAnimation(name, &a)
+}
+
+/// GPU-composited volume ribbon riding along the bottom of the media pill with a magnetic
+/// floating percentage capsule driven by the same compositor spring.
+pub struct VolRibbon {
+    /// Mounted inside the pill's clipped content container.
+    pub ribbon: ContainerVisual,
+    /// Mounted inside the pill's unclipped above container.
+    pub chip: ContainerVisual,
+    props: CompositionPropertySet,
+    value: Animated,
+    bar: ContainerVisual,
+    scrim_shape: CompositionSpriteShape,
+    track_shape: CompositionSpriteShape,
+    fill_shape: CompositionSpriteShape,
+    glow: SpriteVisual,
+    bead: ShapeVisual,
+    bead_shape: CompositionSpriteShape,
+    chip_layer: Layer,
+    chip_key: Option<(i32, char, Color, bool)>,
+    style: RibbonStyle,
+    scale: f32,
+    pill_w: f32,
+    pill_h: f32,
+    span_x0: f32,
+    span_x1: f32,
+    chip_above: bool,
+    shown: bool,
+}
+
+impl VolRibbon {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(gfx: &Rc<Gfx>, pill_w: f32, pill_h: f32, span_x0: f32, span_x1: f32, scale: f32, chip_above: bool, style: RibbonStyle) -> Result<VolRibbon> {
+        let c = &gfx.compositor;
+        let k = scale;
+        let cy = (pill_h - 3.5) * k;
+        let x0 = span_x0 * k;
+        let pw = pill_w * k;
+        let track_w = (span_x1 - span_x0).max(24.0) * k;
+        let center_x = ((span_x0 + span_x1) * 0.5) * k;
+        let bar_h = RIBBON_BAR_H * k;
+        let bar_r = bar_h / 2.0;
+        let scrim_h = RIBBON_SCRIM_H * k;
+        let scrim_r = scrim_h / 2.0;
+        let scrim_pad = RIBBON_SCRIM_PAD * k;
+        let bead_d = RIBBON_BEAD_D * k;
+        let bead_r = bead_d / 2.0;
+        let glow_d = RIBBON_GLOW_D * k;
+        let glow_r = glow_d / 2.0;
+        let chip_w = CHIP_W * k;
+        let chip_h = CHIP_H * k;
+
+        let props = c.CreatePropertySet()?;
+        props.InsertScalar(h!("v"), 0.0)?;
+        props.InsertScalar(h!("x0"), x0)?;
+        props.InsertScalar(h!("w"), track_w)?;
+        props.InsertScalar(h!("pw"), pw)?;
+        props.InsertScalar(h!("nudge"), 0.0)?;
+
+        let ribbon = c.CreateContainerVisual()?;
+        ribbon.SetSize(v2(pw, pill_h * k))?;
+        ribbon.SetOpacity(0.0)?;
+
+        let scrim_vis = c.CreateShapeVisual()?;
+        scrim_vis.SetSize(v2(pw, pill_h * k))?;
+        let scrim_geo = c.CreateRoundedRectangleGeometry()?;
+        scrim_geo.SetOffset(v2(x0 - scrim_pad, cy - scrim_h / 2.0))?;
+        scrim_geo.SetSize(v2(track_w + scrim_pad * 2.0, scrim_h))?;
+        scrim_geo.SetCornerRadius(v2(scrim_r, scrim_r))?;
+        let scrim_off = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector2(p.x0 - {scrim_pad}, {})", cy - scrim_h / 2.0)))?;
+        scrim_off.SetReferenceParameter(h!("p"), &props)?;
+        scrim_geo.StartAnimation(h!("Offset"), &scrim_off)?;
+        let scrim_sz = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector2(p.w + {}, {scrim_h})", scrim_pad * 2.0)))?;
+        scrim_sz.SetReferenceParameter(h!("p"), &props)?;
+        scrim_geo.StartAnimation(h!("Size"), &scrim_sz)?;
+        let scrim_shape = c.CreateSpriteShapeWithGeometry(&scrim_geo)?;
+        scrim_vis.Shapes()?.Append(&scrim_shape)?;
+        ribbon.Children()?.InsertAtTop(&scrim_vis)?;
+
+        let bar = c.CreateContainerVisual()?;
+        bar.SetSize(v2(pw, pill_h * k))?;
+        bar.SetCenterPoint(v3(center_x, cy))?;
+        bar.SetScale(Vector3 { X: 1.0, Y: 0.45, Z: 1.0 })?;
+        ribbon.Children()?.InsertAtTop(&bar)?;
+
+        let track_vis = c.CreateShapeVisual()?;
+        track_vis.SetSize(v2(pw, pill_h * k))?;
+        let track_geo = c.CreateRoundedRectangleGeometry()?;
+        track_geo.SetOffset(v2(x0, cy - bar_h / 2.0))?;
+        track_geo.SetSize(v2(track_w, bar_h))?;
+        track_geo.SetCornerRadius(v2(bar_r, bar_r))?;
+        let track_off = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector2(p.x0, {})", cy - bar_h / 2.0)))?;
+        track_off.SetReferenceParameter(h!("p"), &props)?;
+        track_geo.StartAnimation(h!("Offset"), &track_off)?;
+        let track_sz = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector2(p.w, {bar_h})")))?;
+        track_sz.SetReferenceParameter(h!("p"), &props)?;
+        track_geo.StartAnimation(h!("Size"), &track_sz)?;
+        let track_shape = c.CreateSpriteShapeWithGeometry(&track_geo)?;
+        track_vis.Shapes()?.Append(&track_shape)?;
+        bar.Children()?.InsertAtTop(&track_vis)?;
+
+        let fill_vis = c.CreateShapeVisual()?;
+        fill_vis.SetSize(v2(pw, pill_h * k))?;
+        let fill_geo = c.CreateRoundedRectangleGeometry()?;
+        fill_geo.SetOffset(v2(x0, cy - bar_h / 2.0))?;
+        fill_geo.SetSize(v2(0.0, bar_h))?;
+        fill_geo.SetCornerRadius(v2(bar_r, bar_r))?;
+        let fill_off = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector2(p.x0, {})", cy - bar_h / 2.0)))?;
+        fill_off.SetReferenceParameter(h!("p"), &props)?;
+        fill_geo.StartAnimation(h!("Offset"), &fill_off)?;
+        let fill_expr = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector2(Clamp(p.w * p.v, 0, p.w), {bar_h})")))?;
+        fill_expr.SetReferenceParameter(h!("p"), &props)?;
+        fill_geo.StartAnimation(h!("Size"), &fill_expr)?;
+        let fill_shape = c.CreateSpriteShapeWithGeometry(&fill_geo)?;
+        fill_vis.Shapes()?.Append(&fill_shape)?;
+        bar.Children()?.InsertAtTop(&fill_vis)?;
+
+        let glow = c.CreateSpriteVisual()?;
+        glow.SetSize(v2(glow_d, glow_d))?;
+        glow.SetCenterPoint(v3(glow_r, glow_r))?;
+        glow.SetScale(Vector3 { X: 0.0, Y: 0.0, Z: 1.0 })?;
+        let glow_expr = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(p.x0 + Clamp(p.w * p.v, 0, p.w) - {glow_r}, {}, 0)", cy - glow_r)))?;
+        glow_expr.SetReferenceParameter(h!("p"), &props)?;
+        glow.StartAnimation(h!("Offset"), &glow_expr)?;
+        bar.Children()?.InsertAtTop(&glow)?;
+
+        let bead = c.CreateShapeVisual()?;
+        bead.SetSize(v2(bead_d, bead_d))?;
+        bead.SetCenterPoint(v3(bead_r, bead_r))?;
+        bead.SetScale(Vector3 { X: 0.0, Y: 0.0, Z: 1.0 })?;
+        let bead_geo = c.CreateEllipseGeometry()?;
+        bead_geo.SetCenter(v2(bead_r, bead_r))?;
+        bead_geo.SetRadius(v2(bead_r, bead_r))?;
+        let bead_shape = c.CreateSpriteShapeWithGeometry(&bead_geo)?;
+        bead.Shapes()?.Append(&bead_shape)?;
+        let bead_expr = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(p.x0 + Clamp(p.w * p.v, 0, p.w) - {bead_r}, {}, 0)", cy - bead_r)))?;
+        bead_expr.SetReferenceParameter(h!("p"), &props)?;
+        bead.StartAnimation(h!("Offset"), &bead_expr)?;
+        bar.Children()?.InsertAtTop(&bead)?;
+
+        let chip = c.CreateContainerVisual()?;
+        chip.SetSize(v2(chip_w, chip_h))?;
+        chip.SetCenterPoint(v3(chip_w / 2.0, chip_h / 2.0))?;
+        chip.SetOpacity(0.0)?;
+        chip.SetScale(Vector3 { X: 0.86, Y: 0.86, Z: 1.0 })?;
+        let rest_y = chip_rest_y(pill_h, chip_above, k);
+        let drift = if chip_above { CHIP_DRIFT * k } else { -CHIP_DRIFT * k };
+        chip.SetOffset(v3(0.0, rest_y + drift))?;
+        let chip_x_expr = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Clamp(p.x0 + p.w * p.v - {}, 0, Max(0, p.pw - {chip_w})) + p.nudge", chip_w / 2.0)))?;
+        chip_x_expr.SetReferenceParameter(h!("p"), &props)?;
+        chip.StartAnimation(h!("Offset.X"), &chip_x_expr)?;
+
+        let chip_layer = gfx.layer()?;
+        let shadow = c.CreateDropShadow()?;
+        shadow.SetMask(chip_layer.brush())?;
+        shadow.SetBlurRadius(11.0 * k)?;
+        shadow.SetOffset(v3(0.0, 3.0 * k))?;
+        shadow.SetOpacity(if style.dark { 0.42 } else { 0.24 })?;
+        chip_layer.visual.SetShadow(&shadow)?;
+        chip.Children()?.InsertAtTop(&chip_layer.visual)?;
+
+        let mut r = VolRibbon {
+            ribbon,
+            chip,
+            props,
+            value: Animated::new(0.0),
+            bar,
+            scrim_shape,
+            track_shape,
+            fill_shape,
+            glow,
+            bead,
+            bead_shape,
+            chip_layer,
+            chip_key: None,
+            style,
+            scale: k,
+            pill_w,
+            pill_h,
+            span_x0,
+            span_x1,
+            chip_above,
+            shown: false,
+        };
+        r.apply_style(c, style)?;
+        Ok(r)
+    }
+
+    fn apply_style(&mut self, c: &Compositor, style: RibbonStyle) -> Result<()> {
+        self.style = style;
+        let scrim = style.solid.alpha(if style.dark { 0.80 } else { 0.86 });
+        let track = if style.dark { Color::WHITE.alpha(0.20) } else { Color::BLACK.alpha(0.14) };
+        let bead_col = if style.dark { Color::WHITE.alpha(0.96) } else { Color::WHITE };
+        self.scrim_shape.SetFillBrush(&c.CreateColorBrushWithColor(ui_color(scrim))?)?;
+        self.track_shape.SetFillBrush(&c.CreateColorBrushWithColor(ui_color(track))?)?;
+        self.fill_shape.SetFillBrush(&c.CreateColorBrushWithColor(ui_color(style.accent))?)?;
+        self.glow.SetBrush(&light(c, style.accent.alpha(if style.dark { 0.56 } else { 0.40 }))?)?;
+        self.bead_shape.SetFillBrush(&c.CreateColorBrushWithColor(ui_color(bead_col))?)?;
+        if !style.dark {
+            self.bead_shape.SetStrokeBrush(&c.CreateColorBrushWithColor(ui_color(style.accent.alpha(0.55)))?)?;
+            self.bead_shape.SetStrokeThickness(1.0 * self.scale)?;
+        } else {
+            self.bead_shape.SetStrokeThickness(0.0)?;
+        }
+        Ok(())
+    }
+
+    /// Resize smoothly whenever the media pill expands or collapses (for example on hover keys).
+    pub fn layout(&mut self, pill_w: f32, pill_h: f32, span_x0: f32, span_x1: f32, chip_above: bool, spring: Option<Spring>) -> Result<()> {
+        if (self.pill_w - pill_w).abs() < 0.25 && (self.pill_h - pill_h).abs() < 0.25 && (self.span_x0 - span_x0).abs() < 0.25 && (self.span_x1 - span_x1).abs() < 0.25 && self.chip_above == chip_above
+        {
+            return Ok(());
+        }
+        self.pill_w = pill_w;
+        self.pill_h = pill_h;
+        self.span_x0 = span_x0;
+        self.span_x1 = span_x1;
+        self.chip_above = chip_above;
+        let k = self.scale;
+        let pw = pill_w * k;
+        let x0 = span_x0 * k;
+        let track_w = (span_x1 - span_x0).max(24.0) * k;
+        let center_x = ((span_x0 + span_x1) * 0.5) * k;
+        let cy = (pill_h - 3.5) * k;
+        self.ribbon.SetSize(v2(pw, pill_h * k))?;
+        self.bar.SetSize(v2(pw, pill_h * k))?;
+        self.bar.SetCenterPoint(v3(center_x, cy))?;
+        let follow = spring.filter(|_| self.shown);
+        match follow {
+            Some(s) => {
+                go(&self.props, h!("x0"), None, x0, Some(s), Duration::ZERO)?;
+                go(&self.props, h!("w"), None, track_w, Some(s), Duration::ZERO)?;
+                go(&self.props, h!("pw"), None, pw, Some(s), Duration::ZERO)?;
+            }
+            None => {
+                self.props.InsertScalar(h!("x0"), x0)?;
+                self.props.InsertScalar(h!("w"), track_w)?;
+                self.props.InsertScalar(h!("pw"), pw)?;
+                put(&self.props, h!("x0"), x0)?;
+                put(&self.props, h!("w"), track_w)?;
+                put(&self.props, h!("pw"), pw)?;
+            }
+        }
+        let rest_y = chip_rest_y(pill_h, chip_above, k);
+        let drift = if chip_above { CHIP_DRIFT * k } else { -CHIP_DRIFT * k };
+        go(&self.chip, h!("Offset.Y"), None, if self.shown { rest_y } else { rest_y + drift }, follow, Duration::ZERO)
+    }
+
+    /// Show or retarget the ribbon and magnetic capsule. `bump`: `1` up, `-1` down, `0` silent sync.
+    pub fn show(&mut self, gfx: &Rc<Gfx>, v: f32, glyph: char, style: RibbonStyle, reduced: bool, bump: i32, edge_hit: i32) -> Result<()> {
+        let v = v.clamp(0.0, 1.0);
+        let c = gfx.compositor.clone();
+        if self.style != style {
+            self.apply_style(&c, style)?;
+        }
+        let pct = (v * 100.0).round() as i32;
+        if self.chip_key != Some((pct, glyph, style.accent, style.dark)) || self.chip_layer.stale() {
+            paint_chip(&self.chip_layer, self.scale, pct, glyph, style)?;
+            self.chip_key = Some((pct, glyph, style.accent, style.dark));
+        }
+
+        let now = Instant::now();
+        let was_shown = self.shown;
+        self.shown = true;
+        let k = self.scale;
+        let rest_y = chip_rest_y(self.pill_h, self.chip_above, k);
+        let val_spring = (!reduced && was_shown).then_some(RIBBON_VALUE_SPRING);
+
+        // First appearance snaps the fill to the true level so it never sweeps from 0% unnecessarily.
+        if !was_shown || reduced {
+            self.value = Animated::new(v);
+            self.props.InsertScalar(h!("v"), v)?;
+            put(&self.props, h!("v"), v)?;
+        } else {
+            drive(&c, &self.props, h!("v"), &mut self.value, v, val_spring, now)?;
+        }
+
+        let bead_target = if v > 0.004 { 1.0 } else { 0.0 };
+        if !was_shown {
+            if reduced {
+                put(&self.ribbon, h!("Opacity"), 1.0)?;
+                put(&self.bar, h!("Scale.Y"), 1.0)?;
+                put(&self.chip, h!("Opacity"), 1.0)?;
+                put(&self.chip, h!("Offset.Y"), rest_y)?;
+                for s in [h!("Scale.X"), h!("Scale.Y")] {
+                    put(&self.chip, s, 1.0)?;
+                    put(&self.bead, s, bead_target)?;
+                    put(&self.glow, s, bead_target)?;
+                }
+            } else {
+                let drift = if self.chip_above { CHIP_DRIFT * k } else { -CHIP_DRIFT * k };
+                anim_to(&self.ribbon, h!("Opacity"), 1.0, Duration::from_millis(95), ease_out(&c)?)?;
+                go(&self.bar, h!("Scale.Y"), Some(0.45), 1.0, Some(RIBBON_MORPH_SPRING), Duration::ZERO)?;
+                anim_to(&self.chip, h!("Opacity"), 1.0, Duration::from_millis(110), ease_out(&c)?)?;
+                go(&self.chip, h!("Offset.Y"), Some(rest_y + drift), rest_y, Some(RIBBON_MORPH_SPRING), Duration::ZERO)?;
+                for s in [h!("Scale.X"), h!("Scale.Y")] {
+                    go(&self.chip, s, Some(0.86), 1.0, Some(RIBBON_MORPH_SPRING), Duration::ZERO)?;
+                    go(&self.bead, s, Some(0.25 * bead_target), bead_target, Some(RIBBON_MORPH_SPRING), Duration::ZERO)?;
+                    go(&self.glow, s, Some(0.25 * bead_target), bead_target, Some(RIBBON_MORPH_SPRING), Duration::ZERO)?;
+                }
+            }
+        } else if !reduced {
+            let pop = (bump != 0 && bead_target > 0.5).then_some(3.8);
+            for s in [h!("Scale.X"), h!("Scale.Y")] {
+                go_at(&self.bead, s, None, bead_target, Some(RIBBON_BEAD_SPRING), Duration::ZERO, pop)?;
+                go_at(&self.glow, s, None, bead_target, Some(RIBBON_BEAD_SPRING), Duration::ZERO, pop.map(|p| p * 0.7))?;
+            }
+            if bump != 0 {
+                for s in [h!("Scale.X"), h!("Scale.Y")] {
+                    go_at(&self.chip, s, None, 1.0, Some(RIBBON_BEAD_SPRING), Duration::ZERO, Some(1.1))?;
+                }
+            }
+        } else {
+            for s in [h!("Scale.X"), h!("Scale.Y")] {
+                put(&self.bead, s, bead_target)?;
+                put(&self.glow, s, bead_target)?;
+            }
+        }
+
+        if edge_hit != 0 && !reduced {
+            let kick = edge_hit as f32 * 185.0 * k;
+            go_at(&self.props, h!("nudge"), None, 0.0, Some(RIBBON_EDGE_SPRING), Duration::ZERO, Some(kick))?;
+            go_at(&self.bar, h!("Scale.X"), None, 1.0, Some(RIBBON_EDGE_SPRING), Duration::ZERO, Some(0.55))?;
+        }
+        Ok(())
+    }
+
+    pub fn hide(&mut self, reduced: bool) -> Result<()> {
+        if !self.shown {
+            return Ok(());
+        }
+        self.shown = false;
+        let k = self.scale;
+        let rest_y = chip_rest_y(self.pill_h, self.chip_above, k);
+        let drift = if self.chip_above { CHIP_DRIFT * k } else { -CHIP_DRIFT * k };
+        if reduced {
+            put(&self.ribbon, h!("Opacity"), 0.0)?;
+            put(&self.chip, h!("Opacity"), 0.0)?;
+            put(&self.chip, h!("Offset.Y"), rest_y + drift)?;
+            return Ok(());
+        }
+        let c = self.ribbon.Compositor()?;
+        let out = Duration::from_millis(230);
+        anim_to(&self.ribbon, h!("Opacity"), 0.0, out, ease_in(&c)?)?;
+        anim_to(&self.bar, h!("Scale.Y"), 0.45, out, ease_in(&c)?)?;
+        anim_to(&self.chip, h!("Opacity"), 0.0, out, ease_in(&c)?)?;
+        anim_to(&self.chip, h!("Offset.Y"), rest_y + drift, out, ease_in(&c)?)?;
+        for s in [h!("Scale.X"), h!("Scale.Y")] {
+            anim_to(&self.chip, s, 0.88, out, ease_in(&c)?)?;
+        }
+        Ok(())
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+}
+
+fn chip_rest_y(pill_h: f32, above: bool, k: f32) -> f32 {
+    if above {
+        -(CHIP_H + CHIP_GAP) * k
+    } else {
+        (pill_h + CHIP_GAP) * k
+    }
+}
+
+fn paint_chip(layer: &Layer, scale: f32, pct: i32, glyph: char, style: RibbonStyle) -> Result<()> {
+    layer.paint(CHIP_W, CHIP_H, scale, |p| {
+        let a = rect(0.5, 0.5, CHIP_W - 1.0, CHIP_H - 1.0);
+        let r = (CHIP_H - 1.0) / 2.0;
+        p.fill(a, r, style.solid.alpha(if style.dark { 0.88 } else { 0.92 }));
+        p.fill_gradient(a, r, &[(0.0, Color::WHITE.alpha(if style.dark { 0.13 } else { 0.45 })), (0.48, Color::WHITE.alpha(0.0))], false);
+        p.stroke(a, r, 1.0, style.rim.alpha(if style.dark { 0.45 } else { 0.65 }));
+        let icon_col = if pct <= 0 { style.dim } else { style.accent };
+        let text_col = if pct <= 0 { style.dim } else { style.text };
+        p.icon(glyph, rect(6.5, 0.0, 16.0, CHIP_H), 11.5, icon_col);
+        p.text(&format!("{pct}%"), rect(21.5, 0.0, CHIP_W - 28.0, CHIP_H), TextStyle { size: 11.5, weight: 600, color: text_col, align: Align::Center, wrap: false });
+    })
 }

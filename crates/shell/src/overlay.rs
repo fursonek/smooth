@@ -1197,6 +1197,23 @@ impl Overlay {
     pub fn has_wave(&self) -> bool {
         self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())
     }
+    pub fn vol_ribbon_show(&mut self, st: &State, motion: Motion, v: f32, bump: i32, edge_hit: i32) {
+        if !self.side.shows(Island::Pill) || st.pill(self.m.id) != Pill::Media || self.edge.upright() && !st.pill_lies(self.m.id) {
+            return;
+        }
+        let Some((_, s)) = self.bar.iter_mut().find(|(i, _)| *i == Island::Pill) else { return };
+        let (pw, ph) = (s.rect.w, s.rect.h);
+        let _ = s.page.vol_ribbon_show(&self.gfx, st, self.edge, self.scale, pw, ph, motion.reduced, v, bump, edge_hit);
+        if !motion.reduced && bump != 0 {
+            let vel = if bump > 0 { 0.42 } else { -0.34 };
+            let _ = s.glass.pulse(vel, Some(smooth_motion::Spring::new(30.0, 0.62)));
+        }
+    }
+    pub fn vol_ribbon_hide(&mut self, motion: Motion) {
+        if let Some((_, s)) = self.bar.iter_mut().find(|(i, _)| *i == Island::Pill) {
+            s.page.vol_ribbon_hide(motion.reduced);
+        }
+    }
 
     /// Where an island goes to be over the edge of the screen, `pull` pixels to the side. A pill that lies on an upright bar
     /// is deeper than all others.

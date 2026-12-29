@@ -398,6 +398,13 @@ impl Glass {
         self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
+    /// Tactile impulse that kicks the glass scale and springs cleanly back to rest.
+    pub fn pulse(&self, velocity: f32, on: Option<Spring>) -> Result<()> {
+        let Some(s) = on else { return Ok(()) };
+        let r = self.target().rect;
+        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
+        SIDES.iter().try_for_each(|n| go_at(&self.root, n, None, 1.0, Some(s), Duration::ZERO, Some(velocity)))
+    }
     /// Rise towards the pointer by so many pixels; none to lie down again.
     pub fn lift(&self, by: (f32, f32), on: Option<Spring>) -> Result<()> {
         let was = self.lifted.replace(by);

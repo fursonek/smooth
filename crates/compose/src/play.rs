@@ -97,7 +97,7 @@ pub fn dip(v: &Visual, to: (f32, f32), on: Option<Spring>) -> Result<()> {
 }
 
 /// Round light, fading towards its rim.
-fn light(c: &Compositor, col: Color) -> Result<CompositionRadialGradientBrush> {
+pub(crate) fn light(c: &Compositor, col: Color) -> Result<CompositionRadialGradientBrush> {
     let b = c.CreateRadialGradientBrush()?;
     for (at, k) in [(0.0, 1.0), (0.35, 0.62), (0.7, 0.18), (1.0, 0.0)] {
         b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col.alpha(col.a * k)))?)?;

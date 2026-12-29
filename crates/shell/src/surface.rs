@@ -1,10 +1,10 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
-use crate::state::{Act, Field, State, What};
+use crate::state::{Act, Field, Pill, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
+use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, RibbonStyle, Verse, VolRibbon, Wave};
 use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
@@ -470,6 +470,7 @@ pub struct Page {
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Rect, String, Verse)>,
+    vol_ribbon: Option<VolRibbon>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
@@ -506,6 +507,7 @@ impl Page {
             wave: None,
             marquee: None,
             verse: None,
+            vol_ribbon: None,
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
@@ -604,6 +606,23 @@ impl Page {
         self.out = out;
         self.parts(cx, soft)?;
         self.sprites(cx)?;
+        let keeps_ribbon =
+            matches!(w, What::Island(smooth_core::config::Island::Pill)) && cx.st.pill(cx.ctx.monitor) == Pill::Media && !(cx.st.cfg.bar.edge.upright() && !cx.st.pill_lies(cx.ctx.monitor));
+        if keeps_ribbon {
+            let (x0, x1) = self.out.ribbon_span.unwrap_or_else(|| views::bar::media_bar_span(at.w, None, cx.st.rtl));
+            if let Some(vr) = &mut self.vol_ribbon {
+                let above = cx.st.cfg.bar.edge != Edge::Top;
+                vr.layout(at.w, at.h, x0, x1, above, cx.motion.follow())?;
+                if let (Ok(rk), Ok(ak)) = (self.root.Children(), self.above.Children()) {
+                    let _ = rk.Remove(&vr.ribbon);
+                    let _ = rk.InsertAtTop(&vr.ribbon);
+                    let _ = ak.Remove(&vr.chip);
+                    let _ = ak.InsertAtTop(&vr.chip);
+                }
+            }
+        } else {
+            self.drop_vol_ribbon();
+        }
         let (body, day) = (self.body.take(), self.day.take());
         self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
         self.day = self.lay(cx, w, day, self.out.day, Some(cx.st.day), false)?;
@@ -935,6 +954,33 @@ impl Page {
     }
     pub fn has_wave(&self) -> bool {
         self.wave.is_some()
+    }
+    fn drop_vol_ribbon(&mut self) {
+        if let Some(vr) = self.vol_ribbon.take() {
+            let _ = self.root.Children().and_then(|c| c.Remove(&vr.ribbon));
+            let _ = self.above.Children().and_then(|c| c.Remove(&vr.chip));
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn vol_ribbon_show(&mut self, gfx: &Rc<Gfx>, st: &State, edge: Edge, scale: f32, pill_w: f32, pill_h: f32, reduced: bool, v: f32, bump: i32, edge_hit: i32) -> Result<()> {
+        let above = edge != Edge::Top;
+        let (x0, x1) = self.out.ribbon_span.unwrap_or_else(|| views::bar::media_bar_span(pill_w, None, st.rtl));
+        let style = RibbonStyle { accent: views::bar::music_color(st), solid: st.pal.solid, text: st.pal.text, dim: st.pal.dim, rim: st.pal.rim.0, dark: st.pal.dark };
+        if self.vol_ribbon.is_none() {
+            let vr = VolRibbon::new(gfx, pill_w, pill_h, x0, x1, scale, above, style)?;
+            self.root.Children()?.InsertAtTop(&vr.ribbon)?;
+            self.above.Children()?.InsertAtTop(&vr.chip)?;
+            self.vol_ribbon = Some(vr);
+        }
+        let vr = self.vol_ribbon.as_mut().unwrap();
+        vr.layout(pill_w, pill_h, x0, x1, above, (!reduced).then_some(Spring::new(28.0, 0.88)))?;
+        let glyph = if v <= 0.004 { crate::ui::g::MUTE } else { views::bar::loud(v) };
+        vr.show(gfx, v, glyph, style, reduced, bump, edge_hit)
+    }
+    pub fn vol_ribbon_hide(&mut self, reduced: bool) {
+        if let Some(vr) = &mut self.vol_ribbon {
+            let _ = vr.hide(reduced);
+        }
     }
 
     /// What is at a point of the page. Later spots lie on top of earlier ones.
