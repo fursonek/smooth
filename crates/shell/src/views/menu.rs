@@ -155,6 +155,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let does = Act::Set(std::rc::Rc::new(move |c| *c = c.reset(&keys)));
             vec![says(QUESTION, what.into()), says(NOTE, tr("What you pinned, hid or named stays").into()), None, bad(g::RESTART, tr("Reset"), does), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
+        Menu::GlassWarning => vec![
+            says(QUESTION, tr("Liquid Glass uses more GPU & RAM").into()),
+            says(NOTE, tr("Uses a hardware D3D11 shader; blur uses less memory.").into()),
+            None,
+            i(g::SETTINGS, tr("Enable Liquid Glass"), Act::EnableLiquidGlass),
+            i(g::CLOSE, tr("Cancel"), Act::None),
+        ],
         Menu::End(p) => {
             let lost = says(NOTE, tr("What is not saved in it is lost").into());
             vec![says(QUESTION, ending(st, p)), lost, None, bad(g::STOP, tr("End task"), Act::EndProgram(p.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]

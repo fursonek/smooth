@@ -132,6 +132,10 @@ choice!(
     /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
     DateShows { Day, Windows, Full, Off }
 );
+choice!(
+    /// Surface rendering style: classic frosted blur, or hardware-accelerated Liquid Glass.
+    Material { Blur, Glass }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
     /// The thin line around the glass.
@@ -432,6 +436,7 @@ pub struct Switcher {
 #[serde(default)]
 pub struct Look {
     pub theme: Theme,
+    pub material: Material,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
@@ -440,6 +445,22 @@ pub struct Look {
     /// How round the corners of islands and panels are, in per cent. At 0 they are square.
     pub corners: f32,
     pub border: Border,
+    /// Liquid Glass refraction strength (0 – 100).
+    pub glass_refraction: f32,
+    /// Liquid Glass bevel/lens depth in logical pixels (4 – 60).
+    pub glass_depth: f32,
+    /// Liquid Glass chromatic dispersion / RGB split (0 – 100).
+    pub glass_dispersion: f32,
+    /// Liquid Glass frost/diffusion blur radius (0 – 24).
+    pub glass_frost: f32,
+    /// Liquid Glass light direction in degrees (-180 – 180).
+    pub glass_light_angle: f32,
+    /// Liquid Glass specular highlight intensity (0 – 100).
+    pub glass_light_intensity: f32,
+    /// Liquid Glass inner bevel sheen spread (0 – 100).
+    pub glass_splay: f32,
+    /// Liquid Glass border hairline opacity (0 – 100; zero removes it).
+    pub glass_border: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -1092,11 +1113,20 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
+            material: Material::Blur,
             glass: Glass::Live,
             tint: 0.62,
             shadows: 100.0,
             corners: 100.0,
             border: Border::Normal,
+            glass_refraction: 68.0,
+            glass_depth: 38.0,
+            glass_dispersion: 48.0,
+            glass_frost: 0.0,
+            glass_light_angle: -45.0,
+            glass_light_intensity: 54.0,
+            glass_splay: 76.0,
+            glass_border: 0.0,
             accent: String::new(),
             font: String::new(),
             animations: Animations::Windows,
@@ -1398,6 +1428,15 @@ impl Config {
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
         }
+        let clamp = |v: f32, lo: f32, hi: f32, def: f32| if v.is_finite() { v.clamp(lo, hi) } else { def };
+        self.look.glass_refraction = clamp(self.look.glass_refraction, 0.0, 100.0, 68.0);
+        self.look.glass_depth = clamp(self.look.glass_depth, 4.0, 60.0, 38.0);
+        self.look.glass_dispersion = clamp(self.look.glass_dispersion, 0.0, 100.0, 48.0);
+        self.look.glass_frost = clamp(self.look.glass_frost, 0.0, 24.0, 0.0);
+        self.look.glass_light_angle = clamp(self.look.glass_light_angle, -180.0, 180.0, -45.0);
+        self.look.glass_light_intensity = clamp(self.look.glass_light_intensity, 0.0, 100.0, 54.0);
+        self.look.glass_splay = clamp(self.look.glass_splay, 0.0, 100.0, 76.0);
+        self.look.glass_border = clamp(self.look.glass_border, 0.0, 100.0, 0.0);
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }

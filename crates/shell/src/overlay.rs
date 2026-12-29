@@ -9,9 +9,9 @@ use crate::win;
 use smooth_compose::painter::Shared;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Liquid, Shape, Thumbs};
 use smooth_core::color::Color;
-use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
+use smooth_core::config::{Backing, Corner, Edge, Island, Material, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -417,8 +417,22 @@ impl Overlay {
         (x, y, RECT { left, top, right, bottom })
     }
 
+    fn liquid(st: &State) -> Option<Liquid> {
+        let l = &st.cfg.look;
+        (l.material == Material::Glass && st.look.transparency && st.contrast.is_none()).then_some(Liquid {
+            refraction: l.glass_refraction,
+            depth: l.glass_depth,
+            dispersion: l.glass_dispersion,
+            frost: l.glass_frost,
+            light_angle: l.glass_light_angle,
+            light_intensity: l.glass_light_intensity,
+            splay: l.glass_splay,
+            border: l.glass_border,
+        })
+    }
+
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
-    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>, raw_wall: Option<&Rc<Bitmap>>) -> Result<()> {
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
             Some(b) => {
@@ -431,7 +445,9 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.edge.inward(-1.0))?;
+        let liquid = if solid { None } else { Self::liquid(st) };
+        let raw = liquid.and_then(|_| raw_wall.cloned());
+        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.edge.inward(-1.0))?.with_liquid(liquid, raw, st.pal.dark);
         self.feel(st)?;
         let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -447,6 +463,58 @@ impl Overlay {
             self.bars.Children()?.Remove(&l.visual)?;
         }
         done.and(self.touch.tint(Self::glow(st)))
+    }
+
+    /// Capture regions for live Liquid Glass (`[bar, open panels]`).
+    pub fn live_glass_areas(&self) -> crate::jobs::GlassAreas {
+        let room = 3.0 + self.style.liquid.map_or(0.0, |l| l.frost * self.scale);
+        let screen = (self.m.w, self.m.h);
+        if self.style.liquid.is_none() || self.side == Side::Gone {
+            return [None, None];
+        }
+        let bar = smooth_core::live::around(
+            self.bar.iter().filter(|(_, s)| s.glass.visible()).map(|(_, s)| {
+                let r = s.rect;
+                rect(r.x * self.scale, r.y * self.scale, r.w * self.scale, r.h * self.scale)
+            }),
+            room,
+            screen,
+        );
+        let pop = smooth_core::live::around(
+            [&self.pop, &self.sheet, &self.menu, &self.note].into_iter().flatten().filter(|s| s.glass.visible()).map(|s| {
+                let r = s.rect;
+                rect(r.x * self.scale, r.y * self.scale, r.w * self.scale, r.h * self.scale)
+            }),
+            room + 8.0 * self.scale,
+            screen,
+        );
+        [bar, pop]
+    }
+
+    pub fn refresh_raw_wall(&mut self, wall: &Rc<Bitmap>) {
+        if self.style.liquid.is_none() {
+            return;
+        }
+        self.style.raw_wall = Some(wall.clone());
+        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip].into_iter().flatten()) {
+            let _ = s.glass.update_raw_wall(wall.clone());
+        }
+        if let Some(b) = &self.band {
+            let _ = b.update_raw_wall(wall.clone());
+        }
+    }
+
+    pub fn update_liquid(&mut self, liq: Liquid) {
+        if self.style.liquid.is_none() {
+            return;
+        }
+        self.style.liquid = Some(liq);
+        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip].into_iter().flatten()) {
+            let _ = s.glass.update_liquid(liq);
+        }
+        if let Some(b) = &self.band {
+            let _ = b.update_liquid(liq);
+        }
     }
 
     /// Keep maximised windows off the bar.

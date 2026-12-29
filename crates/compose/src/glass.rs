@@ -4,6 +4,7 @@
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
 use crate::gfx::Gfx;
+use crate::painter::Bitmap;
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -37,6 +38,28 @@ pub enum Backdrop {
     Solid,
 }
 
+/// Liquid Glass optical parameters (adapted from `SaMaili/liquid-glass-renderer`'s
+/// `background-refraction-edge.frag` / `background-all.frag` math).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Liquid {
+    /// Refraction displacement strength, 0–100.
+    pub refraction: f32,
+    /// Bevel/lens depth in logical pixels, 4–60.
+    pub depth: f32,
+    /// Chromatic aberration (RGB split) strength, 0–100.
+    pub dispersion: f32,
+    /// Diffusion blur radius inside the glass, 0–24.
+    pub frost: f32,
+    /// Light direction in degrees, -180–180.
+    pub light_angle: f32,
+    /// Specular rim & caustic intensity, 0–100.
+    pub light_intensity: f32,
+    /// Inner bevel sheen spread, 0–100.
+    pub splay: f32,
+    /// Subtle outer/inner glass border outline opacity, 0–100 (0 removes the border).
+    pub border: f32,
+}
+
 pub struct GlassStyle {
     pub backdrop: Backdrop,
     /// None at all, if nobody wants one.
@@ -44,6 +67,11 @@ pub struct GlassStyle {
     shadow_reach: f32,
     /// How far it falls, and which way.
     shadow_drop: (f32, f32),
+    pub liquid: Option<Liquid>,
+    pub raw_wall: Option<Rc<Bitmap>>,
+    pub scale: f32,
+    pub dark: bool,
+    pub live_mode: bool,
 }
 
 impl GlassStyle {
@@ -64,7 +92,15 @@ impl GlassStyle {
         };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
         let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+        let live_mode = matches!(backdrop, Backdrop::Live);
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop), liquid: None, raw_wall: None, scale, dark: true, live_mode })
+    }
+
+    pub fn with_liquid(mut self, liquid: Option<Liquid>, raw_wall: Option<Rc<Bitmap>>, dark: bool) -> Self {
+        self.liquid = liquid;
+        self.raw_wall = raw_wall;
+        self.dark = dark;
+        self
     }
 }
 
@@ -95,11 +131,22 @@ pub struct Shape {
     pub radius: f32,
 }
 
+struct LiquidCache {
+    params: Liquid,
+    wall: Option<Rc<Bitmap>>,
+    overlay: (f32, f32),
+    scale: f32,
+    dark: bool,
+    bevel_only: bool,
+    last_key: Option<(i32, i32, i32, i32, i32)>,
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
     backdrop: SpriteVisual,
+    gpu_lens: RefCell<Option<crate::liquid_gpu::GpuLens>>,
     tint: SpriteVisual,
     /// Hardly a trace of white, and only while the glass is drawn anew.
     veil: SpriteVisual,
@@ -118,6 +165,7 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    liquid_cache: RefCell<Option<LiquidCache>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -183,6 +231,7 @@ impl Glass {
             root,
             props,
             backdrop,
+            gpu_lens: RefCell::new(None),
             tint,
             veil,
             shadow,
@@ -197,7 +246,113 @@ impl Glass {
             lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            liquid_cache: RefCell::new(None),
         })
+    }
+
+    fn bake_liquid(&self, shape: Shape, force: bool) -> Result<()> {
+        let mut slot = self.liquid_cache.borrow_mut();
+        let Some(cache) = slot.as_mut() else {
+            if let Some(gl) = self.gpu_lens.borrow().as_ref() {
+                gl.visual.SetIsVisible(false)?;
+            }
+            return Ok(());
+        };
+        if shape.rect.w < 4.0 || shape.rect.h < 4.0 {
+            return Ok(());
+        }
+        let Some(wall) = cache.wall.as_ref() else {
+            if let Some(gl) = self.gpu_lens.borrow().as_ref() {
+                gl.visual.SetIsVisible(false)?;
+            }
+            return Ok(());
+        };
+        let key =
+            ((shape.rect.x / 2.0).round() as i32, (shape.rect.y / 2.0).round() as i32, (shape.rect.w / 2.0).round() as i32, (shape.rect.h / 2.0).round() as i32, (shape.radius / 2.0).round() as i32);
+        if !force && cache.last_key == Some(key) {
+            return Ok(());
+        }
+        let goal = self.target().rect;
+        if let Some(gpu) = crate::liquid_gpu::LiquidGpu::shared() {
+            let mut gl_slot = self.gpu_lens.borrow_mut();
+            if gl_slot.is_none() {
+                if let Ok(gl) = crate::liquid_gpu::GpuLens::new(&self.gfx.compositor, gpu, goal.w.round() as u32, goal.h.round() as u32) {
+                    let _ = gl.visual.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?);
+                    let _ = gl.visual.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?);
+                    let _ = self.backdrop.Parent()?.Children()?.InsertAbove(&gl.visual, &self.backdrop);
+                    *gl_slot = Some(gl);
+                }
+            }
+            if let Some(gl) = gl_slot.as_mut() {
+                if gl.render(wall, cache.overlay, shape, (goal.w, goal.h), self.settled(Instant::now()), &cache.params, cache.scale, cache.dark, cache.bevel_only).is_ok() {
+                    let _ = gl.visual.SetIsVisible(true);
+                    cache.last_key = Some(key);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn release_lens(&self) {
+        if let Some(gl) = self.gpu_lens.borrow_mut().take() {
+            let _ = gl.visual.SetIsVisible(false);
+            if let Ok(parent) = gl.visual.Parent() {
+                let _ = parent.Children().and_then(|kids| kids.Remove(&gl.visual));
+            }
+        }
+    }
+
+    pub fn update_raw_wall(&self, wall: Rc<Bitmap>) -> Result<()> {
+        let mut slot = self.liquid_cache.borrow_mut();
+        let Some(cache) = slot.as_mut() else { return Ok(()) };
+        cache.wall = Some(wall);
+        cache.last_key = None;
+        drop(slot);
+        if self.visible() {
+            let cur = self.shape(Instant::now());
+            let _ = self.bake_liquid(cur, true);
+        }
+        Ok(())
+    }
+
+    pub fn update_liquid(&self, params: Liquid) -> Result<()> {
+        let mut slot = self.liquid_cache.borrow_mut();
+        let Some(cache) = slot.as_mut() else { return Ok(()) };
+        cache.params = params;
+        cache.last_key = None;
+        drop(slot);
+        let _ = self.apply_liquid_rim(params.border);
+        if self.visible() {
+            let cur = self.shape(Instant::now());
+            let _ = self.bake_liquid(cur, true);
+        }
+        Ok(())
+    }
+
+    fn apply_liquid_rim(&self, border_pct: f32) -> Result<()> {
+        let op = (border_pct / 100.0).clamp(0.0, 1.0);
+        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+        if op <= 0.005 {
+            line.SetStrokeBrush(None::<&CompositionBrush>)?;
+        } else {
+            let c = &self.gfx.compositor;
+            let rim = c.CreateLinearGradientBrush()?;
+            rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            let a = (op * 255.0).round() as u8;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, windows::UI::Color { A: a, R: 255, G: 255, B: 255 })?)?;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, windows::UI::Color { A: (a as f32 * 0.45) as u8, R: 255, G: 255, B: 255 })?)?;
+            line.SetStrokeBrush(&rim)?;
+            line.SetStrokeThickness(1.0)?;
+        }
+        Ok(())
+    }
+
+    /// Re-bakes the GPU Liquid Glass lens at the live animated shape while a spring runs.
+    pub fn freshen_liquid(&self, now: Instant) {
+        if self.liquid_cache.borrow().is_some() && self.visible() {
+            let _ = self.bake_liquid(self.shape(now), false);
+        }
     }
 
     /// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
@@ -237,13 +392,31 @@ impl Glass {
         }
         if let Some(f) = &*self.frost.borrow() {
             let live = matches!(s.backdrop, Backdrop::Live);
-            if live {
+            let lens_active = s.liquid.is_some() && s.raw_wall.is_some();
+            if live && !lens_active {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
+                let blur_r = s.liquid.map_or(s.shadow_reach * 0.6, |l| l.frost * s.scale);
+                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, blur_r))?.CreateBrush()?;
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
             }
-            f.SetIsVisible(live)?;
+            f.SetIsVisible(live && !lens_active)?;
+        }
+        let ov = self.rim.Size()?;
+        if let Some(liq) = s.liquid {
+            if s.raw_wall.is_none() {
+                self.liquid_cache.replace(None);
+                self.release_lens();
+            } else {
+                self.liquid_cache.replace(Some(LiquidCache { params: liq, wall: s.raw_wall.clone(), overlay: (ov.X, ov.Y), scale: s.scale, dark: s.dark, bevel_only: s.live_mode, last_key: None }));
+                if self.visible() {
+                    let cur = self.shape(Instant::now());
+                    let _ = self.bake_liquid(cur, true);
+                }
+            }
+        } else {
+            self.liquid_cache.replace(None);
+            self.release_lens();
         }
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
@@ -251,7 +424,7 @@ impl Glass {
             self.backdrop.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
             self.backdrop.SetOffset(Vector3::default())?;
-            self.backdrop.SetSize(self.rim.Size()?)?;
+            self.backdrop.SetSize(ov)?;
         } else {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
@@ -259,18 +432,30 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        if s.liquid.is_some() {
+            // Keep Liquid Glass tint neutral rather than accent-coloured so refraction stays clear.
+            let a = (p.tint.0.a * 0.45).clamp(0.0, 0.35);
+            let rgb = if s.dark { (0.04, 0.05, 0.07) } else { (1.0, 1.0, 1.0) };
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(Color { r: rgb.0, g: rgb.1, b: rgb.2, a }))?)?;
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(Color { r: rgb.0, g: rgb.1, b: rgb.2, a: a * 0.8 }))?)?;
+        } else {
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        }
         self.tint.SetBrush(&tint)?;
 
-        let rim = c.CreateLinearGradientBrush()?;
-        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
-        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
-        line.SetStrokeBrush(&rim)?;
-        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
+        if let Some(liq) = s.liquid {
+            let _ = self.apply_liquid_rim(liq.border);
+        } else {
+            let rim = c.CreateLinearGradientBrush()?;
+            rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
+            let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+            line.SetStrokeBrush(&rim)?;
+            line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
+        }
 
         let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };
         self.shadow.SetBrush(shadow)?;
@@ -323,6 +508,9 @@ impl Glass {
             }
             drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
         }
+        drop(vals);
+        let cur = if spring.is_some() { self.shape(now) } else { s };
+        let _ = self.bake_liquid(cur, false);
         Ok(())
     }
     /// Put what has arrived where it belongs once more. A spring that runs while the screen is off can get
@@ -370,6 +558,7 @@ impl Glass {
     pub fn hide(&self) -> Result<()> {
         self.visible.set(false);
         self.fade_until.set(None);
+        self.release_lens();
         self.root.SetIsVisible(false)
     }
     /// Have all of it drawn again for a moment. Windows keeps the blur it has until something in front of

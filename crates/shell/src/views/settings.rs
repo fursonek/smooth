@@ -330,11 +330,20 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Look => &[
             "look.theme",
+            "look.material",
             "look.glass",
             "look.tint",
             "look.shadows",
             "look.corners",
             "look.border",
+            "look.glass_refraction",
+            "look.glass_depth",
+            "look.glass_dispersion",
+            "look.glass_frost",
+            "look.glass_light_angle",
+            "look.glass_light_intensity",
+            "look.glass_splay",
+            "look.glass_border",
             "look.accent",
             "look.font",
             "look.animations",
@@ -549,6 +558,27 @@ fn look(l: &mut List) {
     } else {
         l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
         if st.look.transparency {
+            l.choose(
+                tr("Material"),
+                if cfg.look.material == Material::Glass { tr("Liquid Glass with bevel refraction, dispersion and directional light") } else { tr("Classic frosted blur surface") },
+                &[
+                    (tr("Blur").to_string(), cfg.look.material == Material::Blur, Act::Set(Rc::new(|c: &mut Config| c.look.material = Material::Blur))),
+                    (tr("Glass").to_string(), cfg.look.material == Material::Glass, if cfg.look.material == Material::Glass { Act::None } else { Act::Open(What::Menu(Menu::GlassWarning)) }),
+                ],
+            );
+            if cfg.look.material == Material::Glass {
+                l.switch(tr("Liquid Glass options"), tr("Refraction, depth, dispersion, frost, light and splay"), st.glass_options, Act::ToggleGlassOptions);
+                if st.glass_options {
+                    l.amount(tr("Refraction"), &percent(cfg.look.glass_refraction), cfg.look.glass_refraction / 100.0, Slide::GlassRefraction);
+                    l.amount(tr("Depth"), &format!("{:.0} px", cfg.look.glass_depth), (cfg.look.glass_depth - 4.0) / 56.0, Slide::GlassDepth);
+                    l.amount(tr("Dispersion"), &percent(cfg.look.glass_dispersion), cfg.look.glass_dispersion / 100.0, Slide::GlassDispersion);
+                    l.amount(tr("Frost"), &format!("{:.1}", cfg.look.glass_frost), cfg.look.glass_frost / 24.0, Slide::GlassFrost);
+                    l.amount(tr("Light angle"), &format!("{:.0}°", cfg.look.glass_light_angle), (cfg.look.glass_light_angle + 180.0) / 360.0, Slide::GlassLightAngle);
+                    l.amount(tr("Light intensity"), &percent(cfg.look.glass_light_intensity), cfg.look.glass_light_intensity / 100.0, Slide::GlassLightIntensity);
+                    l.amount(tr("Splay"), &percent(cfg.look.glass_splay), cfg.look.glass_splay / 100.0, Slide::GlassSplay);
+                    l.amount(tr("Glass border"), &percent(cfg.look.glass_border), cfg.look.glass_border / 100.0, Slide::GlassBorder);
+                }
+            }
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),

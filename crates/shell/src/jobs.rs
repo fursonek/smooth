@@ -7,6 +7,7 @@ use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
+use smooth_core::live::{self, Area, Pace, Rush};
 use smooth_core::lyrics::{self, Song};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, read_text, Picture, StashKind};
@@ -120,8 +121,10 @@ pub enum Msg {
     Updated(Result<(), String>),
     /// The agents of a program, if they could be read, and the files that tell about them where they are not always the same.
     Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>),
-    /// The desktop picture of every screen, the accent colour of the main one, and blurred pictures for the glass.
-    Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
+    /// The desktop picture of every screen, the accent colour of the main one, blurred pictures, and raw pictures for Liquid Glass.
+    Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>, Vec<(isize, Pixels)>),
+    /// Updated live capture frame (full screen or diff-patch) for Liquid Glass.
+    GlassFrame(Vec<GlassPiece>),
     /// The wallpaper may have changed.
     DesktopChanged,
     Wallpapers(Vec<String>),
@@ -781,12 +784,332 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
 static LOOK: AtomicU64 = AtomicU64::new(0);
 /// The longer side of the small picture of a desktop.
 const SMALL: f32 = 480.0;
-/// `screens`: all with a bar, the main one first, as id, x, y, width, height. `blur`: whether the glass needs pictures too.
-pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: bool) {
+/// One screen region captured for Liquid Glass (`at: None` replaces the full texture).
+pub struct GlassPiece {
+    pub screen: isize,
+    pub at: Option<Area>,
+    pub p: Pixels,
+}
+
+/// `[bar, panel]` capture areas for a screen.
+pub type GlassAreas = [Option<Area>; 2];
+
+#[derive(Clone, Default)]
+struct GlassTarget {
+    run: bool,
+    live_apps: bool,
+    screens: Vec<(isize, i32, i32, i32, i32)>,
+    exclude: Vec<isize>,
+}
+
+static GLASS_TARGET: Mutex<Option<GlassTarget>> = Mutex::new(None);
+static GLASS_AREAS: Mutex<Vec<(isize, GlassAreas)>> = Mutex::new(Vec::new());
+static GLASS_RUNNING: AtomicBool = AtomicBool::new(false);
+static GLASS_PENDING: AtomicBool = AtomicBool::new(false);
+static GLASS_FRESH: AtomicBool = AtomicBool::new(true);
+static GLASS_READY: AtomicBool = AtomicBool::new(false);
+static GLASS_SOON: Mutex<Option<Instant>> = Mutex::new(None);
+const PANEL_LINGER: Duration = Duration::from_secs(30);
+static GLASS_STIR: AtomicU64 = AtomicU64::new(0);
+type Whole = (isize, (i32, i32));
+static GLASS_WHOLE: Mutex<(u64, Vec<Whole>)> = Mutex::new((0, vec![]));
+static GLASS_THREAD: Mutex<Option<std::thread::Thread>> = Mutex::new(None);
+static GLASS_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+fn glass_look() {
+    if let Some(t) = GLASS_THREAD.lock().unwrap().as_ref() {
+        t.unpark();
+    }
+}
+pub fn glass_frame_done() {
+    GLASS_PENDING.store(false, SeqCst);
+    glass_look();
+}
+pub fn glass_from_scratch() {
+    GLASS_EPOCH.fetch_add(1, SeqCst);
+    glass_look();
+}
+pub fn set_glass_areas(areas: Vec<(isize, GlassAreas)>) -> bool {
+    let mut now = GLASS_AREAS.lock().unwrap();
+    if *now == areas {
+        return false;
+    }
+    let had = |id: isize| now.iter().any(|a| a.0 == id && a.1[1].is_some());
+    let opened = areas.iter().any(|a| a.1[1].is_some() && !had(a.0));
+    *now = areas;
+    drop(now);
+    if opened {
+        GLASS_FRESH.store(false, SeqCst);
+    }
+    glass_look();
+    opened && GLASS_RUNNING.load(SeqCst)
+}
+
+struct Eye {
+    area: Area,
+    caps: Magnifiers,
+    last: Vec<u8>,
+    spare: Vec<u8>,
+    pace: Pace,
+    rush: Rush,
+    due: Instant,
+    roomy: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Magnifiers {
+    all: Vec<os::wallpaper::MagCapture>,
+    turn: usize,
+    looks: u32,
+    needed: Option<Instant>,
+}
+impl Magnifiers {
+    const LINGER: Duration = Duration::from_secs(20);
+    fn new(exclude: &[isize]) -> Self {
+        Self { all: os::wallpaper::MagCapture::new(64, 64, exclude).into_iter().collect(), ..Default::default() }
+    }
+    fn next(&mut self, fast: bool, exclude: &[isize]) -> Option<&mut os::wallpaper::MagCapture> {
+        self.looks = self.looks.saturating_add(1);
+        if fast {
+            self.needed = Some(Instant::now());
+            if self.all.len() < 3 && self.looks > 6 {
+                self.all.extend(os::wallpaper::MagCapture::new(64, 64, exclude));
+                self.looks = 0;
+            }
+        } else if self.all.len() > 1 && self.needed.is_none_or(|t| t.elapsed() > Self::LINGER) {
+            self.all.truncate(1);
+        }
+        self.turn = if self.all.len() == 3 { (self.turn + 1) % 3 } else { 0 };
+        self.all.get_mut(self.turn)
+    }
+}
+
+pub fn set_glass_target(link: &Link, active: bool, live_apps: bool, screens: Vec<(isize, i32, i32, i32, i32)>, exclude: Vec<isize>) {
+    let run = active && !screens.is_empty();
+    *GLASS_TARGET.lock().unwrap() = Some(GlassTarget { run, live_apps, screens, exclude });
+    if !run || GLASS_RUNNING.swap(true, SeqCst) {
+        return;
+    }
+    let link = link.clone();
+    thread("glass-loop", move || {
+        *GLASS_THREAD.lock().unwrap() = Some(std::thread::current());
+        glass_loop(&link);
+        *GLASS_THREAD.lock().unwrap() = None;
+        GLASS_RUNNING.store(false, SeqCst);
+    });
+}
+
+pub fn stop_glass() {
+    *GLASS_TARGET.lock().unwrap() = None;
+    glass_look();
+    let since = Instant::now();
+    while GLASS_RUNNING.load(SeqCst) && since.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn glass_loop(link: &Link) {
+    #[link(name = "winmm")]
+    extern "system" {
+        fn timeBeginPeriod(uperiod: u32) -> u32;
+        fn timeEndPeriod(uperiod: u32) -> u32;
+    }
+    const MOVING: Duration = Duration::from_micros(16_600);
+    let began = Instant::now();
+    let mut exact = false;
+    let mut eyes: std::collections::HashMap<(isize, usize), Eye> = Default::default();
+    let (mut epoch, kept) = std::mem::take(&mut *GLASS_WHOLE.lock().unwrap());
+    let mut whole: std::collections::HashMap<isize, (i32, i32)> = kept.into_iter().collect();
+    let mut stirred = 0;
+    let mut mode = None;
+    let mut used: Option<Instant> = None;
+    loop {
+        os::wallpaper::MagCapture::listen();
+        let t = GLASS_TARGET.lock().unwrap().clone().unwrap_or_default();
+        if !t.run {
+            break;
+        }
+        if GLASS_PENDING.load(SeqCst) && GLASS_FRESH.load(SeqCst) {
+            std::thread::park_timeout(Duration::from_millis(4));
+            continue;
+        }
+        let e = GLASS_EPOCH.load(SeqCst);
+        let switched = mode.replace(t.live_apps).is_some_and(|m| m != t.live_apps);
+        if e != epoch || switched {
+            epoch = e;
+            whole.clear();
+            eyes.values_mut().for_each(|e| e.last.clear());
+        }
+        eyes.retain(|k, _| t.screens.iter().any(|s| s.0 == k.0));
+        whole.retain(|k, _| t.screens.iter().any(|s| s.0 == *k));
+        let areas = GLASS_AREAS.lock().unwrap().clone();
+        let start = Instant::now();
+        let news = GLASS_STIR.load(SeqCst);
+        if std::mem::replace(&mut stirred, news) != news {
+            for e in eyes.values_mut() {
+                e.pace.wake();
+                e.due = e.due.min(start);
+            }
+        }
+        let mut next = start + Duration::from_millis(250);
+        let mut out = vec![];
+        for (id, x, y, w, h) in t.screens {
+            if !t.live_apps {
+                let eye = eyes.entry((id, 0)).or_insert_with(|| Eye {
+                    area: (0, 0, w, h),
+                    caps: Default::default(),
+                    last: vec![],
+                    spare: vec![],
+                    pace: Pace::new(Duration::from_millis(33), Duration::from_millis(1000)),
+                    rush: Rush::default(),
+                    due: start,
+                    roomy: None,
+                });
+                if eye.due <= start {
+                    let mut news = false;
+                    if let Some(p) = os::wallpaper::capture_desktop(x, y, w, h) {
+                        let full = (p.w, p.h) == (w as u32, h as u32);
+                        let part = full && whole.get(&id) == Some(&(w, h)) && eye.last.len() == p.bgra.len();
+                        let changed = if part { live::changed(&eye.last, &p.bgra, w as usize) } else { None };
+                        news = if part { changed.is_some() } else { eye.last != p.bgra };
+                        if news {
+                            eye.last.clone_from(&p.bgra);
+                            out.push(match changed {
+                                Some(n) => {
+                                    let p = Pixels { w: n.2 as u32, h: n.3 as u32, bgra: live::cut(&eye.last, w as usize, n) };
+                                    GlassPiece { screen: id, at: Some(n), p }
+                                }
+                                None => {
+                                    if full {
+                                        whole.insert(id, (w, h));
+                                    }
+                                    GlassPiece { screen: id, at: None, p }
+                                }
+                            });
+                        }
+                    }
+                    eye.due = start + eye.pace.next(news);
+                }
+                next = next.min(eye.due);
+                continue;
+            }
+            if whole.get(&id) != Some(&(w, h)) {
+                eyes.iter_mut().filter(|e| e.0 .0 == id).for_each(|e| e.1.last.clear());
+                let p = os::wallpaper::capture_desktop(x, y, w, h);
+                let Some(p) = p.filter(|p| (p.w, p.h) == (w as u32, h as u32)) else { continue };
+                out.push(GlassPiece { screen: id, at: None, p });
+                whole.insert(id, (w, h));
+            }
+            let places = areas.iter().find(|a| a.0 == id).map_or([None; 2], |a| a.1);
+            for (slot, place) in places.into_iter().enumerate() {
+                let Some(area) = place.filter(|a| a.0 + a.2 <= w && a.1 + a.3 <= h) else {
+                    if let Some(e) = eyes.get_mut(&(id, slot)) {
+                        if !e.last.is_empty() {
+                            used = Some(start);
+                        }
+                        (e.last, e.spare, e.due) = (vec![], vec![], start);
+                        e.caps.all.truncate(1);
+                    }
+                    if slot == 1 {
+                        let soon = used.max(*GLASS_SOON.lock().unwrap()).is_some_and(|t| start.saturating_duration_since(t) < PANEL_LINGER);
+                        let ready = eyes.contains_key(&(id, 1));
+                        if soon && !ready {
+                            let caps = Magnifiers::new(&t.exclude);
+                            for c in &caps.all {
+                                c.capture_into(x, y, &mut vec![]);
+                            }
+                            eyes.insert((id, 1), Eye { area: (0, 0, w, h), caps, last: vec![], spare: vec![], pace: Pace::new(MOVING, MOVING), rush: Rush::default(), due: start, roomy: None });
+                        } else if !soon && ready {
+                            eyes.remove(&(id, 1));
+                        }
+                    }
+                    continue;
+                };
+                let pace = Pace::new(MOVING, Duration::from_millis(if slot == 0 { 100 } else { 40 }));
+                let eye = eyes.entry((id, slot)).or_insert_with(|| Eye { area, caps: Default::default(), last: vec![], spare: vec![], pace, rush: Rush::default(), due: start, roomy: None });
+                let smaller = eye.area != area && live::holds(eye.area, area);
+                let since = *eye.roomy.get_or_insert(start);
+                if !smaller {
+                    eye.roomy = None;
+                }
+                if eye.area != area && (!smaller || eye.last.is_empty() || start - since > Duration::from_millis(400)) {
+                    (eye.area, eye.pace, eye.due, eye.roomy) = (area, pace, start, None);
+                    eye.last.clear();
+                }
+                let area = eye.area;
+                if eye.due <= start {
+                    let (ax, ay, aw, ah) = area;
+                    if eye.caps.all.is_empty() {
+                        eye.caps = Magnifiers::new(&t.exclude);
+                    }
+                    let (mut news, mut again) = (None, false);
+                    if let Some(c) = eye.caps.next(slot == 0 && eye.rush.fast(began.elapsed()), &t.exclude) {
+                        c.resize(aw, ah);
+                        c.set_excluded(&t.exclude);
+                        if c.capture_into(x + ax, y + ay, &mut eye.spare) {
+                            news = if eye.last.len() == eye.spare.len() { live::changed(&eye.last, &eye.spare, aw as usize) } else { Some((0, 0, aw, ah)) };
+                            std::mem::swap(&mut eye.last, &mut eye.spare);
+                        } else {
+                            again = c.in_doubt();
+                        }
+                    }
+                    if let Some(n) = news {
+                        let p = Pixels { w: n.2 as u32, h: n.3 as u32, bgra: live::cut(&eye.last, aw as usize, n) };
+                        out.push(GlassPiece { screen: id, at: Some((ax + n.0, ay + n.1, n.2, n.3)), p });
+                        eye.rush.changed(began.elapsed());
+                        eye.due = if again { start } else { start + eye.pace.next(true) };
+                    } else {
+                        eye.due = if again { start } else { start + eye.pace.next(false) };
+                    }
+                }
+                next = next.min(eye.due);
+            }
+        }
+        GLASS_READY.store(eyes.keys().any(|k| k.1 == 1), SeqCst);
+        let seen_open = eyes.iter().any(|(k, e)| k.1 == 1 && !e.last.is_empty());
+        if !out.is_empty() {
+            GLASS_PENDING.store(true, SeqCst);
+            link.send(Msg::GlassFrame(out));
+        }
+        if seen_open {
+            let now = GLASS_AREAS.lock().unwrap();
+            if *now == areas {
+                GLASS_FRESH.store(true, SeqCst);
+            }
+        }
+        let wait = next.saturating_duration_since(Instant::now());
+        let fast = wait < Duration::from_millis(20);
+        if fast != exact {
+            unsafe {
+                if fast {
+                    timeBeginPeriod(1);
+                } else {
+                    timeEndPeriod(1);
+                }
+            }
+            exact = fast;
+        }
+        if !wait.is_zero() {
+            std::thread::park_timeout(wait);
+        } else if start.elapsed() > Duration::from_millis(3) {
+        } else if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() {
+            std::thread::sleep(Duration::from_millis(7));
+        }
+    }
+    *GLASS_WHOLE.lock().unwrap() = (epoch, whole.into_iter().collect());
+    if exact {
+        unsafe {
+            timeEndPeriod(1);
+        }
+    }
+}
+
+/// `screens`: all with a bar, the main one first, as id, x, y, width, height. `blur`: whether the glass needs pictures too. `raw`: whether Liquid Glass needs full-res wallpaper pixels.
+pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: bool, raw: bool) {
     let link = link.clone();
     let turn = LOOK.fetch_add(1, SeqCst) + 1;
     thread("wallpaper", move || {
-        let (mut small, mut accent, mut blurred) = (vec![], None, vec![]);
+        let (mut small, mut accent, mut blurred, mut full) = (vec![], None, vec![], vec![]);
         for (id, x, y, w, h) in screens {
             let now = os::wallpaper::current(x + w / 2, y + h / 2);
             let k = SMALL / w.max(h).max(1) as f32;
@@ -800,10 +1123,13 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
                 p.blur(9);
                 blurred.push((id, p));
             }
+            if raw {
+                full.push((id, os::wallpaper::pixels(&now, w.max(1) as u32, h.max(1) as u32)));
+            }
         }
         // Drop the result if a newer check has started.
         if LOOK.load(SeqCst) == turn {
-            link.send(Msg::Wallpaper(small, accent, blurred));
+            link.send(Msg::Wallpaper(small, accent, blurred, full));
         }
     });
 }

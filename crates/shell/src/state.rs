@@ -122,6 +122,8 @@ pub enum Menu {
     /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
     Program(os::stats::Process),
     End(os::stats::Process),
+    /// Warns about GPU and RAM usage before switching to Liquid Glass.
+    GlassWarning,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,6 +194,14 @@ pub enum Slide {
     Tint,
     Shadows,
     Corners,
+    GlassRefraction,
+    GlassDepth,
+    GlassDispersion,
+    GlassFrost,
+    GlassLightAngle,
+    GlassLightIntensity,
+    GlassSplay,
+    GlassBorder,
     IconSize,
     Growth,
     Recent,
@@ -376,6 +386,10 @@ pub enum Act {
     Reveal(String),
     /// Take a file off the list of those opened last. The file itself stays.
     Unlist(String),
+    /// Confirms enabling Liquid Glass after the resource warning.
+    EnableLiquidGlass,
+    /// Expands or collapses the Liquid Glass tuning sliders in Settings.
+    ToggleGlassOptions,
     Copy(String),
     Town(Town),
     /// The weather is to be that of where the computer is.
@@ -783,6 +797,8 @@ pub struct State {
     pub autostart: bool,
     /// This is the copy that `--install` made.
     pub installed: bool,
+    /// Whether the Liquid Glass tuning sliders are expanded in Settings.
+    pub glass_options: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
 }
@@ -961,6 +977,7 @@ impl State {
             claude_ready: false,
             autostart: false,
             installed: false,
+            glass_options: false,
             settings_at: (0.0, 0.0),
         }
     }

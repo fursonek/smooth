@@ -60,6 +60,8 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndProgram(_)
             | Act::Set(_)
             | Act::Hush(..)
+            | Act::EnableLiquidGlass
+            | Act::ToggleGlassOptions
             | Act::Only(_)
             | Act::RestartExplorer
             | Act::Keyboard(_)
@@ -703,6 +705,14 @@ impl App {
             }
             Act::Here => jobs::here(&self.link),
             Act::Set(f) => self.set(|c| f(c)),
+            Act::EnableLiquidGlass => {
+                self.close(false);
+                self.set(|c| c.look.material = smooth_core::config::Material::Glass);
+            }
+            Act::ToggleGlassOptions => {
+                self.st.glass_options = !self.st.glass_options;
+                self.dirty |= topic::VIEW;
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());

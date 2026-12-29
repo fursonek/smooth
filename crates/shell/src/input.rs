@@ -953,6 +953,14 @@ impl App {
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
+            Slide::GlassRefraction => self.slide_liquid(|c| c.look.glass_refraction = (v * 100.0).round()),
+            Slide::GlassDepth => self.slide_liquid(|c| c.look.glass_depth = (4.0 + v * 56.0).round()),
+            Slide::GlassDispersion => self.slide_liquid(|c| c.look.glass_dispersion = (v * 100.0).round()),
+            Slide::GlassFrost => self.slide_liquid(|c| c.look.glass_frost = (v * 48.0).round() * 0.5),
+            Slide::GlassLightAngle => self.slide_liquid(|c| c.look.glass_light_angle = (-180.0 + v * 360.0).round()),
+            Slide::GlassLightIntensity => self.slide_liquid(|c| c.look.glass_light_intensity = (v * 100.0).round()),
+            Slide::GlassSplay => self.slide_liquid(|c| c.look.glass_splay = (v * 100.0).round()),
+            Slide::GlassBorder => self.slide_liquid(|c| c.look.glass_border = (v * 100.0).round()),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }

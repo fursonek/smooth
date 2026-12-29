@@ -281,6 +281,7 @@ pub struct App {
     writer: store::Writer,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
+    raw_walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// The files with limits of one's own.
@@ -492,6 +493,7 @@ impl App {
             writer,
             lister: wins::Lister::default(),
             walls: HashMap::new(),
+            raw_walls: HashMap::new(),
             used_up: HashMap::new(),
             sources: vec![],
             agents: Default::default(),
@@ -717,6 +719,10 @@ impl App {
         let mut whole = dirty == topic::ALL;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
+        }
+        if self.liquid_glass() && !self.wallpaper_glass() {
+            let areas = self.screens.iter().map(|s| (s.m.id, s.live_glass_areas())).collect();
+            jobs::set_glass_areas(areas);
         }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
         if failed && self.gfx.recover() {
@@ -1910,11 +1916,15 @@ impl App {
                     self.agents(by, now);
                 }
             }
-            Msg::Wallpaper(small, accent, blurred) => {
+            Msg::Wallpaper(small, accent, blurred, raw) => {
                 let other = replace_pictures(&mut st.desktops, small);
                 let glass = replace_pictures(&mut self.walls, blurred);
+                let raw_changed = replace_pictures(&mut self.raw_walls, raw);
+                if raw_changed {
+                    jobs::glass_from_scratch();
+                }
                 let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
-                if accent != st.accent || glass {
+                if accent != st.accent || glass || raw_changed {
                     st.accent = accent;
                     self.look();
                     self.restyle();
@@ -1922,6 +1932,26 @@ impl App {
                 if other {
                     self.dirty |= topic::WALL;
                 }
+            }
+            Msg::GlassFrame(pieces) => {
+                for piece in pieces {
+                    let Some(at) = piece.at else {
+                        let bmp = Bitmap::new(piece.p.w, piece.p.h, piece.p.bgra);
+                        self.raw_walls.insert(piece.screen, bmp.clone());
+                        if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == piece.screen) {
+                            s.refresh_raw_wall(&bmp);
+                        }
+                        continue;
+                    };
+                    if let Some(bmp) = self.raw_walls.get(&piece.screen) {
+                        if smooth_compose::LiquidGpu::patch(bmp, at, &piece.p.bgra) {
+                            if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == piece.screen) {
+                                s.refresh_raw_wall(bmp);
+                            }
+                        }
+                    }
+                }
+                jobs::glass_frame_done();
             }
             Msg::DesktopChanged => self.wallpaper(),
             Msg::Wallpapers(v) => {
@@ -2011,21 +2041,59 @@ impl App {
     fn wallpaper_glass(&self) -> bool {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && (!util::live_glass() || self.st.saving()))
     }
+    fn liquid_glass(&self) -> bool {
+        self.st.cfg.look.material == smooth_core::config::Material::Glass && !self.solid()
+    }
     pub fn restyle(&mut self) {
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
+        let liquid = self.liquid_glass();
+        if !liquid {
+            smooth_compose::LiquidGpu::trim_shared();
+            jobs::set_glass_target(&self.link, false, false, vec![], vec![]);
+        } else {
+            let live_apps = !use_wall;
+            let screens = self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
+            let exclude = self.screens.iter().flat_map(|s| [s.show, s.input]).collect();
+            jobs::set_glass_target(&self.link, live_apps, live_apps, screens, exclude);
+            let areas = self.screens.iter().map(|s| (s.m.id, s.live_glass_areas())).collect();
+            jobs::set_glass_areas(areas);
+        }
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
-            let _ = s.restyle(&self.st, self.motion, solid, wall);
+            let raw = self.raw_walls.get(&s.m.id).filter(|_| liquid);
+            let _ = s.restyle(&self.st, self.motion, solid, wall, raw);
         }
         self.dirty = topic::ALL;
     }
+    pub fn slide_liquid(&mut self, f: impl FnOnce(&mut Config)) {
+        f(&mut self.st.cfg);
+        self.st.cfg.repair();
+        self.unsaved.config = true;
+        self.after(Tick::Save, 400);
+        let l = &self.st.cfg.look;
+        let liq = smooth_compose::Liquid {
+            refraction: l.glass_refraction,
+            depth: l.glass_depth,
+            dispersion: l.glass_dispersion,
+            frost: l.glass_frost,
+            light_angle: l.glass_light_angle,
+            light_intensity: l.glass_light_intensity,
+            splay: l.glass_splay,
+            border: l.glass_border,
+        };
+        for s in &mut self.screens {
+            s.update_liquid(liq);
+        }
+        self.dirty |= topic::VIEW;
+    }
     pub fn wallpaper(&self) {
         let glass = self.wallpaper_glass();
+        let raw = self.liquid_glass() && glass;
         // The accent colour needs the main screen only.
-        let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
+        let n = if glass || raw || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
         let v = self.screens.iter().take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
-        jobs::wallpaper(&self.link, v, glass);
+        jobs::wallpaper(&self.link, v, glass, raw);
     }
 
     /// The screens that get a bar. Notes on the way which ones there are to choose from.
@@ -3489,7 +3557,7 @@ impl App {
                 self.gfx.shared.set_family(&now.look.font);
             }
             self.look();
-            if (was.look.glass, was.look.saving) != (now.look.glass, now.look.saving) {
+            if (was.look.glass, was.look.material, was.look.saving) != (now.look.glass, now.look.material, now.look.saving) {
                 self.wallpaper();
             }
             self.after(Tick::Restyle, 25);
@@ -3698,9 +3766,11 @@ impl App {
         audio::stop_listening();
         keys::stop();
         tray::stop();
+        jobs::stop_glass();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
         self.screens.clear();
+        smooth_compose::LiquidGpu::close();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
             self.rooms.clone().follow_soon();
